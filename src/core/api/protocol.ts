@@ -1,5 +1,11 @@
 // Deliberately no Electron/Node/SDK imports: this is also a renderer contract.
-export interface ClaudeSettings { model: string; allowWeb: boolean; allowLocalTools: boolean; cliPath: string; hasApiKey: boolean }
+export const CLAUDE_MODELS = [{ id: 'haiku', label: 'Haiku' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'opus', label: 'Opus' }, { id: 'fable', label: 'Fable' }] as const
+export type ClaudeModel = (typeof CLAUDE_MODELS)[number]['id']
+export const DEFAULT_CLAUDE_MODEL: ClaudeModel = 'sonnet'
+export const CLAUDE_EFFORTS = [{ id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }, { id: 'xhigh', label: 'Extra high' }, { id: 'max', label: 'Max' }] as const
+export type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number]['id']
+export const DEFAULT_CLAUDE_EFFORT: ClaudeEffort = 'high'
+export interface ClaudeSettings { model: ClaudeModel; effort: ClaudeEffort; allowWeb: boolean; allowLocalTools: boolean; cliPath: string; hasApiKey: boolean }
 export interface ClaudeStatus { ready: boolean; auth: 'api-key' | 'claude-code' | 'missing' | 'unknown'; message: string; cliPath?: string; cliSource?: 'custom' | 'installed' | 'bundled'; authMethod?: string; secureStorage: boolean }
 export interface ToolRequest { requestId: string; sessionId: string; tool: string; args: Record<string, unknown>; deadline: number }
 export interface ToolResponse { requestId: string; result?: Record<string, unknown>; error?: string }

@@ -5,9 +5,9 @@ import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
   Eye, FilePlus, Filter, FolderOpen, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
-  ListFilter, MessageSquare, PaintBucket, Paintbrush, PanelRight, Percent, Plus, Redo2, RefreshCw, Rows3, Save, Scissors,
+  ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, Redo2, RefreshCw, Rows3, Save, Scissors,
   Search, ShieldCheck, Sigma, Snowflake, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
-  Undo2, WrapText, ZoomIn, ZoomOut, Sparkles, Lock, Hash
+  Undo2, WrapText, ZoomIn, ZoomOut, Lock, Hash
 } from 'lucide-react'
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem } from '../state/ui'
@@ -15,6 +15,7 @@ import { run } from '../commands/registry'
 import { FORMAT_PRESETS, presetFor } from '../format/numfmt'
 import { RButton, RColor, RCombo, RDropdown, RGroup, RRow, RSplit, RStack } from './controls'
 import { focusGrid } from '../grid/controller'
+import { ClaudeLogo } from '../claude/ClaudeLogo'
 
 const FONTS = ['Calibri', 'Aptos', 'Arial', 'Arial Black', 'Cambria', 'Candara', 'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Helvetica', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana']
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '20', '22', '24', '26', '28', '36', '48', '72']
@@ -256,7 +257,7 @@ function HomeTab(): React.JSX.Element {
         <RDropdown icon={Search} label="Find & Select" large items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo')]} />
       </RGroup>
       <RGroup label="Claude">
-        <RButton icon={Sparkles} label="Ask Claude" command="claude.focus" large />
+        <RButton icon={ClaudeLogo} label="Ask Claude" command="claude.focus" large />
       </RGroup>
     </>
   )
@@ -377,7 +378,7 @@ function ViewTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Window">
         <RDropdown icon={Snowflake} label="Freeze Panes" large items={freezeMenu} />
-        <RButton icon={PanelRight} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
+        <RButton icon={ClaudeLogo} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
       </RGroup>
       <RGroup label="Protect">
         <RButton icon={Lock} label={sheet.props.protection?.enabled ? 'Unprotect Sheet' : 'Protect Sheet'} command="sheet.protect" large />
@@ -421,6 +422,7 @@ export function Ribbon(): React.JSX.Element {
             {label}
           </button>
         ))}
+        <ClaudeTopButton />
       </div>
       {!collapsed && (
         <div className="ribbon-body" role="tabpanel">
@@ -432,5 +434,21 @@ export function Ribbon(): React.JSX.Element {
         </div>
       )}
     </div>
+  )
+}
+
+/** Top-bar toggle for the Claude panel. Closing only hides the panel; the chat keeps running. */
+function ClaudeTopButton(): React.JSX.Element {
+  const open = useUi((s) => s.showClaude)
+  return (
+    <button
+      className={`ribbon-claude-btn ${open ? 'active' : ''}`}
+      aria-pressed={open}
+      title={open ? 'Hide Claude (your chat stays open)' : 'Ask Claude (Ctrl+Shift+K)'}
+      onClick={() => run(open ? 'view.toggleClaude' : 'claude.focus')}
+    >
+      <ClaudeLogo size={15} />
+      <span>Claude</span>
+    </button>
   )
 }

@@ -5,8 +5,6 @@ import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { spawn, execFile } from 'node:child_process'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
-import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
-import type { ClaudeSettings } from '../../core/api/protocol'
 
 // NOTE: electron-vite already injects a `require` shim into ESM main bundles, so never name this `require`.
 const nodeRequire = createRequire(import.meta.url)
@@ -118,9 +116,3 @@ export function openLoginTerminal(path: string): void {
 }
 
 export function sessionDirectory(): string { return join(app.getPath('userData'), 'claude-workspace') }
-export async function withDefaultModel(settings: ClaudeSettings): Promise<ClaudeSettings> {
-  if (settings.model) return settings
-  // Read ONLY the model scalar; never load user hooks, permissions, plugins or env into the query.
-  try { const resolved = await resolveSettings({ cwd: sessionDirectory(), settingSources: ['user'] }); return { ...settings, model: process.env.ANTHROPIC_MODEL || resolved.effective.model || '' } }
-  catch { return settings }
-}

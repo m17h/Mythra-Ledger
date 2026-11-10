@@ -1,7 +1,7 @@
 /**
  * Application layout: ribbon, formula bar, grid + sheet tabs, Claude dock, status bar.
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ClaudePanel } from '@renderer/claude/ClaudePanel'
 import { useFileCommands } from '@renderer/files/useFileCommands'
 import { APP_COMMANDS, type AppCommand } from '../../shared/appCommands'
@@ -75,12 +75,17 @@ export function handleAppCommand(id: string): void {
   if (getCommand(id)) run(id)
 }
 
-function ClaudeDock(): React.JSX.Element {
+/**
+ * Mounted the first time the user opens Claude, then kept mounted while hidden so closing the panel
+ * never drops the chat, a reply that is still streaming, or tool calls in flight.
+ */
+function ClaudeDock({ open }: { open: boolean }): React.JSX.Element {
   const width = useUi((s) => s.claudeWidth)
   const drag = useRef<{ x: number; w: number } | null>(null)
   return (
     <>
       <div
+        hidden={!open}
         className="dock-resizer"
         role="separator"
         aria-orientation="vertical"
@@ -102,7 +107,7 @@ function ClaudeDock(): React.JSX.Element {
         }}
         onDoubleClick={() => useUi.getState().set({ showClaude: false })}
       />
-      <aside className="claude-dock" style={{ width }} aria-label="Claude">
+      <aside className="claude-dock" hidden={!open} style={{ width, ...(open ? {} : { display: 'none' }) }} aria-label="Claude">
         <ClaudePanel />
       </aside>
     </>
@@ -112,15 +117,14 @@ function ClaudeDock(): React.JSX.Element {
 export function App(): React.JSX.Element {
   const showClaude = useUi((s) => s.showClaude)
   const showFormulaBar = useUi((s) => s.showFormulaBar)
+  const [claudeMounted, setClaudeMounted] = useState(showClaude)
+  useEffect(() => { if (showClaude) setClaudeMounted(true) }, [showClaude])
 
   // restore persisted layout prefs
   useEffect(() => {
     const w = Number(localStorage.getItem('cellar.claudeWidth'))
-    const open = localStorage.getItem('cellar.showClaude')
-    useUi.getState().set({ ...(w > 0 ? { claudeWidth: w } : {}), ...(open !== null ? { showClaude: open === '1' } : {}) })
-    return useUi.subscribe((s, prev) => {
-      if (s.showClaude !== prev.showClaude) localStorage.setItem('cellar.showClaude', s.showClaude ? '1' : '0')
-    })
+    // The Claude panel always starts closed; it opens when the user asks for Claude.
+    if (w > 0) useUi.getState().set({ claudeWidth: w })
   }, [])
 
   // native menu commands
@@ -161,7 +165,7 @@ export function App(): React.JSX.Element {
           <Grid />
           <SheetTabs />
         </div>
-        {showClaude && <ClaudeDock />}
+        {claudeMounted && <ClaudeDock open={showClaude} />}
       </div>
       <StatusBar />
       <ContextMenu />

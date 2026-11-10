@@ -48,7 +48,7 @@ export class ClaudeSession {
     const builtins = [...(settings.allowLocalTools ? localTools : []), ...(settings.allowWeb ? ['WebSearch', 'WebFetch'] : [])]
     this.query = query({ prompt: this.input, options: {
       ...cliOptions(cli, getApiKey()), cwd, resume, settingSources: [], skills: [], plugins: [],
-      model: settings.model || undefined, systemPrompt: PROMPT, includePartialMessages: true,
+      model: settings.model, effort: settings.effort, systemPrompt: PROMPT, includePartialMessages: true,
       permissionMode: 'default', tools: builtins, allowedTools: [],
       disallowedTools: [...alwaysDenied, ...(!settings.allowLocalTools ? localTools : []), ...(!settings.allowWeb ? ['WebSearch', 'WebFetch'] : [])],
       mcpServers: { cellar: server }, strictMcpConfig: true, abortController: this.controller,

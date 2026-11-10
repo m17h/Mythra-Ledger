@@ -2,9 +2,12 @@ import { app, safeStorage } from 'electron'
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { ClaudeSettings } from '../../core/api/protocol'
-export const settingsSchema = z.object({ model: z.string().max(150).default(''), allowWeb: z.boolean().default(false), allowLocalTools: z.boolean().default(false), cliPath: z.string().max(4096).default('') })
-export const updateSettingsSchema = settingsSchema.partial().extend({ apiKey: z.string().max(1000).optional() })
+import { CLAUDE_EFFORTS, CLAUDE_MODELS, DEFAULT_CLAUDE_EFFORT, DEFAULT_CLAUDE_MODEL, type ClaudeEffort, type ClaudeModel, type ClaudeSettings } from '../../core/api/protocol'
+const modelIds = CLAUDE_MODELS.map(m => m.id) as [ClaudeModel, ...ClaudeModel[]]
+const effortIds = CLAUDE_EFFORTS.map(e => e.id) as [ClaudeEffort, ...ClaudeEffort[]]
+// Unknown/legacy values (e.g. the old empty "Claude Code default") fall back to Sonnet / High.
+export const settingsSchema = z.object({ model: z.enum(modelIds).catch(DEFAULT_CLAUDE_MODEL).default(DEFAULT_CLAUDE_MODEL), effort: z.enum(effortIds).catch(DEFAULT_CLAUDE_EFFORT).default(DEFAULT_CLAUDE_EFFORT), allowWeb: z.boolean().default(false), allowLocalTools: z.boolean().default(false), cliPath: z.string().max(4096).default('') })
+export const updateSettingsSchema = z.object({ model: z.enum(modelIds), effort: z.enum(effortIds), allowWeb: z.boolean(), allowLocalTools: z.boolean(), cliPath: z.string().max(4096) }).partial().extend({ apiKey: z.string().max(1000).optional() })
 type Settings = z.infer<typeof settingsSchema>
 let settings: Settings | undefined
 let encryptedKey: string | undefined

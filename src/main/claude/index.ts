@@ -5,7 +5,7 @@ import { getSessionMessages, listSessions } from '@anthropic-ai/claude-agent-sdk
 import type { ClaudeStatus, HistoryMessage, SessionSummary } from '../../core/api/protocol'
 import { ClaudeSession } from './session'
 import { getApiKey, getSettings, updateSettings } from './settings'
-import { findCli, openLoginTerminal, probeLogin, sessionDirectory, withDefaultModel } from './runtime'
+import { findCli, openLoginTerminal, probeLogin, sessionDirectory } from './runtime'
 
 const sessions = new Map<number, ClaudeSession>()
 const linked = new Set<number>()
@@ -64,7 +64,7 @@ export function registerClaudeIpc(): void {
     if ([...sessions.values()].some(s => s.owner.id !== event.sender.id && s.id === id && !s.closed)) throw new Error('This chat is open in another window. Start a new chat instead.')
     sessions.get(event.sender.id)?.close()
     watchOwner(event)
-    const session = new ClaudeSession(event.sender, await withDefaultModel(getSettings()), id); session.id = id; sessions.set(event.sender.id, session)
+    const session = new ClaudeSession(event.sender, getSettings(), id); session.id = id; sessions.set(event.sender.id, session)
     const messages = await getSessionMessages(id, { dir: sessionDirectory(), limit: 300 })
     return messages.flatMap(m => {
       if (m.parent_tool_use_id || (m.type !== 'user' && m.type !== 'assistant')) return []
@@ -79,7 +79,7 @@ export function registerClaudeIpc(): void {
     trusted(event)
     const turn = z.object({ text: z.string().trim().min(1).max(50000), context: z.record(z.string(), z.unknown()) }).parse(raw)
     if (JSON.stringify(turn.context).length > 20000) throw new Error('Live context too large.')
-    const settings = await withDefaultModel(getSettings())
+    const settings = getSettings()
     const id = event.sender.id
     let session = sessions.get(id)
     if (!session || session.closed) {

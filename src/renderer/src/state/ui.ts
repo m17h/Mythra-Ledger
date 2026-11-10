@@ -121,7 +121,7 @@ export const useUi = create<UiState>((set, get) => ({
   menu: null,
   filterMenu: null,
   clip: null,
-  showClaude: true,
+  showClaude: false,
   claudeWidth: 380,
   showFormulaBar: true,
   formulaBarExpanded: false,

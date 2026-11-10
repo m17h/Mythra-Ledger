@@ -56,6 +56,10 @@ button { cursor: default; }
 .qat .icon-btn:disabled { opacity: 0.45; }
 .ribbon-tab { border: 0; background: transparent; color: #fff; padding: 5px 14px 6px; border-radius: 4px 4px 0 0; font-size: 12.5px; }
 .ribbon-tab:hover { background: rgba(255, 255, 255, 0.15); }
+.ribbon-claude-btn { margin: 0 0 4px auto; align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 9px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; background: #fff; color: #3d3929; font-size: 12px; font-weight: 600; cursor: pointer; }
+.ribbon-claude-btn:hover { background: #faf6f0; }
+.ribbon-claude-btn.active { background: #f4e6dc; border-color: #d97757; }
+.ribbon-claude-btn svg { display: block; }
 .ribbon-tab.active { background: var(--surface-2); color: var(--accent-strong); font-weight: 600; }
 .ribbon-body { display: flex; align-items: stretch; height: 94px; padding: 4px 6px 0; overflow-x: auto; overflow-y: hidden; }
 .rb-group { display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid var(--border); flex: none; }

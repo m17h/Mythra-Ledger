@@ -3,14 +3,16 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ArrowUp, Check, ChevronDown, Clock3, ExternalLink, LoaderCircle, Plus, Settings2, Square, Table2, X } from 'lucide-react'
 import type { ClaudeSettings, ClaudeStatus, SessionSummary } from '@core/api/protocol'
-import { CLAUDE_POLICY_NOTICE, CLAUDE_POLICY_URL } from '@core/api/protocol'
+import { CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_POLICY_NOTICE, CLAUDE_POLICY_URL, DEFAULT_CLAUDE_EFFORT, DEFAULT_CLAUDE_MODEL, type ClaudeEffort, type ClaudeModel } from '@core/api/protocol'
+import { useUi } from '@renderer/state/ui'
+import { ClaudeLogo } from './ClaudeLogo'
 import { ensureChatBridge, useChat, type ToolCard } from './chat'
 import { jumpToRange, liveContext } from './executor'
 import './claude.css'
 import { resolveApproval, useApprovals } from './approvals'
 
 const suggestions = ['Build a monthly budget', 'Clean up this data', 'Explain the formulas in my selection', 'Make a chart of my selection']
-const defaultSettings: ClaudeSettings = { model: '', allowWeb: false, allowLocalTools: false, cliPath: '', hasApiKey: false }
+const defaultSettings: ClaudeSettings = { model: DEFAULT_CLAUDE_MODEL, effort: DEFAULT_CLAUDE_EFFORT, allowWeb: false, allowLocalTools: false, cliPath: '', hasApiKey: false }
 const short = (value: unknown, limit = 100): string => { const text = typeof value === 'string' ? value : JSON.stringify(value); return text?.length > limit ? text.slice(0, limit) + '…' : text ?? '' }
 
 function Tool({ call }: { call: ToolCard }): JSX.Element {
@@ -86,12 +88,13 @@ export function ClaudePanel(): JSX.Element {
   }
   const editing = chat.messages.some(m => m.tools?.some(t => !t.done && !['read_range', 'find', 'get_selection', 'get_workbook_overview', 'evaluate_formula'].includes(t.tool)))
   return <section className="claude-panel" aria-label="Spreadsheet assistant">
-    <header className="claude-header"><div className="claude-title"><span className="claude-mark"><Table2 size={17} /></span><div><strong>Claude</strong><span>Workbook assistant</span></div></div><div className="claude-actions">
+    <header className="claude-header"><div className="claude-title"><span className="claude-mark"><ClaudeLogo size={19} /></span><div><strong>Claude</strong><span>Workbook assistant</span></div></div><div className="claude-actions">
       <button title="Chat history" aria-label="Chat history" aria-expanded={showHistory} disabled={!ready || chat.busy} onClick={() => void toggleHistory()}><Clock3 size={16} /></button>
       <button title="New chat" aria-label="New chat" disabled={!ready} onClick={() => void newChat()}><Plus size={18} /></button>
       <button title="Assistant settings" aria-label="Assistant settings" aria-expanded={showSettings} disabled={!ready} onClick={() => { setShowSettings(!showSettings); setApiKey(''); setCliPath(settings.cliPath) }}><Settings2 size={16} /></button>
+      <button title="Close panel (your chat stays open)" aria-label="Close Claude panel" onClick={() => useUi.getState().set({ showClaude: false })}><X size={17} /></button>
     </div></header>
-    <div className="claude-toolbar"><span className={`claude-status-dot ${status?.ready ? 'claude-connected' : ''}`} /><span title={status?.message}>{!ready ? 'Desktop connection unavailable' : !status ? 'Checking connection…' : status.auth === 'api-key' ? 'API credentials' : status.auth === 'claude-code' ? 'Claude Code · signed in' : status.auth === 'missing' ? 'Setup needed' : 'Connection not verified'}</span><select aria-label="Claude model" value={settings.model} disabled={chat.busy || saving || !ready} onChange={e => void saveSettings({ model: e.target.value })}><option value="">Claude Code default</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="opus">Opus</option>{settings.model && !['sonnet', 'haiku', 'opus'].includes(settings.model) && <option value={settings.model}>{settings.model}</option>}</select></div>
+    <div className="claude-toolbar"><span className={`claude-status-dot ${status?.ready ? 'claude-connected' : ''}`} /><span title={status?.message}>{!ready ? 'Desktop connection unavailable' : !status ? 'Checking connection…' : status.auth === 'api-key' ? 'API credentials' : status.auth === 'claude-code' ? 'Claude Code · signed in' : status.auth === 'missing' ? 'Setup needed' : 'Connection not verified'}</span><select aria-label="Claude model" title="Model" value={settings.model} disabled={chat.busy || saving || !ready} onChange={e => void saveSettings({ model: e.target.value as ClaudeModel })}>{CLAUDE_MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select><select className="claude-effort" aria-label="Reasoning effort" title="Reasoning effort" value={settings.effort} disabled={chat.busy || saving || !ready} onChange={e => void saveSettings({ effort: e.target.value as ClaudeEffort })}>{CLAUDE_EFFORTS.map(x => <option key={x.id} value={x.id}>{x.label} effort</option>)}</select></div>
     {showSettings && <div className="claude-settings"><div className="claude-section-title"><strong>Assistant settings</strong><button aria-label="Close settings" onClick={() => { setShowSettings(false); setApiKey('') }}><X size={15} /></button></div>
       <label className="claude-toggle"><input type="checkbox" checked={settings.allowWeb} disabled={saving || chat.busy} onChange={e => void saveSettings({ allowWeb: e.target.checked })} /><span>Allow web search & fetch<small>Workbook contents are not sent to websites unless you ask.</small></span></label>
       <label className="claude-toggle"><input type="checkbox" checked={settings.allowLocalTools} disabled={saving || chat.busy} onChange={e => { if (!e.target.checked || window.confirm('Local tools can read and change files and run shell commands with your OS permissions. Only enable this for trusted requests. Enable local tools?')) void saveSettings({ allowLocalTools: e.target.checked }) }} /><span>Advanced: allow local tools<small className="claude-warning">Can read/write your files and execute commands. Not a sandbox.</small></span></label>

@@ -26,7 +26,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
 vi.mock('./runtime', () => ({ cliOptions: () => ({}), resolveCli: () => '/fake/claude', sessionDirectory: () => 'node_modules/.cache/cellar-session-test' }))
 vi.mock('./settings', () => ({ getApiKey: () => undefined }))
 import { ClaudeSession, InputQueue } from './session'
-const settings: ClaudeSettings = { model: '', allowWeb: false, allowLocalTools: false, cliPath: '', hasApiKey: false }
+const settings: ClaudeSettings = { model: 'sonnet', effort: 'high', allowWeb: false, allowLocalTools: false, cliPath: '', hasApiKey: false }
 function owner(id = 1) { return { id, isDestroyed: () => false, send: vi.fn() } as unknown as WebContents }
 const sessions: ClaudeSession[] = []
 function setup(custom: Partial<ClaudeSettings> = {}, id = 1) { const web = owner(id); const s = new ClaudeSession(web, { ...settings, ...custom }); sessions.push(s); return { s, web, options: mock.calls.at(-1)!.options } }
@@ -52,9 +52,10 @@ describe('Claude main session (mocked SDK, no paid requests)', () => {
     expect(await options.canUseTool!('mcp__evil__tool', {}, info)).toMatchObject({ behavior: 'deny' })
   })
   it('only enables web/local tools through explicit settings', async () => {
-    const { options } = setup({ allowWeb: true, allowLocalTools: true, model: 'haiku' })
+    const { options } = setup({ allowWeb: true, allowLocalTools: true, model: 'haiku', effort: 'max' })
     expect(options.tools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Write', 'WebSearch', 'WebFetch']))
     expect(options.model).toBe('haiku')
+    expect(options.effort).toBe('max')
     expect(await options.canUseTool!('WebSearch', {}, { signal: new AbortController().signal, toolUseID: 'x', requestId: 'request' })).toMatchObject({ behavior: 'allow' })
     expect(options.disallowedTools).toContain('Agent')
   })
