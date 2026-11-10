@@ -5,7 +5,7 @@ import { getSessionMessages, listSessions } from '@anthropic-ai/claude-agent-sdk
 import type { ClaudeStatus, HistoryMessage, SessionSummary } from '../../core/api/protocol'
 import { ClaudeSession } from './session'
 import { getApiKey, getSettings, updateSettings } from './settings'
-import { probeLogin, resolveCli, sessionDirectory, withDefaultModel } from './runtime'
+import { findCli, openLoginTerminal, probeLogin, sessionDirectory, withDefaultModel } from './runtime'
 
 const sessions = new Map<number, ClaudeSession>()
 const linked = new Set<number>()
@@ -47,12 +47,17 @@ export function registerClaudeIpc(): void {
     trusted(event)
     const secureStorage = safeStorage.isEncryptionAvailable()
     try {
-      const cliPath = resolveCli(getSettings().cliPath)
-      if (getApiKey() || process.env.CLAUDE_CODE_USE_BEDROCK === '1' || process.env.CLAUDE_CODE_USE_VERTEX === '1') return { ready: true, auth: 'api-key', message: 'API credentials configured (verified on first request).', cliPath, secureStorage } satisfies ClaudeStatus
+      const { path: cliPath, source: cliSource } = findCli(getSettings().cliPath)
+      const base = { cliPath, cliSource, secureStorage }
+      if (getApiKey()) return { ...base, ready: true, auth: 'api-key', message: 'Using the Anthropic API key you added in Cellar settings.' } satisfies ClaudeStatus
+      if (process.env.CLAUDE_CODE_USE_BEDROCK === '1' || process.env.CLAUDE_CODE_USE_VERTEX === '1') return { ...base, ready: true, auth: 'api-key', message: 'Using the cloud provider configured for Claude Code.' } satisfies ClaudeStatus
       const login = await probeLogin(cliPath)
-      return { ready: login !== false, auth: login ? 'claude-code' : login === false ? 'missing' : 'unknown', message: login ? 'Claude Code login detected. Review third-party usage policy before relying on subscription access.' : login === false ? 'Add your own API key in settings. For a permitted personal CLI workflow, run claude in a terminal and log in.' : 'Login could not be checked. Add an API key or verify Claude Code in your terminal.', cliPath, secureStorage } satisfies ClaudeStatus
+      if (login.loggedIn) return { ...base, ready: true, auth: 'claude-code', authMethod: login.method, message: login.method === 'claude.ai' ? 'Signed in to Claude Code with your Claude account.' : 'Signed in to Claude Code.' } satisfies ClaudeStatus
+      if (login.loggedIn === false) return { ...base, ready: false, auth: 'missing', message: 'Claude Code is installed but not signed in. Sign in with your own Claude account (or add your own API key).' } satisfies ClaudeStatus
+      return { ...base, ready: true, auth: 'unknown', message: 'Could not check the Claude Code sign-in. If replies fail, run “claude” in a terminal and sign in.' } satisfies ClaudeStatus
     } catch (err) { return { ready: false, auth: 'missing', message: err instanceof Error ? err.message : String(err), secureStorage } satisfies ClaudeStatus }
   })
+  ipcMain.handle('claude:login', event => { trusted(event); openLoginTerminal(findCli(getSettings().cliPath).path) })
   ipcMain.handle('claude:history', event => { trusted(event); return history() })
   ipcMain.handle('claude:resume', async (event, raw: unknown) => {
     trusted(event); const id = z.string().uuid().parse(raw); await validateSession(id)

@@ -8,6 +8,8 @@ function subscribe<T>(channel: string, callback: (value: T) => void): () => void
 export const claudeApi = {
   openLink: (url: string): Promise<void> => ipcRenderer.invoke('claude:open-link', url),
   status: (): Promise<ClaudeStatus> => ipcRenderer.invoke('claude:status'),
+  /** Opens a terminal running `claude auth login` (Anthropic's own sign-in flow). */
+  login: (): Promise<void> => ipcRenderer.invoke('claude:login'),
   settings: (): Promise<ClaudeSettings> => ipcRenderer.invoke('claude:settings'),
   updateSettings: (settings: Partial<Omit<ClaudeSettings, 'hasApiKey'>> & { apiKey?: string }): Promise<ClaudeSettings> => ipcRenderer.invoke('claude:update-settings', settings),
   send: (turn: ChatTurn): Promise<void> => ipcRenderer.invoke('claude:send', turn),

@@ -17,7 +17,7 @@ function load(): void {
 export function getApiKey(): string | undefined {
   load(); if (memoryKey !== undefined) return memoryKey || undefined
   if (encryptedKey && safeStorage.isEncryptionAvailable()) { try { return safeStorage.decryptString(Buffer.from(encryptedKey, 'base64')) } catch { /* moved to another OS/user: re-enter key */ } }
-  return process.env.ANTHROPIC_API_KEY
+  return undefined // env keys are not copied: Claude Code reads its own environment unchanged
 }
 export function getSettings(): ClaudeSettings { load(); return { ...settings!, hasApiKey: Boolean(getApiKey()) } }
 export function updateSettings(raw: unknown): ClaudeSettings {
