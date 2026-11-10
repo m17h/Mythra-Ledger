@@ -1,0 +1,233 @@
+import * as cmd from '../commands'
+import { Workbook, newId } from '../model/workbook'
+import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
+import type { Sheet } from '../model/sheet'
+import { formatCellValue } from '../format'
+import { isToolName, toolRegistry, type ToolName } from './schemas'
+import { chartSchema, ruleSchema, tableSchema, validationSchema } from './definitions'
+
+export interface ToolContext {
+  wb: Workbook
+  activeSheetId: string
+  selection: { active: CellAddress; ranges: RangeAddress[] }
+  setActiveSheet(id: string): void
+  setSelection(selection: ToolContext['selection']): void
+  replaceWorkbook(wb: Workbook): void
+  dirty?: boolean
+}
+export type ToolResult = Record<string, unknown>
+const opts = { origin: 'claude' as const }
+const labels = new WeakMap<Workbook, Set<string>>()
+const reads = new Set(['get_workbook_overview', 'get_selection', 'read_range', 'find', 'evaluate_formula'])
+const outside = new Set([...reads, 'undo', 'redo', 'create_new_workbook', 'select_range', 'recalculate'])
+const CAP = 10000
+function sheetFor(ctx: ToolContext, name?: string): Sheet {
+  const s = name ? ctx.wb.getSheet(name) ?? ctx.wb.getSheetByName(name) : ctx.wb.getSheet(ctx.activeSheetId)
+  if (!s) throw new Error(`Sheet not found: ${name ?? ctx.activeSheetId}. Use get_workbook_overview.`)
+  return s
+}
+function target(ctx: ToolContext, ref: string, name?: string): { s: Sheet; r: RangeAddress } {
+  const p = parseSheetRange(ref)
+  if (!p || p.range.end.row >= MAX_ROWS || p.range.end.col >= MAX_COLS) throw new Error(`Invalid or out-of-bounds A1 range: ${ref}`)
+  const s = sheetFor(ctx, p.sheet ?? name)
+  if (p.sheet && name && sheetFor(ctx, name).id !== s.id) throw new Error('Sheet argument conflicts with range prefix.')
+  return { s, r: p.range }
+}
+function bounded(r: RangeAddress, cap = CAP): void { const { rows, cols } = rangeSize(r); if (rows * cols > cap) throw new Error(`Range exceeds ${cap} cells. Split into smaller ranges.`) }
+function index(v: string | number, axis: 'row' | 'col'): number {
+  const n = typeof v === 'number' ? v - 1 : axis === 'col' ? lettersToCol(v) : /^\d+$/.test(v) ? Number(v) - 1 : -1
+  if (!Number.isInteger(n) || n < 0 || n >= (axis === 'row' ? MAX_ROWS : MAX_COLS)) throw new Error(`Invalid ${axis} index: ${v}`)
+  return n
+}
+function need<T>(v: T | undefined, label: string): T { if (v === undefined) throw new Error(`${label} is required`); return v }
+function validateFormula(wb: Workbook, f: string): string { const clean = f.replace(/^=/, ''); const error = wb.engine?.validate(clean); if (error) throw new Error(`Invalid formula: ${error}`); return clean }
+function matcher(text: string, regex: boolean, caseSensitive: boolean): RegExp {
+  // Avoid pathological regex backtracking on the renderer thread. Simple regex remains useful.
+  if (regex && (/[(){}\\]/.test(text) || /[+*?]{2}/.test(text))) throw new Error('Regex supports character classes, anchors, dots and simple quantifiers; groups, braces and escapes are disabled for safety.')
+  return new RegExp(regex ? text : text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), caseSensitive ? 'g' : 'gi')
+}
+function selection(ctx: ToolContext): ToolResult {
+  const s = sheetFor(ctx)
+  const a = ctx.selection.active
+  const preview = Array.from({ length: 3 }, (_, i) => Array.from({ length: 4 }, (_, j) => { const v = s.getValue(a.row + i, a.col + j); return typeof v === 'string' && v.length > 240 ? v.slice(0, 240) + '… [truncated; use read_range]' : v }))
+  return { sheet: s.name, sheetId: s.id, activeCell: formatAddress(a), ranges: ctx.selection.ranges.map(formatRange), preview }
+}
+
+/** Throws useful errors; the IPC executor turns these into MCP isError results. */
+export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolResult {
+  if (!isToolName(name)) throw new Error(`Unknown Cellar tool: ${name}`)
+  // Validation before transaction, including all child schemas before the first mutation.
+  const args = toolRegistry[name].schema.parse(raw)
+  if (name === 'apply_operations') {
+    const batch = toolRegistry.apply_operations.schema.parse(args)
+    for (const item of batch.operations) {
+      if (!isToolName(item.tool) || outside.has(item.tool) || item.tool === 'apply_operations' || (item.tool === 'sheet_operation' && ['activate', 'delete', 'hide'].includes(String(item.args.action))) || item.args.action === 'list') throw new Error(`Tool ${item.tool} is not allowed in a batch`)
+      toolRegistry[item.tool].schema.parse(item.args)
+    }
+  }
+  const run = () => dispatch(ctx, name, args)
+  if (outside.has(name) || ((args as { action?: string }).action === 'list') || (name === 'sheet_operation' && (args as { action?: string }).action === 'activate')) return run()
+  const label = `Claude: ${name} [${newId('call')}]`
+  let owned = labels.get(ctx.wb); if (!owned) { owned = new Set(); labels.set(ctx.wb, owned) }
+  const result = ctx.wb.transact(label, run, 'claude')
+  owned.add(label)
+  if (owned.size > ctx.wb.maxHistory * 2 + 100) owned.delete(owned.values().next().value!)
+  return result
+}
+
+function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
+  const wb = ctx.wb
+  // Each branch parses a concrete schema, preserving precise inferred types.
+  switch (name) {
+    case 'get_selection': return selection(ctx)
+    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names, sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
+    case 'read_range': {
+      const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet)
+      const { rows, cols } = rangeSize(r); const total = rows * cols; const end = Math.min(total, a.offset + a.limit)
+      const data: unknown[][] = []; let currentRow = -1; let chars = 0; let processed = a.offset
+      const truncated: { address: string; field: string; length: number }[] = []
+      for (let n = a.offset; n < end; n++) {
+        if (chars > 100000) break
+        const row = r.start.row + Math.floor(n / cols); const col = r.start.col + n % cols; const cell = s.getCell(row, col)
+        if (row !== currentRow) { data.push([]); currentRow = row }
+        const clip = <T,>(value: T, field: string): T | string => { if (typeof value === 'string' && value.length > a.textLimit) { truncated.push({ address: formatAddress({ row, col }), field, length: value.length }); return value.slice(0, a.textLimit) } return value }
+        const v = clip(cell?.value ?? null, 'value'); const f = cell?.formula === undefined ? null : clip('=' + cell.formula, 'formula')
+        const entry = a.formats ? { value: a.mode === 'formulas' ? f : v, ...(a.mode === 'both' ? { formula: f } : {}), style: wb.styles.get(s.styleIdAt(row, col)), display: clip(formatCellValue(cell?.value ?? null, wb.styles.get(s.styleIdAt(row, col)).numberFormat).text, 'display') } : a.mode === 'values' ? v : a.mode === 'formulas' ? f : f === null ? v : { v, f }
+        data[data.length - 1].push(entry); chars += JSON.stringify(entry).length; processed = n + 1
+      }
+      return { sheet: s.name, range: formatRange(r), offset: a.offset, start: a.offset < total ? formatAddress({ row: r.start.row + Math.floor(a.offset / cols), col: r.start.col + a.offset % cols }) : null, columns: cols, grid: data, nextOffset: processed < total ? processed : null, totalCells: total, ...(truncated.length ? { truncated } : {}) }
+    }
+    case 'write_range': case 'set_formulas': {
+      const a = name === 'write_range' ? toolRegistry.write_range.schema.parse(raw) : toolRegistry.set_formulas.schema.parse(raw)
+      const { s, r } = target(ctx, a.range, a.sheet)
+      const values = 'values' in a ? a.values : a.formulas.map(row => row.map(f => ({ formula: f })))
+      const cols = values[0]?.length ?? 0
+      if (!cols || values.some(row => row.length !== cols) || values.length * cols > CAP) throw new Error('Provide a rectangular, nonempty grid of at most 10000 cells.')
+      const dest = { start: r.start, end: { row: r.start.row + values.length - 1, col: r.start.col + cols - 1 } }
+      if (dest.end.row >= MAX_ROWS || dest.end.col >= MAX_COLS) throw new Error('Write exceeds spreadsheet bounds.')
+      if ((r.end.row !== r.start.row || r.end.col !== r.start.col) && (r.end.row !== dest.end.row || r.end.col !== dest.end.col)) throw new Error('Grid dimensions must match the supplied range (or use just its top-left cell).')
+      for (const row of values) for (const value of row) { if (typeof value === 'string' && value.startsWith('=')) validateFormula(wb, value); else if (value && typeof value === 'object' && 'formula' in value) validateFormula(wb, value.formula) }
+      cmd.setRangeInputs(wb, s.id, r.start, values, opts)
+      return { message: `Wrote ${values.length * cols} cells to ${s.name}!${formatRange(dest)}`, sheet: s.name, range: formatRange(dest) }
+    }
+    case 'fill': {
+      const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const src = target(ctx, a.source, s.id)
+      bounded(r); bounded(src.r)
+      const ds = rangeSize(r), ss = rangeSize(src.r)
+      if (ds.rows % ss.rows || ds.cols % ss.cols) throw new Error('Destination dimensions must be multiples of source dimensions.')
+      const clip = cmd.snapshotRange(wb, src.s.id, src.r)
+      if (!wb.engine && clip.cells.some(row => row.some(c => c?.formula))) throw new Error('Formula engine is not ready.')
+      cmd.pasteRange(wb, s.id, r, clip, 'all', false, opts); return { message: `Filled ${s.name}!${formatRange(r)}`, sheet: s.name, range: formatRange(r) }
+    }
+    case 'clear_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); cmd.clearRange(wb, s.id, r, a.what, opts); return { message: `Cleared ${s.name}!${formatRange(r)}`, sheet: s.name, range: formatRange(r) } }
+    case 'format_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (!(r.start.row === 0 && r.end.row === MAX_ROWS - 1) && !(r.start.col === 0 && r.end.col === MAX_COLS - 1)) bounded(r); cmd.formatRange(wb, s.id, r, a.style, opts); return { message: 'Formatted range', sheet: s.name, range: formatRange(r) } }
+    case 'set_borders': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); cmd.setBorders(wb, s.id, r, a.preset, a.edge, opts); return { message: 'Applied borders', sheet: s.name, range: formatRange(r) } }
+    case 'merge_cells': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); if (a.mode === 'unmerge') cmd.unmergeCells(wb, s.id, r, opts); else cmd.mergeCells(wb, s.id, r, a.mode, opts); return { message: a.mode, sheet: s.name, range: formatRange(r) } }
+    case 'insert_delete': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); const at = index(a.at, a.axis); if (at + a.count > (a.axis === 'row' ? MAX_ROWS : MAX_COLS)) throw new Error('Band exceeds bounds.'); const fn = a.axis === 'row' ? a.action === 'insert' ? cmd.insertRows : cmd.deleteRows : a.action === 'insert' ? cmd.insertCols : cmd.deleteCols; fn(wb, s.id, at, a.count, opts); return { message: `${a.action} ${a.count} ${a.axis}s`, sheet: s.name } }
+    case 'resize': case 'hide': {
+      const a = name === 'resize' ? toolRegistry.resize.schema.parse(raw) : toolRegistry.hide.schema.parse(raw); const s = sheetFor(ctx, a.sheet)
+      const from = index(a.from, a.axis), to = index(a.to ?? a.from, a.axis)
+      if (to < from || to - from > CAP) throw new Error('Invalid or too large index band.')
+      if ('hidden' in a) cmd.setHidden(wb, s.id, a.axis, from, to, a.hidden, opts)
+      else {
+        const fitted = new Map<number, number>()
+        if (a.autofit) for (const [pos, cell] of s.cellsInRange(s.usedRange() ?? { start: { row: 0, col: 0 }, end: { row: 0, col: 0 } })) {
+          const i = pos[a.axis]; if (i < from || i > to) continue
+          const text = formatCellValue(cell.value, wb.styles.get(s.styleIdAt(pos.row, pos.col)).numberFormat).text
+          const estimate = a.axis === 'col' ? Math.min(600, Math.max(...text.split('\n').map(t => t.length)) * 7.5 + 18) : Math.min(400, text.split('\n').length * 20 + 4)
+          fitted.set(i, Math.max(fitted.get(i) ?? (a.axis === 'row' ? s.props.defaultRowHeight : s.props.defaultColWidth), estimate))
+        }
+        for (let i = from; i <= to; i++) {
+          let size = a.size
+          if (a.autofit) size = fitted.get(i) ?? (a.axis === 'row' ? s.props.defaultRowHeight : s.props.defaultColWidth)
+          if (a.axis === 'row') cmd.setRowHeights(wb, s.id, i, i, size, opts); else cmd.setColWidths(wb, s.id, i, i, size, opts)
+        }
+      }
+      return { message: name === 'hide' ? 'Updated visibility' : 'Resized (autofit uses estimated text metrics)', sheet: s.name }
+    }
+    case 'sheet_operation': {
+      const a = toolRegistry[name].schema.parse(raw)
+      if (a.action === 'add') { const s = cmd.addSheet(wb, a.name, a.index === undefined ? undefined : a.index - 1, opts); return { message: 'Added sheet', sheet: s.name, id: s.id } }
+      const s = sheetFor(ctx, a.sheet)
+      switch (a.action) {
+        case 'rename': cmd.renameSheet(wb, s.id, need(a.name, 'name'), opts); break
+        case 'delete': cmd.deleteSheet(wb, s.id, opts); if (ctx.activeSheetId === s.id) ctx.setActiveSheet(wb.sheets.find(sh => !sh.props.hidden)!.id); break
+        case 'duplicate': { const copy = cmd.duplicateSheet(wb, s.id, opts); if (a.name) cmd.renameSheet(wb, copy.id, a.name, opts); return { message: 'Duplicated sheet', sheet: copy.name, id: copy.id } }
+        case 'move': { const i = need(a.index, 'index') - 1; if (i >= wb.sheets.length) throw new Error('Index exceeds sheet count.'); wb.moveSheet(s.id, i); break }
+        case 'tab_color': wb.setSheetProp(s.id, 'tabColor', a.color); break
+        case 'activate': if (s.props.hidden) throw new Error('Unhide sheet first.'); ctx.setActiveSheet(s.id); break
+        case 'hide': if (wb.sheets.filter(s => !s.props.hidden).length < 2 && !s.props.hidden) throw new Error('Keep at least one visible sheet.'); wb.setSheetProp(s.id, 'hidden', true); if (ctx.activeSheetId === s.id) ctx.setActiveSheet(wb.sheets.find(sh => !sh.props.hidden)!.id); break
+        case 'show': wb.setSheetProp(s.id, 'hidden', false); break
+      }
+      return { message: `${a.action}: ${s.name}`, sheet: s.name }
+    }
+    case 'select_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (s.props.hidden) throw new Error('Unhide sheet first.'); ctx.setActiveSheet(s.id); ctx.setSelection({ active: r.start, ranges: [r] }); return { message: 'Selected range', sheet: s.name, range: formatRange(r) } }
+    case 'sort_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); const keys = a.keys.map(k => ({ col: index(k.column, 'col'), descending: k.descending })); if (keys.some(k => k.col < r.start.col || k.col > r.end.col)) throw new Error('Sort columns must lie within range.'); cmd.sortRange(wb, s.id, r, keys, a.hasHeader, opts); return { message: 'Sorted range', sheet: s.name, range: formatRange(r) } }
+    case 'set_autofilter': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([k, v]) => { const i = index(k, 'col'); if (i < r.start.col || i > r.end.col) throw new Error('Filter column outside range.'); return [i, v] })); wb.setSheetProp(s.id, 'autoFilter', a.enabled ? { range: r, columns } : undefined); return { message: 'Updated autofilter' } }
+    case 'find': case 'replace': {
+      const a = name === 'find' ? toolRegistry.find.schema.parse(raw) : toolRegistry.replace.schema.parse(raw); const s0 = sheetFor(ctx, a.sheet)
+      const { s, r } = a.range ? target(ctx, a.range, a.sheet) : { s: s0, r: s0.usedRange() ?? { start: { row: 0, col: 0 }, end: { row: 0, col: 0 } } }
+      const re = matcher(a.text, a.regex, a.caseSensitive); const hits: unknown[] = []; let total = 0
+      const cells = [...s.cellsInRange(r)].sort(([x], [y]) => x.row - y.row || x.col - y.col)
+      if (name === 'replace' && cells.length > CAP) throw new Error('Replace capped at 10000 populated cells; use a smaller range.')
+      for (const [pos, cell] of cells) {
+        if (a.in === 'values' && cell.formula !== undefined && name === 'replace') continue
+        const text = a.in === 'formulas' ? cell.formula : typeof cell.value === 'object' ? null : String(cell.value ?? '')
+        if (text == null) continue
+        re.lastIndex = 0; if (!re.test(text)) continue; re.lastIndex = 0
+        if ('replacement' in a) { const next = text.replace(re, () => a.replacement); if (a.in === 'formulas') { validateFormula(wb, next); cmd.setRangeInputs(wb, s.id, pos, [[{ formula: next }]], opts) } else cmd.setCellInput(wb, s.id, pos.row, pos.col, next, opts) }
+        else if (total >= a.offset && hits.length < a.limit) hits.push({ address: formatAddress(pos), value: cell.value, formula: cell.formula })
+        total++
+      }
+      return 'replacement' in a ? { message: `Replaced text in ${total} cells`, sheet: s.name, range: formatRange(r) } : { sheet: s.name, matches: hits, total, nextOffset: a.offset + hits.length < total ? a.offset + hits.length : null }
+    }
+    case 'freeze_panes': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); wb.setSheetProp(s.id, 'freeze', a.rows || a.cols ? { rows: a.rows, cols: a.cols } : undefined); return { message: 'Updated frozen panes' } }
+    case 'conditional_format': {
+      const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet)
+      if (a.action === 'list') return { items: s.props.conditionalFormats }
+      if (a.action === 'remove') { const id = need(a.id, 'id'); if (!s.props.conditionalFormats.some(x => x.id === id)) throw new Error('Conditional format not found.'); wb.setSheetProp(s.id, 'conditionalFormats', s.props.conditionalFormats.filter(x => x.id !== id)); return { message: 'Removed conditional format' } }
+      const { s: dest, r } = target(ctx, need(a.range, 'range'), a.sheet); const rules = need(a.rules, 'rules').map(x => ruleSchema.parse(x)); if (!rules.length) throw new Error('At least one rule required.')
+      const id = newId('cf'); wb.setSheetProp(dest.id, 'conditionalFormats', [...dest.props.conditionalFormats, { id, ranges: [r], rules, priority: a.priority ?? dest.props.conditionalFormats.length + 1, stopIfTrue: a.stopIfTrue }]); return { message: 'Added conditional format', id }
+    }
+    case 'data_validation': case 'table': case 'chart': {
+      const a = toolRegistry[name].schema.parse(raw)
+      const dest = 'range' in a && typeof a.range === 'string' ? target(ctx, a.range, a.sheet) : { s: sheetFor(ctx, a.sheet), r: undefined }
+      const s = dest.s; const key = name === 'data_validation' ? 'dataValidations' : name === 'table' ? 'tables' : 'charts'
+      const list = s.props[key]
+      if (a.action === 'list') return { items: list }
+      const existing = list.find(x => x.id === a.id)
+      if (a.action !== 'add' && !existing) throw new Error(`${name} id not found.`)
+      if (a.action === 'remove') { if (key === 'tables') wb.setSheetProp(s.id, 'tables', s.props.tables.filter(x => x.id !== a.id)); else if (key === 'charts') wb.setSheetProp(s.id, 'charts', s.props.charts.filter(x => x.id !== a.id)); else wb.setSheetProp(s.id, 'dataValidations', s.props.dataValidations.filter(x => x.id !== a.id)); return { message: `Removed ${name}` } }
+      const id = existing?.id ?? newId(name)
+      const data = { ...existing, ...need(a.data, 'data'), id }
+      if (name === 'chart') { const item = { ...chartSchema.parse(data), id }; wb.setSheetProp(s.id, 'charts', [...s.props.charts.filter(x => x.id !== id), item]) }
+      else if (name === 'table') {
+        const r = dest.r ?? (existing && 'range' in existing ? existing.range : undefined); need(r, 'range')
+        const item = { ...tableSchema.parse(data), id, range: r! }
+        if (item.columns.length !== rangeSize(r!).cols) throw new Error('Table columns must match range width.')
+        if (parseAddress(item.name) || wb.sheets.some(sh => sh.props.tables.some(t => t.id !== id && t.name.toLowerCase() === item.name.toLowerCase()))) throw new Error('Table name must be unique and not a cell reference.')
+        if (s.props.tables.some(t => t.id !== id && rangesIntersect(t.range, r!))) throw new Error('Tables cannot overlap.')
+        wb.setSheetProp(s.id, 'tables', [...s.props.tables.filter(x => x.id !== id), item])
+      } else { const ranges = dest.r ? [dest.r] : existing && 'ranges' in existing ? existing.ranges : undefined; const item = { ...validationSchema.parse(data), id, ranges: need(ranges, 'range') }; wb.setSheetProp(s.id, 'dataValidations', [...s.props.dataValidations.filter(x => x.id !== id), item]) }
+      return { message: `${a.action}: ${name}`, id, sheet: s.name }
+    }
+    case 'defined_name': {
+      const a = toolRegistry[name].schema.parse(raw); const scopeSheetId = a.sheetScoped ? sheetFor(ctx, a.sheet).id : undefined
+      if (a.action === 'list') return { items: wb.names }
+      const n = need(a.name, 'name'); if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(n) || parseAddress(n) || /^[RC]$/i.test(n)) throw new Error('Invalid defined name.')
+      const existing = wb.names.find(x => x.name.toLowerCase() === n.toLowerCase() && x.scopeSheetId === scopeSheetId)
+      if (a.action === 'add' && existing) throw new Error('Name already exists.'); if (a.action !== 'add' && !existing) throw new Error('Name not found.')
+      const rest = wb.names.filter(x => x !== existing)
+      wb.setNames(a.action === 'remove' ? rest : [...rest, { name: n, formula: validateFormula(wb, need(a.formula, 'formula')), scopeSheetId }]); return { message: `${a.action}: ${n}` }
+    }
+    case 'comment': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); wb.setComment(s.id, r.start.row, r.start.col, a.text === undefined ? undefined : { text: a.text, author: a.author ?? 'Claude' }); return { message: 'Updated comment' } }
+    case 'hyperlink': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (a.target && !/^(https?:|mailto:|#)/i.test(a.target)) throw new Error('Only http(s), mailto or internal links are supported.'); wb.setHyperlink(s.id, r.start.row, r.start.col, a.target ? { target: a.target, tooltip: a.tooltip } : undefined); return { message: 'Updated hyperlink' } }
+    case 'evaluate_formula': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); const at = a.at ? parseAddress(a.at) : ctx.selection.active; if (!at) throw new Error('Invalid at address.'); if (!wb.engine) throw new Error('Formula engine is not ready.'); return { value: wb.engine.evaluate(validateFormula(wb, a.formula), s.id, at) } }
+    case 'recalculate': { const a = toolRegistry[name].schema.parse(raw); if (!wb.engine) throw new Error('Formula engine is not ready.'); wb.engine.recalculate(a.full); return { message: 'Recalculated workbook' } }
+    case 'undo': case 'redo': { const label = name === 'undo' ? wb.undoLabel : wb.redoLabel; if (!label || !labels.get(wb)?.has(label)) throw new Error(`Cannot ${name}: the next step is not a Claude tool change. Use the app's history controls.`); return { message: name === 'undo' ? wb.undo() ? 'Undid Claude change' : 'Nothing to undo' : wb.redo() ? 'Redid Claude change' : 'Nothing to redo' } }
+    case 'create_new_workbook': { toolRegistry[name].schema.parse(raw); if (ctx.dirty !== false && (wb.canUndo || wb.names.length || wb.sheets.length > 1 || wb.sheets.some(s => s.cells.size || s.props.tables.length || s.props.charts.length || s.comments.size || s.hyperlinks.size))) throw new Error('Save the current workbook first; unsaved content will not be discarded.'); const next = new Workbook(); ctx.replaceWorkbook(next); return { message: 'Created empty workbook' } }
+    case 'apply_operations': { const a = toolRegistry[name].schema.parse(raw); return { message: `Applied ${a.operations.length} operations in one undo step`, results: a.operations.map(x => dispatch(ctx, x.tool as ToolName, x.args)) } }
+  }
+}
+
+export { toolRegistry, toolNames } from './schemas'

@@ -1,0 +1,160 @@
+/**
+ * Transient UI state (editing, dialogs, menus, clipboard, panels). OWNED BY: UI agent.
+ */
+import { create } from 'zustand'
+import type { CellAddress, RangeAddress } from '@core/model/address'
+import type { ClipboardData } from '@core/commands'
+
+export interface PointRef {
+  /** Span of the inserted reference text in `text`. */
+  start: number
+  end: number
+  anchor: CellAddress
+  focus: CellAddress
+  sheetId: string
+}
+
+export interface EditState {
+  sheetId: string
+  row: number
+  col: number
+  text: string
+  /** Caret / selection inside text. */
+  selStart: number
+  selEnd: number
+  /** 'enter': arrows commit (or point); 'edit': arrows move caret (F2 / double-click). */
+  mode: 'enter' | 'edit'
+  /** Which control has focus. */
+  source: 'cell' | 'bar'
+  point: PointRef | null
+  /** Text when editing began (to detect changes). */
+  original: string
+}
+
+export type DialogState =
+  | { type: 'formatCells'; tab?: 'number' | 'alignment' | 'font' | 'border' | 'fill' | 'protection' }
+  | { type: 'find'; replace: boolean }
+  | { type: 'goTo' }
+  | { type: 'sort' }
+  | { type: 'names' }
+  | { type: 'size'; axis: 'row' | 'col' }
+  | { type: 'conditional'; preset?: string }
+  | { type: 'validation' }
+  | { type: 'pasteSpecial' }
+  | { type: 'insertFunction'; initial?: string }
+  | { type: 'hyperlink' }
+  | { type: 'comment' }
+  | { type: 'renameSheet'; sheetId: string }
+  | { type: 'tabColor'; sheetId: string }
+  | { type: 'unhideSheet' }
+  | { type: 'message'; title: string; message: string; buttons?: string[]; onResult?: (button: string) => void }
+  | { type: 'insertCells'; mode: 'insert' | 'delete' }
+
+export type MenuKind = 'cell' | 'rowHeader' | 'colHeader' | 'sheetTab' | 'custom'
+
+export interface MenuItem {
+  label?: string
+  command?: string
+  arg?: unknown
+  shortcut?: string
+  disabled?: boolean
+  checked?: boolean
+  separator?: boolean
+  submenu?: MenuItem[]
+  action?: () => void
+}
+
+export interface MenuState {
+  x: number
+  y: number
+  items: MenuItem[]
+}
+
+export interface ClipState {
+  data: ClipboardData
+  cut: boolean
+  sheetId: string
+  range: RangeAddress
+  /** The text we placed on the system clipboard (to recognise our own copy on paste). */
+  text: string
+}
+
+export interface FilterMenuState {
+  sheetId: string
+  col: number
+  x: number
+  y: number
+}
+
+export interface UiState {
+  editing: EditState | null
+  dialog: DialogState | null
+  menu: MenuState | null
+  filterMenu: FilterMenuState | null
+  clip: ClipState | null
+  showClaude: boolean
+  claudeWidth: number
+  showFormulaBar: boolean
+  formulaBarExpanded: boolean
+  showFormulas: boolean
+  ribbonTab: 'home' | 'insert' | 'formulas' | 'data' | 'view'
+  ribbonCollapsed: boolean
+  /** Format painter: style snapshot to apply on next selection. */
+  painter: { styles: number[][]; sticky: boolean } | null
+  /** Per-sheet scroll offsets. */
+  scroll: Record<string, { x: number; y: number }>
+  status: string | null
+  calculating: boolean
+  /** Fill-handle drag result options ("Auto Fill Options"). */
+  lastFill: { sheetId: string; source: RangeAddress; target: RangeAddress } | null
+  set(patch: Partial<UiState>): void
+  setEditing(e: EditState | null): void
+  patchEditing(p: Partial<EditState>): void
+  openDialog(d: DialogState): void
+  closeDialog(): void
+  showMessage(title: string, message: string, buttons?: string[]): Promise<string>
+}
+
+export const useUi = create<UiState>((set, get) => ({
+  editing: null,
+  dialog: null,
+  menu: null,
+  filterMenu: null,
+  clip: null,
+  showClaude: true,
+  claudeWidth: 380,
+  showFormulaBar: true,
+  formulaBarExpanded: false,
+  showFormulas: false,
+  ribbonTab: 'home',
+  ribbonCollapsed: false,
+  painter: null,
+  scroll: {},
+  status: null,
+  calculating: false,
+  lastFill: null,
+  set: (patch) => set(patch),
+  setEditing: (editing) => set({ editing }),
+  patchEditing: (p) => {
+    const e = get().editing
+    if (e) set({ editing: { ...e, ...p } })
+  },
+  openDialog: (dialog) => set({ dialog, menu: null }),
+  closeDialog: () => set({ dialog: null }),
+  showMessage: (title, message, buttons = ['OK']) =>
+    new Promise<string>((resolve) => set({ dialog: { type: 'message', title, message, buttons, onResult: resolve } }))
+}))
+
+export const isMac = (): boolean => {
+  const w = globalThis as unknown as { api?: { platform?: string }; navigator?: { platform?: string } }
+  return w.api?.platform === 'darwin' || (!w.api && /Mac/i.test(w.navigator?.platform ?? ''))
+}
+
+/** Primary modifier: Cmd on macOS, Ctrl elsewhere. */
+export const modKey = (e: { metaKey: boolean; ctrlKey: boolean }): boolean => (isMac() ? e.metaKey : e.ctrlKey)
+
+/** Human label for a shortcut, e.g. "Ctrl+B" / "⌘B". */
+export function shortcutLabel(s: string): string {
+  if (!isMac()) return s.replace(/Mod/g, 'Ctrl')
+  return s.replace(/Mod\+/g, '⌘').replace(/Shift\+/g, '⇧').replace(/Alt\+/g, '⌥').replace(/Ctrl\+/g, '⌃')
+}

@@ -1,0 +1,65 @@
+# Cellar — Architecture & Team Contract
+
+Cellar is a desktop spreadsheet app (goal: near feature parity with Microsoft Excel) with one key
+difference: users can plug in their existing Claude Code subscription (via the Claude Agent SDK) so
+Claude can create and manage their spreadsheets with full access to the app's features.
+
+**Must run on Windows and macOS.** Use `path.join`, `app.getPath()`, `CmdOrCtrl` accelerators,
+`e.metaKey || e.ctrlKey` (mac uses Cmd) for shortcuts, no Windows-only/mac-only APIs without a
+fallback, no hard-coded path separators.
+
+## Stack
+Electron 45 + electron-vite 6 + Vite 8 + React 19 + TypeScript 7 (`tsc` is the native TS 7 compiler) +
+zustand + vitest 5. xlsx via `exceljs`. Claude via `@anthropic-ai/claude-agent-sdk` + `zod` 4.
+Icons: `lucide-react`. Chat markdown: `react-markdown` + `remark-gfm`.
+
+Scripts: `npm run typecheck`, `npm test` (vitest), `npm run build` (electron-vite build), `npm run verify` (all three).
+Path aliases: `@core/*` -> `src/core/*`, `@renderer/*` -> `src/renderer/src/*`.
+
+## Layout
+```
+src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND in tests.
+  model/             Data model: addresses, types, styles, Sheet, Workbook (undo/redo, change events)
+  commands/          High-level undoable operations (UI and Claude both call these)
+  engine/            Formula engine (parser, evaluator, functions, dependency graph)
+  format/            Number-format rendering (Excel format codes)
+  io/                xlsx / csv import & export (exceljs; works in browser and node)
+  api/               Claude tool implementations (JSON in -> commands -> JSON out)
+src/shared/          Types shared by main/preload/renderer (e.g. appCommands.ts menu command ids)
+src/main/            Electron main process (window, menus, dialogs, fs, Claude Agent SDK)
+  claude/            Agent SDK session + in-process MCP server whose tools forward to renderer
+src/preload/         contextBridge -> window.api  (one file per namespace)
+src/renderer/src/    React UI
+  state/doc.ts       Zustand doc store: workbook, activeSheetId, selection (shared contract)
+  claude/            Claude chat panel + renderer-side tool executor
+  files/             Renderer side of open/save
+```
+
+## Core rules
+1. **The Workbook (in the renderer) is the single source of truth.** Main never holds a copy.
+2. **Mutate only through `src/core/commands` (or Workbook mutation methods inside `wb.transact`).**
+   One command = one undo step. Claude edits pass `{ origin: 'claude' }` so they're undoable and visible.
+3. Computed formula values are written by the engine into `cell.value` and are not in history.
+   `wb.engine.onChange(changeSet)` runs after every commit, before listeners.
+4. Indices are 0-based internally; A1 notation only at boundaries (UI text, formulas, Claude tools).
+5. Formulas are stored WITHOUT the leading `=`.
+6. Dates are Excel serial numbers (1900 system, with the 1900-02-29 bug) — see `model/dates.ts`.
+7. Sizes are CSS px at zoom 1: default col width 64px, default row height 20px.
+
+## Seams between modules (contracts)
+- `createEngine(wb)` / `listFunctions()` — `src/core/engine/index.ts` (engine)
+- `formatCellValue(value, numberFormat)` — `src/core/format/index.ts` (engine)
+- `useDoc` store — `src/renderer/src/state/doc.ts` (UI; Claude panel reads it)
+- `<ClaudePanel />` — `src/renderer/src/claude/ClaudePanel.tsx` (Claude integration; UI mounts it in right dock)
+- `registerClaudeIpc()` — `src/main/claude/index.ts`, called from `src/main/index.ts`
+- `window.api.<namespace>` — `src/preload/index.ts` aggregates `src/preload/<namespace>.ts`
+- Menu -> renderer: IPC channel `app:command` with an `AppCommand` id from `src/shared/appCommands.ts`
+
+## Ownership
+| Area | Owner |
+|---|---|
+| `src/core/model/*`, `src/core/commands/index.ts`, `src/core/commands/input.ts` | lead (additive changes OK if needed; report them) |
+| `src/core/engine/**`, `src/core/format/**` | engine agent |
+| `src/renderer/src/**` except `claude/` and `files/`; `src/renderer/index.html` | UI agent |
+| `src/main/index.ts`, `src/main/io/**`, `src/main/menu*`, `src/core/io/**`, `src/preload/index.ts`, `src/preload/files.ts`, `src/renderer/src/files/**`, `electron-builder.yml`, `build/**` | shell/IO agent |
+| `src/main/claude/**`, `src/core/api/**`, `src/preload/claude.ts`, `src/renderer/src/claude/**` | Claude-integration agent |

@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mock = vi.hoisted(() => ({
+  cleanup: undefined as (() => void) | undefined,
+  state: {} as any,
+  command: undefined as ((cmd: any) => void) | undefined,
+  dirty: undefined as ((query: any) => void) | undefined,
+  open: undefined as ((path: string) => void) | undefined,
+  exportXlsx: vi.fn(), importXlsx: vi.fn(), exportCsv: vi.fn()
+}))
+vi.mock('react', () => ({ useRef: (value: unknown) => ({ current: value }), useEffect: (effect: () => (() => void) | void) => { mock.cleanup = effect() || undefined } }))
+vi.mock('@renderer/state/doc', () => ({ useDoc: { getState: () => mock.state, setState: (v: any) => Object.assign(mock.state, v), subscribe: () => () => {} } }))
+vi.mock('@core/io/xlsx', () => ({ exportXlsx: mock.exportXlsx, importXlsx: mock.importXlsx }))
+vi.mock('@core/io/csv', () => ({ exportCsv: mock.exportCsv, importCsv: vi.fn() }))
+import { useFileCommands } from './useFileCommands'
+
+let api: any
+const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)) }
+beforeEach(() => {
+  vi.clearAllMocks()
+  const markSaved = vi.fn((filePath: string) => Object.assign(mock.state, { filePath, dirty: false }))
+  mock.state = { workbook: { id: 'wb' }, filePath: '/test/Book.xlsx', dirty: true, version: 0, activeSheetId: 'sheet', markSaved, setWorkbook: vi.fn() }
+  mock.exportXlsx.mockResolvedValue(new Uint8Array([1, 2, 3]))
+  mock.importXlsx.mockResolvedValue({ id: 'imported' })
+  mock.exportCsv.mockReturnValue('\uFEFFx\r\n')
+  api = {
+    files: { save: vi.fn().mockResolvedValue('/test/Book.xlsx'), saveAsDialog: vi.fn().mockResolvedValue('/test/Other.xlsx'), read: vi.fn().mockResolvedValue(new Uint8Array([1])), openDialog: vi.fn(), exportCsv: vi.fn(), pathForFile: vi.fn() },
+    app: {
+      onCommand: (cb: any) => { mock.command = cb; return vi.fn() },
+      onDirtyQuery: (cb: any) => { mock.dirty = cb; return vi.fn() },
+      onOpenFile: (cb: any) => { mock.open = cb; return vi.fn() },
+      setTitle: vi.fn(), respondDirtyQuery: vi.fn(), showError: vi.fn().mockResolvedValue(undefined), confirmReplace: vi.fn().mockResolvedValue(true), close: vi.fn(), newWindow: vi.fn()
+    }
+  }
+  const win = Object.assign(new EventTarget(), { api })
+  vi.stubGlobal('window', win)
+})
+afterEach(() => { mock.cleanup?.(); mock.cleanup = undefined; vi.unstubAllGlobals() })
+
+describe('renderer file command coordination', () => {
+  it('is inert without an Electron bridge', () => {
+    ;(window as any).api = undefined
+    expect(() => useFileCommands()).not.toThrow()
+  })
+  it('awaits editor commit, saves bytes and only then marks the document clean', async () => {
+    const before = vi.fn().mockResolvedValue(true)
+    useFileCommands({ beforeFileAction: before })
+    mock.command!('file.save')
+    await flush()
+    expect(before).toHaveBeenCalledOnce()
+    expect(api.files.save).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]), '/test/Book.xlsx')
+    expect(mock.state.markSaved).toHaveBeenCalledWith('/test/Book.xlsx')
+    expect(mock.state.dirty).toBe(false)
+  })
+  it('never clears dirty for edits made while a save is in flight', async () => {
+    let finish!: (path: string) => void
+    api.files.save.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    useFileCommands()
+    mock.command!('file.save')
+    await flush()
+    mock.state.version++
+    finish('/test/Book.xlsx')
+    await flush()
+    expect(mock.state.markSaved).not.toHaveBeenCalled()
+    expect(mock.state.dirty).toBe(true)
+  })
+  it('keeps cancellation cleanly distinct from success and converts CSV Save into XLSX Save As', async () => {
+    mock.state.filePath = '/test/Data.csv'
+    api.files.saveAsDialog.mockResolvedValue(null)
+    useFileCommands()
+    mock.command!('file.save')
+    await flush()
+    expect(api.files.saveAsDialog).toHaveBeenCalledWith('/test/Data.xlsx')
+    expect(api.files.save).not.toHaveBeenCalled()
+    expect(mock.state.markSaved).not.toHaveBeenCalled()
+  })
+  it('reports uncommitted validation-blocked edits as dirty and refuses Save-and-close', async () => {
+    mock.state.dirty = false
+    useFileCommands({ beforeFileAction: () => false })
+    mock.dirty!({ id: 'query', action: 'query' })
+    mock.dirty!({ id: 'save', action: 'save' })
+    await flush()
+    expect(api.app.respondDirtyQuery).toHaveBeenCalledWith('query', { dirty: true })
+    expect(api.app.respondDirtyQuery).toHaveBeenCalledWith('save', { dirty: false, saved: false })
+    expect(api.files.save).not.toHaveBeenCalled()
+  })
+  it('asks main to confirm replacement before switching the workbook', async () => {
+    api.app.confirmReplace.mockResolvedValue(false)
+    useFileCommands()
+    mock.open!('/test/Incoming.xlsx')
+    await flush()
+    expect(mock.importXlsx).toHaveBeenCalledOnce()
+    expect(mock.state.setWorkbook).not.toHaveBeenCalled()
+  })
+})

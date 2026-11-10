@@ -1,0 +1,54 @@
+﻿appId: com.morgangermani.cellar
+productName: Cellar
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
+  - package.json
+asar: true
+asarUnpack:
+  - node_modules/@anthropic-ai/claude-agent-sdk/**
+  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
+fileAssociations:
+  - ext: xlsx
+    name: Excel Workbook
+    description: Excel Workbook
+    mimeType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    role: Editor
+  - ext: csv
+    name: CSV File
+    mimeType: text/csv
+    role: Editor
+  - ext: tsv
+    name: Tab-separated Values
+    mimeType: text/tab-separated-values
+    role: Editor
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+mac:
+  icon: build/icon.png
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.inherit.plist
+  extendInfo:
+    NSDocumentsFolderUsageDescription: Cellar opens and saves your spreadsheets.
+    NSDownloadsFolderUsageDescription: Cellar opens spreadsheets you download.
+    NSDesktopFolderUsageDescription: Cellar opens and saves spreadsheets on your Desktop.
+dmg:
+  title: Cellar

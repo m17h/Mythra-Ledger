@@ -1,0 +1,134 @@
+/**
+ * Context-menu item builders (Excel's items for cells, headers and sheet tabs).
+ */
+import type { MenuItem } from '../state/ui'
+import { useDoc, activeSheet } from '../state/doc'
+import { useUi } from '../state/ui'
+import { isEnabled } from '../commands/registry'
+
+const sep: MenuItem = { separator: true }
+
+const TAB_COLORS = ['#C00000', '#FF0000', '#FFC000', '#FFFF00', '#92D050', '#00B050', '#00B0F0', '#0070C0', '#002060', '#7030A0']
+
+function pasteItems(): MenuItem[] {
+  const hasClip = !!useUi.getState().clip
+  return [
+    { label: 'Paste', command: 'edit.paste', shortcut: 'Mod+V' },
+    { label: 'Paste Values', command: 'edit.pasteValues' },
+    { label: 'Paste Formulas', command: 'edit.pasteFormulas', disabled: !hasClip },
+    { label: 'Paste Formatting', command: 'edit.pasteFormats', disabled: !hasClip },
+    { label: 'Transpose', command: 'edit.pasteTranspose' },
+    { label: 'Paste Special…', command: 'edit.pasteSpecial', shortcut: 'Mod+Alt+V' }
+  ]
+}
+
+export function cellMenu(): MenuItem[] {
+  const sheet = activeSheet()
+  const a = useDoc.getState().selection.active
+  const key = a.row * 16384 + a.col
+  const hasComment = sheet.comments.has(key)
+  const hasLink = sheet.hyperlinks.has(key)
+  return [
+    { label: 'Cut', command: 'edit.cut', shortcut: 'Mod+X' },
+    { label: 'Copy', command: 'edit.copy', shortcut: 'Mod+C' },
+    { label: 'Paste Options', submenu: pasteItems() },
+    sep,
+    { label: 'Insert…', command: 'insert.cells' },
+    { label: 'Delete…', command: 'delete.cells' },
+    { label: 'Clear Contents', command: 'edit.clearContents' },
+    sep,
+    {
+      label: 'Filter',
+      submenu: [
+        { label: sheet.props.autoFilter ? 'Remove Filter' : 'Add Filter', command: 'data.filter' },
+        { label: 'Reapply', command: 'data.reapplyFilter', disabled: !sheet.props.autoFilter },
+        { label: 'Clear Filter', command: 'data.clearFilter', disabled: !sheet.props.autoFilter }
+      ]
+    },
+    {
+      label: 'Sort',
+      submenu: [
+        { label: 'Sort A to Z', command: 'data.sortAsc' },
+        { label: 'Sort Z to A', command: 'data.sortDesc' },
+        { label: 'Custom Sort…', command: 'data.sortCustom' }
+      ]
+    },
+    sep,
+    hasComment ? { label: 'Edit Comment', command: 'insert.comment' } : { label: 'New Comment', command: 'insert.comment' },
+    ...(hasComment ? [{ label: 'Delete Comment', command: 'edit.deleteComment' }] : []),
+    sep,
+    { label: 'Format Cells…', command: 'format.cells', shortcut: 'Mod+1' },
+    { label: 'Pick From Drop-down List…', command: 'data.validation' },
+    { label: 'Define Name…', command: 'formulas.names' },
+    hasLink ? { label: 'Edit Link…', command: 'insert.hyperlink' } : { label: 'Link', command: 'insert.hyperlink', shortcut: 'Mod+K' },
+    ...(hasLink ? [{ label: 'Open Hyperlink', command: 'edit.openLink' }, { label: 'Remove Hyperlink', command: 'edit.clearHyperlinks' }] : []),
+    sep,
+    { label: 'Ask Claude about this…', command: 'claude.focus' }
+  ]
+}
+
+export function colHeaderMenu(): MenuItem[] {
+  return [
+    { label: 'Cut', command: 'edit.cut' },
+    { label: 'Copy', command: 'edit.copy' },
+    { label: 'Paste Options', submenu: pasteItems() },
+    sep,
+    { label: 'Insert Columns', command: 'insert.colsLeft' },
+    { label: 'Delete Columns', command: 'delete.cols' },
+    { label: 'Clear Contents', command: 'edit.clearContents' },
+    sep,
+    { label: 'Format Cells…', command: 'format.cells' },
+    { label: 'Column Width…', command: 'format.colWidth' },
+    { label: 'AutoFit Column Width', command: 'format.autofitCols' },
+    { label: 'Hide', command: 'format.hideCols' },
+    { label: 'Unhide', command: 'format.unhideCols' },
+    sep,
+    { label: 'Sort A to Z', command: 'data.sortAsc' },
+    { label: 'Sort Z to A', command: 'data.sortDesc' }
+  ]
+}
+
+export function rowHeaderMenu(): MenuItem[] {
+  return [
+    { label: 'Cut', command: 'edit.cut' },
+    { label: 'Copy', command: 'edit.copy' },
+    { label: 'Paste Options', submenu: pasteItems() },
+    sep,
+    { label: 'Insert Rows', command: 'insert.rowsAbove' },
+    { label: 'Delete Rows', command: 'delete.rows' },
+    { label: 'Clear Contents', command: 'edit.clearContents' },
+    sep,
+    { label: 'Format Cells…', command: 'format.cells' },
+    { label: 'Row Height…', command: 'format.rowHeight' },
+    { label: 'AutoFit Row Height', command: 'format.autofitRows' },
+    { label: 'Hide', command: 'format.hideRows' },
+    { label: 'Unhide', command: 'format.unhideRows' }
+  ]
+}
+
+export function sheetTabMenu(sheetId: string): MenuItem[] {
+  const wb = useDoc.getState().workbook
+  const visible = wb.sheets.filter((s) => !s.props.hidden).length
+  return [
+    { label: 'Insert Sheet', command: 'insert.sheet' },
+    { label: 'Delete', command: 'delete.sheet', arg: sheetId, disabled: visible <= 1 },
+    { label: 'Rename', command: 'sheet.rename', arg: sheetId },
+    { label: 'Duplicate', command: 'sheet.duplicate', arg: sheetId },
+    sep,
+    {
+      label: 'Tab Color',
+      submenu: [
+        { label: 'No Color', command: 'sheet.tabColor', arg: { sheetId, color: undefined } },
+        ...TAB_COLORS.map((c) => ({ label: c, command: 'sheet.tabColor', arg: { sheetId, color: c } }))
+      ]
+    },
+    { label: 'Hide', command: 'sheet.hide', arg: sheetId, disabled: visible <= 1 },
+    { label: 'Unhide…', command: 'sheet.unhide', disabled: !isEnabled('sheet.unhide') },
+    sep,
+    { label: wb.getSheet(sheetId)?.props.protection?.enabled ? 'Unprotect Sheet' : 'Protect Sheet', command: 'sheet.protect' }
+  ]
+}
+
+export function openMenu(x: number, y: number, items: MenuItem[]): void {
+  useUi.getState().set({ menu: { x, y, items } })
+}

@@ -1,0 +1,283 @@
+/**
+ * Keyboard handling for the grid (navigation / shortcuts) and the cell editor.
+ * Uses Cmd on macOS and Ctrl elsewhere as the primary modifier.
+ */
+import { run } from './registry'
+import { useDoc, activeSheet } from '../state/doc'
+import { useUi, isMac, modKey } from '../state/ui'
+import { goEnd, goHome, moveActive, moveAfterCommit, pageMove, selectColumns } from './nav'
+import { beginEdit, cancelEdit, canPoint, commitEdit, pointMove } from '../editing/session'
+import { cycleAbsolute } from '../formula/tokens'
+import * as cmd from '@core/commands'
+import { pasteInternal } from '../clipboard/clipboard'
+
+interface Shortcut {
+  /** KeyboardEvent.key (lower-case for letters) or KeyboardEvent.code prefixed with "code:" */
+  key: string
+  mod?: boolean
+  shift?: boolean
+  alt?: boolean
+  command: string
+  arg?: unknown
+  /** Also active while editing a cell. */
+  inEdit?: boolean
+}
+
+const SHORTCUTS: Shortcut[] = [
+  { key: 'z', mod: true, command: 'edit.undo' },
+  { key: 'y', mod: true, command: 'edit.redo' },
+  { key: 'z', mod: true, shift: true, command: 'edit.redo' },
+  { key: 'a', mod: true, command: 'edit.selectAll' },
+  { key: 'f', mod: true, command: 'edit.find', inEdit: false },
+  { key: 'h', mod: true, command: 'edit.replace' },
+  { key: 'g', mod: true, command: 'edit.goTo' },
+  { key: 'F5', command: 'edit.goTo' },
+  { key: 'd', mod: true, command: 'edit.fillDown' },
+  { key: 'r', mod: true, command: 'edit.fillRight' },
+  { key: 'b', mod: true, command: 'format.bold' },
+  { key: 'i', mod: true, command: 'format.italic' },
+  { key: 'u', mod: true, command: 'format.underline' },
+  { key: 'code:Digit5', mod: true, command: 'format.strike' },
+  { key: 'code:Digit1', mod: true, command: 'format.cells' },
+  { key: 'code:Digit9', mod: true, command: 'format.hideRows' },
+  { key: 'code:Digit0', mod: true, command: 'format.hideCols' },
+  { key: 'code:Digit9', mod: true, shift: true, command: 'format.unhideRows' },
+  { key: 'code:Digit0', mod: true, shift: true, command: 'format.unhideCols' },
+  { key: 'code:Digit1', mod: true, shift: true, command: 'format.numberStyle' },
+  { key: 'code:Digit2', mod: true, shift: true, command: 'format.time' },
+  { key: 'code:Digit3', mod: true, shift: true, command: 'format.dateShort' },
+  { key: 'code:Digit4', mod: true, shift: true, command: 'format.currency' },
+  { key: 'code:Digit5', mod: true, shift: true, command: 'format.percent' },
+  { key: 'code:Digit6', mod: true, shift: true, command: 'format.scientific' },
+  { key: 'code:Digit7', mod: true, shift: true, command: 'format.outlineBorder' },
+  { key: 'code:Backquote', mod: true, shift: true, command: 'format.general' },
+  { key: 'code:Backquote', mod: true, command: 'view.showFormulas' },
+  { key: 'code:Semicolon', mod: true, command: 'edit.insertDate', inEdit: true },
+  { key: 'code:Semicolon', mod: true, shift: true, command: 'edit.insertTime', inEdit: true },
+  { key: 'code:Minus', mod: true, command: 'delete.cells' },
+  { key: 'code:Equal', mod: true, shift: true, command: 'insert.cells' },
+  { key: 'code:Equal', alt: true, command: 'formulas.autosum' },
+  { key: 'code:Equal', mod: true, alt: true, command: 'view.zoomIn' },
+  { key: 'code:Minus', mod: true, alt: true, command: 'view.zoomOut' },
+  { key: 'k', mod: true, command: 'insert.hyperlink' },
+  { key: 'l', mod: true, shift: true, command: 'data.filter' },
+  { key: 'k', mod: true, shift: true, command: 'claude.focus', inEdit: true },
+  { key: 'code:Period', mod: true, shift: true, command: 'format.fontGrow' },
+  { key: 'code:Comma', mod: true, shift: true, command: 'format.fontShrink' },
+  { key: 'v', mod: true, alt: true, command: 'edit.pasteSpecial' },
+  { key: 'F9', command: 'formulas.recalc' },
+  { key: 'F3', shift: true, command: 'insert.function' },
+  { key: 'F3', mod: true, command: 'formulas.names' },
+  { key: 'F11', shift: true, command: 'insert.sheet' },
+  { key: 'F2', shift: true, command: 'insert.comment' },
+  { key: 'PageDown', mod: true, command: 'sheet.next' },
+  { key: 'PageUp', mod: true, command: 'sheet.prev' },
+  { key: 'F1', mod: true, command: 'view.toggleRibbon' }
+]
+
+function matches(s: Shortcut, e: KeyboardEvent): boolean {
+  const mod = modKey(e)
+  if (!!s.mod !== mod) return false
+  if (!!s.shift !== e.shiftKey) return false
+  if (!!s.alt !== e.altKey) return false
+  if (s.key.startsWith('code:')) return e.code === s.key.slice(5)
+  return e.key.length === 1 ? e.key.toLowerCase() === s.key : e.key === s.key
+}
+
+/** Global shortcuts (when not editing, or flagged inEdit). Returns true when handled. */
+export function handleShortcut(e: KeyboardEvent, editing: boolean): boolean {
+  // Ctrl+Option+... on mac: only treat Cmd as mod
+  for (const s of SHORTCUTS) {
+    if (editing && !s.inEdit) continue
+    if (!matches(s, e)) continue
+    e.preventDefault()
+    run(s.command, s.arg)
+    return true
+  }
+  return false
+}
+
+/** Keys on the grid while not editing. */
+export function gridKeyDown(e: KeyboardEvent): void {
+  const mod = modKey(e)
+  const ui = useUi.getState()
+  if (ui.editing) return
+  if (handleShortcut(e, false)) return
+  const shift = e.shiftKey
+  const k = e.key
+  switch (k) {
+    case 'ArrowUp':
+    case 'ArrowDown':
+    case 'ArrowLeft':
+    case 'ArrowRight': {
+      e.preventDefault()
+      if (e.altKey && k === 'ArrowDown') {
+        window.dispatchEvent(new CustomEvent('cellar:openValidationList'))
+        return
+      }
+      const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[k]
+      moveActive(d[0], d[1], { extend: shift, jump: mod })
+      return
+    }
+    case 'Tab':
+      e.preventDefault()
+      moveAfterCommit(shift ? 'left' : 'right')
+      return
+    case 'Enter':
+      e.preventDefault()
+      if (mod || e.altKey) return
+      if (ui.clip && !shift) {
+        // Excel: Enter pastes the marquee'd copy and ends copy mode
+        pasteInternal()
+        ui.set({ clip: null })
+        return
+      }
+      moveAfterCommit(shift ? 'up' : 'down')
+      return
+    case 'Home':
+      e.preventDefault()
+      goHome({ ctrl: mod, extend: shift })
+      return
+    case 'End':
+      e.preventDefault()
+      if (mod) goEnd(shift)
+      return
+    case 'PageDown':
+    case 'PageUp':
+      e.preventDefault()
+      pageMove(k === 'PageDown' ? 1 : -1, { extend: shift, horizontal: e.altKey })
+      return
+    case 'F2':
+      e.preventDefault()
+      beginEdit({ mode: 'edit' })
+      return
+    case 'Delete':
+      e.preventDefault()
+      run('edit.delete')
+      return
+    case 'Backspace': {
+      e.preventDefault()
+      const doc = useDoc.getState()
+      const a = doc.selection.active
+      const sheet = activeSheet()
+      const c = sheet.getCell(a.row, a.col)
+      if (c && (c.value !== null || c.formula !== undefined)) cmd.clearRange(doc.workbook, sheet.id, { start: a, end: a }, 'contents')
+      beginEdit({ text: '', mode: 'enter' })
+      return
+    }
+    case 'Escape':
+      run('edit.cancel')
+      return
+    case ' ':
+      if (mod && !shift) {
+        e.preventDefault()
+        selectColumns(false)
+        return
+      }
+      if (shift && !mod) {
+        e.preventDefault()
+        selectColumns(true)
+        return
+      }
+      if (mod && shift) {
+        e.preventDefault()
+        run('edit.selectAll')
+        return
+      }
+      break
+    case 'ContextMenu':
+      e.preventDefault()
+      window.dispatchEvent(new CustomEvent('cellar:contextMenuAtSelection'))
+      return
+  }
+  // Printable characters start editing (enter mode)
+  const altGr = !isMac() && e.ctrlKey && e.altKey
+  const plain = !e.ctrlKey && !e.metaKey && !(e.altKey && !isMac())
+  if (k.length === 1 && (plain || altGr)) {
+    e.preventDefault()
+    beginEdit({ text: k, mode: 'enter' })
+  }
+}
+
+export interface AutocompleteHandle {
+  open: boolean
+  move(delta: number): void
+  accept(): boolean
+  close(): void
+}
+
+/** Keys inside the cell editor / formula bar. Returns true when handled (caller should preventDefault). */
+export function editorKeyDown(e: KeyboardEvent, source: 'cell' | 'bar', ac: AutocompleteHandle, caret: () => { start: number; end: number }): boolean {
+  const ui = useUi.getState()
+  const ed = ui.editing
+  if (!ed) return false
+  const mod = modKey(e)
+  if (handleShortcut(e, true)) return true
+  if (ac.open) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      ac.move(e.key === 'ArrowDown' ? 1 : -1)
+      return true
+    }
+    if (e.key === 'Tab' || (e.key === 'Enter' && !e.altKey && !mod && !e.shiftKey)) {
+      if (ac.accept()) return true
+    }
+    if (e.key === 'Escape') {
+      ac.close()
+      return true
+    }
+  }
+  switch (e.key) {
+    case 'Enter': {
+      const newline = e.altKey || (isMac() && e.ctrlKey && e.altKey)
+      if (newline) {
+        const { start, end } = caret()
+        const text = ed.text.slice(0, start) + '\n' + ed.text.slice(end)
+        ui.patchEditing({ text, selStart: start + 1, selEnd: start + 1, point: null })
+        return true
+      }
+      if (mod || (isMac() && e.ctrlKey)) {
+        void commitEdit(null, { fill: true })
+        return true
+      }
+      void commitEdit(e.shiftKey ? 'up' : 'down')
+      return true
+    }
+    case 'Tab':
+      void commitEdit(e.shiftKey ? 'left' : 'right')
+      return true
+    case 'Escape':
+      cancelEdit()
+      return true
+    case 'F2':
+      ui.patchEditing({ mode: ed.mode === 'enter' ? 'edit' : 'enter' })
+      return true
+    case 'F4': {
+      const { start } = caret()
+      const r = cycleAbsolute(ed.text, start)
+      if (r) ui.patchEditing({ text: r.text, selStart: r.caret, selEnd: r.caret, point: null })
+      return true
+    }
+    case 'ArrowUp':
+    case 'ArrowDown':
+    case 'ArrowLeft':
+    case 'ArrowRight': {
+      if (ed.mode !== 'enter') return false
+      const { start, end } = caret()
+      const synced = { ...ed, selStart: start, selEnd: end }
+      const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key]
+      if (canPoint(synced)) {
+        if (start !== ed.selStart || end !== ed.selEnd) ui.patchEditing({ selStart: start, selEnd: end })
+        pointMove(d[0], d[1], e.shiftKey)
+        return true
+      }
+      if (source === 'bar') return false
+      const dir = e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowDown' ? 'down' : e.key === 'ArrowLeft' ? 'left' : 'right'
+      void commitEdit(null).then((ok) => {
+        if (ok) moveActive(d[0], d[1], { extend: e.shiftKey })
+      })
+      void dir
+      return true
+    }
+  }
+  return false
+}

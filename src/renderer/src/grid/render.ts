@@ -1,0 +1,923 @@
+/**
+ * Canvas renderer for the cell grid (base layer: cells, gridlines, headers).
+ * The selection / marching ants / reference boxes are drawn by overlay.ts.
+ */
+import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
+import type { Sheet } from '@core/model/sheet'
+import type { BorderEdge, Cell, CellStyle, CellValue } from '@core/model/types'
+import type { Workbook } from '@core/model/workbook'
+import { formatCellValue, type FormattedValue } from '@core/format'
+import { mergeStyle } from '@core/model/styles'
+import type { Selection } from '../state/doc'
+import type { CfEvaluator, CfResult } from './cf'
+import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, type Pane, type Rect, type Viewport } from './layout'
+
+export interface Theme {
+  bg: string
+  gridline: string
+  text: string
+  link: string
+  headerBg: string
+  headerText: string
+  headerBorder: string
+  headerSelBg: string
+  headerSelText: string
+  headerFullBg: string
+  headerFullText: string
+  accent: string
+  frozenLine: string
+  comment: string
+  claude: string
+}
+
+export const LIGHT_THEME: Theme = {
+  bg: '#ffffff',
+  gridline: '#e1e3e6',
+  text: '#000000',
+  link: '#0563c1',
+  headerBg: '#f6f7f8',
+  headerText: '#3c4043',
+  headerBorder: '#d5d7da',
+  headerSelBg: '#e2e6ea',
+  headerSelText: '#137333',
+  headerFullBg: '#c7d6cd',
+  headerFullText: '#0b5228',
+  accent: '#1e7145',
+  frozenLine: '#b5b8bc',
+  comment: '#d93025',
+  claude: '#d97757'
+}
+
+export interface FilterButtons {
+  row: number
+  first: number
+  last: number
+  filtered: Set<number>
+}
+
+export interface RenderParams {
+  wb: Workbook
+  sheet: Sheet
+  vp: Viewport
+  theme: Theme
+  selection: Selection
+  showFormulas: boolean
+  editingCell: CellAddress | null
+  cf: CfEvaluator
+  flash?: Map<number, number>
+  now: number
+  filterButtons: FilterButtons | null
+}
+
+// ---------------------------------------------------------------------------
+// caches
+// ---------------------------------------------------------------------------
+
+const measureCache = new Map<string, number>()
+function measure(ctx: CanvasRenderingContext2D, font: string, text: string): number {
+  const key = font + '\u0001' + text
+  let w = measureCache.get(key)
+  if (w === undefined) {
+    if (measureCache.size > 30000) measureCache.clear()
+    ctx.font = font
+    w = ctx.measureText(text).width
+    measureCache.set(key, w)
+  }
+  return w
+}
+
+const fmtCache = new WeakMap<Cell, { v: CellValue; f: string | undefined; r: FormattedValue }>()
+export function formatted(cell: Cell, fmt: string | undefined): FormattedValue {
+  const hit = fmtCache.get(cell)
+  if (hit && hit.v === cell.value && hit.f === fmt) return hit.r
+  let r: FormattedValue
+  try {
+    r = formatCellValue(cell.value, fmt)
+  } catch {
+    r = { text: String(cell.value ?? ''), align: 'left' }
+  }
+  fmtCache.set(cell, { v: cell.value, f: fmt, r })
+  return r
+}
+
+const FALLBACK_FONTS = '"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif'
+export function fontFamily(name: string | undefined, def: string): string {
+  const n = name || def
+  const extra = /^calibri$/i.test(n) ? 'Calibri, Carlito, ' : ''
+  return `"${n.replace(/"/g, '')}", ${extra}${FALLBACK_FONTS}`
+}
+
+export function fontPx(pt: number, zoom: number): number {
+  return (pt * 96) / 72 * zoom
+}
+
+export function cssFont(style: CellStyle, wb: Workbook, zoom: number, scale = 1): { font: string; px: number } {
+  const f = style.font ?? {}
+  const pt = f.size ?? wb.props.defaultFont.size
+  const px = fontPx(pt, zoom) * scale * (f.vertAlign ? 0.75 : 1)
+  return { font: `${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${px.toFixed(2)}px ${fontFamily(f.name, wb.props.defaultFont.name)}`, px }
+}
+
+const wrapCache = new Map<string, string[]>()
+export function wrapLines(ctx: CanvasRenderingContext2D, font: string, text: string, maxW: number): string[] {
+  const key = `${font}\u0001${Math.round(maxW)}\u0001${text}`
+  const hit = wrapCache.get(key)
+  if (hit) return hit
+  const out: string[] = []
+  for (const para of text.split('\n')) {
+    const words = para.split(/(\s+)/)
+    let line = ''
+    for (const w of words) {
+      const cand = line + w
+      if (line && measure(ctx, font, cand.trimEnd()) > maxW) {
+        out.push(line.trimEnd())
+        line = w.trimStart()
+        // break very long words
+        while (line && measure(ctx, font, line) > maxW && line.length > 1) {
+          let k = line.length - 1
+          while (k > 1 && measure(ctx, font, line.slice(0, k)) > maxW) k--
+          out.push(line.slice(0, k))
+          line = line.slice(k)
+        }
+      } else line = cand
+    }
+    out.push(line.trimEnd())
+  }
+  if (wrapCache.size > 5000) wrapCache.clear()
+  wrapCache.set(key, out)
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+export function effectiveStyle(wb: Workbook, sheet: Sheet, row: number, col: number, cf: CfResult | null): CellStyle {
+  const base = wb.styles.get(sheet.styleIdAt(row, col))
+  return cf?.style ? mergeStyle(base, cf.style) : base
+}
+
+function isEmptyCell(cell: Cell | undefined): boolean {
+  return !cell || (cell.formula === undefined && (cell.value === null || cell.value === ''))
+}
+
+function lineWidthFor(style: BorderEdge['style'], zoom: number): number {
+  const z = Math.max(1, zoom)
+  switch (style) {
+    case 'medium': case 'mediumDashed': case 'mediumDashDot': case 'mediumDashDotDot': case 'slantDashDot': return Math.round(2 * z)
+    case 'thick': return Math.round(3 * z)
+    default: return 1
+  }
+}
+
+function dashFor(style: BorderEdge['style']): number[] {
+  switch (style) {
+    case 'dashed': case 'mediumDashed': return [4, 2]
+    case 'dotted': return [1, 1]
+    case 'hair': return [1, 1]
+    case 'dashDot': case 'mediumDashDot': case 'slantDashDot': return [6, 2, 2, 2]
+    case 'dashDotDot': case 'mediumDashDotDot': return [6, 2, 2, 2, 2, 2]
+    default: return []
+  }
+}
+
+/** Draw one border edge along a pixel line. Horizontal when y1 === y2. */
+function strokeEdge(ctx: CanvasRenderingContext2D, e: BorderEdge, x1: number, y1: number, x2: number, y2: number, zoom: number): void {
+  ctx.strokeStyle = e.color ?? '#000000'
+  const lw = lineWidthFor(e.style, zoom)
+  ctx.lineWidth = lw
+  ctx.setLineDash(dashFor(e.style))
+  const horizontal = y1 === y2
+  const off = lw % 2 === 1 ? 0.5 : 0
+  ctx.beginPath()
+  if (e.style === 'double') {
+    ctx.lineWidth = 1
+    if (horizontal) {
+      ctx.moveTo(x1, y1 - 1 + 0.5); ctx.lineTo(x2, y1 - 1 + 0.5)
+      ctx.moveTo(x1, y1 + 1 + 0.5); ctx.lineTo(x2, y1 + 1 + 0.5)
+    } else {
+      ctx.moveTo(x1 - 1 + 0.5, y1); ctx.lineTo(x1 - 1 + 0.5, y2)
+      ctx.moveTo(x1 + 1 + 0.5, y1); ctx.lineTo(x1 + 1 + 0.5, y2)
+    }
+  } else if (horizontal) {
+    ctx.moveTo(x1, y1 + off); ctx.lineTo(x2, y2 + off)
+  } else {
+    ctx.moveTo(x1 + off, y1); ctx.lineTo(x2 + off, y2)
+  }
+  ctx.stroke()
+  ctx.setLineDash([])
+}
+
+// ---------------------------------------------------------------------------
+// icons for icon-set CF
+// ---------------------------------------------------------------------------
+
+const RED = '#d6452f', YELLOW = '#e9b210', GREEN = '#3a9b46', BLACK = '#444'
+
+export function drawIcon(ctx: CanvasRenderingContext2D, set: string, index: number, count: number, x: number, y: number, s: number): void {
+  const cx = x + s / 2, cy = y + s / 2, r = s / 2 - 1
+  const pal3 = [RED, YELLOW, GREEN]
+  const color = count === 3 ? pal3[index] : count === 4 ? [RED, YELLOW, YELLOW, GREEN][index] : [RED, '#e66c2c', YELLOW, '#8bbf3f', GREEN][index]
+  ctx.save()
+  if (/Arrows/.test(set)) {
+    const gray = /Gray/.test(set)
+    ctx.fillStyle = gray ? '#7f7f7f' : color
+    // angle: lowest = down (90deg), highest = up (-90deg)
+    const t = count === 1 ? 0.5 : index / (count - 1)
+    const ang = Math.PI / 2 - t * Math.PI
+    ctx.translate(cx, cy)
+    ctx.rotate(ang)
+    ctx.beginPath()
+    ctx.moveTo(r, 0)
+    ctx.lineTo(0, -r)
+    ctx.lineTo(0, -r * 0.4)
+    ctx.lineTo(-r, -r * 0.4)
+    ctx.lineTo(-r, r * 0.4)
+    ctx.lineTo(0, r * 0.4)
+    ctx.lineTo(0, r)
+    ctx.closePath()
+    ctx.fill()
+  } else if (/Symbols/.test(set)) {
+    ctx.fillStyle = color
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill()
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.5, s / 8)
+    ctx.beginPath()
+    if (index === 0) { ctx.moveTo(cx - r / 2, cy - r / 2); ctx.lineTo(cx + r / 2, cy + r / 2); ctx.moveTo(cx + r / 2, cy - r / 2); ctx.lineTo(cx - r / 2, cy + r / 2) }
+    else if (index === count - 1) { ctx.moveTo(cx - r / 2, cy); ctx.lineTo(cx - r / 8, cy + r / 2); ctx.lineTo(cx + r / 2, cy - r / 2) }
+    else { ctx.moveTo(cx, cy - r / 2); ctx.lineTo(cx, cy + r / 8); ctx.moveTo(cx, cy + r / 3); ctx.lineTo(cx, cy + r / 2) }
+    ctx.stroke()
+  } else if (/Flags/.test(set)) {
+    ctx.fillStyle = color
+    ctx.fillRect(x + s * 0.2, y + 1, 1.5, s - 2)
+    ctx.beginPath(); ctx.moveTo(x + s * 0.25, y + 1); ctx.lineTo(x + s * 0.9, y + s * 0.3); ctx.lineTo(x + s * 0.25, y + s * 0.6); ctx.fill()
+  } else if (/Rating|Quarters|Stars/.test(set)) {
+    const frac = count === 1 ? 1 : index / (count - 1)
+    ctx.strokeStyle = '#4472c4'; ctx.fillStyle = '#4472c4'; ctx.lineWidth = 1
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke()
+    if (frac > 0) { ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2); ctx.closePath(); ctx.fill() }
+  } else if (/Triangles/.test(set)) {
+    ctx.fillStyle = color
+    ctx.beginPath()
+    if (index === count - 1) { ctx.moveTo(cx, y + 2); ctx.lineTo(x + s - 2, y + s - 3); ctx.lineTo(x + 2, y + s - 3) }
+    else if (index === 0) { ctx.moveTo(cx, y + s - 2); ctx.lineTo(x + s - 2, y + 3); ctx.lineTo(x + 2, y + 3) }
+    else { ctx.rect(x + 3, cy - 2, s - 6, 4) }
+    ctx.fill()
+  } else {
+    // traffic lights / signs / default: circles
+    ctx.fillStyle = set === '4RedToBlack' ? [BLACK, '#8a8a8a', '#e79a9a', RED][index] : count === 4 && /Traffic/.test(set) ? [BLACK, RED, YELLOW, GREEN][index] : color
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill()
+  }
+  ctx.restore()
+}
+
+// ---------------------------------------------------------------------------
+// main draw
+// ---------------------------------------------------------------------------
+
+interface MergeInfo {
+  range: RangeAddress
+}
+
+export function drawGrid(ctx: CanvasRenderingContext2D, p: RenderParams): { animating: boolean } {
+  const { vp, theme } = p
+  const g = vp.geom
+  ctx.fillStyle = theme.bg
+  ctx.fillRect(0, 0, vp.width, vp.height)
+  let animating = false
+  for (const pane of panes(vp)) {
+    if (drawPane(ctx, p, pane)) animating = true
+  }
+  // frozen pane separator lines
+  const f = frozenSize(g)
+  ctx.fillStyle = theme.frozenLine
+  if (g.frozenRows > 0) ctx.fillRect(g.headerW, g.headerH + f.h - 1, vp.width - g.headerW, 1)
+  if (g.frozenCols > 0) ctx.fillRect(g.headerW + f.w - 1, g.headerH, 1, vp.height - g.headerH)
+  if (g.headerH > 0 || g.headerW > 0) drawHeaders(ctx, p)
+  return { animating }
+}
+
+function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): boolean {
+  const { wb, sheet, vp, theme, cf } = p
+  const g = vp.geom
+  const zoom = g.zoom
+  const clip = pane.clip
+  const { first: r0, last: r1 } = pane.rows
+  const { first: c0, last: c1 } = pane.cols
+  if (r1 < r0 || c1 < c0) return false
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(clip.x, clip.y, clip.w, clip.h)
+  ctx.clip()
+
+  const window: RangeAddress = { start: { row: r0, col: c0 }, end: { row: r1, col: c1 } }
+  const useCf = !cf.empty && cf.relevant(window)
+  const cfAt = (r: number, c: number) => (useCf ? cf.evaluate(r, c) : null)
+
+  // merges in view
+  const merges: MergeInfo[] = []
+  const mergedCell = new Map<number, MergeInfo>()
+  for (const m of sheet.props.merges) {
+    if (!rangesIntersect(m, window)) continue
+    const info = { range: m }
+    merges.push(info)
+    const area = (m.end.row - m.start.row + 1) * (m.end.col - m.start.col + 1)
+    if (area <= 20000)
+      for (let r = m.start.row; r <= m.end.row; r++) for (let c = m.start.col; c <= m.end.col; c++) mergedCell.set(cellKey(r, c), info)
+  }
+  const inMerge = (r: number, c: number) => mergedCell.get(cellKey(r, c))
+
+  // Visible rows/cols lists (skip hidden)
+  const rows: number[] = []
+  for (let r = r0; r <= r1; r++) if (g.rows.size(r) > 0) rows.push(r)
+  const cols: number[] = []
+  for (let c = c0; c <= c1; c++) if (g.cols.size(c) > 0) cols.push(c)
+  const xs = new Map<number, number>()
+  for (const c of cols) xs.set(c, colX(vp, c))
+  const ys = new Map<number, number>()
+  for (const r of rows) ys.set(r, rowY(vp, r))
+
+  const cfCache = new Map<number, CfResult | null>()
+  const cfFor = (r: number, c: number) => {
+    if (!useCf) return null
+    const k = cellKey(r, c)
+    if (!cfCache.has(k)) cfCache.set(k, cfAt(r, c))
+    return cfCache.get(k)!
+  }
+
+  // 1. fills
+  for (const r of rows) {
+    const y = ys.get(r)!
+    const h = g.rows.size(r)
+    for (const c of cols) {
+      if (inMerge(r, c)) continue
+      const res = cfFor(r, c)
+      const st = effectiveStyle(wb, sheet, r, c, res)
+      const fill = res?.fill ?? st.fill?.color
+      if (fill) {
+        ctx.fillStyle = fill
+        ctx.fillRect(xs.get(c)!, y, g.cols.size(c), h)
+      }
+    }
+  }
+
+  // 2. gridlines
+  if (sheet.props.showGridlines) {
+    ctx.fillStyle = theme.gridline
+    const top = rows.length ? ys.get(rows[0])! : clip.y
+    const bottom = rows.length ? ys.get(rows[rows.length - 1])! + g.rows.size(rows[rows.length - 1]) : clip.y + clip.h
+    const left = cols.length ? xs.get(cols[0])! : clip.x
+    const right = cols.length ? xs.get(cols[cols.length - 1])! + g.cols.size(cols[cols.length - 1]) : clip.x + clip.w
+    for (const c of cols) ctx.fillRect(xs.get(c)! + g.cols.size(c) - 1, top, 1, bottom - top)
+    for (const r of rows) ctx.fillRect(left, ys.get(r)! + g.rows.size(r) - 1, right - left, 1)
+    // restore fills hidden by gridlines? Excel draws gridlines under fills: repaint filled cells' gridline pixels
+    for (const r of rows) {
+      const y = ys.get(r)!
+      const h = g.rows.size(r)
+      for (const c of cols) {
+        if (inMerge(r, c)) continue
+        const res = cfFor(r, c)
+        const st = effectiveStyle(wb, sheet, r, c, res)
+        const fill = res?.fill ?? st.fill?.color
+        if (fill) {
+          ctx.fillStyle = fill
+          ctx.fillRect(xs.get(c)!, y, g.cols.size(c), h)
+        }
+      }
+    }
+  }
+
+  // 3. merged block backgrounds
+  for (const m of merges) {
+    const rr = mergeRect(vp, m.range)
+    const res = cfFor(m.range.start.row, m.range.start.col)
+    const st = effectiveStyle(wb, sheet, m.range.start.row, m.range.start.col, res)
+    ctx.fillStyle = res?.fill ?? st.fill?.color ?? theme.bg
+    ctx.fillRect(rr.x, rr.y, rr.w - 1, rr.h - 1)
+  }
+
+  // 4. Claude flash highlight
+  let animating = false
+  if (p.flash && p.flash.size) {
+    for (const [key, t] of p.flash) {
+      const age = p.now - t
+      if (age > 2200) continue
+      const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
+      if (r < r0 || r > r1 || c < c0 || c > c1) continue
+      animating = true
+      const alpha = 0.38 * (1 - age / 2200)
+      ctx.fillStyle = hexAlpha(theme.claude, alpha)
+      const rc = cellRect(vp, r, c)
+      ctx.fillRect(rc.x, rc.y, rc.w - 1, rc.h - 1)
+    }
+  }
+
+  // 5. text (with overflow scan margin)
+  const OVF = 24
+  const textCols: number[] = []
+  for (let c = Math.max(0, c0 - OVF); c <= Math.min(MAX_COLS - 1, c1 + OVF); c++) {
+    if (pane.frozenCols && c >= g.frozenCols) break
+    if (!pane.frozenCols && c < g.frozenCols) continue
+    if (g.cols.size(c) > 0) textCols.push(c)
+  }
+  for (const r of rows) {
+    const y = ys.get(r)!
+    const h = g.rows.size(r)
+    for (let ci = 0; ci < textCols.length; ci++) {
+      const c = textCols[ci]
+      const cell = sheet.getCell(r, c)
+      if (!cell || isEmptyCell(cell)) continue
+      if (inMerge(r, c)) continue
+      const visible = c >= c0 && c <= c1
+      if (!visible && sheet.props.merges.length && sheet.mergeAt(r, c)) continue
+      if (p.editingCell && p.editingCell.row === r && p.editingCell.col === c) continue
+      const res = visible ? cfFor(r, c) : null
+      const st = effectiveStyle(wb, sheet, r, c, res)
+      const x = colX(vp, c)
+      const w = g.cols.size(c)
+      drawCellText(ctx, p, r, c, cell, st, res, { x, y, w, h }, visible, textCols, ci, inMerge)
+    }
+  }
+  for (const m of merges) {
+    const a = m.range.start
+    const cell = sheet.getCell(a.row, a.col)
+    if (!cell || isEmptyCell(cell)) continue
+    if (p.editingCell && p.editingCell.row === a.row && p.editingCell.col === a.col) continue
+    const res = cfFor(a.row, a.col)
+    const st = effectiveStyle(wb, sheet, a.row, a.col, res)
+    drawCellText(ctx, p, a.row, a.col, cell, st, res, mergeRect(vp, m.range), true, [], 0, inMerge, true)
+  }
+
+  // 6. borders (one extra row/col each side so neighbours' edges show)
+  const bRows = [...rows]
+  if (r0 > 0) bRows.unshift(r0 - 1)
+  if (r1 < MAX_ROWS - 1) bRows.push(r1 + 1)
+  const bCols = [...cols]
+  if (c0 > 0) bCols.unshift(c0 - 1)
+  if (c1 < MAX_COLS - 1) bCols.push(c1 + 1)
+  for (const r of bRows) {
+    const h = g.rows.size(r)
+    if (h <= 0) continue
+    const y = rowY(vp, r)
+    for (const c of bCols) {
+      const sid = sheet.styleIdAt(r, c)
+      if (!sid) continue
+      const b = wb.styles.get(sid).border
+      if (!b) continue
+      const w = g.cols.size(c)
+      if (w <= 0) continue
+      const x = colX(vp, c)
+      const m = inMerge(r, c)?.range
+      if (b.top && (!m || r === m.start.row)) strokeEdge(ctx, b.top, x - 1, y - 1, x + w, y - 1, zoom)
+      if (b.bottom && (!m || r === m.end.row)) strokeEdge(ctx, b.bottom, x - 1, y + h - 1, x + w, y + h - 1, zoom)
+      if (b.left && (!m || c === m.start.col)) strokeEdge(ctx, b.left, x - 1, y - 1, x - 1, y + h, zoom)
+      if (b.right && (!m || c === m.end.col)) strokeEdge(ctx, b.right, x + w - 1, y - 1, x + w - 1, y + h, zoom)
+      if (b.diagonal) strokeEdge(ctx, b.diagonal, x, y + h - 1, x + w - 1, y + h - 1, zoom)
+    }
+  }
+  // merged blocks: draw perimeter borders from anchor style when constituents have none
+  for (const m of merges) {
+    const st = wb.styles.get(sheet.styleIdAt(m.range.start.row, m.range.start.col))
+    const b = st.border
+    if (!b) continue
+    const rr = mergeRect(vp, m.range)
+    if (b.top) strokeEdge(ctx, b.top, rr.x - 1, rr.y - 1, rr.x + rr.w, rr.y - 1, zoom)
+    if (b.left) strokeEdge(ctx, b.left, rr.x - 1, rr.y - 1, rr.x - 1, rr.y + rr.h, zoom)
+  }
+
+  // 7. indicators: comments, filter buttons
+  if (sheet.comments.size) {
+    ctx.fillStyle = theme.comment
+    for (const key of sheet.comments.keys()) {
+      const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
+      if (r < r0 || r > r1 || c < c0 || c > c1) continue
+      const m = sheet.mergeAt(r, c)
+      const rc = m ? mergeRect(vp, m) : cellRect(vp, r, c)
+      const s = Math.max(4, Math.round(6 * zoom))
+      ctx.beginPath()
+      ctx.moveTo(rc.x + rc.w - 1 - s, rc.y)
+      ctx.lineTo(rc.x + rc.w - 1, rc.y)
+      ctx.lineTo(rc.x + rc.w - 1, rc.y + s)
+      ctx.closePath()
+      ctx.fill()
+    }
+  }
+  const fb = p.filterButtons
+  if (fb && fb.row >= r0 && fb.row <= r1 && g.rows.size(fb.row) > 0) {
+    for (let c = Math.max(fb.first, c0); c <= Math.min(fb.last, c1); c++) {
+      if (g.cols.size(c) <= 0) continue
+      drawFilterButton(ctx, filterButtonRect(cellRect(vp, fb.row, c), zoom), fb.filtered.has(c), theme)
+    }
+  }
+  ctx.restore()
+  return animating
+}
+
+function hexAlpha(hex: string, a: number): string {
+  const h = hex.replace('#', '')
+  const n = parseInt(h.length === 3 ? h.split('').map((x) => x + x).join('') : h, 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a.toFixed(3)})`
+}
+
+export function mergeRect(vp: Viewport, m: RangeAddress): Rect {
+  const x1 = colX(vp, m.start.col)
+  const y1 = rowY(vp, m.start.row)
+  const x2 = colX(vp, m.end.col) + vp.geom.cols.size(m.end.col)
+  const y2 = rowY(vp, m.end.row) + vp.geom.rows.size(m.end.row)
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }
+}
+
+function drawFilterButton(ctx: CanvasRenderingContext2D, r: Rect, filtered: boolean, theme: Theme): void {
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(r.x, r.y, r.w, r.h)
+  ctx.strokeStyle = '#9aa0a6'
+  ctx.lineWidth = 1
+  ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1)
+  ctx.fillStyle = filtered ? theme.accent : '#5f6368'
+  const cx = r.x + r.w / 2
+  const cy = r.y + r.h / 2
+  const s = r.w / 4
+  ctx.beginPath()
+  if (filtered) {
+    // funnel
+    ctx.moveTo(cx - s * 1.3, cy - s)
+    ctx.lineTo(cx + s * 1.3, cy - s)
+    ctx.lineTo(cx + s * 0.3, cy + s * 0.1)
+    ctx.lineTo(cx + s * 0.3, cy + s * 1.2)
+    ctx.lineTo(cx - s * 0.3, cy + s * 0.8)
+    ctx.lineTo(cx - s * 0.3, cy + s * 0.1)
+  } else {
+    ctx.moveTo(cx - s, cy - s / 2)
+    ctx.lineTo(cx + s, cy - s / 2)
+    ctx.lineTo(cx, cy + s / 1.5)
+  }
+  ctx.closePath()
+  ctx.fill()
+}
+
+/** Shrink a General-format number's display until it fits; returns '###' when impossible. */
+function fitNumber(ctx: CanvasRenderingContext2D, font: string, value: number, text: string, avail: number, general: boolean): string {
+  if (measure(ctx, font, text) <= avail) return text
+  if (general) {
+    const abs = Math.abs(value)
+    if (abs >= 1e-4 && abs < 1e11) {
+      const intDigits = Math.max(1, Math.floor(Math.log10(abs || 1)) + 1)
+      for (let d = Math.max(0, 10 - intDigits); d >= 0; d--) {
+        const t = String(Number(value.toFixed(d)))
+        if (measure(ctx, font, t) <= avail) return t
+      }
+    }
+    for (let d = 5; d >= 0; d--) {
+      const t = value.toExponential(d).replace(/e\+?(-?)(\d)$/, 'E+$10$2').replace('E+-', 'E-').replace(/e/, 'E')
+      if (measure(ctx, font, t) <= avail) return t
+    }
+  }
+  const hashW = measure(ctx, font, '#')
+  return '#'.repeat(Math.max(1, Math.floor(avail / hashW)))
+}
+
+function drawCellText(
+  ctx: CanvasRenderingContext2D,
+  p: RenderParams,
+  row: number,
+  col: number,
+  cell: Cell,
+  st: CellStyle,
+  res: CfResult | null,
+  rc: Rect,
+  visible: boolean,
+  textCols: number[],
+  ci: number,
+  inMerge: (r: number, c: number) => MergeInfo | undefined,
+  isMerge = false
+): void {
+  const { wb, sheet, vp, theme } = p
+  const g = vp.geom
+  const zoom = g.zoom
+  const al = st.alignment ?? {}
+  const fmt = st.numberFormat
+  let fv: FormattedValue
+  if (p.showFormulas && cell.formula !== undefined) fv = { text: '=' + cell.formula, align: 'left' }
+  else if (p.showFormulas && typeof cell.value === 'number') fv = { text: String(cell.value), align: 'right' }
+  else fv = formatted(cell, fmt)
+  let text = fv.text
+  if (res?.hideValue) text = ''
+  const pad = Math.max(2, Math.round(3 * zoom))
+  const isLink = sheet.hyperlinks.has(cellKey(row, col))
+  const color = fv.color ?? st.font?.color ?? (isLink ? theme.link : theme.text)
+  const underline = st.font?.underline ?? (isLink ? 'single' : undefined)
+  let { font, px } = cssFont(st, wb, zoom)
+  const wrap = !!al.wrapText || al.horizontal === 'justify' || al.horizontal === 'distributed'
+  const rotation = al.textRotation ?? 0
+  const indent = (al.indent ?? 0) * Math.round(9 * zoom)
+  let halign: 'left' | 'right' | 'center' = fv.align
+  const h = al.horizontal
+  if (h === 'left' || h === 'right' || h === 'center') halign = h
+  else if (h === 'centerContinuous' || h === 'distributed') halign = 'center'
+  else if (h === 'justify') halign = 'left'
+  const valign = al.vertical ?? 'bottom'
+
+  // data bars & icons (only for visible cells)
+  let iconW = 0
+  if (visible && res?.dataBar) {
+    const db = res.dataBar
+    const bw = Math.max(1, (rc.w - 4) * db.fraction)
+    const by = rc.y + 2, bh = rc.h - 5
+    if (db.gradient) {
+      const grad = ctx.createLinearGradient(rc.x + 2, 0, rc.x + 2 + bw, 0)
+      grad.addColorStop(0, db.color)
+      grad.addColorStop(1, '#ffffff')
+      ctx.fillStyle = grad
+    } else ctx.fillStyle = db.color
+    ctx.fillRect(rc.x + 2, by, bw, bh)
+    ctx.strokeStyle = db.color
+    ctx.lineWidth = 1
+    ctx.strokeRect(rc.x + 2.5, by + 0.5, bw - 1, bh - 1)
+  }
+  if (visible && res?.icon) {
+    const s = Math.min(rc.h - 4, Math.round(16 * zoom))
+    drawIcon(ctx, res.icon.set, res.icon.index, res.icon.count, rc.x + pad, rc.y + (rc.h - s) / 2, s)
+    iconW = s + pad
+  }
+  if (!text) return
+
+  const availW = rc.w - pad * 2 - indent - iconW
+  ctx.fillStyle = color
+  ctx.textBaseline = 'alphabetic'
+
+  if (al.shrinkToFit && !wrap) {
+    const tw = measure(ctx, font, text)
+    if (tw > availW && tw > 0) {
+      const scaled = cssFont(st, wb, zoom, Math.max(0.3, availW / tw))
+      font = scaled.font
+      px = scaled.px
+    }
+  }
+  ctx.font = font
+
+  // rotated / vertical text
+  if (rotation) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(rc.x, rc.y, rc.w - 1, rc.h - 1)
+    ctx.clip()
+    if (rotation === 255) {
+      const lh = px * 1.15
+      const chars = [...text]
+      const total = chars.length * lh
+      let yy = valign === 'top' ? rc.y + px : valign === 'middle' || valign === 'justify' || valign === 'distributed' ? rc.y + (rc.h - total) / 2 + px : rc.y + rc.h - total - pad + px
+      ctx.textAlign = 'center'
+      for (const ch of chars) {
+        ctx.fillText(ch, rc.x + rc.w / 2, yy)
+        yy += lh
+      }
+    } else {
+      const deg = rotation > 90 ? -(rotation - 90) : rotation
+      ctx.translate(rc.x + rc.w / 2, rc.y + rc.h / 2)
+      ctx.rotate((-deg * Math.PI) / 180)
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(text, 0, 0)
+    }
+    ctx.restore()
+    ctx.textAlign = 'left'
+    return
+  }
+
+  const isNumber = typeof cell.value === 'number' && !(p.showFormulas && cell.formula !== undefined)
+  const lineH = px * 1.2
+
+  if (wrap) {
+    const lines = wrapLines(ctx, font, text, Math.max(4, availW))
+    const total = lines.length * lineH
+    let y0: number
+    if (valign === 'top') y0 = rc.y + pad / 2 + px
+    else if (valign === 'middle' || valign === 'justify' || valign === 'distributed') y0 = rc.y + (rc.h - total) / 2 + px * 0.95
+    else y0 = rc.y + rc.h - total - pad / 2 + px * 0.95
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(rc.x, rc.y, rc.w - 1, rc.h - 1)
+    ctx.clip()
+    lines.forEach((ln, i) => {
+      const lw = measure(ctx, font, ln)
+      const lx = halign === 'right' ? rc.x + rc.w - pad - lw - indent : halign === 'center' ? rc.x + (rc.w - lw) / 2 : rc.x + pad + indent + iconW
+      const ly = y0 + i * lineH
+      ctx.fillText(ln, lx, ly)
+      decorate(ctx, st, underline, lx, ly, lw, px, color)
+    })
+    ctx.restore()
+    return
+  }
+
+  text = text.replace(/\r?\n/g, ' ')
+  if (h === 'fill') {
+    const unit = measure(ctx, font, text) || 1
+    const n = Math.max(1, Math.floor(availW / unit))
+    text = text.repeat(n)
+  }
+  if (isNumber && !isMerge) text = fitNumber(ctx, font, cell.value as number, text, availW, !fmt || fmt === 'General')
+  const tw = measure(ctx, font, text)
+  const baseY =
+    valign === 'top'
+      ? rc.y + pad / 2 + px * 0.95
+      : valign === 'middle' || valign === 'justify' || valign === 'distributed'
+        ? rc.y + rc.h / 2 + px * 0.36
+        : rc.y + rc.h - Math.max(3, Math.round(4 * zoom))
+
+  // Overflow region for non-numeric text
+  let left = rc.x
+  let right = rc.x + rc.w
+  const overflows = tw > availW && !isNumber && !isMerge && h !== 'fill' && textCols.length > 0
+  if (overflows) {
+    const needR = halign === 'left' ? tw - availW : halign === 'center' ? (tw - availW) / 2 : 0
+    const needL = halign === 'right' ? tw - availW : halign === 'center' ? (tw - availW) / 2 : 0
+    let j = ci + 1
+    while (needR > right - (rc.x + rc.w) && j < textCols.length) {
+      const cc = textCols[j]
+      if (!isEmptyCell(sheet.getCell(row, cc)) || inMerge(row, cc) || sheet.mergeAt(row, cc)) break
+      right = colX(vp, cc) + g.cols.size(cc)
+      j++
+    }
+    let k = ci - 1
+    while (needL > rc.x - left && k >= 0) {
+      const cc = textCols[k]
+      if (!isEmptyCell(sheet.getCell(row, cc)) || inMerge(row, cc) || sheet.mergeAt(row, cc)) break
+      left = colX(vp, cc)
+      k--
+    }
+    // erase gridlines under the overflow (neighbour cells are empty)
+    if (right > rc.x + rc.w || left < rc.x) {
+      ctx.save()
+      for (let cc = 0; cc < textCols.length; cc++) {
+        const c = textCols[cc]
+        const cx = colX(vp, c)
+        const cw = g.cols.size(c)
+        if (c === col || cx + cw <= left || cx >= right) continue
+        const nst = effectiveStyle(wb, sheet, row, c, null)
+        ctx.fillStyle = nst.fill?.color ?? theme.bg
+        // cover the vertical gridline to the left of this neighbour
+        if (cx > left) ctx.fillRect(cx - 1, rc.y, 1, rc.h - 1)
+        if (cx + cw < right) ctx.fillRect(cx + cw - 1, rc.y, 1, rc.h - 1)
+      }
+      ctx.restore()
+      ctx.fillStyle = color
+      ctx.font = font
+    }
+  } else if (!visible) return
+
+  let tx: number
+  if (halign === 'right') tx = rc.x + rc.w - pad - tw - indent
+  else if (halign === 'center') tx = rc.x + (rc.w - tw) / 2
+  else tx = rc.x + pad + indent + iconW
+  const needsClip = tw > right - left - pad * 2 || baseY - px < rc.y || isMerge
+  if (needsClip) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(left, rc.y, right - left - 1, rc.h - 1)
+    ctx.clip()
+  }
+  const vshift = st.font?.vertAlign === 'superscript' ? -px * 0.4 : st.font?.vertAlign === 'subscript' ? px * 0.2 : 0
+  ctx.fillText(text, tx, baseY + vshift)
+  decorate(ctx, st, underline, tx, baseY + vshift, tw, px, color)
+  if (needsClip) ctx.restore()
+}
+
+function decorate(ctx: CanvasRenderingContext2D, st: CellStyle, underline: string | undefined, x: number, y: number, w: number, px: number, color: string): void {
+  if (!underline && !st.font?.strike) return
+  ctx.fillStyle = color
+  const t = Math.max(1, Math.round(px / 14))
+  if (underline) {
+    ctx.fillRect(x, Math.round(y + px * 0.12), w, t)
+    if (underline === 'double' || underline === 'doubleAccounting') ctx.fillRect(x, Math.round(y + px * 0.12) + t + 1, w, t)
+  }
+  if (st.font?.strike) ctx.fillRect(x, Math.round(y - px * 0.3), w, t)
+}
+
+// ---------------------------------------------------------------------------
+// headers
+// ---------------------------------------------------------------------------
+
+function colLabel(c: number): string {
+  let s = ''
+  let n = c + 1
+  while (n > 0) {
+    const rem = (n - 1) % 26
+    s = String.fromCharCode(65 + rem) + s
+    n = Math.floor((n - 1) / 26)
+  }
+  return s
+}
+
+function drawHeaders(ctx: CanvasRenderingContext2D, p: RenderParams): void {
+  const { vp, theme, selection } = p
+  const g = vp.geom
+  const zoom = g.zoom
+  const f = frozenSize(g)
+  const font = `${(11 * zoom).toFixed(1)}px ${FALLBACK_FONTS}`
+  const ranges = selection.ranges
+  const colSel = (c: number) => ranges.some((r) => c >= r.start.col && c <= r.end.col)
+  const rowSel = (r: number) => ranges.some((x) => r >= x.start.row && r <= x.end.row)
+  const colFull = (c: number) => ranges.some((r) => c >= r.start.col && c <= r.end.col && r.start.row === 0 && r.end.row === MAX_ROWS - 1)
+  const rowFull = (r: number) => ranges.some((x) => r >= x.start.row && r <= x.end.row && x.start.col === 0 && x.end.col === MAX_COLS - 1)
+
+  ctx.font = font
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  // column header band
+  if (g.headerH > 0) {
+    ctx.fillStyle = theme.headerBg
+    ctx.fillRect(g.headerW, 0, vp.width - g.headerW, g.headerH)
+    const segments: { first: number; last: number; x: number; w: number }[] = []
+    for (const pane of panes(vp)) {
+      if (segments.some((s) => s.x === pane.clip.x)) continue
+      segments.push({ ...pane.cols, x: pane.clip.x, w: pane.clip.w })
+    }
+    for (const seg of segments) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(seg.x, 0, seg.w, g.headerH)
+      ctx.clip()
+      for (let c = seg.first; c <= seg.last; c++) {
+        const w = g.cols.size(c)
+        if (w <= 0) continue
+        const x = colX(vp, c)
+        const sel = colSel(c)
+        const full = colFull(c)
+        if (sel) {
+          ctx.fillStyle = full ? theme.headerFullBg : theme.headerSelBg
+          ctx.fillRect(x, 0, w, g.headerH)
+          ctx.fillStyle = theme.accent
+          ctx.fillRect(x, g.headerH - 2, w, 2)
+        }
+        ctx.fillStyle = theme.headerBorder
+        ctx.fillRect(x + w - 1, 0, 1, g.headerH)
+        ctx.fillStyle = sel ? (full ? theme.headerFullText : theme.headerSelText) : theme.headerText
+        ctx.font = sel ? `bold ${font}` : font
+        ctx.fillText(colLabel(c), x + w / 2, g.headerH / 2 + 0.5)
+      }
+      ctx.restore()
+    }
+    ctx.fillStyle = theme.headerBorder
+    ctx.fillRect(0, g.headerH - 1, vp.width, 1)
+  }
+  // row header band
+  if (g.headerW > 0) {
+    ctx.fillStyle = theme.headerBg
+    ctx.fillRect(0, g.headerH, g.headerW, vp.height - g.headerH)
+    const segs: { first: number; last: number; y: number; h: number }[] = []
+    for (const pane of panes(vp)) {
+      if (segs.some((s) => s.y === pane.clip.y)) continue
+      segs.push({ ...pane.rows, y: pane.clip.y, h: pane.clip.h })
+    }
+    ctx.textAlign = 'center'
+    for (const seg of segs) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(0, seg.y, g.headerW, seg.h)
+      ctx.clip()
+      for (let r = seg.first; r <= seg.last; r++) {
+        const h = g.rows.size(r)
+        if (h <= 0) continue
+        const y = rowY(vp, r)
+        const sel = rowSel(r)
+        const full = rowFull(r)
+        if (sel) {
+          ctx.fillStyle = full ? theme.headerFullBg : theme.headerSelBg
+          ctx.fillRect(0, y, g.headerW, h)
+          ctx.fillStyle = theme.accent
+          ctx.fillRect(g.headerW - 2, y, 2, h)
+        }
+        ctx.fillStyle = theme.headerBorder
+        ctx.fillRect(0, y + h - 1, g.headerW, 1)
+        if (h >= 8 * zoom) {
+          ctx.fillStyle = sel ? (full ? theme.headerFullText : theme.headerSelText) : theme.headerText
+          ctx.font = sel ? `bold ${font}` : font
+          ctx.fillText(String(r + 1), g.headerW / 2, y + h / 2 + 0.5)
+        }
+      }
+      ctx.restore()
+    }
+    ctx.fillStyle = theme.headerBorder
+    ctx.fillRect(g.headerW - 1, 0, 1, vp.height)
+  }
+  // corner
+  if (g.headerW > 0 && g.headerH > 0) {
+    ctx.fillStyle = theme.headerBg
+    ctx.fillRect(0, 0, g.headerW - 1, g.headerH - 1)
+    ctx.fillStyle = '#b9bdc1'
+    ctx.beginPath()
+    const s = Math.min(g.headerW, g.headerH) * 0.55
+    ctx.moveTo(g.headerW - 4, g.headerH - 4)
+    ctx.lineTo(g.headerW - 4, g.headerH - 4 - s)
+    ctx.lineTo(g.headerW - 4 - s, g.headerH - 4)
+    ctx.closePath()
+    ctx.fill()
+  }
+  // frozen separators across headers
+  ctx.fillStyle = theme.frozenLine
+  if (g.frozenCols > 0) ctx.fillRect(g.headerW + f.w - 1, 0, 1, g.headerH)
+  if (g.frozenRows > 0) ctx.fillRect(0, g.headerH + f.h - 1, g.headerW, 1)
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+}
+
+export { colLabel, measure }

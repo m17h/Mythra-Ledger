@@ -1,0 +1,39 @@
+/**
+ * Imperative handle to the mounted grid (set by <Grid/>), used by commands.
+ */
+import type { CellAddress, RangeAddress } from '@core/model/address'
+import type { Rect, Viewport } from './layout'
+
+export interface GridController {
+  focus(): void
+  reveal(addr: CellAddress): void
+  viewport(): Viewport | null
+  /** Rect of a range in window (client) coordinates. */
+  clientRect(range: RangeAddress): Rect | null
+  redraw(): void
+}
+
+export const gridCtl: { current: GridController | null } = { current: null }
+
+export function focusGrid(): void {
+  gridCtl.current?.focus()
+}
+
+export function revealCell(addr: CellAddress): void {
+  gridCtl.current?.reveal(addr)
+}
+
+// ----- viewport change notifications (for DOM overlays positioned over cells) -----
+const vpListeners = new Set<() => void>()
+let vpTick = 0
+export function notifyViewport(): void {
+  vpTick++
+  for (const l of vpListeners) l()
+}
+export function subscribeViewport(l: () => void): () => void {
+  vpListeners.add(l)
+  return () => vpListeners.delete(l)
+}
+export function viewportTick(): number {
+  return vpTick
+}

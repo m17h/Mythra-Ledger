@@ -1,0 +1,701 @@
+/**
+ * High-level, undoable operations. Both the UI and the Claude agent tools call
+ * these — never mutate the model directly from feature code.
+ *
+ * Every exported command wraps its work in `wb.transact(label, ..., origin)`
+ * so it is exactly one undo step. Pass `origin: 'claude'` for agent edits.
+ */
+import {
+  cellKey,
+  iterateRange,
+  MAX_COLS,
+  MAX_ROWS,
+  normalizeRange,
+  rangeSize,
+  rangesIntersect,
+  type CellAddress,
+  type RangeAddress
+} from '../model/address'
+import { Sheet } from '../model/sheet'
+import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
+import type { BorderEdge, Cell, CellData, CellStyle, CellValue, SheetProps, SortKey, StructuralChange } from '../model/types'
+import { parseInput } from './input'
+
+export { parseInput } from './input'
+
+export interface CmdOpts {
+  origin?: ChangeOrigin
+  label?: string
+}
+
+const o = (opts?: CmdOpts) => opts?.origin ?? 'user'
+
+// ---------------------------------------------------------------------------
+// Cell contents
+// ---------------------------------------------------------------------------
+
+/** Value accepted by programmatic writers (Claude tools, paste). */
+export type CellInput = string | number | boolean | null | { formula: string } | { value: CellValue }
+
+/** Type text into a cell exactly like a user would (parses numbers/dates/formulas). */
+export function setCellInput(wb: Workbook, sheetId: string, row: number, col: number, raw: string, opts?: CmdOpts): void {
+  wb.transact(opts?.label ?? 'Edit cell', () => writeInput(wb, sheetId, row, col, raw), o(opts))
+}
+
+/** Write a 2D block of inputs starting at `topLeft`. Strings are parsed like typed input. */
+export function setRangeInputs(
+  wb: Workbook,
+  sheetId: string,
+  topLeft: CellAddress,
+  rows: CellInput[][],
+  opts?: CmdOpts
+): void {
+  wb.transact(
+    opts?.label ?? 'Edit cells',
+    () => {
+      rows.forEach((r, i) => r.forEach((v, j) => writeInput(wb, sheetId, topLeft.row + i, topLeft.col + j, v)))
+    },
+    o(opts)
+  )
+}
+
+function writeInput(wb: Workbook, sheetId: string, row: number, col: number, input: CellInput): void {
+  const sheet = wb.getSheet(sheetId)!
+  const existing = sheet.getCell(row, col)
+  let styleId = existing?.styleId ?? sheet.styleIdAt(row, col)
+  let data: CellData
+  if (input === null || input === undefined) {
+    data = { value: null, styleId }
+  } else if (typeof input === 'object') {
+    if ('formula' in input) data = { value: null, formula: stripEq(input.formula), styleId }
+    else data = { value: input.value, styleId }
+  } else if (typeof input === 'string') {
+    const parsed = parseInput(input)
+    if (parsed.impliedFormat) {
+      const fmt = wb.styles.get(styleId).numberFormat
+      if (!fmt || fmt === 'General') styleId = wb.styles.apply(styleId, { numberFormat: parsed.impliedFormat })
+    }
+    data = { value: parsed.value, formula: parsed.formula, styleId }
+  } else {
+    data = { value: input, styleId }
+  }
+  if (!data.styleId) delete data.styleId
+  if (data.formula === undefined) delete data.formula
+  wb.setCell(sheetId, row, col, data)
+}
+
+function stripEq(f: string): string {
+  return f.startsWith('=') ? f.slice(1) : f
+}
+
+export type ClearWhat = 'all' | 'contents' | 'formats' | 'comments' | 'hyperlinks'
+
+export function clearRange(wb: Workbook, sheetId: string, range: RangeAddress, what: ClearWhat = 'contents', opts?: CmdOpts): void {
+  const sheet = wb.getSheet(sheetId)!
+  wb.transact(
+    opts?.label ?? 'Clear',
+    () => {
+      if (what === 'all' || what === 'contents' || what === 'formats') {
+        for (const [a, cell] of [...sheet.cellsInRange(range)]) {
+          if (what === 'all') wb.setCell(sheetId, a.row, a.col, undefined)
+          else if (what === 'contents') wb.setCell(sheetId, a.row, a.col, cell.styleId ? { value: null, styleId: cell.styleId } : undefined)
+          else {
+            const d = toCellData(cell)
+            delete d.styleId
+            wb.setCell(sheetId, a.row, a.col, d)
+          }
+        }
+      }
+      if (what === 'all' || what === 'comments') {
+        for (const key of [...sheet.comments.keys()]) {
+          const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
+          if (r >= range.start.row && r <= range.end.row && c >= range.start.col && c <= range.end.col) wb.setComment(sheetId, r, c, undefined)
+        }
+      }
+      if (what === 'all' || what === 'hyperlinks') {
+        for (const key of [...sheet.hyperlinks.keys()]) {
+          const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
+          if (r >= range.start.row && r <= range.end.row && c >= range.start.col && c <= range.end.col) wb.setHyperlink(sheetId, r, c, undefined)
+        }
+      }
+    },
+    o(opts)
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+
+const isFullCols = (r: RangeAddress) => r.start.row === 0 && r.end.row === MAX_ROWS - 1
+const isFullRows = (r: RangeAddress) => r.start.col === 0 && r.end.col === MAX_COLS - 1
+
+/**
+ * Merge a style patch onto every cell in the range. Keys set to `undefined`
+ * remove that property. Whole-row/column selections set row/col default styles
+ * instead of materialising millions of cells.
+ */
+export function formatRange(wb: Workbook, sheetId: string, range: RangeAddress, patch: CellStyle, opts?: CmdOpts): void {
+  const sheet = wb.getSheet(sheetId)!
+  wb.transact(
+    opts?.label ?? 'Format cells',
+    () => {
+      if (isFullCols(range) || isFullRows(range)) {
+        if (isFullCols(range)) {
+          for (let c = range.start.col; c <= range.end.col; c++) wb.setColStyle(sheetId, c, wb.styles.apply(sheet.colStyles.get(c), patch))
+        } else {
+          for (let r = range.start.row; r <= range.end.row; r++) wb.setRowStyle(sheetId, r, wb.styles.apply(sheet.rowStyles.get(r), patch))
+        }
+        for (const [a, cell] of [...sheet.cellsInRange(range)]) wb.setCellStyleId(sheetId, a.row, a.col, wb.styles.apply(cell.styleId, patch))
+        return
+      }
+      for (const a of iterateRange(range)) {
+        wb.setCellStyleId(sheetId, a.row, a.col, wb.styles.apply(sheet.styleIdAt(a.row, a.col), patch))
+      }
+    },
+    o(opts)
+  )
+}
+
+export type BorderPreset = 'all' | 'outside' | 'inside' | 'top' | 'bottom' | 'left' | 'right' | 'none' | 'thickOutside'
+
+export function setBorders(
+  wb: Workbook,
+  sheetId: string,
+  range: RangeAddress,
+  preset: BorderPreset,
+  edge: BorderEdge = { style: 'thin' },
+  opts?: CmdOpts
+): void {
+  const sheet = wb.getSheet(sheetId)!
+  wb.transact(
+    opts?.label ?? 'Borders',
+    () => {
+      for (const a of iterateRange(range)) {
+        const top = a.row === range.start.row, bottom = a.row === range.end.row
+        const left = a.col === range.start.col, right = a.col === range.end.col
+        const e = preset === 'thickOutside' ? { ...edge, style: 'thick' as const } : edge
+        const b: NonNullable<CellStyle['border']> = {}
+        const set = (k: 'top' | 'bottom' | 'left' | 'right', on: boolean) => {
+          if (on) b[k] = e
+        }
+        switch (preset) {
+          case 'all':
+            set('top', true); set('bottom', true); set('left', true); set('right', true)
+            break
+          case 'outside':
+          case 'thickOutside':
+            set('top', top); set('bottom', bottom); set('left', left); set('right', right)
+            break
+          case 'inside':
+            set('top', !top); set('bottom', !bottom); set('left', !left); set('right', !right)
+            break
+          case 'top': set('top', top); break
+          case 'bottom': set('bottom', bottom); break
+          case 'left': set('left', left); break
+          case 'right': set('right', right); break
+        }
+        const base = wb.styles.get(sheet.styleIdAt(a.row, a.col))
+        const border = preset === 'none' ? undefined : { ...(base.border ?? {}), ...b }
+        if (preset !== 'none' && Object.keys(b).length === 0) continue
+        wb.setCellStyleId(sheetId, a.row, a.col, wb.styles.intern({ ...base, border }))
+      }
+    },
+    o(opts)
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Merges
+// ---------------------------------------------------------------------------
+
+export function mergeCells(wb: Workbook, sheetId: string, range: RangeAddress, mode: 'merge' | 'center' | 'across' = 'merge', opts?: CmdOpts): void {
+  const sheet = wb.getSheet(sheetId)!
+  wb.transact(
+    opts?.label ?? 'Merge cells',
+    () => {
+      const targets: RangeAddress[] =
+        mode === 'across'
+          ? Array.from({ length: rangeSize(range).rows }, (_, i) => ({
+              start: { row: range.start.row + i, col: range.start.col },
+              end: { row: range.start.row + i, col: range.end.col }
+            }))
+          : [range]
+      let merges = sheet.props.merges.filter((m) => !targets.some((t) => rangesIntersect(m, t)))
+      for (const t of targets) {
+        const { rows, cols } = rangeSize(t)
+        if (rows * cols < 2) continue
+        // Excel keeps only the top-left value.
+        for (const [a] of [...sheet.cellsInRange(t)]) {
+          if (a.row === t.start.row && a.col === t.start.col) continue
+          const cell = sheet.getCell(a.row, a.col)!
+          wb.setCell(sheetId, a.row, a.col, cell.styleId ? { value: null, styleId: cell.styleId } : undefined)
+        }
+        merges = [...merges, t]
+      }
+      wb.setSheetProp(sheetId, 'merges', merges)
+      if (mode === 'center') formatRange(wb, sheetId, range, { alignment: { horizontal: 'center' } })
+    },
+    o(opts)
+  )
+}
+
+export function unmergeCells(wb: Workbook, sheetId: string, range: RangeAddress, opts?: CmdOpts): void {
+  const sheet = wb.getSheet(sheetId)!
+  wb.transact(
+    opts?.label ?? 'Unmerge cells',
+    () => wb.setSheetProp(sheetId, 'merges', sheet.props.merges.filter((m) => !rangesIntersect(m, range))),
+    o(opts)
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Structural: insert / delete rows & columns
+// ---------------------------------------------------------------------------
+
+/** Adjust a range for inserting/deleting a band. Returns null when the range is fully deleted. */
+export function adjustRangeForBand(r: RangeAddress, axis: 'row' | 'col', at: number, count: number, insert: boolean): RangeAddress | null {
+  const k = axis
+  let s = r.start[k], e = r.end[k]
+  if (insert) {
+    if (s >= at) s += count
+    if (e >= at) e += count
+  } else {
+    const delEnd = at + count - 1
+    if (s > delEnd) s -= count
+    else if (s >= at) s = at
+    if (e > delEnd) e -= count
+    else if (e >= at) e = at - 1
+    if (e < s) return null
+  }
+  return { start: { ...r.start, [k]: s }, end: { ...r.end, [k]: e } }
+}
+
+function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at: number, count: number, insert: boolean): void {
+  const adj = (r: RangeAddress) => adjustRangeForBand(r, axis, at, count, insert)
+  const adjList = (rs: RangeAddress[]) => rs.map(adj).filter((x): x is RangeAddress => !!x)
+  const p = sheet.props
+  wb.setSheetProp(sheet.id, 'merges', adjList(p.merges))
+  wb.setSheetProp(
+    sheet.id,
+    'conditionalFormats',
+    p.conditionalFormats.map((cf) => ({ ...cf, ranges: adjList(cf.ranges) })).filter((cf) => cf.ranges.length)
+  )
+  wb.setSheetProp(
+    sheet.id,
+    'dataValidations',
+    p.dataValidations.map((dv) => ({ ...dv, ranges: adjList(dv.ranges) })).filter((dv) => dv.ranges.length)
+  )
+  wb.setSheetProp(
+    sheet.id,
+    'tables',
+    p.tables.flatMap((t) => {
+      const range = adj(t.range)
+      return range ? [{ ...t, range }] : []
+    })
+  )
+  if (p.autoFilter) {
+    const range = adj(p.autoFilter.range)
+    wb.setSheetProp(sheet.id, 'autoFilter', range ? { ...p.autoFilter, range } : undefined)
+  }
+}
+
+/** Rewrite every formula in the workbook (cells, names, CF, validation, charts) for a structural change. */
+export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void {
+  const engine = wb.engine
+  if (!engine) return
+  for (const sheet of wb.sheets) {
+    for (const [key, cell] of [...sheet.cells]) {
+      if (cell.formula === undefined) continue
+      const next = engine.adjustFormula(cell.formula, sheet.id, change)
+      if (next !== cell.formula) {
+        const d = toCellData(cell)
+        d.formula = next
+        wb.setCell(sheet.id, Math.floor(key / MAX_COLS), key % MAX_COLS, d)
+      }
+    }
+    const p = sheet.props
+    const cfs = p.conditionalFormats.map((cf) => ({
+      ...cf,
+      rules: cf.rules.map((r) => {
+        if (r.type === 'expression') return { ...r, formula: engine.adjustFormula(r.formula, sheet.id, change) }
+        if (r.type === 'cellIs') return { ...r, values: r.values.map((v) => engine.adjustFormula(v, sheet.id, change)) }
+        return r
+      })
+    }))
+    if (JSON.stringify(cfs) !== JSON.stringify(p.conditionalFormats)) wb.setSheetProp(sheet.id, 'conditionalFormats', cfs)
+    const dvs = p.dataValidations.map((dv) => ({ ...dv, formulas: dv.formulas.map((f) => engine.adjustFormula(f, sheet.id, change)) }))
+    if (JSON.stringify(dvs) !== JSON.stringify(p.dataValidations)) wb.setSheetProp(sheet.id, 'dataValidations', dvs)
+    const charts = p.charts.map((ch) => ({
+      ...ch,
+      series: ch.series.map((s) => ({
+        ...s,
+        values: engine.adjustFormula(s.values, sheet.id, change),
+        categories: s.categories && engine.adjustFormula(s.categories, sheet.id, change),
+        xValues: s.xValues && engine.adjustFormula(s.xValues, sheet.id, change),
+        sizes: s.sizes && engine.adjustFormula(s.sizes, sheet.id, change)
+      }))
+    }))
+    if (JSON.stringify(charts) !== JSON.stringify(p.charts)) wb.setSheetProp(sheet.id, 'charts', charts)
+  }
+  const firstSheet = wb.sheets[0]?.id ?? ''
+  const names = wb.names.map((n) => ({ ...n, formula: engine.adjustFormula(n.formula, n.scopeSheetId ?? firstSheet, change) }))
+  if (JSON.stringify(names) !== JSON.stringify(wb.names)) wb.setNames(names)
+}
+
+function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: number, count: number, insert: boolean, opts?: CmdOpts): void {
+  if (count <= 0) return
+  const sheet = wb.getSheet(sheetId)!
+  const what = axis === 'row' ? 'rows' : 'columns'
+  wb.transact(
+    opts?.label ?? `${insert ? 'Insert' : 'Delete'} ${what}`,
+    () => {
+      if (insert) wb.insertBand(sheetId, axis, at, count)
+      else wb.deleteBand(sheetId, axis, at, count)
+      adjustSheetGeometry(wb, sheet, axis, at, count, insert)
+      const kind = (insert ? 'insert' : 'delete') + (axis === 'row' ? 'Rows' : 'Cols')
+      adjustAllFormulas(wb, { kind, sheetId, at, count } as StructuralChange)
+    },
+    o(opts)
+  )
+}
+
+export const insertRows = (wb: Workbook, sheetId: string, at: number, count = 1, opts?: CmdOpts) => structural(wb, sheetId, 'row', at, count, true, opts)
+export const deleteRows = (wb: Workbook, sheetId: string, at: number, count = 1, opts?: CmdOpts) => structural(wb, sheetId, 'row', at, count, false, opts)
+export const insertCols = (wb: Workbook, sheetId: string, at: number, count = 1, opts?: CmdOpts) => structural(wb, sheetId, 'col', at, count, true, opts)
+export const deleteCols = (wb: Workbook, sheetId: string, at: number, count = 1, opts?: CmdOpts) => structural(wb, sheetId, 'col', at, count, false, opts)
+
+// ---------------------------------------------------------------------------
+// Rows / columns sizing & visibility
+// ---------------------------------------------------------------------------
+
+export function setColWidths(wb: Workbook, sheetId: string, from: number, to: number, width: number | undefined, opts?: CmdOpts): void {
+  wb.transact(opts?.label ?? 'Column width', () => {
+    for (let c = from; c <= to; c++) wb.setColWidth(sheetId, c, width)
+  }, o(opts))
+}
+
+export function setRowHeights(wb: Workbook, sheetId: string, from: number, to: number, height: number | undefined, opts?: CmdOpts): void {
+  wb.transact(opts?.label ?? 'Row height', () => {
+    for (let r = from; r <= to; r++) wb.setRowHeight(sheetId, r, height)
+  }, o(opts))
+}
+
+export function setHidden(wb: Workbook, sheetId: string, axis: 'row' | 'col', from: number, to: number, hidden: boolean, opts?: CmdOpts): void {
+  wb.transact(opts?.label ?? (hidden ? 'Hide' : 'Unhide'), () => {
+    for (let i = from; i <= to; i++) axis === 'row' ? wb.setRowHidden(sheetId, i, hidden) : wb.setColHidden(sheetId, i, hidden)
+  }, o(opts))
+}
+
+export function setSheetProps(wb: Workbook, sheetId: string, patch: Partial<SheetProps>, opts?: CmdOpts): void {
+  wb.transact(opts?.label ?? 'Sheet settings', () => {
+    for (const [k, v] of Object.entries(patch)) wb.setSheetProp(sheetId, k as keyof SheetProps, v as never)
+  }, o(opts))
+}
+
+// ---------------------------------------------------------------------------
+// Sheets
+// ---------------------------------------------------------------------------
+
+export function uniqueSheetName(wb: Workbook, base = 'Sheet'): string {
+  if (!wb.getSheetByName(base) && base !== 'Sheet') return base
+  for (let i = 1; ; i++) {
+    const name = base === 'Sheet' ? `Sheet${i}` : `${base} (${i + 1})`
+    if (!wb.getSheetByName(name)) return name
+  }
+}
+
+const INVALID_SHEET_CHARS = /[\\/?*[\]:]/
+
+export function validateSheetName(wb: Workbook, name: string, exceptId?: string): string | null {
+  if (!name.trim()) return 'Sheet name cannot be blank.'
+  if (name.length > 31) return 'Sheet name cannot exceed 31 characters.'
+  if (INVALID_SHEET_CHARS.test(name)) return 'Sheet name cannot contain \\ / ? * [ ] :'
+  if (name.startsWith("'") || name.endsWith("'")) return 'Sheet name cannot begin or end with an apostrophe.'
+  const existing = wb.getSheetByName(name)
+  if (existing && existing.id !== exceptId) return 'That sheet name is already taken.'
+  return null
+}
+
+export function addSheet(wb: Workbook, name?: string, index?: number, opts?: CmdOpts): Sheet {
+  const finalName = name ?? uniqueSheetName(wb)
+  const err = validateSheetName(wb, finalName)
+  if (err) throw new Error(err)
+  const sheet = new Sheet(newId('sheet'), finalName)
+  wb.transact(opts?.label ?? 'Insert sheet', () => wb.insertSheet(sheet, index ?? wb.sheets.length), o(opts))
+  return sheet
+}
+
+export function renameSheet(wb: Workbook, sheetId: string, name: string, opts?: CmdOpts): void {
+  const sheet = wb.getSheet(sheetId)!
+  const err = validateSheetName(wb, name, sheetId)
+  if (err) throw new Error(err)
+  const oldName = sheet.name
+  if (oldName === name) return
+  wb.transact(opts?.label ?? 'Rename sheet', () => {
+    wb.setSheetProp(sheetId, 'name', name)
+    const change: StructuralChange = { kind: 'renameSheet', sheetId, oldName, newName: name }
+    wb.noteStructural(change)
+    adjustAllFormulas(wb, change)
+  }, o(opts))
+}
+
+export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void {
+  const sheet = wb.getSheet(sheetId)!
+  if (wb.sheets.filter((s) => !s.props.hidden).length <= 1 && !sheet.props.hidden) throw new Error('A workbook must contain at least one visible sheet.')
+  wb.transact(opts?.label ?? 'Delete sheet', () => {
+    const change: StructuralChange = { kind: 'deleteSheet', sheetId, name: sheet.name }
+    adjustAllFormulas(wb, change)
+    wb.removeSheet(sheetId)
+    wb.noteStructural(change)
+  }, o(opts))
+}
+
+export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): Sheet {
+  const src = wb.getSheet(sheetId)!
+  const copy = new Sheet(newId('sheet'), uniqueSheetName(wb, src.name))
+  copy.props = structuredClone({ ...src.props, name: copy.props.name })
+  copy.props.tables = [] // table names must be unique; not copied for now
+  for (const [k, c] of src.cells) copy.cells.set(k, { ...c, value: c.value, spillParent: undefined })
+  for (const [k, v] of src.rowHeights) copy.rowHeights.set(k, v)
+  for (const [k, v] of src.colWidths) copy.colWidths.set(k, v)
+  for (const v of src.hiddenRows) copy.hiddenRows.add(v)
+  for (const v of src.hiddenCols) copy.hiddenCols.add(v)
+  for (const [k, v] of src.rowStyles) copy.rowStyles.set(k, v)
+  for (const [k, v] of src.colStyles) copy.colStyles.set(k, v)
+  for (const [k, v] of src.comments) copy.comments.set(k, structuredClone(v))
+  for (const [k, v] of src.hyperlinks) copy.hyperlinks.set(k, { ...v })
+  wb.transact(opts?.label ?? 'Duplicate sheet', () => wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1), o(opts))
+  return copy
+}
+
+// ---------------------------------------------------------------------------
+// Copy / paste / move
+// ---------------------------------------------------------------------------
+
+export type PasteMode = 'all' | 'values' | 'formulas' | 'formats' | 'valuesAndFormats' | 'noBorders'
+
+export interface ClipboardCell {
+  value: CellValue
+  formula?: string
+  styleId?: number
+}
+
+/** A snapshot of a range, independent of later edits (what Ctrl+C captures). */
+export interface ClipboardData {
+  sourceSheetId: string
+  source: RangeAddress
+  cells: (ClipboardCell | null)[][]
+  merges: RangeAddress[]
+}
+
+export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress): ClipboardData {
+  const sheet = wb.getSheet(sheetId)!
+  const { rows, cols } = rangeSize(range)
+  const cells: (ClipboardCell | null)[][] = []
+  for (let i = 0; i < rows; i++) {
+    const row: (ClipboardCell | null)[] = []
+    for (let j = 0; j < cols; j++) {
+      const c = sheet.getCell(range.start.row + i, range.start.col + j)
+      row.push(c ? { value: c.value, formula: c.formula, styleId: c.styleId } : null)
+    }
+    cells.push(row)
+  }
+  const merges = sheet.props.merges.filter(
+    (m) => m.start.row >= range.start.row && m.end.row <= range.end.row && m.start.col >= range.start.col && m.end.col <= range.end.col
+  )
+  return { sourceSheetId: sheetId, source: range, cells, merges }
+}
+
+/**
+ * Paste a snapshot at `dest` (top-left). If `dest` is a larger range that is a
+ * multiple of the clip size, the clip is tiled (like Excel).
+ */
+export function pasteRange(
+  wb: Workbook,
+  sheetId: string,
+  dest: RangeAddress,
+  clip: ClipboardData,
+  mode: PasteMode = 'all',
+  transpose = false,
+  opts?: CmdOpts
+): RangeAddress {
+  const srcRows = clip.cells.length
+  const srcCols = clip.cells[0]?.length ?? 0
+  const h = transpose ? srcCols : srcRows
+  const w = transpose ? srcRows : srcCols
+  const d = rangeSize(dest)
+  const tilesR = d.rows % h === 0 ? d.rows / h : 1
+  const tilesC = d.cols % w === 0 ? d.cols / w : 1
+  const sheet = wb.getSheet(sheetId)!
+  const engine = wb.engine
+  wb.transact(opts?.label ?? 'Paste', () => {
+    for (let tr = 0; tr < tilesR; tr++) {
+      for (let tc = 0; tc < tilesC; tc++) {
+        for (let i = 0; i < h; i++) {
+          for (let j = 0; j < w; j++) {
+            const src = transpose ? clip.cells[j][i] : clip.cells[i][j]
+            const row = dest.start.row + tr * h + i
+            const col = dest.start.col + tc * w + j
+            if (row >= MAX_ROWS || col >= MAX_COLS) continue
+            const srcAddr = { row: clip.source.start.row + (transpose ? j : i), col: clip.source.start.col + (transpose ? i : j) }
+            const existing = sheet.getCell(row, col)
+            let formula = src?.formula
+            if (formula !== undefined && engine) formula = engine.translateFormula(formula, srcAddr, { row, col })
+            let data: CellData | undefined
+            switch (mode) {
+              case 'all':
+              case 'noBorders': {
+                let styleId = src?.styleId
+                if (mode === 'noBorders' && styleId) styleId = wb.styles.intern({ ...wb.styles.get(styleId), border: undefined })
+                data = src ? { value: formula !== undefined ? null : src.value, formula, styleId } : undefined
+                break
+              }
+              case 'values':
+                data = { value: src?.value ?? null, styleId: existing?.styleId }
+                break
+              case 'formulas':
+                data = { value: formula !== undefined ? null : (src?.value ?? null), formula, styleId: existing?.styleId }
+                break
+              case 'formats':
+                data = existing ? { ...toCellData(existing), styleId: src?.styleId } : src?.styleId ? { value: null, styleId: src.styleId } : undefined
+                break
+              case 'valuesAndFormats':
+                data = src ? { value: src.value, styleId: src.styleId } : undefined
+                break
+            }
+            if (data && !data.styleId) delete data.styleId
+            if (data && data.formula === undefined) delete data.formula
+            wb.setCell(sheetId, row, col, data)
+          }
+        }
+        if ((mode === 'all' || mode === 'formats') && !transpose && clip.merges.length) {
+          const dr = dest.start.row + tr * h - clip.source.start.row
+          const dc = dest.start.col + tc * w - clip.source.start.col
+          const moved = clip.merges.map((m) => ({
+            start: { row: m.start.row + dr, col: m.start.col + dc },
+            end: { row: m.end.row + dr, col: m.end.col + dc }
+          }))
+          const keep = sheet.props.merges.filter((m) => !moved.some((n) => rangesIntersect(m, n)))
+          wb.setSheetProp(sheetId, 'merges', [...keep, ...moved])
+        }
+      }
+    }
+  }, o(opts))
+  return {
+    start: dest.start,
+    end: { row: Math.min(MAX_ROWS - 1, dest.start.row + h * tilesR - 1), col: Math.min(MAX_COLS - 1, dest.start.col + w * tilesC - 1) }
+  }
+}
+
+/** Cut + paste: moves cells and rewrites references that pointed at them. */
+export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress, toSheetId: string, toTopLeft: CellAddress, opts?: CmdOpts): void {
+  const clip = snapshotRange(wb, fromSheetId, from)
+  const dRow = toTopLeft.row - from.start.row
+  const dCol = toTopLeft.col - from.start.col
+  if (dRow === 0 && dCol === 0 && fromSheetId === toSheetId) return
+  const size = rangeSize(from)
+  const dest = { start: toTopLeft, end: { row: toTopLeft.row + size.rows - 1, col: toTopLeft.col + size.cols - 1 } }
+  wb.transact(opts?.label ?? 'Move cells', () => {
+    clearRange(wb, fromSheetId, from, 'all')
+    const fromSheet = wb.getSheet(fromSheetId)!
+    wb.setSheetProp(fromSheetId, 'merges', fromSheet.props.merges.filter((m) => !rangesIntersect(m, from)))
+    // Moved formulas keep their references exactly (no relative shift) — paste raw.
+    const toSheet = wb.getSheet(toSheetId)!
+    clip.cells.forEach((row, i) =>
+      row.forEach((c, j) => {
+        const data: CellData | undefined = c ? { value: c.formula !== undefined ? null : c.value, formula: c.formula, styleId: c.styleId } : undefined
+        if (data && data.formula === undefined) delete data.formula
+        if (data && !data.styleId) delete data.styleId
+        wb.setCell(toSheetId, dest.start.row + i, dest.start.col + j, data)
+      })
+    )
+    const moved = clip.merges.map((m) => ({ start: { row: m.start.row + dRow, col: m.start.col + dCol }, end: { row: m.end.row + dRow, col: m.end.col + dCol } }))
+    if (moved.length) wb.setSheetProp(toSheetId, 'merges', [...toSheet.props.merges.filter((m) => !moved.some((n) => rangesIntersect(m, n))), ...moved])
+    const change: StructuralChange = { kind: 'moveRange', sheetId: fromSheetId, from, toSheetId, dRow, dCol }
+    wb.noteStructural(change)
+    adjustAllFormulas(wb, change)
+  }, o(opts))
+}
+
+// ---------------------------------------------------------------------------
+// Sort
+// ---------------------------------------------------------------------------
+
+function compareValues(a: CellValue, b: CellValue): number {
+  // Excel ascending order: numbers < text < logicals < errors; blanks always last.
+  const rank = (v: CellValue) => (typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3)
+  const ra = rank(a), rb = rank(b)
+  if (ra !== rb) return ra - rb
+  if (typeof a === 'number' && typeof b === 'number') return a - b
+  if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: false })
+  if (typeof a === 'boolean' && typeof b === 'boolean') return Number(a) - Number(b)
+  return 0
+}
+
+const isBlank = (v: CellValue) => v === null || v === ''
+
+/** Sort the rows of `range` by the given keys (absolute column indices). Stable. */
+export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, keys: SortKey[], hasHeader = false, opts?: CmdOpts): void {
+  const sheet = wb.getSheet(sheetId)!
+  const body: RangeAddress = hasHeader ? { start: { row: range.start.row + 1, col: range.start.col }, end: range.end } : range
+  if (body.end.row <= body.start.row) return
+  const rows: { src: number; cells: (Cell | undefined)[] }[] = []
+  for (let r = body.start.row; r <= body.end.row; r++) {
+    const cells: (Cell | undefined)[] = []
+    for (let c = body.start.col; c <= body.end.col; c++) cells.push(sheet.getCell(r, c))
+    rows.push({ src: r, cells })
+  }
+  const sorted = rows
+    .map((r, i) => ({ r, i }))
+    .sort((x, y) => {
+      for (const k of keys) {
+        const va = x.r.cells[k.col - body.start.col]?.value ?? null
+        const vb = y.r.cells[k.col - body.start.col]?.value ?? null
+        const ba = isBlank(va), bb = isBlank(vb)
+        if (ba || bb) {
+          if (ba && bb) continue
+          return ba ? 1 : -1
+        }
+        const cmp = compareValues(va, vb)
+        if (cmp !== 0) return k.descending ? -cmp : cmp
+      }
+      return x.i - y.i
+    })
+    .map((x) => x.r)
+  const engine = wb.engine
+  wb.transact(opts?.label ?? 'Sort', () => {
+    sorted.forEach((row, i) => {
+      const destRow = body.start.row + i
+      row.cells.forEach((cell, j) => {
+        const col = body.start.col + j
+        let data: CellData | undefined = cell ? toCellData(cell) : undefined
+        if (data?.formula !== undefined && engine && row.src !== destRow) {
+          data.formula = engine.translateFormula(data.formula, { row: row.src, col }, { row: destRow, col })
+        }
+        wb.setCell(sheetId, destRow, col, data)
+      })
+    })
+  }, o(opts))
+}
+
+// ---------------------------------------------------------------------------
+// Misc helpers used by UI and tools
+// ---------------------------------------------------------------------------
+
+/** The text shown in the formula bar for a cell. Number-formatting is NOT applied here. */
+export function editText(cell: Cell | undefined): string {
+  if (!cell) return ''
+  if (cell.formula !== undefined) return '=' + cell.formula
+  const v = cell.value
+  if (v === null) return ''
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
+  if (typeof v === 'object') return v.code
+  if (typeof v === 'string') {
+    const looksParsed = parseInput(v)
+    return looksParsed.value !== v || looksParsed.formula !== undefined ? "'" + v : v
+  }
+  return String(v)
+}
+
+export { cellKey, normalizeRange }

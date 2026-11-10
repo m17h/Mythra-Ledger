@@ -1,0 +1,190 @@
+/**
+ * Cell editing session: begin / commit / cancel, plus formula point mode.
+ */
+import { normalizeRange, type CellAddress } from '@core/model/address'
+import * as cmd from '@core/commands'
+import { fillSelectionInput } from '@core/commands/fill'
+import { useDoc, activeSheet } from '../state/doc'
+import { useUi, type EditState } from '../state/ui'
+import { canInsertRef, refText } from '../formula/tokens'
+import { focusGrid, revealCell } from '../grid/controller'
+import { moveAfterCommit, hiddenOf } from '../commands/nav'
+import { checkValidation } from '../grid/validation'
+import { expandForMerges, stepAddr } from '../grid/selection'
+
+export function isCellLocked(sheetId: string, row: number, col: number): boolean {
+  const wb = useDoc.getState().workbook
+  const sheet = wb.getSheet(sheetId)
+  if (!sheet?.props.protection?.enabled) return false
+  const st = wb.styles.get(sheet.styleIdAt(row, col))
+  return st.protection?.locked !== false
+}
+
+export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source?: 'cell' | 'bar'; caret?: number } = {}): boolean {
+  const doc = useDoc.getState()
+  const ui = useUi.getState()
+  if (ui.editing) return true
+  const sheet = activeSheet()
+  let { row, col } = doc.selection.active
+  const m = sheet.mergeAt(row, col)
+  if (m) ({ row, col } = m.start)
+  if (isCellLocked(sheet.id, row, col)) {
+    void ui.showMessage('Cellar', 'The cell or chart you\'re trying to change is on a protected sheet. To make a change, unprotect the sheet.')
+    return false
+  }
+  const original = cmd.editText(sheet.getCell(row, col))
+  const text = opts.text ?? original
+  const caret = opts.caret ?? text.length
+  const e: EditState = {
+    sheetId: sheet.id,
+    row,
+    col,
+    text,
+    selStart: caret,
+    selEnd: caret,
+    mode: opts.mode ?? (opts.text !== undefined ? 'enter' : 'edit'),
+    source: opts.source ?? 'cell',
+    point: null,
+    original
+  }
+  ui.set({ editing: e, menu: null })
+  revealCell({ row, col })
+  return true
+}
+
+/** Append missing closing parentheses (outside strings), like Excel. */
+export function autoCloseParens(text: string): string {
+  let depth = 0
+  let inStr = false
+  for (const ch of text) {
+    if (ch === '"') inStr = !inStr
+    else if (!inStr && ch === '(') depth++
+    else if (!inStr && ch === ')') depth = Math.max(0, depth - 1)
+  }
+  return depth > 0 && !inStr ? text + ')'.repeat(depth) : text
+}
+
+function finish(e: EditState): void {
+  useUi.getState().set({ editing: null })
+  const doc = useDoc.getState()
+  if (doc.activeSheetId !== e.sheetId && doc.workbook.getSheet(e.sheetId)) doc.setActiveSheet(e.sheetId)
+  focusGrid()
+}
+
+export function cancelEdit(): void {
+  const e = useUi.getState().editing
+  if (!e) return
+  finish(e)
+}
+
+/**
+ * Commit the edit. Resolves false when blocked (invalid formula or validation
+ * "Stop" rule) — editing then continues.
+ */
+export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, opts: { fill?: boolean } = {}): Promise<boolean> {
+  const ui = useUi.getState()
+  const e = ui.editing
+  if (!e) return true
+  const doc = useDoc.getState()
+  const wb = doc.workbook
+  const sheet = wb.getSheet(e.sheetId)
+  if (!sheet) {
+    finish(e)
+    return true
+  }
+  let text = e.text
+  const isFormula = text.length > 1 && text.startsWith('=')
+  if (isFormula) text = autoCloseParens(text)
+  if (text === e.original && !opts.fill) {
+    finish(e)
+    if (dir) moveAfterCommit(dir)
+    return true
+  }
+  if (isFormula && wb.engine) {
+    const err = wb.engine.validate(text.slice(1))
+    if (err) {
+      await ui.showMessage('Cellar', `There's a problem with this formula.\n\n${err}`)
+      return false
+    }
+  }
+  const failed = checkValidation(wb, sheet, e.row, e.col, text)
+  if (failed) {
+    const title = failed.errorTitle || 'Cellar'
+    const msg = failed.errorMessage || 'This value doesn\'t match the data validation restrictions defined for this cell.'
+    const style = failed.errorStyle ?? 'stop'
+    if (style === 'stop') {
+      const b = await ui.showMessage(title, msg, ['Retry', 'Cancel'])
+      if (b === 'Cancel') cancelEdit()
+      return false
+    }
+    if (style === 'warning') {
+      const b = await ui.showMessage(title, msg + '\n\nContinue?', ['Yes', 'No', 'Cancel'])
+      if (b === 'Cancel') {
+        cancelEdit()
+        return false
+      }
+      if (b === 'No') return false
+    } else {
+      const b = await ui.showMessage(title, msg, ['OK', 'Cancel'])
+      if (b === 'Cancel') {
+        cancelEdit()
+        return false
+      }
+    }
+  }
+  const sel = doc.selection
+  wb.transact('Typing', () => {
+    if (opts.fill) fillSelectionInput(wb, e.sheetId, sel.ranges, { row: e.row, col: e.col }, text)
+    else cmd.setCellInput(wb, e.sheetId, e.row, e.col, text)
+    if (!isFormula && text.includes('\n')) {
+      const r = { start: { row: e.row, col: e.col }, end: { row: e.row, col: e.col } }
+      if (!wb.styles.get(sheet.styleIdAt(e.row, e.col)).alignment?.wrapText) cmd.formatRange(wb, e.sheetId, r, { alignment: { wrapText: true } })
+    }
+  })
+  if (ui.clip && !ui.clip.cut) ui.set({ clip: null })
+  finish(e)
+  if (dir && !opts.fill) moveAfterCommit(dir)
+  return true
+}
+
+// ---------------------------------------------------------------------------
+// Point mode
+// ---------------------------------------------------------------------------
+
+/** True when clicking / arrowing should insert a reference into the formula. */
+export function canPoint(e: EditState | null = useUi.getState().editing): boolean {
+  if (!e || !e.text.startsWith('=')) return false
+  if (e.point && e.selStart === e.point.end && e.selEnd === e.point.end) return true
+  return e.selStart === e.selEnd && canInsertRef(e.text, e.selStart)
+}
+
+export function pointAt(addr: CellAddress, extend: boolean, sheetId = useDoc.getState().activeSheetId, anchorOverride?: CellAddress): void {
+  const ui = useUi.getState()
+  const e = ui.editing
+  if (!e) return
+  const wb = useDoc.getState().workbook
+  const sheet = wb.getSheet(sheetId)
+  if (!sheet) return
+  const active = e.point && e.selStart === e.point.end ? e.point : null
+  const anchor = anchorOverride ?? (extend && active ? active.anchor : addr)
+  const range = expandForMerges(sheet.props.merges, normalizeRange(anchor, addr))
+  const txt = refText(range, sheetId !== e.sheetId ? sheet.name : undefined)
+  const start = active ? active.start : e.selStart
+  const end = active ? active.end : e.selEnd
+  const text = e.text.slice(0, start) + txt + e.text.slice(end)
+  const caret = start + txt.length
+  ui.patchEditing({ text, selStart: caret, selEnd: caret, point: { start, end: caret, anchor, focus: addr, sheetId } })
+}
+
+export function pointMove(dRow: number, dCol: number, extend: boolean): void {
+  const e = useUi.getState().editing
+  if (!e) return
+  const sheetId = useDoc.getState().activeSheetId
+  const sheet = activeSheet()
+  const active = e.point && e.selStart === e.point.end ? e.point : null
+  const base = active ? (extend ? active.focus : active.anchor) : sheetId === e.sheetId ? { row: e.row, col: e.col } : useDoc.getState().selection.active
+  const next = stepAddr(base, dRow, dCol, hiddenOf(sheet))
+  if (extend) pointAt(next, true, sheetId, active ? active.anchor : base)
+  else pointAt(next, false, sheetId)
+  revealCell(next)
+}

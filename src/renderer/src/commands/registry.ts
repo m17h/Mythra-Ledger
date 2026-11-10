@@ -1,0 +1,73 @@
+/**
+ * UI command registry. The keyboard, toolbar, context menus and the native app
+ * menu all dispatch through `run(id, arg)` so behaviour is identical everywhere.
+ */
+export interface CommandDef {
+  id: string
+  label: string
+  run: (arg?: unknown) => void | Promise<void>
+  /** Return false to disable (greyed in menus / ribbon). */
+  enabled?: () => boolean
+  /** Display shortcut, e.g. "Mod+B" (rendered via shortcutLabel). */
+  shortcut?: string
+}
+
+const registry = new Map<string, CommandDef>()
+const listeners = new Set<(id: string) => void>()
+
+export function register(defs: CommandDef[]): void {
+  for (const d of defs) registry.set(d.id, d)
+}
+
+export function getCommand(id: string): CommandDef | undefined {
+  return registry.get(id)
+}
+
+export function allCommands(): CommandDef[] {
+  return [...registry.values()]
+}
+
+export function isEnabled(id: string): boolean {
+  const c = registry.get(id)
+  if (!c) return false
+  try {
+    return c.enabled ? c.enabled() : true
+  } catch {
+    return false
+  }
+}
+
+/** Run a command. Returns false when unknown or disabled. */
+export function run(id: string, arg?: unknown): boolean {
+  const c = registry.get(id)
+  if (!c) {
+    console.warn(`Unknown command: ${id}`)
+    return false
+  }
+  if (c.enabled && !c.enabled()) return false
+  try {
+    const r = c.run(arg)
+    if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch((err) => reportError(id, err))
+  } catch (err) {
+    reportError(id, err)
+  }
+  for (const l of listeners) l(id)
+  return true
+}
+
+/** Observe executed commands (e.g. to refresh UI). */
+export function onCommand(l: (id: string) => void): () => void {
+  listeners.add(l)
+  return () => listeners.delete(l)
+}
+
+let errorReporter: (id: string, message: string) => void = (id, m) => console.error(id, m)
+export function setErrorReporter(fn: (id: string, message: string) => void): void {
+  errorReporter = fn
+}
+
+function reportError(id: string, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err)
+  console.error(`Command ${id} failed`, err)
+  errorReporter(id, message)
+}

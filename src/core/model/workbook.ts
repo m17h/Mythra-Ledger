@@ -1,0 +1,607 @@
+import { cellKey, keyToAddress, type CellAddress } from './address'
+import { Sheet } from './sheet'
+import { StyleTable } from './styles'
+import type {
+  Cell,
+  CellData,
+  CellValue,
+  Comment,
+  DefinedName,
+  Hyperlink,
+  SheetProps,
+  StructuralChange,
+  WorkbookProps
+} from './types'
+
+// ---------------------------------------------------------------------------
+// Change notification
+// ---------------------------------------------------------------------------
+
+export type ChangeOrigin = 'user' | 'claude' | 'import' | 'undo' | 'redo' | 'system'
+
+export interface ChangeSet {
+  origin: ChangeOrigin
+  label?: string
+  /** sheetId -> cell keys whose user data (value/formula/style) changed. */
+  cells: Map<string, Set<number>>
+  /** Sheets whose row/col sizes, hidden state, row/col styles changed. */
+  layout: Set<string>
+  /** Sheets whose SheetProps changed (merges, CF, freeze, name, ...). */
+  sheetProps: Set<string>
+  /** Sheets added/removed/reordered. */
+  sheetList: boolean
+  /** Defined names or workbook props changed. */
+  names: boolean
+  /** Structural operations, in order (insert/delete rows etc.). */
+  structural: StructuralChange[]
+}
+
+function emptyChangeSet(origin: ChangeOrigin, label?: string): ChangeSet {
+  return { origin, label, cells: new Map(), layout: new Set(), sheetProps: new Set(), sheetList: false, names: false, structural: [] }
+}
+
+export type ChangeListener = (change: ChangeSet) => void
+
+/**
+ * Hook implemented by the formula engine. The workbook calls `onChange` after
+ * every committed transaction (and undo/redo) BEFORE notifying listeners, so
+ * listeners always see up-to-date computed values.
+ */
+export interface WorkbookEngine {
+  onChange(change: ChangeSet): void
+  /** Full rebuild of dependency graph + recalculation (after load/import). */
+  rebuild(): void
+  /** Force recalculation (F9). `full` = recalc everything including non-volatile. */
+  recalculate(full?: boolean): void
+  /** Rewrite references inside `formula` (living on sheet `formulaSheetId`) for a structural change. */
+  adjustFormula(formula: string, formulaSheetId: string, change: StructuralChange): string
+  /** Formula text when a formula at `from` is copied/filled to `to` (relative refs shift). */
+  translateFormula(formula: string, from: CellAddress, to: CellAddress): string
+  /** Evaluate an ad-hoc formula (no "=") in the context of a cell. Used for CF, validation, Claude tools. */
+  evaluate(formula: string, sheetId: string, at: CellAddress): CellValue | CellValue[][]
+  /** Returns an error message if the formula has a syntax error, else null. */
+  validate(formula: string): string | null
+}
+
+// ---------------------------------------------------------------------------
+// Undo history
+// ---------------------------------------------------------------------------
+
+interface Op {
+  undo(): void
+  redo(): void
+  /** Mark affected things on a changeset (applies to both directions). */
+  mark(cs: ChangeSet): void
+}
+
+interface HistoryEntry {
+  label: string
+  origin: ChangeOrigin
+  ops: Op[]
+}
+
+let idCounter = 0
+export function newId(prefix = 'id'): string {
+  const rnd = globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Math.random().toString(36).slice(2, 10)
+  return `${prefix}_${rnd}${(idCounter++).toString(36)}`
+}
+
+// ---------------------------------------------------------------------------
+// Workbook
+// ---------------------------------------------------------------------------
+
+/**
+ * The single source of truth for a document.
+ *
+ * Rules:
+ *  - Read anything directly (sheets, cells, styles).
+ *  - Mutate ONLY via the mutation methods below. They must run inside
+ *    `transact()`; if called outside one, a single-op transaction is created.
+ *  - Every mutation is undoable. One `transact()` = one undo step.
+ *  - Computed formula values are written by the engine directly into
+ *    `cell.value` and are NOT part of history.
+ */
+export class Workbook {
+  readonly styles = new StyleTable()
+  sheets: Sheet[] = []
+  names: DefinedName[] = []
+  props: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11 } }
+  engine: WorkbookEngine | null = null
+
+  private listeners = new Set<ChangeListener>()
+  private undoStack: HistoryEntry[] = []
+  private redoStack: HistoryEntry[] = []
+  private current: { entry: HistoryEntry; cs: ChangeSet; depth: number } | null = null
+  private suspendHistory = 0
+  maxHistory = 500
+
+  constructor(opts: { empty?: boolean } = {}) {
+    if (!opts.empty) {
+      const s = new Sheet(newId('sheet'), 'Sheet1')
+      this.sheets.push(s)
+    }
+  }
+
+  // ----- events -------------------------------------------------------------
+
+  on(listener: ChangeListener): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private emit(cs: ChangeSet): void {
+    try {
+      this.engine?.onChange(cs)
+    } catch (err) {
+      console.error('engine.onChange failed', err)
+    }
+    for (const l of this.listeners) l(cs)
+  }
+
+  // ----- lookup -------------------------------------------------------------
+
+  getSheet(id: string): Sheet | undefined {
+    return this.sheets.find((s) => s.id === id)
+  }
+
+  getSheetByName(name: string): Sheet | undefined {
+    const lower = name.toLowerCase()
+    return this.sheets.find((s) => s.name.toLowerCase() === lower)
+  }
+
+  sheetIndex(id: string): number {
+    return this.sheets.findIndex((s) => s.id === id)
+  }
+
+  private sheetOrThrow(id: string): Sheet {
+    const s = this.getSheet(id)
+    if (!s) throw new Error(`Unknown sheet id ${id}`)
+    return s
+  }
+
+  // ----- transactions -------------------------------------------------------
+
+  /**
+   * Run `fn` as one atomic, undoable step. Nested calls join the outer
+   * transaction. If `fn` throws, all ops recorded so far are rolled back.
+   */
+  transact<T>(label: string, fn: () => T, origin: ChangeOrigin = 'user'): T {
+    if (this.current) {
+      this.current.depth++
+      try {
+        return fn()
+      } finally {
+        this.current.depth--
+      }
+    }
+    const entry: HistoryEntry = { label, origin, ops: [] }
+    const cs = emptyChangeSet(origin, label)
+    this.current = { entry, cs, depth: 1 }
+    let result: T
+    try {
+      result = fn()
+    } catch (err) {
+      for (let i = entry.ops.length - 1; i >= 0; i--) entry.ops[i].undo()
+      this.current = null
+      if (entry.ops.length) this.emit(cs)
+      throw err
+    }
+    this.current = null
+    if (entry.ops.length) {
+      if (!this.suspendHistory) {
+        this.undoStack.push(entry)
+        if (this.undoStack.length > this.maxHistory) this.undoStack.shift()
+        this.redoStack = []
+      }
+      this.emit(cs)
+    }
+    return result
+  }
+
+  /** Run mutations without recording history (e.g. file load). Still emits changes. */
+  withoutHistory<T>(fn: () => T, origin: ChangeOrigin = 'import'): T {
+    this.suspendHistory++
+    try {
+      return this.transact('load', fn, origin)
+    } finally {
+      this.suspendHistory--
+    }
+  }
+
+  private record(op: Op): void {
+    if (!this.current) {
+      // Auto-wrap a lone mutation.
+      this.transact('edit', () => this.record(op))
+      return
+    }
+    op.redo()
+    op.mark(this.current.cs)
+    this.current.entry.ops.push(op)
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0
+  }
+  get canRedo(): boolean {
+    return this.redoStack.length > 0
+  }
+  get undoLabel(): string | undefined {
+    return this.undoStack[this.undoStack.length - 1]?.label
+  }
+  get redoLabel(): string | undefined {
+    return this.redoStack[this.redoStack.length - 1]?.label
+  }
+
+  undo(): boolean {
+    const entry = this.undoStack.pop()
+    if (!entry) return false
+    const cs = emptyChangeSet('undo', entry.label)
+    for (let i = entry.ops.length - 1; i >= 0; i--) {
+      entry.ops[i].undo()
+      entry.ops[i].mark(cs)
+    }
+    this.redoStack.push(entry)
+    this.emit(cs)
+    return true
+  }
+
+  redo(): boolean {
+    const entry = this.redoStack.pop()
+    if (!entry) return false
+    const cs = emptyChangeSet('redo', entry.label)
+    for (const op of entry.ops) {
+      op.redo()
+      op.mark(cs)
+    }
+    this.undoStack.push(entry)
+    this.emit(cs)
+    return true
+  }
+
+  clearHistory(): void {
+    this.undoStack = []
+    this.redoStack = []
+  }
+
+  // ----- cell mutations -----------------------------------------------------
+
+  /** Set (or clear with `undefined`) a cell's user data. */
+  setCell(sheetId: string, row: number, col: number, data: CellData | undefined): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    const key = cellKey(row, col)
+    const prev = sheet.cells.get(key)
+    const before: CellData | undefined = prev ? toCellData(prev) : undefined
+    const after = data && !isEmptyData(data) ? { ...data } : undefined
+    if (sameData(before, after)) return
+    const write = (d: CellData | undefined) => {
+      if (!d) sheet.cells.delete(key)
+      else {
+        const existing = sheet.cells.get(key)
+        const cell: Cell = { value: d.value }
+        if (d.formula !== undefined) cell.formula = d.formula
+        if (d.arrayRange) cell.arrayRange = d.arrayRange
+        if (d.styleId) cell.styleId = d.styleId
+        // keep engine-computed value if formula unchanged (engine will recompute anyway)
+        if (existing?.formula && existing.formula === d.formula && d.formula !== undefined) cell.value = existing.value
+        sheet.cells.set(key, cell)
+      }
+    }
+    this.record({
+      redo: () => write(after),
+      undo: () => write(before),
+      mark: (cs) => markCell(cs, sheetId, key)
+    })
+  }
+
+  /** Convenience: change only the style id of a cell, keeping its content. */
+  setCellStyleId(sheetId: string, row: number, col: number, styleId: number): void {
+    const cell = this.sheetOrThrow(sheetId).getCell(row, col)
+    const data: CellData = cell ? toCellData(cell) : { value: null }
+    data.styleId = styleId || undefined
+    this.setCell(sheetId, row, col, data)
+  }
+
+  // ----- layout mutations ---------------------------------------------------
+
+  setRowHeight(sheetId: string, row: number, height: number | undefined): void {
+    this.setMapEntry(sheetId, (s) => s.rowHeights, row, height, 'layout')
+  }
+
+  setColWidth(sheetId: string, col: number, width: number | undefined): void {
+    this.setMapEntry(sheetId, (s) => s.colWidths, col, width, 'layout')
+  }
+
+  setRowStyle(sheetId: string, row: number, styleId: number | undefined): void {
+    this.setMapEntry(sheetId, (s) => s.rowStyles, row, styleId || undefined, 'layout')
+  }
+
+  setColStyle(sheetId: string, col: number, styleId: number | undefined): void {
+    this.setMapEntry(sheetId, (s) => s.colStyles, col, styleId || undefined, 'layout')
+  }
+
+  setRowHidden(sheetId: string, row: number, hidden: boolean): void {
+    this.setSetEntry(sheetId, (s) => s.hiddenRows, row, hidden)
+  }
+
+  setColHidden(sheetId: string, col: number, hidden: boolean): void {
+    this.setSetEntry(sheetId, (s) => s.hiddenCols, col, hidden)
+  }
+
+  setComment(sheetId: string, row: number, col: number, comment: Comment | undefined): void {
+    this.setMapEntry(sheetId, (s) => s.comments, cellKey(row, col), comment, 'cell')
+  }
+
+  setHyperlink(sheetId: string, row: number, col: number, link: Hyperlink | undefined): void {
+    this.setMapEntry(sheetId, (s) => s.hyperlinks, cellKey(row, col), link, 'cell')
+  }
+
+  private setMapEntry<V>(
+    sheetId: string,
+    pick: (s: Sheet) => Map<number, V>,
+    key: number,
+    value: V | undefined,
+    kind: 'layout' | 'cell'
+  ): void {
+    const map = pick(this.sheetOrThrow(sheetId))
+    const before = map.get(key)
+    if (before === value) return
+    const write = (v: V | undefined) => (v === undefined ? map.delete(key) : map.set(key, v))
+    this.record({
+      redo: () => write(value),
+      undo: () => write(before),
+      mark: (cs) => (kind === 'layout' ? cs.layout.add(sheetId) : markCell(cs, sheetId, key))
+    })
+  }
+
+  private setSetEntry(sheetId: string, pick: (s: Sheet) => Set<number>, key: number, present: boolean): void {
+    const set = pick(this.sheetOrThrow(sheetId))
+    if (set.has(key) === present) return
+    const write = (p: boolean) => (p ? set.add(key) : set.delete(key))
+    this.record({ redo: () => write(present), undo: () => write(!present), mark: (cs) => cs.layout.add(sheetId) })
+  }
+
+  // ----- sheet mutations ----------------------------------------------------
+
+  setSheetProp<K extends keyof SheetProps>(sheetId: string, key: K, value: SheetProps[K]): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    const before = sheet.props[key]
+    if (before === value) return
+    this.record({
+      redo: () => {
+        sheet.props = { ...sheet.props, [key]: value }
+      },
+      undo: () => {
+        sheet.props = { ...sheet.props, [key]: before }
+      },
+      mark: (cs) => cs.sheetProps.add(sheetId)
+    })
+  }
+
+  /** Low-level add. Prefer commands.addSheet (handles unique naming). */
+  insertSheet(sheet: Sheet, index = this.sheets.length): void {
+    this.record({
+      redo: () => this.sheets.splice(index, 0, sheet),
+      undo: () => {
+        const i = this.sheets.indexOf(sheet)
+        if (i >= 0) this.sheets.splice(i, 1)
+      },
+      mark: (cs) => {
+        cs.sheetList = true
+        cs.sheetProps.add(sheet.id)
+      }
+    })
+  }
+
+  /** Low-level remove. Prefer commands.deleteSheet (adjusts formulas). */
+  removeSheet(sheetId: string): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    const index = this.sheets.indexOf(sheet)
+    this.record({
+      redo: () => {
+        const i = this.sheets.indexOf(sheet)
+        if (i >= 0) this.sheets.splice(i, 1)
+      },
+      undo: () => this.sheets.splice(index, 0, sheet),
+      mark: (cs) => {
+        cs.sheetList = true
+        cs.sheetProps.add(sheetId)
+      }
+    })
+  }
+
+  moveSheet(sheetId: string, toIndex: number): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    const from = this.sheets.indexOf(sheet)
+    if (from === toIndex) return
+    const move = (a: number, b: number) => {
+      this.sheets.splice(a, 1)
+      this.sheets.splice(b, 0, sheet)
+    }
+    this.record({ redo: () => move(from, toIndex), undo: () => move(toIndex, from), mark: (cs) => (cs.sheetList = true) })
+  }
+
+  // ----- names & workbook props --------------------------------------------
+
+  setNames(names: DefinedName[]): void {
+    const before = this.names
+    this.record({ redo: () => (this.names = names), undo: () => (this.names = before), mark: (cs) => (cs.names = true) })
+  }
+
+  setWorkbookProps(props: WorkbookProps): void {
+    const before = this.props
+    this.record({ redo: () => (this.props = props), undo: () => (this.props = before), mark: (cs) => (cs.names = true) })
+  }
+
+  // ----- structural primitives ---------------------------------------------
+
+  /**
+   * Insert `count` empty rows/cols at index `at`, shifting everything at/after
+   * `at` (cells, sizes, hidden flags, row/col styles, comments, links).
+   * Does NOT rewrite formulas, merges, CF etc. — `commands.insertRows` does that.
+   */
+  insertBand(sheetId: string, axis: 'row' | 'col', at: number, count: number): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    const change: StructuralChange =
+      axis === 'row' ? { kind: 'insertRows', sheetId, at, count } : { kind: 'insertCols', sheetId, at, count }
+    this.record({
+      redo: () => shiftBand(sheet, axis, at, count),
+      undo: () => {
+        removeBand(sheet, axis, at, count)
+        shiftBand(sheet, axis, at + count, -count)
+      },
+      mark: (cs) => markStructural(cs, sheetId, change)
+    })
+  }
+
+  /** Delete rows/cols [at, at+count), capturing their contents for undo. */
+  deleteBand(sheetId: string, axis: 'row' | 'col', at: number, count: number): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    const change: StructuralChange =
+      axis === 'row' ? { kind: 'deleteRows', sheetId, at, count } : { kind: 'deleteCols', sheetId, at, count }
+    let captured: BandSnapshot | null = null
+    this.record({
+      redo: () => {
+        captured = removeBand(sheet, axis, at, count)
+        shiftBand(sheet, axis, at + count, -count)
+      },
+      undo: () => {
+        shiftBand(sheet, axis, at, count)
+        if (captured) restoreBand(sheet, captured)
+      },
+      mark: (cs) => markStructural(cs, sheetId, change)
+    })
+  }
+
+  /** Record a structural change marker with no data effect (e.g. rename/move notifications for the engine). */
+  noteStructural(change: StructuralChange): void {
+    this.record({ redo: () => {}, undo: () => {}, mark: (cs) => cs.structural.push(change) })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+export function toCellData(cell: Cell): CellData {
+  // Formula results and engine-spilled values (spillParent) are computed, not user data.
+  const d: CellData = { value: cell.formula !== undefined || cell.spillParent !== undefined ? null : cell.value }
+  if (cell.formula !== undefined) d.formula = cell.formula
+  if (cell.arrayRange) d.arrayRange = cell.arrayRange
+  if (cell.styleId) d.styleId = cell.styleId
+  return d
+}
+
+function isEmptyData(d: CellData): boolean {
+  return (d.value === null || d.value === '') && d.formula === undefined && !d.styleId && !d.arrayRange
+}
+
+function sameData(a: CellData | undefined, b: CellData | undefined): boolean {
+  if (!a || !b) return a === b
+  return (
+    a.formula === b.formula &&
+    (a.styleId ?? 0) === (b.styleId ?? 0) &&
+    JSON.stringify(a.value) === JSON.stringify(b.value) &&
+    JSON.stringify(a.arrayRange) === JSON.stringify(b.arrayRange)
+  )
+}
+
+function markCell(cs: ChangeSet, sheetId: string, key: number): void {
+  let set = cs.cells.get(sheetId)
+  if (!set) cs.cells.set(sheetId, (set = new Set()))
+  set.add(key)
+}
+
+function markStructural(cs: ChangeSet, sheetId: string, change: StructuralChange): void {
+  cs.structural.push(change)
+  cs.layout.add(sheetId)
+  cs.sheetProps.add(sheetId)
+}
+
+interface BandSnapshot {
+  axis: 'row' | 'col'
+  cells: [number, Cell][]
+  sizes: [number, number][]
+  hidden: number[]
+  styles: [number, number][]
+  comments: [number, Comment][]
+  links: [number, Hyperlink][]
+}
+
+function axisMaps(sheet: Sheet, axis: 'row' | 'col') {
+  return axis === 'row'
+    ? { sizes: sheet.rowHeights, hidden: sheet.hiddenRows, styles: sheet.rowStyles }
+    : { sizes: sheet.colWidths, hidden: sheet.hiddenCols, styles: sheet.colStyles }
+}
+
+function coord(key: number, axis: 'row' | 'col'): number {
+  const a = keyToAddress(key)
+  return axis === 'row' ? a.row : a.col
+}
+
+function moveKey(key: number, axis: 'row' | 'col', delta: number): number {
+  const a = keyToAddress(key)
+  return axis === 'row' ? cellKey(a.row + delta, a.col) : cellKey(a.row, a.col + delta)
+}
+
+function shiftKeyed<V>(map: Map<number, V>, axis: 'row' | 'col', from: number, delta: number): void {
+  const moving: [number, V][] = []
+  for (const [k, v] of map) if (coord(k, axis) >= from) moving.push([k, v])
+  for (const [k] of moving) map.delete(k)
+  for (const [k, v] of moving) map.set(moveKey(k, axis, delta), v)
+}
+
+function shiftIndexMap<V>(map: Map<number, V>, from: number, delta: number): void {
+  const moving: [number, V][] = []
+  for (const [k, v] of map) if (k >= from) moving.push([k, v])
+  for (const [k] of moving) map.delete(k)
+  for (const [k, v] of moving) map.set(k + delta, v)
+}
+
+function shiftIndexSet(set: Set<number>, from: number, delta: number): void {
+  const moving = [...set].filter((k) => k >= from)
+  for (const k of moving) set.delete(k)
+  for (const k of moving) set.add(k + delta)
+}
+
+/** Shift everything at index >= from by delta along axis. */
+function shiftBand(sheet: Sheet, axis: 'row' | 'col', from: number, delta: number): void {
+  shiftKeyed(sheet.cells, axis, from, delta)
+  shiftKeyed(sheet.comments, axis, from, delta)
+  shiftKeyed(sheet.hyperlinks, axis, from, delta)
+  const m = axisMaps(sheet, axis)
+  shiftIndexMap(m.sizes, from, delta)
+  shiftIndexMap(m.styles, from, delta)
+  shiftIndexSet(m.hidden, from, delta)
+}
+
+function removeBand(sheet: Sheet, axis: 'row' | 'col', at: number, count: number): BandSnapshot {
+  const inBand = (i: number) => i >= at && i < at + count
+  const take = <V>(map: Map<number, V>, keyed: boolean): [number, V][] => {
+    const out: [number, V][] = []
+    for (const [k, v] of map) if (inBand(keyed ? coord(k, axis) : k)) out.push([k, v])
+    for (const [k] of out) map.delete(k)
+    return out
+  }
+  const m = axisMaps(sheet, axis)
+  const hidden = [...m.hidden].filter(inBand)
+  for (const h of hidden) m.hidden.delete(h)
+  return {
+    axis,
+    cells: take(sheet.cells, true),
+    comments: take(sheet.comments, true),
+    links: take(sheet.hyperlinks, true),
+    sizes: take(m.sizes, false),
+    styles: take(m.styles, false),
+    hidden
+  }
+}
+
+function restoreBand(sheet: Sheet, snap: BandSnapshot): void {
+  const m = axisMaps(sheet, snap.axis)
+  for (const [k, v] of snap.cells) sheet.cells.set(k, v)
+  for (const [k, v] of snap.comments) sheet.comments.set(k, v)
+  for (const [k, v] of snap.links) sheet.hyperlinks.set(k, v)
+  for (const [k, v] of snap.sizes) m.sizes.set(k, v)
+  for (const [k, v] of snap.styles) m.styles.set(k, v)
+  for (const h of snap.hidden) m.hidden.add(h)
+}

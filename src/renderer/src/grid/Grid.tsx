@@ -1,0 +1,928 @@
+/**
+ * The virtualized canvas grid: drawing, scrolling, pointer interaction,
+ * keyboard focus, and DOM overlays (cell editor, validation list, tooltips).
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { MAX_COLS, MAX_ROWS, normalizeRange, type CellAddress, type RangeAddress } from '@core/model/address'
+import * as cmd from '@core/commands'
+import { autoFill } from '@core/commands/fill'
+import { useDoc } from '../state/doc'
+import { useUi, modKey } from '../state/ui'
+import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, type Viewport, type Hit } from './layout'
+import { drawGrid, LIGHT_THEME, mergeRect, type Theme } from './render'
+import { drawOverlay, fillHandleRect } from './overlay'
+import { CfEvaluator } from './cf'
+import { gridCtl, notifyViewport } from './controller'
+import { claudeFlash, onFlash, pruneFlash } from '../state/flash'
+import { coloredRefs } from '../formula/tokens'
+import { gridKeyDown } from '../commands/keyboard'
+import { beginEdit, canPoint, commitEdit, pointAt } from '../editing/session'
+import { selectCell, selectRange } from '../commands/nav'
+import { expandForMerges, isWholeCols, isWholeRows } from './selection'
+import { applyPainter, followHyperlink } from '../commands/actions'
+import { autofitColumns, autofitRows } from './autofit'
+import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus'
+import { CellEditor } from '../editing/CellEditor'
+import { GridOverlays } from './GridOverlays'
+import { Scrollbar } from './Scrollbar'
+import { copySelection, pasteClipboard } from '../clipboard/clipboard'
+
+type Drag =
+  | { kind: 'select'; anchor: CellAddress; additive: boolean; base: RangeAddress[] }
+  | { kind: 'cols'; anchor: number; additive: boolean; base: RangeAddress[] }
+  | { kind: 'rows'; anchor: number; additive: boolean; base: RangeAddress[] }
+  | { kind: 'resizeCol'; col: number; startX: number; startSize: number; size: number }
+  | { kind: 'resizeRow'; row: number; startY: number; startSize: number; size: number }
+  | { kind: 'fill'; source: RangeAddress; target: RangeAddress }
+  | { kind: 'move'; source: RangeAddress; grab: CellAddress; target: RangeAddress; copy: boolean }
+  | { kind: 'point'; anchor: CellAddress }
+
+function readTheme(el: HTMLElement): Theme {
+  const cs = getComputedStyle(el)
+  const v = (name: string, fb: string) => cs.getPropertyValue(name).trim() || fb
+  return {
+    bg: v('--grid-bg', LIGHT_THEME.bg),
+    gridline: v('--grid-line', LIGHT_THEME.gridline),
+    text: v('--grid-text', LIGHT_THEME.text),
+    link: v('--grid-link', LIGHT_THEME.link),
+    headerBg: v('--header-bg', LIGHT_THEME.headerBg),
+    headerText: v('--header-text', LIGHT_THEME.headerText),
+    headerBorder: v('--header-border', LIGHT_THEME.headerBorder),
+    headerSelBg: v('--header-sel-bg', LIGHT_THEME.headerSelBg),
+    headerSelText: v('--header-sel-text', LIGHT_THEME.headerSelText),
+    headerFullBg: v('--header-full-bg', LIGHT_THEME.headerFullBg),
+    headerFullText: v('--header-full-text', LIGHT_THEME.headerFullText),
+    accent: v('--accent', LIGHT_THEME.accent),
+    frozenLine: v('--frozen-line', LIGHT_THEME.frozenLine),
+    comment: v('--comment-mark', LIGHT_THEME.comment),
+    claude: v('--claude', LIGHT_THEME.claude)
+  }
+}
+
+export function Grid(): React.JSX.Element {
+  const wb = useDoc((s) => s.workbook)
+  const sheetId = useDoc((s) => s.activeSheetId)
+  const selection = useDoc((s) => s.selection)
+  const version = useDoc((s) => s.version)
+  const layoutVersion = useDoc((s) => s.layoutVersion)
+  const editing = useUi((s) => s.editing)
+  const clip = useUi((s) => s.clip)
+  const showFormulas = useUi((s) => s.showFormulas)
+  const painter = useUi((s) => s.painter)
+  const sheet = wb.getSheet(sheetId) ?? wb.sheets[0]
+  // usedRange scans every cell: compute once per document version, not per scroll frame
+  const usedMemo = useMemo(() => sheet.usedRange(), [sheet, version])
+
+  const hostRef = useRef<HTMLDivElement>(null)
+  const baseRef = useRef<HTMLCanvasElement>(null)
+  const overRef = useRef<HTMLCanvasElement>(null)
+  const sinkRef = useRef<HTMLTextAreaElement>(null)
+  const [size, setSize] = useState({ w: 800, h: 500 })
+  const scroll = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
+  const vpRef = useRef<Viewport | null>(null)
+  const themeRef = useRef<Theme>(LIGHT_THEME)
+  const drag = useRef<Drag | null>(null)
+  const lastPointer = useRef<{ x: number; y: number; ctrl: boolean; shift: boolean } | null>(null)
+  const autoScrollTimer = useRef<number | null>(null)
+  const pending = useRef({ base: false, over: false, raf: 0 })
+  const antsPhase = useRef(0)
+  const [, forceRender] = useState(0)
+  const [resizeTip, setResizeTip] = useState<{ x: number; y: number; text: string } | null>(null)
+  const [cursor, setCursor] = useState('cell')
+  const [scrollState, setScrollState] = useState({ x: 0, y: 0 })
+
+  // --------------------------------------------------------------------------
+  // viewport
+  // --------------------------------------------------------------------------
+
+  const computeViewport = useCallback((): Viewport => {
+    const zoom = sheet.props.zoom || 1
+    const { rows, cols } = buildAxes(sheet, zoom, layoutVersion)
+    const showHeaders = sheet.props.showHeaders
+    const headerH = showHeaders ? Math.round(20 * zoom) : 0
+    const approxLast = rows.indexAt(scroll.current.y + rows.offset(sheet.props.freeze?.rows ?? 0) + size.h)
+    const headerW = showHeaders ? rowHeaderWidth(approxLast, zoom) : 0
+    const fr = Math.min(sheet.props.freeze?.rows ?? 0, MAX_ROWS - 1)
+    const fc = Math.min(sheet.props.freeze?.cols ?? 0, MAX_COLS - 1)
+    return { geom: { rows, cols, zoom, headerW, headerH, frozenRows: fr, frozenCols: fc }, width: size.w, height: size.h, scrollX: scroll.current.x, scrollY: scroll.current.y }
+  }, [sheet, layoutVersion, size.w, size.h])
+
+  const clampScroll = useCallback((vp: Viewport, x: number, y: number) => {
+    const g = vp.geom
+    const f = frozenSize(g)
+    const maxX = Math.max(0, g.cols.total - g.cols.offset(g.frozenCols) - (vp.width - g.headerW - f.w))
+    const maxY = Math.max(0, g.rows.total - g.rows.offset(g.frozenRows) - (vp.height - g.headerH - f.h))
+    return { x: Math.max(0, Math.min(maxX, x)), y: Math.max(0, Math.min(maxY, y)) }
+  }, [])
+
+  // --------------------------------------------------------------------------
+  // drawing
+  // --------------------------------------------------------------------------
+
+  const stateRef = useRef({ wb, sheet, selection, editing, clip, showFormulas })
+  stateRef.current = { wb, sheet, selection, editing, clip, showFormulas }
+  const cfRef = useRef<{ key: string; ev: CfEvaluator } | null>(null)
+  const previewRef = useRef<{ fill: RangeAddress | null; move: RangeAddress | null; guide: { x?: number; y?: number } | null }>({ fill: null, move: null, guide: null })
+
+  const draw = useCallback(() => {
+    const p = pending.current
+    p.raf = 0
+    const vp = computeViewport()
+    vpRef.current = vp
+    const dpr = window.devicePixelRatio || 1
+    const st = stateRef.current
+    const theme = themeRef.current
+    if (p.base && baseRef.current) {
+      p.base = false
+      const canvas = baseRef.current
+      const ctx = canvas.getContext('2d')!
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const cfKey = `${st.sheet.id}:${useDoc.getState().version}`
+      if (!cfRef.current || cfRef.current.key !== cfKey) cfRef.current = { key: cfKey, ev: new CfEvaluator(st.wb, st.sheet) }
+      const af = st.sheet.props.autoFilter
+      const now = performance.now()
+      const { animating } = drawGrid(ctx, {
+        wb: st.wb,
+        sheet: st.sheet,
+        vp,
+        theme,
+        selection: st.selection,
+        showFormulas: st.showFormulas,
+        editingCell: st.editing && st.editing.sheetId === st.sheet.id ? { row: st.editing.row, col: st.editing.col } : null,
+        cf: cfRef.current.ev,
+        flash: claudeFlash.get(st.sheet.id),
+        now,
+        filterButtons: af
+          ? {
+              row: af.range.start.row,
+              first: af.range.start.col,
+              last: af.range.end.col,
+              filtered: new Set(Object.entries(af.columns).filter(([, f]) => f && (f.values || f.custom?.length || f.top10)).map(([k]) => +k))
+            }
+          : null
+      })
+      if (animating || pruneFlash(now)) {
+        p.base = true
+        if (!p.raf) p.raf = requestAnimationFrame(draw)
+      }
+      notifyViewport()
+    }
+    if (p.over && overRef.current) {
+      p.over = false
+      const ctx = overRef.current.getContext('2d')!
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const e = st.editing
+      const refs: { range: RangeAddress; color: string; dashed?: boolean }[] = []
+      if (e && e.text.startsWith('=')) {
+        for (const r of coloredRefs(e.text)) {
+          const onSheet = r.token.sheet ? st.wb.getSheetByName(r.token.sheet)?.id === st.sheet.id : e.sheetId === st.sheet.id
+          if (onSheet && r.token.range) refs.push({ range: r.token.range, color: r.color, dashed: !!e.point && r.token.start === e.point.start })
+        }
+      }
+      const a = st.selection.active
+      const activeRange = st.sheet.mergeAt(a.row, a.col) ?? { start: a, end: a }
+      const spill = spillRange(st.sheet, a)
+      drawOverlay(ctx, {
+        vp,
+        theme,
+        selection: st.selection,
+        showSelection: !(e && e.sheetId !== st.sheet.id),
+        showFillHandle: !e,
+        ants: st.clip && st.clip.sheetId === st.sheet.id ? { range: st.clip.range, phase: antsPhase.current } : null,
+        refs,
+        fillPreview: previewRef.current.fill,
+        movePreview: previewRef.current.move,
+        spill,
+        editing: !!e,
+        activeRange
+      })
+      const guide = previewRef.current.guide
+      if (guide) {
+        ctx.fillStyle = theme.accent
+        if (guide.x !== undefined) ctx.fillRect(Math.round(guide.x), 0, 1, vp.height)
+        if (guide.y !== undefined) ctx.fillRect(0, Math.round(guide.y), vp.width, 1)
+      }
+    }
+  }, [computeViewport])
+
+  const invalidate = useCallback((base = true) => {
+    const p = pending.current
+    if (base) p.base = true
+    p.over = true
+    if (!p.raf) p.raf = requestAnimationFrame(draw)
+  }, [draw])
+
+  // canvas sizing
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    themeRef.current = readTheme(host)
+    const ro = new ResizeObserver(() => {
+      const r = host.getBoundingClientRect()
+      setSize({ w: Math.max(50, Math.floor(r.width)), h: Math.max(50, Math.floor(r.height)) })
+    })
+    ro.observe(host)
+    return () => ro.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    const dpr = window.devicePixelRatio || 1
+    for (const c of [baseRef.current, overRef.current]) {
+      if (!c) continue
+      c.width = Math.round(size.w * dpr)
+      c.height = Math.round(size.h * dpr)
+      c.style.width = `${size.w}px`
+      c.style.height = `${size.h}px`
+    }
+    invalidate()
+  }, [size, invalidate])
+
+  // DPR changes (moving between monitors)
+  useEffect(() => {
+    let mq: MediaQueryList | null = null
+    const listen = () => {
+      mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+      const handler = () => {
+        setSize((s) => ({ ...s }))
+        mq?.removeEventListener('change', handler)
+        listen()
+      }
+      mq.addEventListener('change', handler)
+    }
+    listen()
+  }, [])
+
+  // restore per-sheet scroll on sheet switch
+  useEffect(() => {
+    const saved = useUi.getState().scroll[sheetId]
+    scroll.current = saved ? { ...saved } : { x: 0, y: 0 }
+    setScrollState({ ...scroll.current })
+    invalidate()
+    return () => {
+      useUi.getState().set({ scroll: { ...useUi.getState().scroll, [sheetId]: { ...scroll.current } } })
+    }
+  }, [sheetId, invalidate])
+
+  useEffect(() => invalidate(), [version, layoutVersion, selection, editing, showFormulas, sheet, invalidate])
+  useEffect(() => invalidate(false), [clip, invalidate])
+  useEffect(() => onFlash(() => invalidate()), [invalidate])
+
+  // marching ants animation
+  useEffect(() => {
+    if (!clip) return
+    const t = window.setInterval(() => {
+      antsPhase.current = (antsPhase.current + 1) % 8
+      invalidate(false)
+    }, 90)
+    return () => window.clearInterval(t)
+  }, [clip, invalidate])
+
+  // --------------------------------------------------------------------------
+  // scrolling & reveal
+  // --------------------------------------------------------------------------
+
+  const setScroll = useCallback((x: number, y: number) => {
+    const vp = vpRef.current ?? computeViewport()
+    const c = clampScroll(vp, x, y)
+    if (c.x === scroll.current.x && c.y === scroll.current.y) return
+    scroll.current = c
+    setScrollState(c)
+    invalidate()
+  }, [clampScroll, computeViewport, invalidate])
+
+  const reveal = useCallback((addr: CellAddress) => {
+    const vp = computeViewport()
+    const m = sheet.mergeAt(addr.row, addr.col)
+    const target = m ? m.start : addr
+    const s = scrollToReveal(vp, target.row, target.col)
+    setScroll(s.scrollX, s.scrollY)
+  }, [computeViewport, setScroll, sheet])
+
+  const focus = useCallback(() => {
+    if (!useUi.getState().editing) sinkRef.current?.focus({ preventScroll: true })
+  }, [])
+
+  useEffect(() => {
+    gridCtl.current = {
+      focus,
+      reveal,
+      viewport: () => vpRef.current ?? computeViewport(),
+      clientRect: (range) => {
+        const host = hostRef.current
+        const vp = vpRef.current
+        if (!host || !vp) return null
+        const b = host.getBoundingClientRect()
+        const r = rangeRect(vp, range)
+        return { x: r.x + b.left, y: r.y + b.top, w: r.w, h: r.h }
+      },
+      redraw: () => invalidate()
+    }
+    return () => {
+      gridCtl.current = null
+    }
+  }, [focus, reveal, computeViewport, invalidate])
+
+  useEffect(() => {
+    if (!editing) focus()
+  }, [editing, focus, sheetId])
+
+  // wheel
+  useEffect(() => {
+    const el = overRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      if (e.ctrlKey || e.metaKey) {
+        const z = sheet.props.zoom || 1
+        const next = Math.max(0.1, Math.min(4, Math.round((z * (e.deltaY < 0 ? 1.1 : 1 / 1.1)) * 100) / 100))
+        wb.withoutHistory(() => wb.setSheetProp(sheet.id, 'zoom', next), 'system')
+        return
+      }
+      const vp = vpRef.current ?? computeViewport()
+      const unit = e.deltaMode === 1 ? vp.geom.rows.defaultSize : e.deltaMode === 2 ? vp.height : 1
+      let dx = e.deltaX * unit
+      let dy = e.deltaY * unit
+      if (e.shiftKey && !dx) {
+        dx = dy
+        dy = 0
+      }
+      setScroll(scroll.current.x + dx, scroll.current.y + dy)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [computeViewport, setScroll, sheet, wb])
+
+  // --------------------------------------------------------------------------
+  // pointer interaction
+  // --------------------------------------------------------------------------
+
+  const localPoint = (e: { clientX: number; clientY: number }) => {
+    const b = overRef.current!.getBoundingClientRect()
+    return { x: e.clientX - b.left, y: e.clientY - b.top }
+  }
+
+  const doc = () => useDoc.getState()
+
+  const topVisibleRow = () => {
+    const vp = vpRef.current ?? computeViewport()
+    return vp.geom.frozenRows > 0 ? 0 : visibleSpan(vp).rows.first
+  }
+  const leftVisibleCol = () => {
+    const vp = vpRef.current ?? computeViewport()
+    return vp.geom.frozenCols > 0 ? 0 : visibleSpan(vp).cols.first
+  }
+
+  const applyDrag = useCallback((x: number, y: number, ctrl: boolean) => {
+    const d = drag.current
+    const vp = vpRef.current
+    if (!d || !vp) return
+    const hit = hitTest(vp, x, y)
+    const merges = sheet.props.merges
+    switch (d.kind) {
+      case 'select': {
+        const r = expandForMerges(merges, normalizeRange(d.anchor, { row: hit.row, col: hit.col }))
+        doc().setSelection({ active: d.anchor, ranges: [...d.base, r] })
+        break
+      }
+      case 'cols': {
+        const r = { start: { row: 0, col: Math.min(d.anchor, hit.col) }, end: { row: MAX_ROWS - 1, col: Math.max(d.anchor, hit.col) } }
+        doc().setSelection({ active: { row: topVisibleRow(), col: d.anchor }, ranges: [...d.base, r] })
+        break
+      }
+      case 'rows': {
+        const r = { start: { row: Math.min(d.anchor, hit.row), col: 0 }, end: { row: Math.max(d.anchor, hit.row), col: MAX_COLS - 1 } }
+        doc().setSelection({ active: { row: d.anchor, col: leftVisibleCol() }, ranges: [...d.base, r] })
+        break
+      }
+      case 'resizeCol': {
+        const left = cellRect(vp, 0, d.col).x
+        const size = Math.max(0, Math.round((x - left) / vp.geom.zoom))
+        d.size = size
+        previewRef.current.guide = { x: left + size * vp.geom.zoom }
+        setResizeTip({ x: x + 12, y: 4, text: `Width: ${(size / 7.6).toFixed(2)} (${size} pixels)` })
+        invalidate(false)
+        break
+      }
+      case 'resizeRow': {
+        const top = cellRect(vp, d.row, 0).y
+        const size = Math.max(0, Math.round((y - top) / vp.geom.zoom))
+        d.size = size
+        previewRef.current.guide = { y: top + size * vp.geom.zoom }
+        setResizeTip({ x: 4, y: y + 12, text: `Height: ${(size * 0.75).toFixed(2)} (${size} pixels)` })
+        invalidate(false)
+        break
+      }
+      case 'fill': {
+        const S = d.source
+        const P = { row: hit.row, col: hit.col }
+        const dv = P.row > S.end.row ? P.row - S.end.row : P.row < S.start.row ? S.start.row - P.row : 0
+        const dh = P.col > S.end.col ? P.col - S.end.col : P.col < S.start.col ? S.start.col - P.col : 0
+        let t: RangeAddress
+        if (dv === 0 && dh === 0) t = { start: S.start, end: { row: Math.max(S.start.row, Math.min(S.end.row, P.row)), col: S.end.col } }
+        else if (dv >= dh) t = P.row > S.end.row ? { start: S.start, end: { row: P.row, col: S.end.col } } : { start: { row: P.row, col: S.start.col }, end: S.end }
+        else t = P.col > S.end.col ? { start: S.start, end: { row: S.end.row, col: P.col } } : { start: { row: S.start.row, col: P.col }, end: S.end }
+        d.target = t
+        previewRef.current.fill = t
+        invalidate(false)
+        break
+      }
+      case 'move': {
+        const dr = hit.row - d.grab.row
+        const dc = hit.col - d.grab.col
+        const rows = d.source.end.row - d.source.start.row
+        const cols = d.source.end.col - d.source.start.col
+        const sr = Math.max(0, Math.min(MAX_ROWS - 1 - rows, d.source.start.row + dr))
+        const sc = Math.max(0, Math.min(MAX_COLS - 1 - cols, d.source.start.col + dc))
+        d.target = { start: { row: sr, col: sc }, end: { row: sr + rows, col: sc + cols } }
+        d.copy = ctrl
+        previewRef.current.move = d.target
+        invalidate(false)
+        break
+      }
+      case 'point':
+        pointAt({ row: hit.row, col: hit.col }, true, sheet.id, d.anchor)
+        break
+    }
+  }, [sheet, invalidate])
+
+  const stopAutoScroll = () => {
+    if (autoScrollTimer.current) window.clearInterval(autoScrollTimer.current)
+    autoScrollTimer.current = null
+  }
+
+  const autoScroll = useCallback(() => {
+    const lp = lastPointer.current
+    const vp = vpRef.current
+    if (!lp || !vp || !drag.current) return
+    const g = vp.geom
+    const f = frozenSize(g)
+    let dx = 0
+    let dy = 0
+    const k = drag.current.kind
+    const horiz = k !== 'rows' && k !== 'resizeRow' && k !== 'resizeCol'
+    const vert = k !== 'cols' && k !== 'resizeCol' && k !== 'resizeRow'
+    if (horiz) {
+      if (lp.x > vp.width - 4) dx = Math.min(200, (lp.x - vp.width + 4) * 1.5)
+      else if (lp.x < g.headerW + f.w && scroll.current.x > 0) dx = -Math.min(200, (g.headerW + f.w - lp.x + 4) * 1.5)
+    }
+    if (vert) {
+      if (lp.y > vp.height - 4) dy = Math.min(300, (lp.y - vp.height + 4) * 1.5)
+      else if (lp.y < g.headerH + f.h && scroll.current.y > 0) dy = -Math.min(300, (g.headerH + f.h - lp.y + 4) * 1.5)
+    }
+    if (dx || dy) {
+      setScroll(scroll.current.x + dx, scroll.current.y + dy)
+      vpRef.current = computeViewport()
+      applyDrag(lp.x, lp.y, lp.ctrl)
+    }
+  }, [applyDrag, computeViewport, setScroll])
+
+  const onPointerDown = useCallback(async (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.button !== 2) return
+    const vp = vpRef.current ?? computeViewport()
+    const { x, y } = localPoint(e)
+    const hit = hitTest(vp, x, y)
+    const ctrl = modKey(e)
+    const st = doc()
+    const sel = st.selection
+    const ui = useUi.getState()
+    ui.set({ menu: null, filterMenu: null })
+    if (e.button === 2) {
+      // right click: select under pointer when outside current selection
+      const inside = sel.ranges.some((r) => hit.row >= r.start.row && hit.row <= r.end.row && hit.col >= r.start.col && hit.col <= r.end.col)
+      if (!inside && !ui.editing) {
+        if (hit.zone === 'colHeader') st.setSelection({ active: { row: topVisibleRow(), col: hit.col }, ranges: [{ start: { row: 0, col: hit.col }, end: { row: MAX_ROWS - 1, col: hit.col } }] })
+        else if (hit.zone === 'rowHeader') st.setSelection({ active: { row: hit.row, col: leftVisibleCol() }, ranges: [{ start: { row: hit.row, col: 0 }, end: { row: hit.row, col: MAX_COLS - 1 } }] })
+        else if (hit.zone === 'cell') selectCell({ row: hit.row, col: hit.col }, false)
+      }
+      return
+    }
+    overRef.current?.setPointerCapture(e.pointerId)
+    lastPointer.current = { x, y, ctrl, shift: e.shiftKey }
+
+    // editing: point mode or commit
+    if (ui.editing) {
+      if (hit.zone === 'cell' && canPoint()) {
+        e.preventDefault()
+        const ed = ui.editing
+        const anchor = e.shiftKey && ed.point ? ed.point.anchor : { row: hit.row, col: hit.col }
+        pointAt({ row: hit.row, col: hit.col }, e.shiftKey, sheet.id, e.shiftKey ? anchor : undefined)
+        drag.current = { kind: 'point', anchor }
+        return
+      }
+      if (hit.zone === 'cell' && ui.editing.sheetId === sheet.id && ui.editing.row === hit.row && ui.editing.col === hit.col) return
+      const ok = await commitEdit(null)
+      if (!ok) return
+    }
+
+    if (hit.zone === 'corner') {
+      st.setSelection({ active: sel.active, ranges: [{ start: { row: 0, col: 0 }, end: { row: MAX_ROWS - 1, col: MAX_COLS - 1 } }] })
+      return
+    }
+    if (hit.zone === 'colHeader') {
+      if (hit.resizeCol >= 0) {
+        drag.current = { kind: 'resizeCol', col: hit.resizeCol, startX: x, startSize: sheet.colWidth(hit.resizeCol), size: sheet.colWidth(hit.resizeCol) }
+        return
+      }
+      const base = ctrl ? sel.ranges : []
+      const anchor = e.shiftKey ? sel.active.col : hit.col
+      drag.current = { kind: 'cols', anchor, additive: ctrl, base }
+      applyDrag(x, y, ctrl)
+      return
+    }
+    if (hit.zone === 'rowHeader') {
+      if (hit.resizeRow >= 0) {
+        drag.current = { kind: 'resizeRow', row: hit.resizeRow, startY: y, startSize: sheet.rowHeight(hit.resizeRow), size: sheet.rowHeight(hit.resizeRow) }
+        return
+      }
+      const base = ctrl ? sel.ranges : []
+      const anchor = e.shiftKey ? sel.active.row : hit.row
+      drag.current = { kind: 'rows', anchor, additive: ctrl, base }
+      applyDrag(x, y, ctrl)
+      return
+    }
+    // filter dropdown button
+    const af = sheet.props.autoFilter
+    if (af && hit.row === af.range.start.row && hit.col >= af.range.start.col && hit.col <= af.range.end.col) {
+      const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
+      if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) {
+        const b = overRef.current!.getBoundingClientRect()
+        useUi.getState().set({ filterMenu: { sheetId: sheet.id, col: hit.col, x: b.left + br.x, y: b.top + br.y + br.h + 2 } })
+        drag.current = null
+        return
+      }
+    }
+    // fill handle
+    const fh = fillHandleRect(vp, sel)
+    if (fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) {
+      drag.current = { kind: 'fill', source: sel.ranges[0], target: sel.ranges[0] }
+      return
+    }
+    // drag selection border to move
+    if (sel.ranges.length === 1 && onSelectionBorder(vp, sel.ranges[0], x, y)) {
+      drag.current = { kind: 'move', source: sel.ranges[0], grab: { row: hit.row, col: hit.col }, target: sel.ranges[0], copy: ctrl }
+      return
+    }
+    // hyperlink: ctrl/cmd-click follows
+    const link = sheet.hyperlinks.get(hit.row * MAX_COLS + hit.col)
+    if (link && ctrl) {
+      followHyperlink(link.target)
+      return
+    }
+    const target = { row: hit.row, col: hit.col }
+    if (e.shiftKey) {
+      const r = expandForMerges(sheet.props.merges, normalizeRange(sel.active, target))
+      st.setSelection({ active: sel.active, ranges: [...sel.ranges.slice(0, -1), r] })
+      drag.current = { kind: 'select', anchor: sel.active, additive: false, base: sel.ranges.slice(0, -1) }
+      return
+    }
+    const m = sheet.mergeAt(target.row, target.col)
+    const anchor = m ? m.start : target
+    const base = ctrl ? sel.ranges : []
+    drag.current = { kind: 'select', anchor, additive: ctrl, base }
+    st.setSelection({ active: anchor, ranges: [...base, m ?? { start: target, end: target }] })
+  }, [computeViewport, sheet, applyDrag])
+
+  const onPointerMove = useCallback((e: React.PointerEvent) => {
+    const { x, y } = localPoint(e)
+    const ctrl = modKey(e)
+    lastPointer.current = { x, y, ctrl, shift: e.shiftKey }
+    const vp = vpRef.current
+    if (!vp) return
+    if (drag.current) {
+      applyDrag(x, y, ctrl)
+      if (!autoScrollTimer.current) autoScrollTimer.current = window.setInterval(autoScroll, 40)
+      return
+    }
+    // hover cursor
+    const hit = hitTest(vp, x, y)
+    let c = 'cell'
+    if (hit.zone === 'colHeader') c = hit.resizeCol >= 0 ? 'col-resize' : 's-resize'
+    else if (hit.zone === 'rowHeader') c = hit.resizeRow >= 0 ? 'row-resize' : 'e-resize'
+    else if (hit.zone === 'corner') c = 'default'
+    else {
+      const sel = doc().selection
+      const fh = fillHandleRect(vp, sel)
+      if (!useUi.getState().editing && fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) c = 'crosshair'
+      else if (!useUi.getState().editing && sel.ranges.length === 1 && onSelectionBorder(vp, sel.ranges[0], x, y)) c = 'move'
+      else if (ctrl && sheet.hyperlinks.has(hit.row * MAX_COLS + hit.col)) c = 'pointer'
+      else {
+        const af = sheet.props.autoFilter
+        if (af && hit.row === af.range.start.row && hit.col >= af.range.start.col && hit.col <= af.range.end.col) {
+          const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
+          if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) c = 'pointer'
+        }
+      }
+    }
+    if (painter && c === 'cell') c = 'copy'
+    if (c !== cursor) setCursor(c)
+    hoverRef.current = hit
+    scheduleHover(e.clientX, e.clientY, hit)
+  }, [applyDrag, autoScroll, cursor, painter, sheet])
+
+  const onPointerUp = useCallback((e: React.PointerEvent) => {
+    stopAutoScroll()
+    const d = drag.current
+    drag.current = null
+    previewRef.current = { fill: null, move: null, guide: null }
+    setResizeTip(null)
+    try {
+      overRef.current?.releasePointerCapture(e.pointerId)
+    } catch {
+      /* ignore */
+    }
+    if (!d) return
+    const st = doc()
+    switch (d.kind) {
+      case 'resizeCol': {
+        const sel = st.selection
+        const full = sel.ranges.filter(isWholeCols).find((r) => d.col >= r.start.col && d.col <= r.end.col)
+        if (d.size === d.startSize) break
+        wb.transact('Column width', () => {
+          if (full) sel.ranges.filter(isWholeCols).forEach((r) => cmd.setColWidths(wb, sheet.id, r.start.col, r.end.col, d.size))
+          else cmd.setColWidths(wb, sheet.id, d.col, d.col, d.size)
+          if (d.size > 0 && sheet.hiddenCols.has(d.col)) cmd.setHidden(wb, sheet.id, 'col', d.col, d.col, false)
+        })
+        break
+      }
+      case 'resizeRow': {
+        const sel = st.selection
+        const full = sel.ranges.filter(isWholeRows).find((r) => d.row >= r.start.row && d.row <= r.end.row)
+        if (d.size === d.startSize) break
+        wb.transact('Row height', () => {
+          if (full) sel.ranges.filter(isWholeRows).forEach((r) => cmd.setRowHeights(wb, sheet.id, r.start.row, r.end.row, d.size))
+          else cmd.setRowHeights(wb, sheet.id, d.row, d.row, d.size)
+          if (d.size > 0 && sheet.hiddenRows.has(d.row)) cmd.setHidden(wb, sheet.id, 'row', d.row, d.row, false)
+        })
+        break
+      }
+      case 'fill': {
+        const same = d.target.start.row === d.source.start.row && d.target.start.col === d.source.start.col && d.target.end.row === d.source.end.row && d.target.end.col === d.source.end.col
+        if (same) break
+        const ctrl = modKey(e)
+        const single = d.source.start.row === d.source.end.row && d.source.start.col === d.source.end.col
+        const numeric = single && typeof sheet.getValue(d.source.start.row, d.source.start.col) === 'number'
+        const mode = ctrl ? (numeric ? 'series' : 'copy') : 'auto'
+        autoFill(wb, sheet.id, d.source, d.target, { mode })
+        const grown = d.target.end.row >= d.source.end.row && d.target.end.col >= d.source.end.col && d.target.start.row <= d.source.start.row && d.target.start.col <= d.source.start.col
+        const finalSel = grown ? d.target : { start: d.source.start, end: d.target.end }
+        st.setSelection({ active: st.selection.active, ranges: [finalSel] })
+        useUi.getState().set({ lastFill: { sheetId: sheet.id, source: d.source, target: d.target } })
+        break
+      }
+      case 'move': {
+        const same = d.target.start.row === d.source.start.row && d.target.start.col === d.source.start.col
+        if (same) break
+        void (async () => {
+          let occupied = false
+          for (const [a] of sheet.cellsInRange(d.target)) {
+            const inSrc = a.row >= d.source.start.row && a.row <= d.source.end.row && a.col >= d.source.start.col && a.col <= d.source.end.col
+            const c = sheet.getCell(a.row, a.col)
+            if (!inSrc && c && (c.value !== null || c.formula !== undefined)) occupied = true
+          }
+          if (occupied) {
+            const b = await useUi.getState().showMessage('Cellar', "There's already data here. Do you want to replace it?", ['OK', 'Cancel'])
+            if (b !== 'OK') return
+          }
+          if (d.copy) cmd.pasteRange(wb, sheet.id, d.target, cmd.snapshotRange(wb, sheet.id, d.source), 'all', false, { label: 'Copy cells' })
+          else cmd.moveRange(wb, sheet.id, d.source, sheet.id, d.target.start)
+          const off = { row: st.selection.active.row - d.source.start.row, col: st.selection.active.col - d.source.start.col }
+          st.setSelection({ active: { row: d.target.start.row + off.row, col: d.target.start.col + off.col }, ranges: [d.target] })
+        })()
+        break
+      }
+      case 'select':
+      case 'cols':
+      case 'rows':
+        if (useUi.getState().painter) applyPainter()
+        break
+    }
+    invalidate()
+  }, [wb, sheet, invalidate])
+
+  const onDoubleClick = useCallback((e: React.MouseEvent) => {
+    const vp = vpRef.current
+    if (!vp) return
+    const { x, y } = localPoint(e)
+    const hit = hitTest(vp, x, y)
+    const st = doc()
+    if (hit.zone === 'colHeader' && hit.resizeCol >= 0) {
+      const sel = st.selection
+      const full = sel.ranges.filter(isWholeCols).find((r) => hit.resizeCol >= r.start.col && hit.resizeCol <= r.end.col)
+      wb.transact('AutoFit column', () => {
+        if (full) sel.ranges.filter(isWholeCols).forEach((r) => autofitColumns(r.start.col, r.end.col))
+        else autofitColumns(hit.resizeCol, hit.resizeCol)
+      })
+      return
+    }
+    if (hit.zone === 'rowHeader' && hit.resizeRow >= 0) {
+      autofitRows(hit.resizeRow, hit.resizeRow)
+      return
+    }
+    if (hit.zone !== 'cell') return
+    const sel = st.selection
+    const fh = fillHandleRect(vp, sel)
+    if (fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) {
+      // fill down to the length of the adjacent data
+      const S = sel.ranges[0]
+      const probe = (col: number) => {
+        if (col < 0 || col >= MAX_COLS) return -1
+        let r = S.end.row + 1
+        while (r < MAX_ROWS && sheet.getCell(r, col) && sheet.getCell(r, col)!.value !== null) r++
+        return r - 1
+      }
+      const end = Math.max(probe(S.start.col - 1), probe(S.end.col + 1))
+      if (end > S.end.row) {
+        autoFill(wb, sheet.id, S, { start: S.start, end: { row: end, col: S.end.col } })
+        st.setSelection({ active: sel.active, ranges: [{ start: S.start, end: { row: end, col: S.end.col } }] })
+      }
+      return
+    }
+    if (useUi.getState().editing) return
+    // text editing: position caret near the click (end of text)
+    beginEdit({ mode: 'edit' })
+  }, [wb, sheet])
+
+  const onContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    const vp = vpRef.current
+    if (!vp) return
+    const { x, y } = localPoint(e)
+    const hit = hitTest(vp, x, y)
+    if (useUi.getState().editing) return
+    const items = hit.zone === 'colHeader' ? colHeaderMenu() : hit.zone === 'rowHeader' ? rowHeaderMenu() : cellMenu()
+    openMenu(e.clientX, e.clientY, items)
+  }, [])
+
+  // context menu via keyboard
+  useEffect(() => {
+    const h = () => {
+      const r = gridCtl.current?.clientRect({ start: doc().selection.active, end: doc().selection.active })
+      if (r) openMenu(r.x + r.w / 2, r.y + r.h / 2, cellMenu())
+    }
+    window.addEventListener('cellar:contextMenuAtSelection', h)
+    return () => window.removeEventListener('cellar:contextMenuAtSelection', h)
+  }, [])
+
+  // hover tooltips (comments, links)
+  const hoverRef = useRef<Hit | null>(null)
+  const hoverTimer = useRef<number | null>(null)
+  const [hoverTip, setHoverTip] = useState<{ x: number; y: number; kind: 'comment' | 'link'; text: string; author?: string } | null>(null)
+  const scheduleHover = (clientX: number, clientY: number, hit: Hit) => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current)
+    if (hit.zone !== 'cell') {
+      setHoverTip(null)
+      return
+    }
+    const key = hit.row * MAX_COLS + hit.col
+    const comment = sheet.comments.get(key)
+    const link = sheet.hyperlinks.get(key)
+    if (!comment && !link) {
+      setHoverTip(null)
+      return
+    }
+    hoverTimer.current = window.setTimeout(() => {
+      const vp = vpRef.current
+      const host = hostRef.current
+      if (!vp || !host) return
+      const b = host.getBoundingClientRect()
+      const m = sheet.mergeAt(hit.row, hit.col)
+      const rc = m ? mergeRect(vp, m) : cellRect(vp, hit.row, hit.col)
+      if (comment) setHoverTip({ x: b.left + rc.x + rc.w + 6, y: b.top + rc.y, kind: 'comment', text: comment.text, author: comment.author })
+      else if (link) setHoverTip({ x: clientX + 12, y: clientY + 16, kind: 'link', text: `${link.tooltip ? link.tooltip + '\n' : ''}${link.target}\n${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+click to follow link` })
+    }, 350)
+  }
+
+  // --------------------------------------------------------------------------
+  // keyboard / clipboard on the focus sink
+  // --------------------------------------------------------------------------
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (useUi.getState().editing) return
+    gridKeyDown(e.nativeEvent)
+  }
+
+  const onCompositionEnd = (e: React.CompositionEvent<HTMLTextAreaElement>) => {
+    const text = e.data
+    if (sinkRef.current) sinkRef.current.value = ''
+    if (text && !useUi.getState().editing) beginEdit({ text, mode: 'enter' })
+  }
+
+  const onInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
+    const ta = e.currentTarget
+    if ((e.nativeEvent as InputEvent).isComposing) return
+    const text = ta.value
+    ta.value = ''
+    if (text && !useUi.getState().editing) beginEdit({ text, mode: 'enter' })
+  }
+
+  useEffect(() => {
+    const sink = sinkRef.current
+    if (!sink) return
+    const onCopy = (e: ClipboardEvent) => void copySelection(false, e)
+    const onCut = (e: ClipboardEvent) => void copySelection(true, e)
+    const onPaste = (e: ClipboardEvent) => void pasteClipboard({}, e)
+    sink.addEventListener('copy', onCopy)
+    sink.addEventListener('cut', onCut)
+    sink.addEventListener('paste', onPaste)
+    return () => {
+      sink.removeEventListener('copy', onCopy)
+      sink.removeEventListener('cut', onCut)
+      sink.removeEventListener('paste', onPaste)
+    }
+  }, [])
+
+  // --------------------------------------------------------------------------
+  // render
+  // --------------------------------------------------------------------------
+
+  const vp = vpRef.current ?? computeViewport()
+  const used = usedMemo
+  const ext = scrollExtent({ ...vp, scrollX: scrollState.x, scrollY: scrollState.y }, used ? used.end : null)
+  const f = frozenSize(vp.geom)
+  const paneW = Math.max(1, size.w - vp.geom.headerW - f.w)
+  const paneH = Math.max(1, size.h - vp.geom.headerH - f.h)
+  void forceRender
+
+  return (
+    <div className="grid-wrap">
+      <div className="grid-host" ref={hostRef} style={{ cursor }}>
+        <canvas ref={baseRef} className="grid-canvas" />
+        <canvas
+          ref={overRef}
+          className="grid-canvas grid-overlay"
+          onPointerDown={(e) => void onPointerDown(e)}
+          onMouseDown={(e) => {
+            // keep focus in the cell editor / formula bar while pointing at cells
+            e.preventDefault()
+            if (!useUi.getState().editing) sinkRef.current?.focus({ preventScroll: true })
+          }}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerLeave={() => {
+            if (hoverTimer.current) window.clearTimeout(hoverTimer.current)
+            setHoverTip(null)
+          }}
+          onDoubleClick={onDoubleClick}
+          onContextMenu={onContextMenu}
+          aria-label="Spreadsheet grid"
+          role="grid"
+        />
+        <textarea
+          ref={sinkRef}
+          className="grid-focus-sink"
+          aria-label="Grid input"
+          onKeyDown={onKeyDown}
+          onInput={onInput}
+          onCompositionEnd={onCompositionEnd}
+          autoComplete="off"
+          spellCheck={false}
+          tabIndex={0}
+        />
+        {editing && editing.sheetId === sheet.id && <CellEditor />}
+        <GridOverlays />
+        {resizeTip && (
+          <div className="resize-tip" style={{ left: resizeTip.x, top: resizeTip.y }}>
+            {resizeTip.text}
+          </div>
+        )}
+        {hoverTip && (
+          <div className={`hover-tip hover-tip-${hoverTip.kind}`} style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }}>
+            {hoverTip.author && <div className="hover-tip-author">{hoverTip.author}:</div>}
+            {hoverTip.text}
+          </div>
+        )}
+      </div>
+      <Scrollbar orientation="vertical" size={paneH} extent={ext.maxY + paneH} pos={scrollState.y} onScroll={(p) => setScroll(scroll.current.x, p)} />
+      <Scrollbar orientation="horizontal" size={paneW} extent={ext.maxX + paneW} pos={scrollState.x} onScroll={(p) => setScroll(p, scroll.current.y)} />
+      <div className="scroll-corner" />
+    </div>
+  )
+}
+
+function onSelectionBorder(vp: Viewport, r: RangeAddress, x: number, y: number): boolean {
+  const rr = rangeRect(vp, r)
+  const t = 3
+  const inX = x >= rr.x - t && x <= rr.x + rr.w + t
+  const inY = y >= rr.y - t && y <= rr.y + rr.h + t
+  if (!inX || !inY) return false
+  const nearV = Math.abs(x - rr.x) <= t || Math.abs(x - (rr.x + rr.w - 1)) <= t
+  const nearH = Math.abs(y - rr.y) <= t || Math.abs(y - (rr.y + rr.h - 1)) <= t
+  return nearV || nearH
+}
+
+/** Spill range for a cell that is (or belongs to) a dynamic-array result. */
+function spillRange(sheet: import('@core/model/sheet').Sheet, a: CellAddress): RangeAddress | null {
+  const c = sheet.getCell(a.row, a.col)
+  const parent = c?.spillParent ?? (c?.formula !== undefined ? a : null)
+  if (!parent) return null
+  const isChild = (r: number, col: number) => {
+    const x = sheet.getCell(r, col)?.spillParent
+    return !!x && x.row === parent.row && x.col === parent.col
+  }
+  let endC = parent.col
+  while (endC + 1 < MAX_COLS && isChild(parent.row, endC + 1) && endC - parent.col < 16384) endC++
+  let endR = parent.row
+  while (endR + 1 < MAX_ROWS && isChild(endR + 1, parent.col) && endR - parent.row < 1_000_000) endR++
+  if (endC === parent.col && endR === parent.row) return null
+  return { start: parent, end: { row: endR, col: endC } }
+}

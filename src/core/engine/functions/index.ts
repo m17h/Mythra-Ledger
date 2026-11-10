@@ -1,0 +1,12 @@
+/** Importing this module registers every built-in function (one file per category). */
+import './logical'
+import './math'
+import './statistical'
+import './text'
+import './lookup'
+import './array'
+import './datetime'
+import './financial'
+import './information'
+import './engineering'
+import './database'

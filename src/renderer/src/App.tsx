@@ -1,0 +1,172 @@
+/**
+ * Application layout: ribbon, formula bar, grid + sheet tabs, Claude dock, status bar.
+ */
+import { useEffect, useRef } from 'react'
+import { ClaudePanel } from '@renderer/claude/ClaudePanel'
+import { useFileCommands } from '@renderer/files/useFileCommands'
+import { APP_COMMANDS, type AppCommand } from '../../shared/appCommands'
+import { Ribbon } from './toolbar/Ribbon'
+import { FormulaBar } from './toolbar/FormulaBar'
+import { Grid } from './grid/Grid'
+import { SheetTabs } from './sheets/SheetTabs'
+import { StatusBar } from './statusbar/StatusBar'
+import { ContextMenu } from './menus/ContextMenu'
+import { FilterMenu } from './filter/FilterMenu'
+import { Dialogs } from './dialogs/Dialogs'
+import { useUi } from './state/ui'
+import { registerActions } from './commands/actions'
+import { getCommand, run, setErrorReporter } from './commands/registry'
+import { handleShortcut } from './commands/keyboard'
+import { commitEdit } from './editing/session'
+import { installFlashTracking } from './state/flash'
+import { focusGrid } from './grid/controller'
+
+registerActions()
+installFlashTracking()
+setErrorReporter((_id, message) => void useUi.getState().showMessage('Cellar', message))
+
+/** Commit any in-progress cell / formula-bar edit (used before save/close). */
+async function commitPendingEdit(): Promise<boolean> {
+  if (!useUi.getState().editing) return true
+  return commitEdit(null)
+}
+
+function FileCommands(): null {
+  useFileCommands({ beforeFileAction: commitPendingEdit })
+  return null
+}
+
+const TEXT_EDIT_CMDS: Partial<Record<AppCommand, string>> = {
+  'edit.copy': 'copy',
+  'edit.cut': 'cut',
+  'edit.paste': 'paste',
+  'edit.undo': 'undo',
+  'edit.redo': 'redo',
+  'edit.selectAll': 'selectAll',
+  'edit.delete': 'delete'
+}
+
+function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
+  if (!el) return false
+  if (el.classList.contains('grid-focus-sink')) return false
+  if (el instanceof HTMLTextAreaElement) return true
+  if (el instanceof HTMLInputElement) return !['checkbox', 'radio', 'button', 'range', 'color'].includes(el.type)
+  return (el as HTMLElement).isContentEditable
+}
+
+/** Route a native-menu / custom-event command. File commands are handled by useFileCommands. */
+export function handleAppCommand(id: string): void {
+  if (id.startsWith('file.')) return
+  const active = document.activeElement
+  const native = TEXT_EDIT_CMDS[id as AppCommand]
+  if (native && isTextField(active)) {
+    // Text inputs (cell editor, formula bar, dialogs, Claude panel) get native editing behaviour.
+    try {
+      if (native === 'paste') {
+        if (!document.execCommand('paste')) {
+          void navigator.clipboard.readText().then((t) => document.execCommand('insertText', false, t))
+        }
+      } else document.execCommand(native)
+    } catch {
+      /* ignore */
+    }
+    return
+  }
+  if (getCommand(id)) run(id)
+}
+
+function ClaudeDock(): React.JSX.Element {
+  const width = useUi((s) => s.claudeWidth)
+  const drag = useRef<{ x: number; w: number } | null>(null)
+  return (
+    <>
+      <div
+        className="dock-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize Claude panel"
+        title="Drag to resize · double-click to collapse"
+        onPointerDown={(e) => {
+          drag.current = { x: e.clientX, w: width }
+          ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current
+          if (!d) return
+          const w = Math.max(260, Math.min(window.innerWidth * 0.7, d.w + d.x - e.clientX))
+          useUi.getState().set({ claudeWidth: Math.round(w) })
+        }}
+        onPointerUp={() => {
+          drag.current = null
+          localStorage.setItem('cellar.claudeWidth', String(useUi.getState().claudeWidth))
+        }}
+        onDoubleClick={() => useUi.getState().set({ showClaude: false })}
+      />
+      <aside className="claude-dock" style={{ width }} aria-label="Claude">
+        <ClaudePanel />
+      </aside>
+    </>
+  )
+}
+
+export function App(): React.JSX.Element {
+  const showClaude = useUi((s) => s.showClaude)
+  const showFormulaBar = useUi((s) => s.showFormulaBar)
+
+  // restore persisted layout prefs
+  useEffect(() => {
+    const w = Number(localStorage.getItem('cellar.claudeWidth'))
+    const open = localStorage.getItem('cellar.showClaude')
+    useUi.getState().set({ ...(w > 0 ? { claudeWidth: w } : {}), ...(open !== null ? { showClaude: open === '1' } : {}) })
+    return useUi.subscribe((s, prev) => {
+      if (s.showClaude !== prev.showClaude) localStorage.setItem('cellar.showClaude', s.showClaude ? '1' : '0')
+    })
+  }, [])
+
+  // native menu commands
+  useEffect(() => {
+    const api = (window as unknown as { api?: { app?: { onCommand?: (cb: (c: AppCommand) => void) => () => void } } }).api
+    const off = api?.app?.onCommand?.((c) => handleAppCommand(c))
+    const custom = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail
+      if (typeof id === 'string' && (APP_COMMANDS as readonly string[]).includes(id)) handleAppCommand(id)
+    }
+    window.addEventListener('cellar:command', custom)
+    return () => {
+      off?.()
+      window.removeEventListener('cellar:command', custom)
+    }
+  }, [])
+
+  // shortcuts when focus is on non-text chrome (ribbon buttons, tabs, ...)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as Element | null
+      if (t && (t.classList?.contains('grid-focus-sink') || isTextField(t) || t instanceof HTMLSelectElement)) return
+      if (t?.closest?.('.modal, .menu, .filter-menu, .claude-dock')) return
+      if (handleShortcut(e, false)) return
+      if (e.key === 'Escape') focusGrid()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  return (
+    <div className="app">
+      <FileCommands />
+      <Ribbon />
+      {showFormulaBar && <FormulaBar />}
+      <div className="main">
+        <div className="workspace">
+          <Grid />
+          <SheetTabs />
+        </div>
+        {showClaude && <ClaudeDock />}
+      </div>
+      <StatusBar />
+      <ContextMenu />
+      <FilterMenu />
+      <Dialogs />
+    </div>
+  )
+}
