@@ -38,7 +38,7 @@ export function CellEditor(): React.JSX.Element | null {
     left: rc.x - 1,
     top: rc.y - 1,
     width: Math.max(width, 20),
-    minHeight: Math.max(height, 18),
+    height: Math.max(height, 18),
     font,
     color: st.font?.color ?? '#000',
     background: st.fill?.color ?? '#fff',

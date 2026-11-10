@@ -23,8 +23,12 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       console.error('Cellar file operation:', error)
       void api.app.showError(message).catch(() => {})
     }
+    let lastTitle = ''
     const syncTitle = () => {
       const state = useDoc.getState()
+      const key = JSON.stringify([state.filePath, state.dirty])
+      if (key === lastTitle) return
+      lastTitle = key
       api.app.setTitle({ path: state.filePath, dirty: state.dirty })
     }
     const save = (saveAs = false): Promise<boolean> => {

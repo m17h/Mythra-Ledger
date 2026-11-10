@@ -6,6 +6,7 @@ import type { ClaudeStatus, HistoryMessage, SessionSummary } from '../../core/ap
 import { ClaudeSession } from './session'
 import { getApiKey, getSettings, updateSettings } from './settings'
 import { findCli, openLoginTerminal, probeLogin, sessionDirectory } from './runtime'
+import { ipcOwner } from '../security'
 
 const sessions = new Map<number, ClaudeSession>()
 const linked = new Set<number>()
@@ -18,10 +19,7 @@ function watchOwner(event: IpcMainInvokeEvent): void {
   event.sender.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) { sessions.get(id)?.close(); sessions.delete(id) } })
 }
 function trusted(event: IpcMainInvokeEvent | IpcMainEvent): void {
-  if (event.senderFrame !== event.sender.mainFrame) throw new Error('Claude IPC is restricted to the main app frame.')
-  const url = new URL(event.sender.getURL())
-  const dev = process.env.ELECTRON_RENDERER_URL
-  if (url.protocol !== 'file:' && (!dev || new URL(dev).origin !== url.origin)) throw new Error('Untrusted renderer.')
+  ipcOwner(event)
 }
 async function history(): Promise<SessionSummary[]> {
   mkdirSync(sessionDirectory(), { recursive: true })
@@ -61,11 +59,15 @@ export function registerClaudeIpc(): void {
   ipcMain.handle('claude:history', event => { trusted(event); return history() })
   ipcMain.handle('claude:resume', async (event, raw: unknown) => {
     trusted(event); const id = z.string().uuid().parse(raw); await validateSession(id)
+    // Read history before replacing the active session. A failed history read
+    // must not silently switch the conversation beneath the renderer.
+    const messages = await getSessionMessages(id, { dir: sessionDirectory(), limit: 300 })
+    trusted(event)
     if ([...sessions.values()].some(s => s.owner.id !== event.sender.id && s.id === id && !s.closed)) throw new Error('This chat is open in another window. Start a new chat instead.')
     sessions.get(event.sender.id)?.close()
     watchOwner(event)
     const session = new ClaudeSession(event.sender, getSettings(), id); session.id = id; sessions.set(event.sender.id, session)
-    const messages = await getSessionMessages(id, { dir: sessionDirectory(), limit: 300 })
+    session.emit({ type: 'session', id })
     return messages.flatMap(m => {
       if (m.parent_tool_use_id || (m.type !== 'user' && m.type !== 'assistant')) return []
       const content = (m.message as { content?: unknown })?.content
@@ -94,5 +96,6 @@ export function registerClaudeIpc(): void {
     const parsed = z.object({ requestId: z.string().uuid(), result: z.record(z.string(), z.unknown()).optional(), error: z.string().optional() }).safeParse(raw)
     if (parsed.success) sessions.get(event.sender.id)?.receive(parsed.data)
   })
-  app.on('before-quit', () => { for (const s of sessions.values()) s.close() })
+  // before-quit is also emitted for cancelled quits. Do not stop live chats then.
+  app.on('will-quit', () => { for (const s of sessions.values()) s.close() })
 }

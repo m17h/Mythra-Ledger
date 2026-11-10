@@ -1,7 +1,8 @@
 /**
  * Ribbon building blocks: buttons, split buttons, dropdowns, colour pickers, comboboxes.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
 import { getCommand, isEnabled, run } from '../commands/registry'
 import { openMenu } from '../menus/menus'
@@ -9,6 +10,65 @@ import { shortcutLabel, type MenuItem } from '../state/ui'
 import { focusGrid } from '../grid/controller'
 
 type Icon = React.ComponentType<{ size?: number; strokeWidth?: number; color?: string }>
+
+/**
+ * Popover rendered into document.body with fixed positioning, anchored below `anchor`.
+ * The ribbon body scrolls horizontally (overflow hidden), so in-place absolute popovers get clipped.
+ * Flips above the anchor when there is no room below, clamps to the window, and closes on outside
+ * mousedown, Escape, window resize, or when any ancestor scrolls (the anchor would move away).
+ */
+export function FloatingLayer(props: { anchor: React.RefObject<HTMLElement | null>; onClose: () => void; className?: string; matchWidth?: boolean; maxHeight?: number; children: React.ReactNode }): React.JSX.Element {
+  const layer = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ left: number; top: number; minWidth?: number; maxHeight: number } | null>(null)
+  const close = useRef(props.onClose)
+  close.current = props.onClose
+  useLayoutEffect(() => {
+    const a = props.anchor.current?.getBoundingClientRect()
+    const el = layer.current
+    if (!a || !el) return
+    const gap = 2, margin = 4
+    const wanted = props.maxHeight ?? 420
+    const below = window.innerHeight - a.bottom - gap - margin
+    const above = a.top - gap - margin
+    const h = Math.min(el.scrollHeight, wanted)
+    const flip = h > below && above > below
+    const maxHeight = Math.max(80, Math.min(wanted, flip ? above : below))
+    const width = Math.max(el.offsetWidth, props.matchWidth ? a.width : 0)
+    const left = Math.max(margin, Math.min(a.left, window.innerWidth - width - margin))
+    const top = flip ? Math.max(margin, a.top - gap - Math.min(h, maxHeight)) : a.bottom + gap
+    setPos({ left, top, minWidth: props.matchWidth ? a.width : undefined, maxHeight })
+  }, [props.anchor, props.matchWidth, props.maxHeight])
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (layer.current?.contains(t) || props.anchor.current?.contains(t)) return
+      close.current()
+    }
+    const scroll = (e: Event) => { if (!layer.current?.contains(e.target as Node)) close.current() }
+    const dismiss = () => close.current()
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current() }
+    window.addEventListener('mousedown', down, true)
+    window.addEventListener('scroll', scroll, true)
+    window.addEventListener('resize', dismiss)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('mousedown', down, true)
+      window.removeEventListener('scroll', scroll, true)
+      window.removeEventListener('resize', dismiss)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [props.anchor])
+  return createPortal(
+    <div
+      ref={layer}
+      className={`floating-layer ${props.className ?? ''}`}
+      style={pos ? { left: pos.left, top: pos.top, minWidth: pos.minWidth, maxHeight: pos.maxHeight } : { left: -9999, top: -9999, visibility: 'hidden' }}
+    >
+      {props.children}
+    </div>,
+    document.body
+  )
+}
 
 function tip(label: string, command?: string): string {
   const sc = command ? getCommand(command)?.shortcut : undefined
@@ -137,16 +197,13 @@ export function RCombo(props: { value: string; options: string[]; width: number;
   const [open, setOpen] = useState(false)
   const [focused, setFocused] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
   useEffect(() => {
     if (!focused) setText(props.value)
   }, [props.value, focused])
+  // Bring the current value into view when the list opens.
   useEffect(() => {
-    if (!open) return
-    const h = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
-    }
-    window.addEventListener('mousedown', h)
-    return () => window.removeEventListener('mousedown', h)
+    if (open) list.current?.querySelector<HTMLElement>('li.active')?.scrollIntoView({ block: 'nearest' })
   }, [open])
   const commit = (v: string) => {
     setOpen(false)
@@ -181,13 +238,15 @@ export function RCombo(props: { value: string; options: string[]; width: number;
         <ChevronDown size={10} />
       </button>
       {open && (
-        <ul className="rb-combo-list" role="listbox">
+        <FloatingLayer anchor={ref} onClose={() => setOpen(false)} matchWidth maxHeight={320}>
+        <ul className="rb-combo-list" role="listbox" ref={list}>
           {props.options.map((o) => (
             <li key={o} role="option" aria-selected={o === props.value} className={o === props.value ? 'active' : ''} style={props.fontPreview ? { fontFamily: `"${o}"` } : undefined} onMouseDown={(e) => { e.preventDefault(); commit(o) }}>
               {o}
             </li>
           ))}
         </ul>
+        </FloatingLayer>
       )}
     </div>
   )
@@ -244,14 +303,6 @@ export function RColor(props: { icon: Icon; label: string; command: string; init
   const [color, setColor] = useState<string | undefined>(props.initial)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const h = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
-    }
-    window.addEventListener('mousedown', h)
-    return () => window.removeEventListener('mousedown', h)
-  }, [open])
   const I = props.icon
   return (
     <div className="rb-split rb-color" ref={ref}>
@@ -265,7 +316,7 @@ export function RColor(props: { icon: Icon; label: string; command: string; init
         <ChevronDown size={10} />
       </button>
       {open && (
-        <div className="rb-popup">
+        <FloatingLayer anchor={ref} onClose={() => setOpen(false)} maxHeight={560}>
           <ColorPalette
             noneLabel={props.noneLabel}
             onPick={(c) => {
@@ -275,7 +326,7 @@ export function RColor(props: { icon: Icon; label: string; command: string; init
               focusGrid()
             }}
           />
-        </div>
+        </FloatingLayer>
       )}
     </div>
   )

@@ -5,10 +5,20 @@ import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useUi } from '../state/ui'
 import { focusGrid } from '../grid/controller'
+import { trapTabKey } from './focus'
 
 export function closeDialog(): void {
   useUi.getState().closeDialog()
-  setTimeout(focusGrid, 0)
+  setTimeout(() => {
+    const edit = useUi.getState().editing
+    if (edit) {
+      // Validation/formula error dialogs leave the edit open. focusGrid cannot
+      // focus in that state, so restore the input rather than stranding focus
+      // on document.body after the alert's button unmounts.
+      const label = edit.source === 'bar' ? 'Formula bar' : 'Cell editor'
+      document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)?.focus({ preventScroll: true })
+    } else focusGrid()
+  }, 0)
 }
 
 export function Modal(props: {
@@ -49,13 +59,15 @@ export function Modal(props: {
         aria-label={props.title}
         style={{ width: props.width ?? 420, transform: `translate(${offset.x}px, ${offset.y}px)` }}
         onKeyDown={(e) => {
+          if (!props.modeless) trapTabKey(e, e.currentTarget)
           if (e.key === 'Escape') {
             e.preventDefault()
             e.stopPropagation()
             cancel()
           } else if (e.key === 'Enter' && !(e.target instanceof HTMLTextAreaElement) && !(e.target instanceof HTMLButtonElement) && !(e.target instanceof HTMLSelectElement)) {
             e.preventDefault()
-            ok()
+            if (props.onOk) ok()
+            else ref.current?.querySelector<HTMLButtonElement>('button.primary:not(:disabled)')?.click()
           }
           e.stopPropagation()
         }}

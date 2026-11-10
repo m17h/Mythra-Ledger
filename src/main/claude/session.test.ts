@@ -79,7 +79,10 @@ describe('Claude main session (mocked SDK, no paid requests)', () => {
   it('cancels pending calls on stop without rolling back completed edits', async () => {
     const { s, web } = setup(); s.send({ text: 'test', context: {} })
     const result = mock.definitions.find(d => d.name === 'write_range')!.handler({ range: 'A1', values: [[1]] })
-    await s.interrupt()
+    const stop = s.interrupt()
+    await Promise.resolve()
+    mock.streams[0].feed({ type: 'result', subtype: 'success', session_id: 'a', total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, duration_ms: 0, is_error: false } as SDKMessage)
+    await stop
     expect(await result).toMatchObject({ isError: true }); expect(s.pending.size).toBe(0)
     expect(vi.mocked(web.send).mock.calls.some(c => c[0] === 'claude:tool-cancel')).toBe(true)
     expect(mock.streams[0].interrupt).toHaveBeenCalledOnce()
@@ -89,6 +92,33 @@ describe('Claude main session (mocked SDK, no paid requests)', () => {
     const result = mock.definitions.find(d => d.name === 'write_range')!.handler({ range: 'A1', values: [[1]] })
     await vi.advanceTimersByTimeAsync(60001)
     expect(await result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('timed out') }] }); expect(s.pending.size).toBe(0)
+  })
+  it('settles Stop even if SDK interrupt never resolves, and coalesces repeated Stop', async () => {
+    vi.useFakeTimers(); const { s } = setup(); s.send({ text: 'test', context: {} })
+    mock.streams[0].interrupt.mockImplementation(() => new Promise(() => {}))
+    const stop = s.interrupt()
+    expect(s.interrupt()).toBe(stop)
+    expect(() => s.send({ text: 'too early', context: {} })).toThrow('Wait')
+    await vi.advanceTimersByTimeAsync(5001)
+    await stop
+    expect(s.closed).toBe(true); expect(s.busy).toBe(false)
+  })
+  it('waits for the old turn result even after an interrupt acknowledgement', async () => {
+    const { s } = setup(); s.send({ text: 'test', context: {} })
+    const stop = s.interrupt(); await Promise.resolve(); await Promise.resolve()
+    expect(s.busy).toBe(true)
+    mock.streams[0].feed({ type: 'result', subtype: 'success', session_id: 'a', total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, duration_ms: 0, is_error: false } as SDKMessage)
+    await stop
+    expect(s.closed).toBe(false); expect(s.busy).toBe(false)
+    expect(() => s.send({ text: 'next', context: {} })).not.toThrow()
+  })
+  it('does not send tool timeout messages to a destroyed renderer', async () => {
+    vi.useFakeTimers(); const { s, web } = setup(); s.send({ text: 'test', context: {} })
+    const result = mock.definitions.find(d => d.name === 'write_range')!.handler({ range: 'A1', values: [[1]] })
+    web.isDestroyed = () => true
+    vi.mocked(web.send).mockImplementation(() => { throw new Error('Object has been destroyed') })
+    await vi.advanceTimersByTimeAsync(60001)
+    expect(await result).toMatchObject({ isError: true }); expect(s.pending.size).toBe(0)
   })
   it('streams text, thinking and result usage without duplicating final assistant blocks', async () => {
     const { s, web } = setup(); s.send({ text: 'test', context: {} })

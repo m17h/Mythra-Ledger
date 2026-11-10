@@ -28,6 +28,7 @@ function Tool({ call }: { call: ToolCard }): JSX.Element {
 
 export function ClaudePanel(): JSX.Element {
   const chat = useChat()
+  const visible = useUi(s => s.showClaude)
   const approvals = useApprovals(s => s.items)
   const [input, setInput] = useState('')
   const [settings, setSettings] = useState<ClaudeSettings>(defaultSettings)
@@ -51,24 +52,31 @@ export function ClaudePanel(): JSX.Element {
     void window.api.claude.settings().then(s => { setSettings(s); setCliPath(s.cliPath) }).catch(report)
     void refreshStatus()
   }, [])
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }) }, [chat.messages, chat.busy])
+  useEffect(() => { if (visible) bottom.current?.scrollIntoView({ block: 'end' }) }, [chat.messages, chat.busy, visible])
+  // The dock stays mounted while hidden. A focus command can arrive before
+  // React reveals it (or before the first mount), when focus() is a no-op.
+  useEffect(() => {
+    if (!visible) return
+    const frame = requestAnimationFrame(() => textarea.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [visible])
   // UI commands ("Ask Claude", "New chat") from the ribbon, menu and shortcuts.
   const newChatRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     const onCommand = (e: Event) => {
       const kind = (e as CustomEvent<{ kind?: string }>).detail?.kind
       if (kind === 'newChat') void newChatRef.current()
-      else if (kind === 'focus') textarea.current?.focus()
+      else if (kind === 'focus') requestAnimationFrame(() => { if (useUi.getState().showClaude) textarea.current?.focus() })
     }
     window.addEventListener('cellar:claude', onCommand)
     return () => window.removeEventListener('cellar:claude', onCommand)
   }, [])
   async function send(text = input): Promise<void> {
-    if (!text.trim() || chat.busy || !ready || status?.ready === false) return
+    if (!text.trim() || useChat.getState().busy || saving || !ready || status?.ready === false) return
     useChat.getState().append({ id: crypto.randomUUID(), role: 'user', text: text.trim() })
     setInput(''); useChat.setState({ busy: true })
     try { await window.api.claude.send({ text: text.trim(), context: liveContext() }) } catch (err) { report(err); useChat.setState({ busy: false }) }
-    textarea.current?.focus()
+    if (useUi.getState().showClaude) textarea.current?.focus()
   }
   async function signIn(): Promise<void> { try { await window.api.claude.login() } catch (err) { report(err) } }
   async function saveSettings(patch: Partial<ClaudeSettings> & { apiKey?: string }): Promise<void> {
@@ -76,7 +84,7 @@ export function ClaudePanel(): JSX.Element {
     try { const next = await window.api.claude.updateSettings(patch); setSettings(next); setApiKey(''); await refreshStatus() } catch (err) { report(err) } finally { setSaving(false) }
   }
   async function newChat(): Promise<void> {
-    try { await window.api.claude.newChat(); chat.reset(); useChat.setState({ sessionId: '' }); setShowHistory(false); textarea.current?.focus() } catch (err) { report(err) }
+    try { await window.api.claude.newChat(); chat.reset(); setShowHistory(false); if (useUi.getState().showClaude) textarea.current?.focus() } catch (err) { report(err) }
   }
   newChatRef.current = newChat
   async function toggleHistory(): Promise<void> {

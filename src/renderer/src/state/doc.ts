@@ -56,6 +56,9 @@ const defaultSel = (): Selection => ({ active: origin, ranges: [{ start: origin,
 
 export const useDoc = create<DocState>((set, get) => {
   const wb = newWorkbook()
+  // Identity, not history depth/version: undo can revisit a saved cursor, while
+  // a new edit after undo creates a different branch at the same depth.
+  let savedToken = wb.historyToken
   const listen = (w: Workbook) => {
     unsubscribe?.()
     unsubscribe = w.on((cs) => {
@@ -64,7 +67,7 @@ export const useDoc = create<DocState>((set, get) => {
       const layoutTouched = cs.layout.size > 0 || cs.sheetProps.size > 0 || cs.structural.length > 0 || cs.sheetList
       set({
         version: st.version + 1,
-        dirty: st.dirty || cs.origin !== 'import',
+        dirty: w.historyToken !== savedToken,
         lastChange: cs,
         layoutVersion: layoutTouched ? st.layoutVersion + 1 : st.layoutVersion,
         activeSheetId: activeStillExists ? st.activeSheetId : (w.sheets.find((s) => !s.props.hidden) ?? w.sheets[0]).id
@@ -91,6 +94,7 @@ export const useDoc = create<DocState>((set, get) => {
     sheetSelections: {},
     setWorkbook(w, filePath = null) {
       if (!w.engine) createEngine(w)
+      savedToken = w.historyToken
       listen(w)
       const first = w.sheets.find((s) => !s.props.hidden) ?? w.sheets[0]
       set({
@@ -112,7 +116,10 @@ export const useDoc = create<DocState>((set, get) => {
       set({ activeSheetId: id, sheetSelections: saved, selection: saved[id] ?? defaultSel() })
     },
     setSelection: (selection) => set({ selection }),
-    markSaved: (filePath) => set({ filePath, dirty: false })
+    markSaved: (filePath) => {
+      savedToken = get().workbook.historyToken
+      set({ filePath, dirty: false })
+    }
   }
 })
 

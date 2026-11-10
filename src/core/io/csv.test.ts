@@ -47,9 +47,10 @@ describe('CSV / TSV', () => {
     expect(parseCsv('a,')).toEqual([['a', '']])
     expect(exportCsv(new Workbook())).toBe('')
   })
-  it('rejects malformed quoting and invalid delimiters', () => {
-    expect(() => parseCsv('"unterminated')).toThrow('Unterminated')
-    expect(() => parseCsv('"closed"x')).toThrow('Unexpected')
+  it('tolerates malformed quoting like Excel, but rejects invalid delimiters', () => {
+    expect(parseCsv('"unterminated\nstill,going')).toEqual([['unterminated\nstill,going']])
+    expect(parseCsv('"closed"x,y')).toEqual([['closedx', 'y']])
+    expect(parseCsv('5" pipe,"x""y"')).toEqual([['5" pipe', 'x"y']])
     expect(() => parseCsv('a', '::')).toThrow('delimiter')
   })
 })

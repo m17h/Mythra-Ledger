@@ -5,8 +5,10 @@ import { Workbook, newId } from '../model/workbook'
 import { Sheet } from '../model/sheet'
 import { cellKey, keyToAddress, formatAddress, formatRange, parseRange, colToLetters, lettersToCol, iterateRange, parseAddress } from '../model/address'
 import { jsDateToSerial } from '../model/dates'
+import { BUILTIN_FORMATS } from '../format'
 import { isError, type CellValue, type CellStyle, type ConditionalFormatRule, type RowColGroup, type SheetProps } from '../model/types'
 import { openXml, elements, escapeXml, unescapeXml } from './ooxml'
+import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 
 // ExcelJS's public declarations omit loaded XML models (CF, images, protection,
 // tables). Keep the unavoidable untyped adapter boundary confined to this file.
@@ -74,12 +76,11 @@ function scalar(v: Xml): CellValue {
   return scalar(v.result)
 }
 const excelValue = (v: CellValue): Xml => isError(v) ? { error: v.code } : v
-function mapFormulaTokens(formula: string, map: (part: string) => string): string {
-  // Do not rewrite future-function names inside strings or quoted sheet names.
-  return formula.split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/g).map((part, i) => i % 2 ? part : map(part)).join('')
-}
-const modelFormula = (formula: string) => mapFormulaTokens(formula, part => part.replace(/\b_xlfn\.(?:_xlws\.)?(?=[A-Z_][\w.]*\s*\()/gi, ''))
-const excelFormula = (formula: string) => mapFormulaTokens(formula, part => part.replace(/(?<![\w.])(SEQUENCE|FILTER|UNIQUE|SORT|SORTBY|RANDARRAY|TAKE|DROP|TOCOL|TOROW|HSTACK|VSTACK|CHOOSECOLS|CHOOSEROWS|WRAPCOLS|WRAPROWS|EXPAND)(?=\s*\()/gi, name => `_xlfn.${/^(FILTER|SORT)$/i.test(name) ? '_xlws.' : ''}${name}`))
+// Future functions (_xlfn./_xlws.) and LET/LAMBDA parameters (_xlpm.) are rewritten on tokens,
+// so strings and quoted sheet names are never touched. Without `_xlfn.` Excel shows #NAME? for
+// e.g. XLOOKUP/IFS/TEXTJOIN written by us.
+const modelFormula = (formula: string) => fromFileFormula(formula)
+const excelFormula = (formula: string) => toFileFormula(formula)
 const ranges = (s: string) => s.split(/\s+/).map(parseRange).filter((r): r is NonNullable<typeof r> => !!r)
 const stopFromExcel = (s: Xml) => `${s.type}${s.value === undefined ? '' : ':' + s.value}`
 const stopToExcel = (s: string) => { const [type, value] = s.split(':'); return { type, ...(value === undefined ? {} : { value: Number(value) }) } }
@@ -169,12 +170,36 @@ function metadata(x: Xml): Metadata | undefined {
   try { const v = JSON.parse(json); return v && v.sheets && v.props && Array.isArray(v.names) ? v : undefined } catch { return undefined }
 }
 
+// Built-in number formats that ExcelJS's own table gets wrong (14 -> "mm-dd-yy",
+// 22 -> 'm/d/yy "h":mm') or lacks (5-8 currency, 37-44 accounting, 45-49 incl. [h]:mm:ss
+// and Text "@"). Excel stores these by id only, so declare them explicitly before ExcelJS
+// parses styles.xml; otherwise dates show as 01-05-24 and accounting cells become General.
+const PATCHED_BUILTIN_NUMFMTS = [5, 6, 7, 8, 14, 22, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]
+export function declareBuiltinNumFmts(styles: string): string {
+  const open = /<((?:[\w.-]+:)?)styleSheet\b[^>]*>/.exec(styles)
+  if (!open) return styles
+  const prefix = open[1]
+  const declared = new Set(elements(elements(styles, 'numFmts')[0]?.body ?? '', 'numFmt').map(n => Number(n.attrs.numFmtId)))
+  const used = new Set([...styles.matchAll(/<(?:[\w.-]+:)?xf\b[^>]*?\bnumFmtId="(\d+)"/g)].map(m => Number(m[1])))
+  const add = PATCHED_BUILTIN_NUMFMTS.filter(id => used.has(id) && !declared.has(id) && BUILTIN_FORMATS[id])
+  if (!add.length) return styles
+  const entries = add.map(id => `<${prefix}numFmt numFmtId="${id}" formatCode="${escapeXml(BUILTIN_FORMATS[id])}"/>`).join('')
+  const count = declared.size + add.length
+  const empty = new RegExp(`<${prefix}numFmts\\b[^>]*/>`)
+  if (empty.test(styles)) return styles.replace(empty, () => `<${prefix}numFmts count="${count}">${entries}</${prefix}numFmts>`)
+  const existing = new RegExp(`<${prefix}numFmts\\b[^>]*>`)
+  if (existing.test(styles)) return styles.replace(existing, () => `<${prefix}numFmts count="${count}">${entries}`)
+  return styles.replace(open[0], () => `${open[0]}<${prefix}numFmts count="${count}">${entries}</${prefix}numFmts>`)
+}
+
 export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbook> {
   const x: Xml = new ExcelJS.Workbook()
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
-  await x.xlsx.load(bytes)
   const source = await openXml(bytes)
   const stylesXml = await source.zip.file('xl/styles.xml')?.async('string') ?? ''
+  const patchedStyles = declareBuiltinNumFmts(stylesXml)
+  if (patchedStyles !== stylesXml) source.zip.file('xl/styles.xml', patchedStyles)
+  await x.xlsx.load(patchedStyles === stylesXml ? bytes : await source.zip.generateAsync({ type: 'uint8array', compression: 'STORE' }))
   const tableXml = (await Promise.all(source.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
   const defaultFontXml = elements(stylesXml, 'fonts')[0]?.body ?? ''
   const defaultFont = elements(defaultFontXml, 'font')[0]?.body ?? ''
@@ -241,6 +266,9 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
           // pre-March-1900 dates. Read numeric caches directly from OOXML.
           const raw = rawCells.get(c.address), numeric = raw && elements(raw.body, 'v')[0]?.body
           if ((v instanceof Date || v?.result instanceof Date) && numeric !== undefined) value = Number(numeric) + (x.properties.date1904 ? 1462 : 0)
+          // ExcelJS drops an empty string cache (<c t="str"><f>…</f><v></v></c>) of a formula
+          // returning "", which would otherwise read back as blank/0.
+          if (formula && value === null && raw?.attrs.t === 'str') value = ''
           wb.setCell(sheet.id, n - 1, col - 1, { value, formula: formula ? modelFormula(formula) : undefined,
             arrayRange: v?.shareType === 'array' && v.ref && !raw?.attrs.cm ? parseRange(v.ref) ?? undefined : undefined,
             styleId: wb.styles.intern(fromExcelStyle(c.style, palette)) || undefined })
@@ -280,7 +308,7 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
       })
       p.dataValidations = elements(rawXml, 'dataValidation').map(v => {
         const d = v.attrs
-        return { id: newId('dv'), ranges: ranges(d.sqref ?? ''), type: (!d.type || d.type === 'none' ? 'any' : d.type) as SheetProps['dataValidations'][number]['type'], operator: d.operator as SheetProps['dataValidations'][number]['operator'], formulas: ['formula1', 'formula2'].flatMap(tag => { const f = elements(v.body, tag)[0]; return f ? [unescapeXml(f.body)] : [] }), allowBlank: d.allowBlank === '1' || d.allowBlank === 'true', showDropdown: d.showDropDown === undefined ? undefined : d.showDropDown !== '1', errorTitle: d.errorTitle, errorMessage: d.error, errorStyle: d.errorStyle as SheetProps['dataValidations'][number]['errorStyle'], promptTitle: d.promptTitle, prompt: d.prompt }
+        return { id: newId('dv'), ranges: ranges(d.sqref ?? ''), type: (!d.type || d.type === 'none' ? 'any' : d.type) as SheetProps['dataValidations'][number]['type'], operator: d.operator as SheetProps['dataValidations'][number]['operator'], formulas: ['formula1', 'formula2'].flatMap(tag => { const f = elements(v.body, tag)[0]; return f ? [d.type === 'list' ? listSourceFromFile(unescapeXml(f.body)) : unescapeXml(f.body)] : [] }), allowBlank: d.allowBlank === '1' || d.allowBlank === 'true', showDropdown: d.showDropDown === undefined ? undefined : d.showDropDown !== '1', errorTitle: d.errorTitle, errorMessage: d.error, errorStyle: d.errorStyle as SheetProps['dataValidations'][number]['errorStyle'], promptTitle: d.promptTitle, prompt: d.prompt }
       })
       if (ws.autoFilter) {
         const ref = typeof ws.autoFilter === 'string' ? ws.autoFilter : `${typeof ws.autoFilter.from === 'string' ? ws.autoFilter.from : formatAddress({ row: ws.autoFilter.from.row - 1, col: ws.autoFilter.from.column - 1 })}:${typeof ws.autoFilter.to === 'string' ? ws.autoFilter.to : formatAddress({ row: ws.autoFilter.to.row - 1, col: ws.autoFilter.to.column - 1 })}`
@@ -328,7 +356,7 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
       wb.setSheetProp(sheet.id, 'merges', [...p.merges])
     }
     if (!wb.sheets.length) wb.insertSheet(new Sheet(newId('sheet'), 'Sheet1'))
-    const nativeNames = elements(source.workbook, 'definedName').filter(n => !n.attrs.name.startsWith('_xlnm.')).map(n => ({ name: n.attrs.name, formula: unescapeXml(n.body).replace(/^=/, ''), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment }))
+    const nativeNames = elements(source.workbook, 'definedName').filter(n => !n.attrs.name.startsWith('_xlnm.')).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment }))
     wb.setNames(nativeNames)
   })
   wb.clearHistory()
@@ -370,7 +398,7 @@ export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
     }
     for (const merge of p.merges) ws.mergeCells(formatRange(merge))
     for (const cf of p.conditionalFormats) ws.addConditionalFormatting({ ref: cf.ranges.map(formatRange).join(' '), rules: cf.rules.map((r, i) => ({ ...ruleToExcel(r, formatRange(cf.ranges[0])), priority: cf.priority + i, stopIfTrue: cf.stopIfTrue })) })
-    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : f), allowBlank: dv.allowBlank, showErrorMessage: !!dv.errorMessage, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
+    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : f), allowBlank: dv.allowBlank, showErrorMessage: !!dv.errorMessage, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
     if (p.autoFilter) ws.autoFilter = formatRange(p.autoFilter.range)
     for (const t of p.tables) {
       const start = t.range.start, end = t.range.end
@@ -415,10 +443,12 @@ export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
   output.zip.file(stylesPath, finalStyles)
   const finalTables = (await Promise.all(output.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
   let hasDynamic = false
-  const nativeNames = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}>${escapeXml(n.formula)}</definedName>`).join('')
+  const nativeNames = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}>${escapeXml(excelFormula(n.formula))}</definedName>`).join('')
   const builtins = elements(output.workbook, 'definedName').filter(n => n.attrs.name.startsWith('_xlnm.')).map(n => n.source).join('')
   let bookXml = output.workbook.replace(/<definedNames\b[^>]*>[\s\S]*?<\/definedNames>/g, '').replace(/<definedNames\s*\/>/g, '')
-  if (nativeNames || builtins) bookXml = bookXml.replace(/<calcPr\b|<\/workbook>/, `<definedNames>${nativeNames}${builtins}</definedNames>$&`)
+  // Function replacers throughout: user text such as "$"&A1 escapes to $&quot;, i.e. contains
+  // the special `$&` replacement pattern, which would splice in the matched XML.
+  if (nativeNames || builtins) bookXml = bookXml.replace(/<calcPr\b|<\/workbook>/, m => `<definedNames>${nativeNames}${builtins}</definedNames>${m}`)
   const iteration = wb.props.iterativeCalc
   bookXml = bookXml.replace(/<calcPr\b[^>]*\/>/, `<calcPr calcId="171027" calcMode="${wb.props.calcMode === 'manual' ? 'manual' : 'auto'}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${iteration ? ` iterate="${iteration.enabled ? 1 : 0}" iterateCount="${iteration.maxIterations}" iterateDelta="${iteration.maxChange}"` : ''}/>`)
   output.zip.file('xl/workbook.xml', bookXml)
@@ -439,11 +469,11 @@ export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
         links.push(`<hyperlink ref="${ref}"${link.target.startsWith('#') ? ` location="${escapeXml(link.target.slice(1))}"` : ` r:id="${id}"`}${link.tooltip ? ` tooltip="${escapeXml(link.tooltip)}"` : ''}/>`)
         if (!link.target.startsWith('#')) rels.push(`<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(link.target)}" TargetMode="External"/>`)
       }
-      relationships = relationships.replace('</Relationships>', rels.join('') + '</Relationships>')
+      relationships = relationships.replace('</Relationships>', () => rels.join('') + '</Relationships>')
       output.zip.file(relPath, relationships)
       const block = `<hyperlinks>${links.join('')}</hyperlinks>`
-      if (/<hyperlinks\b/.test(xml)) xml = xml.replace(/<hyperlinks\b[^>]*>[\s\S]*?<\/hyperlinks>/, block)
-      else xml = xml.replace(/<printOptions\b|<pageMargins\b|<pageSetup\b|<headerFooter\b|<drawing\b|<legacyDrawing\b|<tableParts\b|<extLst\b|<\/worksheet>/, block + '$&')
+      if (/<hyperlinks\b/.test(xml)) xml = xml.replace(/<hyperlinks\b[^>]*>[\s\S]*?<\/hyperlinks>/, () => block)
+      else xml = xml.replace(/<printOptions\b|<pageMargins\b|<pageSetup\b|<headerFooter\b|<drawing\b|<legacyDrawing\b|<tableParts\b|<extLst\b|<\/worksheet>/, m => block + m)
       xml = xml.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>/g, (cellXml, attrs: string) => {
         const ref = /\br="([^"]+)"/.exec(attrs)?.[1], a = ref ? parseRange(ref)?.start : undefined
         if (!a || !sheet.hyperlinks.has(cellKey(a.row, a.col))) return cellXml
@@ -485,7 +515,7 @@ export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
       const f = sheet.props.autoFilter
       const columns = Object.entries(f.columns).map(([index, filter]) => `<filterColumn colId="${Number(index) - f.range.start.col}">${filter.values ? `<filters>${filter.values.map(v => `<filter val="${escapeXml(isError(v) ? v.code : v ?? '')}"/>`).join('')}</filters>` : ''}${filter.custom ? `<customFilters>${filter.custom.map(c => `<customFilter operator="${escapeXml(c.operator)}" val="${escapeXml(c.value)}"/>`).join('')}</customFilters>` : ''}${filter.top10 ? `<top10 top="${filter.top10.top ? 1 : 0}" percent="${filter.top10.percent ? 1 : 0}" val="${filter.top10.value}"/>` : ''}</filterColumn>`).join('')
       const sort = f.sort?.length ? `<sortState ref="${formatRange(f.range)}">${f.sort.map(s => `<sortCondition ref="${formatRange({ start: { row: f.range.start.row, col: s.col }, end: { row: f.range.end.row, col: s.col } })}" descending="${s.descending ? 1 : 0}"/>`).join('')}</sortState>` : ''
-      xml = xml.replace(/<autoFilter\b[^>]*(?:\/>|>[\s\S]*?<\/autoFilter>)/, `<autoFilter ref="${formatRange(f.range)}">${columns}${sort}</autoFilter>`)
+      xml = xml.replace(/<autoFilter\b[^>]*(?:\/>|>[\s\S]*?<\/autoFilter>)/, () => `<autoFilter ref="${formatRange(f.range)}">${columns}${sort}</autoFilter>`)
     }
     let cfIndex = 0
     xml = xml.replace(/<conditionalFormatting\b[^>]*>[\s\S]*?<\/conditionalFormatting>/g, block => {
@@ -503,7 +533,7 @@ export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
   rows.push(inline(1, META_MARKER))
   for (let i = 0; i < updatedJson.length; i += 30000) rows.push(inline(2 + Math.floor(i / 30000), updatedJson.slice(i, i + 30000)))
   const metaXml = await output.zip.file(metaEntry.path)!.async('string')
-  output.zip.file(metaEntry.path, metaXml.replace(/<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/, `<sheetData>${rows.join('')}</sheetData>`))
+  output.zip.file(metaEntry.path, metaXml.replace(/<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/, () => `<sheetData>${rows.join('')}</sheetData>`))
   output.zip.file('xl/workbook.xml', bookXml)
   if (hasDynamic) {
     output.zip.file('xl/metadata.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xlrd="http://schemas.microsoft.com/office/spreadsheetml/2017/richdata" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>')
@@ -514,4 +544,20 @@ export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
     output.zip.file('[Content_Types].xml', types.replace('</Types>', '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/></Types>'))
   }
   return output.zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+}
+
+/**
+ * List-validation sources. Cellar stores a reference/expression as `=A1:A5` and a literal list as
+ * `Yes,No`; OOXML stores the reference without `=` and the literal as a quoted string `"Yes,No"`.
+ */
+export function listSourceFromFile(raw: string): string {
+  const t = raw.trim()
+  if (/^"[\s\S]*"$/.test(t)) return t.slice(1, -1).replace(/""/g, '"')
+  return t.startsWith('=') ? t : '=' + t
+}
+export function listSourceToFile(source: string): string {
+  const t = source.trim()
+  if (t.startsWith('=')) return t.slice(1).trim()
+  const literal = /^"[\s\S]*"$/.test(t) ? t.slice(1, -1).replace(/""/g, '"') : t
+  return '"' + literal.replace(/"/g, '""') + '"'
 }

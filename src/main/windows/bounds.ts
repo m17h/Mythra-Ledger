@@ -10,7 +10,10 @@ export function initialBounds(): { width: number; height: number; x?: number; y?
     const area = screen.getDisplayMatching(b).workArea
     const width = Math.min(Math.max(900, b.width), area.width), height = Math.min(Math.max(600, b.height), area.height)
     return { width, height, x: Math.max(area.x, Math.min(b.x, area.x + area.width - width)), y: Math.max(area.y, Math.min(b.y, area.y + area.height - height)) }
-  } catch { return { width: 1400, height: 900 } }
+  } catch {
+    const area = screen.getPrimaryDisplay().workArea
+    return { width: Math.min(1400, area.width), height: Math.min(900, area.height) }
+  }
 }
 export function rememberBounds(win: BrowserWindow): void {
   let timer: ReturnType<typeof setTimeout> | undefined

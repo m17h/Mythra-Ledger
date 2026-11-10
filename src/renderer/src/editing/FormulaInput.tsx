@@ -8,6 +8,7 @@ import { useUi } from '../state/ui'
 import { useDoc } from '../state/doc'
 import { autocompletePrefix, coloredRefs, functionAtCaret } from '../formula/tokens'
 import { editorKeyDown, type AutocompleteHandle } from '../commands/keyboard'
+import { FormulaPopup } from './FormulaPopup'
 
 let fnCache: FunctionInfo[] | null = null
 function functions(): FunctionInfo[] {
@@ -58,12 +59,18 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
   const editing = useUi((s) => s.editing)
   const names = useDoc((s) => s.workbook.names)
   const ta = useRef<HTMLTextAreaElement>(null)
+  const mirrorText = useRef<HTMLDivElement>(null)
+  const acList = useRef<HTMLUListElement>(null)
   const [acIndex, setAcIndex] = useState(0)
   const [acDismissed, setAcDismissed] = useState<string | null>(null)
-  const [popupPos, setPopupPos] = useState<{ x: number; y: number } | null>(null)
   const text = editing?.text ?? ''
   const caret = editing?.selStart ?? 0
   const focused = editing?.source === source
+  const expanded = useUi((s) => s.formulaBarExpanded)
+  const syncScroll = () => {
+    const el = ta.current
+    if (el && mirrorText.current) mirrorText.current.style.transform = `translate(${-el.scrollLeft}px, ${-el.scrollTop}px)`
+  }
 
   // autocomplete candidates
   const ac = useMemo(() => {
@@ -86,6 +93,9 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
   }, [editing, focused, text, caret])
 
   useEffect(() => setAcIndex(0), [ac?.prefix])
+  useEffect(() => {
+    acList.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [acIndex, ac?.prefix])
 
   // focus when this input owns the edit
   useLayoutEffect(() => {
@@ -105,24 +115,24 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
       }
     }
     onMeasure?.(el)
-    const r = el.getBoundingClientRect()
-    setPopupPos({ x: r.left, y: r.bottom + 2 })
+    syncScroll()
   }, [editing, focused, onMeasure])
+
+  const accept = (index: number): boolean => {
+    if (!ac || !editing) return false
+    const item = ac.items[index]
+    if (!item) return false
+    const insert = item.name + (item.category !== 'Name' ? '(' : '')
+    const t = editing.text.slice(0, ac.start) + insert + editing.text.slice(caret)
+    const c = ac.start + insert.length
+    useUi.getState().patchEditing({ text: t, selStart: c, selEnd: c, point: null })
+    return true
+  }
 
   const handle: AutocompleteHandle = {
     open: !!ac,
     move: (d) => setAcIndex((i) => (ac ? (i + d + ac.items.length) % ac.items.length : 0)),
-    accept: () => {
-      if (!ac || !editing) return false
-      const item = ac.items[acIndex]
-      if (!item) return false
-      const isFn = item.category !== 'Name'
-      const insert = item.name + (isFn ? '(' : '')
-      const t = editing.text.slice(0, ac.start) + insert + editing.text.slice(caret)
-      const c = ac.start + insert.length
-      useUi.getState().patchEditing({ text: t, selStart: c, selEnd: c, point: null })
-      return true
-    },
+    accept: () => accept(acIndex),
     close: () => ac && setAcDismissed(`${ac.start}:${ac.prefix}`)
   }
 
@@ -167,7 +177,7 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
     <>
       <div className={`fx-input ${className ?? ''}`} style={style}>
         <div className="fx-mirror" aria-hidden="true">
-          {renderColored(text)}
+          <div ref={mirrorText}>{renderColored(text)}</div>
         </div>
         <textarea
           ref={ta}
@@ -180,40 +190,45 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
           onChange={onChange}
           onSelect={onSelect}
           onFocus={onFocus}
-          wrap={source === 'bar' ? 'soft' : 'off'}
+          onScroll={syncScroll}
+          wrap={source === 'bar' && expanded ? 'soft' : 'off'}
         />
       </div>
-      {focused && popupPos && ac && (
-        <ul className="fx-autocomplete" style={{ left: popupPos.x, top: popupPos.y }} role="listbox">
-          {ac.items.map((f, i) => (
-            <li
-              key={f.name}
-              role="option"
-              aria-selected={i === acIndex}
-              className={i === acIndex ? 'active' : ''}
-              onMouseDown={(e) => {
-                e.preventDefault()
-                setAcIndex(i)
-                setTimeout(() => handle.accept(), 0)
-              }}
-            >
-              <span className="fx-ac-name">{f.name}</span>
-              {i === acIndex && <span className="fx-ac-desc">{f.description}</span>}
-            </li>
-          ))}
-        </ul>
+      {focused && ac && (
+        <FormulaPopup anchor={ta}>
+          <ul className="fx-autocomplete" ref={acList} role="listbox">
+            {ac.items.map((f, i) => (
+              <li
+                key={f.name}
+                role="option"
+                aria-selected={i === acIndex}
+                className={i === acIndex ? 'active' : ''}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  setAcIndex(i)
+                  accept(i)
+                }}
+              >
+                <span className="fx-ac-name">{f.name}</span>
+                {i === acIndex && <span className="fx-ac-desc">{f.description}</span>}
+              </li>
+            ))}
+          </ul>
+        </FormulaPopup>
       )}
-      {focused && popupPos && !ac && sig && sigParts && (
-        <div className="fx-signature" style={{ left: popupPos.x, top: popupPos.y }}>
-          {sigParts.head}
-          {sigParts.args.map((a, i) => (
-            <span key={i}>
-              {i > 0 ? ', ' : ''}
-              {i === Math.min(sig.arg, sigParts.args.length - 1) || (sigParts.args[sigParts.args.length - 1] === '...' && i === sigParts.args.length - 2 && sig.arg >= i) ? <b>{a}</b> : a}
-            </span>
-          ))}
-          {sigParts.tail}
-        </div>
+      {focused && !ac && sig && sigParts && (
+        <FormulaPopup anchor={ta}>
+          <div className="fx-signature">
+            {sigParts.head}
+            {sigParts.args.map((a, i) => (
+              <span key={i}>
+                {i > 0 ? ', ' : ''}
+                {i === Math.min(sig.arg, sigParts.args.length - 1) || (sigParts.args[sigParts.args.length - 1] === '...' && i === sigParts.args.length - 2 && sig.arg >= i) ? <b>{a}</b> : a}
+              </span>
+            ))}
+            {sigParts.tail}
+          </div>
+        </FormulaPopup>
       )}
     </>
   )

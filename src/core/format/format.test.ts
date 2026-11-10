@@ -147,3 +147,15 @@ describe('formatCellValue', () => {
     expect(formatCellValue(0, acct).text).toBe(' $-   ')
   })
 })
+
+describe('regressions', () => {
+  it('serial 0 renders as 0-Jan-1900 in date formats (Excel), not 31-Dec-1899', () => {
+    expect(formatCellValue(0, 'm/d/yyyy').text).toBe('1/0/1900')
+    expect(formatCellValue(0, 'yyyy-mm-dd').text).toBe('1900-01-00')
+    expect(formatCellValue(0, 'mmmm d, yyyy').text).toBe('January 0, 1900')
+    expect(formatCellValue(0.75, 'm/d/yyyy h:mm').text).toBe('1/0/1900 18:00')
+    expect(formatCellValue(0, 'dddd').text).toBe('Saturday')
+    expect(formatCellValue(1, 'm/d/yyyy').text).toBe('1/1/1900')
+    expect(formatCellValue(0.5, 'h:mm').text).toBe('12:00')
+  })
+})

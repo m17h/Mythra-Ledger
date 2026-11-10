@@ -22,6 +22,11 @@ function partsOf(serial: number) {
   return serialToParts(Math.floor(serial))
 }
 
+/** YEAR/MONTH/DAY view: Excel shows serial 0 (e.g. a blank cell) as the fictitious 0-Jan-1900. */
+function displayParts(serial: number) {
+  return Math.floor(serial) === 0 ? { year: 1900, month: 1, day: 0 } : partsOf(serial)
+}
+
 /** Time parts rounded to the nearest second. */
 function timeParts(serial: number) {
   const secs = Math.round((serial - Math.floor(serial)) * 86400)
@@ -196,9 +201,9 @@ define(C, [
       return (total % 86400) / 86400
     }
   },
-  { name: 'YEAR', sig: 'YEAR(serial_number)', desc: 'Returns the year of a date, an integer in the range 1900-9999.', fn: ([v]) => partsOf(serialArg(v)).year },
-  { name: 'MONTH', sig: 'MONTH(serial_number)', desc: 'Returns the month, a number from 1 (January) to 12 (December).', fn: ([v]) => partsOf(serialArg(v)).month },
-  { name: 'DAY', sig: 'DAY(serial_number)', desc: 'Returns the day of the month, a number from 1 to 31.', fn: ([v]) => (Math.floor(serialArg(v)) === 0 ? 0 : partsOf(serialArg(v)).day) },
+  { name: 'YEAR', sig: 'YEAR(serial_number)', desc: 'Returns the year of a date, an integer in the range 1900-9999.', fn: ([v]) => displayParts(serialArg(v)).year },
+  { name: 'MONTH', sig: 'MONTH(serial_number)', desc: 'Returns the month, a number from 1 (January) to 12 (December).', fn: ([v]) => displayParts(serialArg(v)).month },
+  { name: 'DAY', sig: 'DAY(serial_number)', desc: 'Returns the day of the month, a number from 1 to 31.', fn: ([v]) => displayParts(serialArg(v)).day },
   { name: 'HOUR', sig: 'HOUR(serial_number)', desc: 'Returns the hour as a number from 0 (12:00 A.M.) to 23 (11:00 P.M.).', fn: ([v]) => timeParts(serialArg(v)).hour },
   { name: 'MINUTE', sig: 'MINUTE(serial_number)', desc: 'Returns the minute, a number from 0 to 59.', fn: ([v]) => timeParts(serialArg(v)).minute },
   { name: 'SECOND', sig: 'SECOND(serial_number)', desc: 'Returns the second, a number from 0 to 59.', fn: ([v]) => timeParts(serialArg(v)).second },

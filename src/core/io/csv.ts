@@ -21,7 +21,11 @@ export function detectDelimiter(text: string): string {
   return [...counts].sort((a, b) => b[1] - a[1])[0][0]
 }
 
-/** RFC 4180, with LF/CR line-ending tolerance. No phantom record after a final newline. */
+/**
+ * RFC 4180, with LF/CR line-ending tolerance. No phantom record after a final newline.
+ * Malformed quoting is tolerated the way Excel opens such files: characters after a closing
+ * quote are appended to the field, and an unterminated quote runs to the end of the text.
+ */
 export function parseCsv(text: string, delimiter = detectDelimiter(text)): string[][] {
   if (delimiter.length !== 1 || /["\r\n]/.test(delimiter)) throw new Error('Invalid CSV delimiter')
   text = text.replace(/^\uFEFF/, '')
@@ -39,18 +43,28 @@ export function parseCsv(text: string, delimiter = detectDelimiter(text)): strin
       row.push(field); rows.push(row); row = []; field = ''; closed = false
       if (ch === '\r' && text[i + 1] === '\n') i++
     } else if (ch === '"' && field === '' && !closed) quoted = true
-    else {
-      if (closed) throw new Error('Unexpected character after closing CSV quote')
-      field += ch
-    }
+    else field += ch
   }
-  if (quoted) throw new Error('Unterminated quoted CSV field')
-  if (field !== '' || row.length || closed || !/[\r\n]$/.test(text)) { row.push(field); rows.push(row) }
+  if (quoted || field !== '' || row.length || closed || !/[\r\n]$/.test(text)) { row.push(field); rows.push(row) }
   return rows
 }
 
+/**
+ * Excel's "CSV (Comma delimited)" saves in the ANSI code page and "Unicode Text" saves UTF-16LE,
+ * so only decode as UTF-8 when the bytes are valid UTF-8; otherwise fall back to Windows-1252.
+ */
+export function decodeCsvBytes(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2))
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2))
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
+}
+
 export function importCsv(data: string | ArrayBuffer | Uint8Array, options: CsvOptions = {}): Workbook {
-  const text = typeof data === 'string' ? data : new TextDecoder('utf-8').decode(data)
+  const text = typeof data === 'string' ? data : decodeCsvBytes(data instanceof Uint8Array ? data : new Uint8Array(data))
   const rows = parseCsv(text, options.delimiter)
   if (rows.length > MAX_ROWS || rows.some(r => r.length > MAX_COLS)) throw new Error('CSV exceeds worksheet limits')
   const wb = new Workbook({ empty: true })

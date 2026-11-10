@@ -45,7 +45,13 @@ export function serialToParts(serial: number): DateParts {
   }
   frac = totalMs
   let year: number, month: number, day: number, weekday: number
-  if (whole === 60) {
+  if (whole === 0) {
+    // Excel shows serial 0 as the fictitious "1/0/1900" (a Saturday: WEEKDAY(0) = 7).
+    year = 1900
+    month = 1
+    day = 0
+    weekday = 6
+  } else if (whole === 60) {
     year = 1900
     month = 2
     day = 29
@@ -62,6 +68,9 @@ export function serialToParts(serial: number): DateParts {
   const minute = Math.floor((frac % 3_600_000) / 60_000)
   const second = Math.floor((frac % 60_000) / 1000)
   const ms = frac % 1000
+  // Excel weekdays follow the serial (WEEKDAY(1) = Sunday even though 1900-01-01 was a Monday),
+  // which also matches the real calendar from 1900-03-01 on.
+  if (whole >= 0) weekday = (whole + 6) % 7
   return { year, month, day, hour, minute, second, ms, weekday }
 }
 

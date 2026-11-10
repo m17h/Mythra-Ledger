@@ -14,6 +14,7 @@ import { ctx, dataRegion, goToReference, guessHeader } from '../commands/actions
 import { pasteClipboard, pasteInternal } from '../clipboard/clipboard'
 import { beginEdit } from '../editing/session'
 import { clipToUsed } from '../grid/selection'
+import { trapTabKey } from './focus'
 
 export function MessageDialog({ d }: { d: Extract<DialogState, { type: 'message' }> }): React.JSX.Element {
   const buttons = d.buttons ?? ['OK']
@@ -26,10 +27,12 @@ export function MessageDialog({ d }: { d: Extract<DialogState, { type: 'message'
       <div
         className="modal message"
         role="alertdialog"
+        aria-modal="true"
         aria-label={d.title}
         style={{ width: 400 }}
         onKeyDown={(e) => {
           e.stopPropagation()
+          trapTabKey(e, e.currentTarget)
           if (e.key === 'Escape') done(buttons.includes('Cancel') ? 'Cancel' : buttons[buttons.length - 1])
         }}
       >

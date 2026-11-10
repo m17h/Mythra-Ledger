@@ -78,6 +78,8 @@ interface HistoryEntry {
   label: string
   origin: ChangeOrigin
   ops: Op[]
+  /** Identity of the document state right after this entry is applied (see Workbook.historyToken). */
+  token: object
 }
 
 let idCounter = 0
@@ -113,6 +115,8 @@ export class Workbook {
   private redoStack: HistoryEntry[] = []
   private current: { entry: HistoryEntry; cs: ChangeSet; depth: number } | null = null
   private suspendHistory = 0
+  /** Identity of the state at the bottom of the undo stack. */
+  private baseToken: object = {}
   maxHistory = 500
 
   constructor(opts: { empty?: boolean } = {}) {
@@ -174,7 +178,7 @@ export class Workbook {
         this.current.depth--
       }
     }
-    const entry: HistoryEntry = { label, origin, ops: [] }
+    const entry: HistoryEntry = { label, origin, ops: [], token: {} }
     const cs = emptyChangeSet(origin, label)
     this.current = { entry, cs, depth: 1 }
     let result: T
@@ -190,8 +194,11 @@ export class Workbook {
     if (entry.ops.length) {
       if (!this.suspendHistory) {
         this.undoStack.push(entry)
-        if (this.undoStack.length > this.maxHistory) this.undoStack.shift()
+        // The oldest reachable state is now the one right after the dropped entry.
+        if (this.undoStack.length > this.maxHistory) this.baseToken = this.undoStack.shift()!.token
         this.redoStack = []
+      } else {
+        this.invalidateHistoryTokens()
       }
       this.emit(cs)
     }
@@ -258,7 +265,27 @@ export class Workbook {
     return true
   }
 
+  /**
+   * Opaque identity of the current document state for save-point tracking: compare with
+   * `===` against the token captured when the file was saved. Stable for a given undo/redo
+   * position (restored exactly by undo and redo); a new edit gets a fresh token, so the same
+   * depth on a different branch never compares equal. Changes committed without history
+   * (`withoutHistory`) invalidate every token, since no history position matches the saved
+   * state any more. Rolled-back transactions and no-op transactions leave it unchanged.
+   */
+  get historyToken(): object {
+    return this.undoStack[this.undoStack.length - 1]?.token ?? this.baseToken
+  }
+
+  private invalidateHistoryTokens(): void {
+    this.baseToken = {}
+    for (const e of this.undoStack) e.token = {}
+    for (const e of this.redoStack) e.token = {}
+  }
+
   clearHistory(): void {
+    // The state itself is unchanged, so a save point taken before clearing stays valid.
+    this.baseToken = this.historyToken
     this.undoStack = []
     this.redoStack = []
   }

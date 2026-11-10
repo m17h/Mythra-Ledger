@@ -1,13 +1,13 @@
 ﻿import { app, BrowserWindow } from 'electron'
 import { join, resolve } from 'node:path'
 import { registerClaudeIpc } from './claude'
-import { attachSession, bypassAllClose, confirmDiscard, loadRecentFiles, openInWindow, registerFileIpc, supportedFile } from './io/session'
+import { attachSession, loadRecentFiles, openInWindow, registerFileIpc, supportedFile } from './io/session'
 import { installMenu } from './menu'
+import { registerQuitHandler } from './quit'
 import { initialBounds, rememberBounds } from './windows/bounds'
 
 const earlyFiles: string[] = []
-let quitting = false
-let quitApproved = false
+let windowsReady = false
 function argvFiles(argv: string[], cwd = process.cwd()): string[] {
   return argv.slice(app.isPackaged ? 1 : 2).filter(a => !a.startsWith('-') && supportedFile(a)).map(a => resolve(cwd, a))
 }
@@ -27,8 +27,9 @@ function createWindow(): BrowserWindow {
 }
 function openFiles(paths: string[]): void {
   for (const path of paths) {
-    if (!app.isReady()) earlyFiles.push(path)
-    else openInWindow(BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? createWindow(), path)
+    if (!windowsReady) earlyFiles.push(path)
+    // Each OS-opened document needs its own window, not a chain of replacements.
+    else openInWindow(createWindow(), path)
   }
 }
 app.setName('Cellar')
@@ -40,23 +41,16 @@ else {
     else { const win = BrowserWindow.getAllWindows()[0]; if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() } }
   })
   app.on('open-file', (event, path) => { event.preventDefault(); if (supportedFile(path)) openFiles([path]) })
-  app.on('before-quit', event => {
-    if (quitApproved) return
-    event.preventDefault()
-    if (quitting) return
-    quitting = true
-    void (async () => {
-      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && !await confirmDiscard(win)) { quitting = false; return }
-      quitApproved = true; bypassAllClose(); app.quit()
-    })().catch(() => { quitting = false })
-  })
+  registerQuitHandler()
   void app.whenReady().then(async () => {
     registerClaudeIpc()
     registerFileIpc(createWindow)
     await loadRecentFiles(() => installMenu(createWindow))
     installMenu(createWindow)
     const win = createWindow()
-    for (const path of [...argvFiles(process.argv), ...earlyFiles.splice(0)]) openInWindow(win, path)
+    windowsReady = true
+    const paths = [...new Set([...argvFiles(process.argv), ...earlyFiles.splice(0)])]
+    paths.forEach((path, index) => openInWindow(index === 0 ? win : createWindow(), path))
     app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow() })
   })
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

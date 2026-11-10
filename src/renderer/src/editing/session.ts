@@ -32,7 +32,7 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
     void ui.showMessage('Cellar', 'The cell or chart you\'re trying to change is on a protected sheet. To make a change, unprotect the sheet.')
     return false
   }
-  const original = cmd.editText(sheet.getCell(row, col))
+  const original = cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat)
   const text = opts.text ?? original
   const caret = opts.caret ?? text.length
   const e: EditState = {

@@ -117,7 +117,7 @@ export function FormulaBar(): React.JSX.Element {
   const m = sheet?.mergeAt(sel.active.row, sel.active.col)
   const at = m ? m.start : sel.active
   const cell = sheet?.getCell(at.row, at.col)
-  const text = cmd.editText(cell)
+  const text = cmd.editText(cell, sheet ? wb.styles.get(sheet.styleIdAt(at.row, at.col)).numberFormat : undefined)
   const hidden = sheet?.props.protection?.enabled && wb.styles.get(sheet.styleIdAt(at.row, at.col)).protection?.hidden
 
   return (

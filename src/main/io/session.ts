@@ -1,26 +1,25 @@
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent } from 'electron'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
-import { readFile, writeFile, rename, unlink, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, rename, unlink, mkdir, stat, access } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { DirtyQuery, DirtyResponse, DocumentState } from '../../preload/app'
+import type { AppCommand } from '../../shared/appCommands'
+import { ipcOwner as owner } from '../security'
 
-interface Session extends DocumentState { ready: boolean; pending: string[]; bypassClose: boolean; checking: boolean }
+interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
 const sessions = new Map<number, Session>()
 const queries = new Map<string, { windowId: number; resolve: (value: DirtyResponse | null) => void }>()
 const discardChecks = new Map<number, Promise<boolean>>()
 let recentFiles: string[] = []
 let onRecentChange = () => {}
+let recentWrite = Promise.resolve()
 const extensions = new Set(['.xlsx', '.csv', '.tsv'])
 const filters = [{ name: 'Spreadsheets', extensions: ['xlsx', 'csv', 'tsv'] }]
 const recentPath = () => join(app.getPath('userData'), 'recent-files.json')
 export const getRecentFiles = () => [...recentFiles]
 export const supportedFile = (path: string) => extensions.has(extname(path).toLowerCase())
 
-function owner(event: IpcMainInvokeEvent | IpcMainEvent): BrowserWindow {
-  const win = BrowserWindow.fromWebContents(event.sender)
-  if (!win || event.senderFrame !== event.sender.mainFrame) throw new Error('Untrusted IPC sender')
-  return win
-}
 function checkedPath(path: unknown, workbookOnly = false): string {
   if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) throw new Error('Expected an absolute file path')
   if (workbookOnly ? extname(path).toLowerCase() !== '.xlsx' : !supportedFile(path)) throw new Error('Unsupported file type')
@@ -28,7 +27,25 @@ function checkedPath(path: unknown, workbookOnly = false): string {
 }
 async function atomicWrite(path: string, data: Uint8Array | string): Promise<void> {
   const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
-  try { await writeFile(temp, data, { flag: 'wx' }); await rename(temp, path) }
+  try {
+    const existing = await stat(path).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+    // POSIX rename can replace a read-only file if its directory is writable.
+    // Honor the destination's permissions instead, and preserve them on replacement.
+    if (existing) {
+      if (process.platform !== 'win32' && (existing.mode & 0o222) === 0) throw Object.assign(new Error('Read-only file'), { code: 'EACCES' })
+      await access(path, constants.W_OK)
+    }
+    await writeFile(temp, data, { flag: 'wx', mode: existing?.mode })
+    await rename(temp, path)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    const detail = code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+      ? 'The file or folder is read-only, permission was denied, or another application has locked the file. Close it in Excel or choose Save As to save elsewhere.'
+      : code === 'EBUSY' ? 'The file is in use. Close it in Excel or another application and try again.'
+      : code === 'ENOSPC' ? 'There is not enough free disk space.'
+      : error instanceof Error ? error.message : String(error)
+    throw new Error(`Could not save "${path}". ${detail}`, { cause: error })
+  }
   finally { await unlink(temp).catch(() => {}) }
 }
 export async function loadRecentFiles(changed: () => void): Promise<void> {
@@ -39,8 +56,14 @@ async function addRecent(path: string) {
   recentFiles = [path, ...recentFiles.filter(p => process.platform === 'win32' ? p.toLowerCase() !== path.toLowerCase() : p !== path)].slice(0, 12)
   app.addRecentDocument(path)
   onRecentChange()
-  await mkdir(app.getPath('userData'), { recursive: true })
-  await atomicWrite(recentPath(), JSON.stringify(recentFiles)).catch(() => {})
+  const data = JSON.stringify(recentFiles)
+  // A preferences-directory failure must not turn a successful workbook save
+  // into a failed save. Serialize writes so older recents cannot win a race.
+  recentWrite = recentWrite.then(async () => {
+    await mkdir(app.getPath('userData'), { recursive: true })
+    await atomicWrite(recentPath(), data)
+  }).catch(() => {})
+  await recentWrite
 }
 export function openInWindow(win: BrowserWindow, path: string): void {
   if (!supportedFile(path)) return
@@ -51,15 +74,21 @@ export function openInWindow(win: BrowserWindow, path: string): void {
   if (state.ready) win.webContents.send('app:open-file', path)
   else state.pending.push(path)
 }
+export function commandInWindow(win: BrowserWindow, command: AppCommand): void {
+  const state = sessions.get(win.id)
+  if (!state) return
+  if (state.ready) win.webContents.send('app:command', command)
+  else state.commands.push(command)
+}
 export function attachSession(win: BrowserWindow): void {
-  sessions.set(win.id, { path: null, dirty: false, ready: false, pending: [], bypassClose: false, checking: false })
+  sessions.set(win.id, { path: null, dirty: false, ready: false, pending: [], commands: [], bypassClose: false, checking: false })
   win.on('close', event => {
     const state = sessions.get(win.id)
     if (!state || state.bypassClose) return
     event.preventDefault()
     if (state.checking) return
     state.checking = true
-    void confirmDiscard(win).then(ok => { if (ok && !win.isDestroyed()) { state.bypassClose = true; win.close() } }).finally(() => { state.checking = false })
+    void confirmDiscard(win).then(ok => { if (ok && !win.isDestroyed()) { state.bypassClose = true; win.close() } }).catch(error => console.error('Could not close document:', error)).finally(() => { state.checking = false })
   })
   win.on('closed', () => {
     sessions.delete(win.id)
@@ -89,6 +118,7 @@ async function checkDiscard(win: BrowserWindow): Promise<boolean> {
   if (!state) return true
   if (!state.ready && !state.dirty) return true
   const answer = await askRenderer(win, 'query')
+  if (win.isDestroyed()) return true
   if (!answer) {
     await dialog.showMessageBox(win, { type: 'warning', message: 'Cellar could not check for unsaved changes.', detail: 'Please wait for the document to respond, then try again.', buttons: ['Keep Open'] })
     return false
@@ -103,7 +133,13 @@ async function checkDiscard(win: BrowserWindow): Promise<boolean> {
 export function bypassAllClose(): void { for (const state of sessions.values()) state.bypassClose = true }
 
 export function registerFileIpc(createWindow: () => BrowserWindow): void {
-  ipcMain.on('app:document-state', (event, value: DocumentState) => {
+  // send() has no rejection channel: silently reject untrusted frames rather
+  // than throwing an uncaught exception in the main-process event loop.
+  const listen = (channel: string, handler: (event: IpcMainEvent, ...args: any[]) => void) => ipcMain.on(channel, (event, ...args) => {
+    try { owner(event) } catch { return }
+    handler(event, ...args)
+  })
+  listen('app:document-state', (event, value: DocumentState) => {
     const win = owner(event), state = sessions.get(win.id)
     if (!state || !value || typeof value.dirty !== 'boolean') return
     state.path = typeof value.path === 'string' ? value.path : null; state.dirty = value.dirty
@@ -111,17 +147,18 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     win.setTitle(`${state.dirty ? '● ' : ''}${title} — Cellar`)
     if (process.platform === 'darwin') { win.setDocumentEdited(state.dirty); win.setRepresentedFilename(state.path ?? '') }
   })
-  ipcMain.on('app:files-ready', event => {
+  listen('app:files-ready', event => {
     const win = owner(event), state = sessions.get(win.id)
     if (!state) return
     state.ready = true
     for (const path of state.pending.splice(0)) win.webContents.send('app:open-file', path)
+    for (const command of state.commands.splice(0)) win.webContents.send('app:command', command)
   })
-  ipcMain.on('app:dirty-response', (event, id: string, response: DirtyResponse) => {
+  listen('app:dirty-response', (event, id: string, response: DirtyResponse) => {
     const win = owner(event), pending = queries.get(id)
     if (pending?.windowId === win.id && response && typeof response.dirty === 'boolean') { queries.delete(id); pending.resolve({ dirty: response.dirty, saved: response.saved === true }) }
   })
-  ipcMain.on('app:close', event => owner(event).close())
+  listen('app:close', event => owner(event).close())
   ipcMain.handle('app:confirm-replace', event => confirmDiscard(owner(event)))
   ipcMain.handle('app:new-window', event => { owner(event); createWindow() })
   ipcMain.handle('app:show-error', async (event, message: string) => { await dialog.showMessageBox(owner(event), { type: 'error', message: 'File operation failed', detail: String(message).slice(0, 2000) }) })
@@ -156,6 +193,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     if (!target) return null
     if (typeof text !== 'string') throw new Error('Expected CSV text')
     const valid = checkedPath(target)
+    if (extname(valid).toLowerCase() !== '.csv') throw new Error('CSV exports must use the .csv file extension.')
     await atomicWrite(valid, text); return valid
   })
   ipcMain.handle('files:recent', event => { owner(event); return getRecentFiles() })

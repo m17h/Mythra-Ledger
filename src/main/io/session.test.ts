@@ -1,7 +1,7 @@
 import { beforeEach, afterAll, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
+import { readFile, rm, chmod, writeFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -18,7 +18,7 @@ vi.mock('electron', () => ({
   dialog: { showMessageBox: mock.message, showSaveDialog: mock.save, showOpenDialog: mock.open },
   ipcMain: { handle: (channel: string, fn: (...args: any[]) => any) => mock.handlers.set(channel, fn), on: (channel: string, fn: (...args: any[]) => any) => mock.listeners.set(channel, fn) }
 }))
-import { attachSession, confirmDiscard, getRecentFiles, openInWindow, registerFileIpc, loadRecentFiles } from './session'
+import { attachSession, commandInWindow, confirmDiscard, getRecentFiles, openInWindow, registerFileIpc, loadRecentFiles } from './session'
 
 let nextId = 1
 class FakeWindow extends EventEmitter {
@@ -29,7 +29,7 @@ class FakeWindow extends EventEmitter {
   title = ''
   sent: [string, any][] = []
   webContents = {
-    mainFrame: {}, isDestroyed: () => false,
+    mainFrame: { url: new URL('../../renderer/index.html', import.meta.url).href }, isDestroyed: () => false,
     send: (channel: string, data: any) => {
       this.sent.push([channel, data])
       if (channel === 'app:dirty-query') queueMicrotask(() => mock.listeners.get('app:dirty-response')!(this.event(), data.id, { dirty: data.action === 'save' ? !this.saved : this.dirty, saved: data.action === 'save' && this.saved }))
@@ -55,9 +55,11 @@ describe('main process file/lifecycle IPC', () => {
   it('buffers OS opens until the hook is ready', () => {
     const win = new FakeWindow(), path = join(root, 'Open.xlsx')
     openInWindow(win as any, path)
+    commandInWindow(win as any, 'file.open')
     expect(win.sent).toEqual([])
     win.ready()
     expect(win.sent).toContainEqual(['app:open-file', path])
+    expect(win.sent).toContainEqual(['app:command', 'file.open'])
     win.close()
   })
   it('asks the renderer, allowing clean closes and canceling dirty closes', async () => {
@@ -115,7 +117,34 @@ describe('main process file/lifecycle IPC', () => {
     const win = new FakeWindow()
     mock.listeners.get('app:document-state')!(win.event(), { path: join(root, 'Budget.xlsx'), dirty: true })
     expect(win.title).toBe('● Budget.xlsx — Cellar')
-    expect(() => mock.listeners.get('app:document-state')!({ ...win.event(), senderFrame: {} }, { dirty: false })).toThrow('Untrusted')
+    expect(() => mock.listeners.get('app:document-state')!({ ...win.event(), senderFrame: {} }, { dirty: false })).not.toThrow()
+    expect(win.title).toBe('● Budget.xlsx — Cellar')
     win.close()
+  })
+  it('does not overwrite read-only destinations and explains how to recover', async () => {
+    const win = new FakeWindow(), path = join(root, 'ReadOnly.xlsx')
+    await writeFile(path, new Uint8Array([1]))
+    await chmod(path, 0o444)
+    try {
+      await expect(mock.handlers.get('files:save')!(win.event(), new Uint8Array([2]), path)).rejects.toThrow('read-only')
+      expect([...await readFile(path)]).toEqual([1])
+      expect((await readdir(root)).some(name => name.endsWith('.tmp'))).toBe(false)
+    } finally { await chmod(path, 0o600); win.close() }
+  })
+  it('does not write CSV text over an XLSX filename selected in the dialog', async () => {
+    const win = new FakeWindow(), path = join(root, 'WrongFormat.xlsx')
+    await writeFile(path, new Uint8Array([7]))
+    mock.save.mockResolvedValue({ canceled: false, filePath: path })
+    await expect(mock.handlers.get('files:export-csv')!(win.event(), 'a,b')).rejects.toThrow('.csv')
+    expect([...await readFile(path)]).toEqual([7]); win.close()
+  })
+  it('does not report a completed workbook write as failed when recents cannot be persisted', async () => {
+    const win = new FakeWindow(), path = join(root, 'Saved.xlsx')
+    const userData = mock.userData
+    mock.userData = join(root, 'ReadOnly.xlsx') // a file, not a preferences directory
+    try {
+      expect(await mock.handlers.get('files:save')!(win.event(), new Uint8Array([9]), path)).toBe(path)
+      expect([...await readFile(path)]).toEqual([9])
+    } finally { mock.userData = userData; win.close() }
   })
 })

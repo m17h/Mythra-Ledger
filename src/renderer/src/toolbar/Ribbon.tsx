@@ -1,13 +1,14 @@
 /**
  * Ribbon-style toolbar: Home / Insert / Formulas / Data / View.
  */
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
   Eye, FilePlus, Filter, FolderOpen, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
   ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, Redo2, RefreshCw, Rows3, Save, Scissors,
   Search, ShieldCheck, Sigma, Snowflake, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
-  Undo2, WrapText, ZoomIn, ZoomOut, Lock, Hash
+  Undo2, WrapText, ZoomIn, ZoomOut, Lock, Hash, ChevronLeft, ChevronRight
 } from 'lucide-react'
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem } from '../state/ui'
@@ -395,6 +396,43 @@ const TABS = [
   ['view', 'View']
 ] as const
 
+/** Keep every group reachable without the platform's full-height scrollbar. */
+function RibbonBody({ tab }: { tab: typeof TABS[number][0] }): React.JSX.Element {
+  const ref = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState({ left: false, right: false })
+  useLayoutEffect(() => {
+    const el = ref.current!
+    el.scrollLeft = 0
+    const update = () => {
+      const left = el.scrollLeft > 1
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+      setEdges((old) => old.left === left && old.right === right ? old : { left, right })
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    el.addEventListener('scroll', update)
+    update()
+    return () => {
+      observer.disconnect()
+      el.removeEventListener('scroll', update)
+    }
+  }, [tab])
+  const scroll = (dir: number) => ref.current?.scrollBy({ left: dir * Math.max(200, ref.current.clientWidth * 0.7), behavior: 'smooth' })
+  return (
+    <div className="ribbon-content">
+      <div className="ribbon-body" ref={ref} role="tabpanel">
+        {tab === 'home' && <HomeTab />}
+        {tab === 'insert' && <InsertTab />}
+        {tab === 'formulas' && <FormulasTab />}
+        {tab === 'data' && <DataTab />}
+        {tab === 'view' && <ViewTab />}
+      </div>
+      {edges.left && <button className="ribbon-scroll left" aria-label="Scroll ribbon left" onMouseDown={(e) => e.preventDefault()} onClick={() => scroll(-1)}><ChevronLeft size={14} /></button>}
+      {edges.right && <button className="ribbon-scroll right" aria-label="Scroll ribbon right" onMouseDown={(e) => e.preventDefault()} onClick={() => scroll(1)}><ChevronRight size={14} /></button>}
+    </div>
+  )
+}
+
 export function Ribbon(): React.JSX.Element {
   const tab = useUi((s) => s.ribbonTab)
   const collapsed = useUi((s) => s.ribbonCollapsed)
@@ -424,15 +462,7 @@ export function Ribbon(): React.JSX.Element {
         ))}
         <ClaudeTopButton />
       </div>
-      {!collapsed && (
-        <div className="ribbon-body" role="tabpanel">
-          {tab === 'home' && <HomeTab />}
-          {tab === 'insert' && <InsertTab />}
-          {tab === 'formulas' && <FormulasTab />}
-          {tab === 'data' && <DataTab />}
-          {tab === 'view' && <ViewTab />}
-        </div>
-      )}
+      {!collapsed && <RibbonBody tab={tab} />}
     </div>
   )
 }

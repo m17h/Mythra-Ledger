@@ -2,6 +2,7 @@ import * as cmd from '../commands'
 import { Workbook, newId } from '../model/workbook'
 import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
+import type { CellValue } from '../model/types'
 import { formatCellValue } from '../format'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { chartSchema, ruleSchema, tableSchema, validationSchema } from './definitions'
@@ -45,6 +46,18 @@ function matcher(text: string, regex: boolean, caseSensitive: boolean): RegExp {
   // Avoid pathological regex backtracking on the renderer thread. Simple regex remains useful.
   if (regex && (/[(){}\\]/.test(text) || /[+*?]{2}/.test(text))) throw new Error('Regex supports character classes, anchors, dots and simple quantifiers; groups, braces and escapes are disabled for safety.')
   return new RegExp(regex ? text : text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), caseSensitive ? 'g' : 'gi')
+}
+/** Dropdown sources: references need a leading "=" (Sheet!$A$1:$A$5); anything else is a literal list. */
+function listSource(f: string): string {
+  const t = f.trim()
+  return !t.startsWith('=') && t.includes(':') && !t.includes(',') && parseSheetRange(t) ? '=' + t : f
+}
+/** Searchable text of a cell value as the user sees it (TRUE/FALSE, error codes); null for blanks. */
+function valueText(v: CellValue): string | null {
+  if (v === null) return null
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
+  if (typeof v === 'object') return v.code
+  return String(v)
 }
 function selection(ctx: ToolContext): ToolResult {
   const s = sheetFor(ctx)
@@ -106,7 +119,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       const dest = { start: r.start, end: { row: r.start.row + values.length - 1, col: r.start.col + cols - 1 } }
       if (dest.end.row >= MAX_ROWS || dest.end.col >= MAX_COLS) throw new Error('Write exceeds spreadsheet bounds.')
       if ((r.end.row !== r.start.row || r.end.col !== r.start.col) && (r.end.row !== dest.end.row || r.end.col !== dest.end.col)) throw new Error('Grid dimensions must match the supplied range (or use just its top-left cell).')
-      for (const row of values) for (const value of row) { if (typeof value === 'string' && value.startsWith('=')) validateFormula(wb, value); else if (value && typeof value === 'object' && 'formula' in value) validateFormula(wb, value.formula) }
+      for (const row of values) for (const value of row) { if (typeof value === 'string' && value.length > 1 && value.startsWith('=')) validateFormula(wb, value); else if (value && typeof value === 'object' && 'formula' in value) validateFormula(wb, value.formula) }
       cmd.setRangeInputs(wb, s.id, r.start, values, opts)
       return { message: `Wrote ${values.length * cols} cells to ${s.name}!${formatRange(dest)}`, sheet: s.name, range: formatRange(dest) }
     }
@@ -172,10 +185,15 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       if (name === 'replace' && cells.length > CAP) throw new Error('Replace capped at 10000 populated cells; use a smaller range.')
       for (const [pos, cell] of cells) {
         if (a.in === 'values' && cell.formula !== undefined && name === 'replace') continue
-        const text = a.in === 'formulas' ? cell.formula : typeof cell.value === 'object' ? null : String(cell.value ?? '')
+        const text = a.in === 'formulas' ? cell.formula : valueText(cell.value)
         if (text == null) continue
         re.lastIndex = 0; if (!re.test(text)) continue; re.lastIndex = 0
-        if ('replacement' in a) { const next = text.replace(re, () => a.replacement); if (a.in === 'formulas') { validateFormula(wb, next); cmd.setRangeInputs(wb, s.id, pos, [[{ formula: next }]], opts) } else cmd.setCellInput(wb, s.id, pos.row, pos.col, next, opts) }
+        if ('replacement' in a) {
+          const next = text.replace(re, () => a.replacement)
+          if (a.in === 'formulas') { validateFormula(wb, next); cmd.setRangeInputs(wb, s.id, pos, [[{ formula: next }]], opts) }
+          // Text that only looked like a number/date (e.g. '007) stays text after the replacement.
+          else cmd.setCellInput(wb, s.id, pos.row, pos.col, typeof cell.value === 'string' && cmd.editText(cell).startsWith("'") ? "'" + next : next, opts)
+        }
         else if (total >= a.offset && hits.length < a.limit) hits.push({ address: formatAddress(pos), value: cell.value, formula: cell.formula })
         total++
       }
@@ -208,7 +226,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         if (parseAddress(item.name) || wb.sheets.some(sh => sh.props.tables.some(t => t.id !== id && t.name.toLowerCase() === item.name.toLowerCase()))) throw new Error('Table name must be unique and not a cell reference.')
         if (s.props.tables.some(t => t.id !== id && rangesIntersect(t.range, r!))) throw new Error('Tables cannot overlap.')
         wb.setSheetProp(s.id, 'tables', [...s.props.tables.filter(x => x.id !== id), item])
-      } else { const ranges = dest.r ? [dest.r] : existing && 'ranges' in existing ? existing.ranges : undefined; const item = { ...validationSchema.parse(data), id, ranges: need(ranges, 'range') }; wb.setSheetProp(s.id, 'dataValidations', [...s.props.dataValidations.filter(x => x.id !== id), item]) }
+      } else { const ranges = dest.r ? [dest.r] : existing && 'ranges' in existing ? existing.ranges : undefined; const parsed = validationSchema.parse(data); const item = { ...parsed, formulas: parsed.type === 'list' ? parsed.formulas.map(listSource) : parsed.formulas, id, ranges: need(ranges, 'range') }; wb.setSheetProp(s.id, 'dataValidations', [...s.props.dataValidations.filter(x => x.id !== id), item]) }
       return { message: `${a.action}: ${name}`, id, sheet: s.name }
     }
     case 'defined_name': {

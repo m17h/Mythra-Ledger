@@ -488,7 +488,11 @@ export function Grid(): React.JSX.Element {
     ui.set({ menu: null, filterMenu: null })
     if (e.button === 2) {
       // right click: select under pointer when outside current selection
-      const inside = sel.ranges.some((r) => hit.row >= r.start.row && hit.row <= r.end.row && hit.col >= r.start.col && hit.col <= r.end.col)
+      const inside = sel.ranges.some((r) => hit.zone === 'colHeader'
+        ? isWholeCols(r) && hit.col >= r.start.col && hit.col <= r.end.col
+        : hit.zone === 'rowHeader'
+          ? isWholeRows(r) && hit.row >= r.start.row && hit.row <= r.end.row
+          : hit.row >= r.start.row && hit.row <= r.end.row && hit.col >= r.start.col && hit.col <= r.end.col)
       if (!inside && !ui.editing) {
         if (hit.zone === 'colHeader') st.setSelection({ active: { row: topVisibleRow(), col: hit.col }, ranges: [{ start: { row: 0, col: hit.col }, end: { row: MAX_ROWS - 1, col: hit.col } }] })
         else if (hit.zone === 'rowHeader') st.setSelection({ active: { row: hit.row, col: leftVisibleCol() }, ranges: [{ start: { row: hit.row, col: 0 }, end: { row: hit.row, col: MAX_COLS - 1 } }] })
@@ -545,6 +549,10 @@ export function Grid(): React.JSX.Element {
     if (af && hit.row === af.range.start.row && hit.col >= af.range.start.col && hit.col <= af.range.end.col) {
       const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
       if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) {
+        // The menu mounts during pointerdown. Suppress the compatibility
+        // mousedown: otherwise its outside-click listener immediately closes
+        // the new menu, and the grid steals focus from its search field.
+        e.preventDefault()
         const b = overRef.current!.getBoundingClientRect()
         useUi.getState().set({ filterMenu: { sheetId: sheet.id, col: hit.col, x: b.left + br.x, y: b.top + br.y + br.h + 2 } })
         drag.current = null

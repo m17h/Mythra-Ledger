@@ -1,5 +1,5 @@
 import { app, safeStorage } from 'electron'
-import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { CLAUDE_EFFORTS, CLAUDE_MODELS, DEFAULT_CLAUDE_EFFORT, DEFAULT_CLAUDE_MODEL, type ClaudeEffort, type ClaudeModel, type ClaudeSettings } from '../../core/api/protocol'
@@ -25,15 +25,21 @@ export function getApiKey(): string | undefined {
 export function getSettings(): ClaudeSettings { load(); return { ...settings!, hasApiKey: Boolean(getApiKey()) } }
 export function updateSettings(raw: unknown): ClaudeSettings {
   const patch = updateSettingsSchema.parse(raw); load()
+  let nextMemoryKey = memoryKey, nextEncryptedKey = encryptedKey
   if (patch.apiKey !== undefined) {
-    memoryKey = patch.apiKey.trim() || undefined
-    encryptedKey = memoryKey && safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(memoryKey).toString('base64') : undefined
+    nextMemoryKey = patch.apiKey.trim() || undefined
+    nextEncryptedKey = nextMemoryKey && safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(nextMemoryKey).toString('base64') : undefined
   }
   const { apiKey: _secret, ...plain } = patch
-  settings = { ...settings!, ...plain }
+  const next = { ...settings!, ...plain }
   mkdirSync(app.getPath('userData'), { recursive: true })
   const temp = file() + '.tmp'
-  writeFileSync(temp, JSON.stringify({ ...settings, encryptedKey }), { mode: 0o600 })
-  renameSync(temp, file())
+  try {
+    writeFileSync(temp, JSON.stringify({ ...next, encryptedKey: nextEncryptedKey }), { mode: 0o600 })
+    renameSync(temp, file())
+  } finally { try { unlinkSync(temp) } catch { /* already renamed, or unavailable */ } }
+  // Commit memory only after persistence succeeds. Otherwise a failed Save
+  // silently changes credentials/settings without restarting the active agent.
+  settings = next; memoryKey = nextMemoryKey; encryptedKey = nextEncryptedKey
   return getSettings()
 }

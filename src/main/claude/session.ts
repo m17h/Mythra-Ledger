@@ -33,6 +33,8 @@ export class ClaudeSession {
   private query: Query
   private streamed = false
   private stopTimer?: ReturnType<typeof setTimeout>
+  private stopping?: Promise<void>
+  private stopped?: () => void
   constructor(owner: WebContents, settings: ClaudeSettings, resume?: string) {
     this.owner = owner
     const cwd = sessionDirectory(); mkdirSync(cwd, { recursive: true })
@@ -69,19 +71,29 @@ export class ClaudeSession {
   private forward(request: ToolRequest): Promise<ToolResponse> {
     if (this.closed || !this.busy || this.owner.isDestroyed()) return Promise.reject(new Error('Tool call cancelled: window or turn closed.'))
     return new Promise(resolve => {
-      const timer = setTimeout(() => { this.pending.delete(request.requestId); this.owner.send('claude:tool-cancel', request.requestId); resolve({ requestId: request.requestId, error: 'Tool timed out after 60 seconds. Inspect workbook before retrying: a completed edit may still exist.' }) }, 60000)
+      const timer = setTimeout(() => { this.pending.delete(request.requestId); if (!this.owner.isDestroyed()) this.owner.send('claude:tool-cancel', request.requestId); resolve({ requestId: request.requestId, error: 'Tool timed out after 60 seconds. Inspect workbook before retrying: a completed edit may still exist.' }) }, 60000)
       this.pending.set(request.requestId, { resolve, timer }); this.owner.send('claude:tool-request', request)
     })
   }
   receive(reply: ToolResponse): void { const p = this.pending.get(reply.requestId); if (!p) return; clearTimeout(p.timer); this.pending.delete(reply.requestId); p.resolve(reply) }
   cancelTools(): void { for (const [requestId, p] of this.pending) { clearTimeout(p.timer); if (!this.owner.isDestroyed()) this.owner.send('claude:tool-cancel', requestId); p.resolve({ requestId, error: 'Cancelled by user; already completed edits remain undoable.' }) } this.pending.clear() }
-  async interrupt(): Promise<void> {
+  interrupt(): Promise<void> {
+    if (this.stopping) return this.stopping
+    if (this.closed || !this.busy) return Promise.resolve()
     this.cancelTools()
-    // SDK interrupt keeps conversation alive. Hard-close fallback prevents a hung Stop button.
+    // Wait for the turn's result, not just the interrupt acknowledgement. Letting
+    // a new turn in earlier lets the old result incorrectly clear its busy flag.
+    this.stopping = new Promise(resolve => { this.stopped = resolve })
     this.stopTimer = setTimeout(() => this.close(), 5000)
-    try { await this.query.interrupt() } finally { if (this.stopTimer) clearTimeout(this.stopTimer); this.busy = false; this.emit({ type: 'busy', busy: false }) }
+    void Promise.resolve().then(() => this.query.interrupt()).catch(err => { if (!this.closed) { this.emit({ type: 'error', message: errorText(err) }); this.close() } })
+    return this.stopping
   }
-  close(): void { if (this.closed) return; this.cancelTools(); this.busy = false; this.emit({ type: 'busy', busy: false }); this.closed = true; this.input.close(); this.controller.abort(); this.query.close(); if (this.stopTimer) clearTimeout(this.stopTimer) }
+  private finishStop(): void {
+    if (this.stopTimer) clearTimeout(this.stopTimer)
+    this.stopped?.(); this.stopped = undefined; this.stopping = undefined
+    this.streamed = false
+  }
+  close(): void { if (this.closed) return; this.cancelTools(); this.busy = false; this.emit({ type: 'busy', busy: false }); this.closed = true; this.input.close(); this.controller.abort(); this.query.close(); this.finishStop() }
   private async consume(): Promise<void> {
     try { for await (const msg of this.query) { if (this.closed) break; this.handle(msg) } }
     catch (err) { if (!this.closed) this.emit({ type: 'error', message: errorText(err) }) }
@@ -110,6 +122,7 @@ export class ClaudeSession {
         }
       }
     } else if (msg.type === 'result') {
+      this.finishStop()
       this.busy = false; this.emit({ type: 'busy', busy: false })
       this.emit({ type: 'result', cost: msg.total_cost_usd, inputTokens: msg.usage.input_tokens, outputTokens: msg.usage.output_tokens, durationMs: msg.duration_ms })
       if (msg.is_error) this.emit({ type: 'error', message: msg.subtype === 'success' ? msg.result : msg.errors.join('\n') })

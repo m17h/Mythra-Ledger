@@ -7,7 +7,7 @@ import { useUi, shortcutLabel, type MenuItem } from '../state/ui'
 import { isEnabled, run, getCommand } from '../commands/registry'
 import { focusGrid } from '../grid/controller'
 
-function MenuList({ items, x, y, onDone, depth }: { items: MenuItem[]; x: number; y: number; onDone: () => void; depth: number }): React.JSX.Element {
+function MenuList({ items, x, y, onDone, onBack, depth }: { items: MenuItem[]; x: number; y: number; onDone: () => void; onBack?: () => void; depth: number }): React.JSX.Element {
   const ref = useRef<HTMLUListElement>(null)
   const [pos, setPos] = useState({ x, y })
   const [open, setOpen] = useState<number | null>(null)
@@ -23,7 +23,7 @@ function MenuList({ items, x, y, onDone, depth }: { items: MenuItem[]; x: number
     if (nx + r.width > window.innerWidth - 4) nx = Math.max(4, depth ? x - r.width - (ref.current?.parentElement?.offsetWidth ?? 0) : window.innerWidth - r.width - 4)
     if (ny + r.height > window.innerHeight - 4) ny = Math.max(4, window.innerHeight - r.height - 4)
     setPos({ x: nx, y: ny })
-    if (depth === 0) el.focus()
+    el.focus()
   }, [x, y, depth])
 
   const activate = (it: MenuItem, i: number, el?: HTMLElement) => {
@@ -44,7 +44,7 @@ function MenuList({ items, x, y, onDone, depth }: { items: MenuItem[]; x: number
     if (!useUi.getState().dialog && !useUi.getState().editing) focusGrid()
   }
 
-  const selectable = items.map((it, i) => (it.separator ? -1 : i)).filter((i) => i >= 0)
+  const selectable = items.map((it, i) => (it.separator || it.disabled || (it.command && !isEnabled(it.command)) ? -1 : i)).filter((i) => i >= 0)
 
   return (
     <ul
@@ -54,15 +54,21 @@ function MenuList({ items, x, y, onDone, depth }: { items: MenuItem[]; x: number
       tabIndex={-1}
       style={{ left: pos.x, top: pos.y }}
       onKeyDown={(e) => {
+        // A submenu's keys must not also move/activate its parent list.
+        e.stopPropagation()
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault()
           const cur = selectable.indexOf(focus)
-          const n = e.key === 'ArrowDown' ? selectable[(cur + 1) % selectable.length] : selectable[(cur - 1 + selectable.length) % selectable.length]
+          const n = cur < 0 ? (e.key === 'ArrowDown' ? selectable[0] : selectable[selectable.length - 1]) : selectable[(cur + (e.key === 'ArrowDown' ? 1 : -1) + selectable.length) % selectable.length]
+          if (n === undefined) return
           setFocus(n)
         } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
           e.preventDefault()
-          if (focus >= 0) activate(items[focus], focus)
-        } else if (e.key === 'Escape' || (e.key === 'ArrowLeft' && depth > 0)) {
+          if (focus >= 0 && (e.key === 'Enter' || items[focus].submenu)) activate(items[focus], focus)
+        } else if (e.key === 'ArrowLeft' && onBack) {
+          e.preventDefault()
+          onBack()
+        } else if (e.key === 'Escape') {
           e.preventDefault()
           onDone()
           focusGrid()
@@ -82,18 +88,19 @@ function MenuList({ items, x, y, onDone, depth }: { items: MenuItem[]; x: number
             aria-haspopup={it.submenu ? 'menu' : undefined}
             className={`menu-item ${disabled ? 'disabled' : ''} ${focus === i ? 'focus' : ''}`}
             onMouseEnter={(e) => {
+              ref.current?.focus({ preventScroll: true })
               setFocus(i)
               if (it.submenu) activate(it, i, e.currentTarget)
               else setOpen(null)
             }}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => activate(it, i, e.currentTarget)}
+            onClick={(e) => { e.stopPropagation(); activate(it, i, e.currentTarget) }}
           >
             <span className="menu-check">{it.checked ? <Check size={13} /> : null}</span>
             {isColor ? <span className="menu-swatch" style={{ background: it.label }} /> : <span className="menu-label">{it.label}</span>}
             {sc && <span className="menu-shortcut">{shortcutLabel(sc)}</span>}
             {it.submenu && <ChevronRight size={13} className="menu-arrow" />}
-            {it.submenu && open === i && sub && <MenuList items={it.submenu} x={sub.x} y={sub.y} onDone={onDone} depth={depth + 1} />}
+            {it.submenu && open === i && sub && <MenuList items={it.submenu} x={sub.x} y={sub.y} onDone={onDone} onBack={() => { setOpen(null); ref.current?.focus() }} depth={depth + 1} />}
           </li>
         )
       })}

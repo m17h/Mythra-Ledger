@@ -11,6 +11,7 @@ import {
   MAX_COLS,
   MAX_ROWS,
   normalizeRange,
+  quoteSheetName,
   rangeSize,
   rangesIntersect,
   type CellAddress,
@@ -18,8 +19,11 @@ import {
 } from '../model/address'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
-import type { BorderEdge, Cell, CellData, CellStyle, CellValue, SheetProps, SortKey, StructuralChange } from '../model/types'
+import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, Hyperlink, SheetProps, SortKey, StructuralChange, TableDef } from '../model/types'
+import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput } from './input'
+import { isDateFormat } from './fill'
+import { serialToParts } from '../model/dates'
 
 export { parseInput } from './input'
 
@@ -95,6 +99,13 @@ export function clearRange(wb: Workbook, sheetId: string, range: RangeAddress, w
   wb.transact(
     opts?.label ?? 'Clear',
     () => {
+      if (what === 'all' || what === 'formats') {
+        // Whole-row/column formats live on the row/col defaults, and merging is a format in Excel.
+        if (isFullCols(range)) for (let c = range.start.col; c <= range.end.col; c++) wb.setColStyle(sheetId, c, undefined)
+        if (isFullRows(range)) for (let r = range.start.row; r <= range.end.row; r++) wb.setRowStyle(sheetId, r, undefined)
+        const merges = sheet.props.merges.filter((m) => !rangesIntersect(m, range))
+        if (merges.length !== sheet.props.merges.length) wb.setSheetProp(sheetId, 'merges', merges)
+      }
       if (what === 'all' || what === 'contents' || what === 'formats') {
         for (const [a, cell] of [...sheet.cellsInRange(range)]) {
           if (what === 'all') wb.setCell(sheetId, a.row, a.col, undefined)
@@ -168,38 +179,72 @@ export function setBorders(
   opts?: CmdOpts
 ): void {
   const sheet = wb.getSheet(sheetId)!
+  const e = preset === 'thickOutside' ? { ...edge, style: 'thick' as const } : edge
+  /** Style id after applying the preset to `baseId` at a position with the given edge flags; null = unchanged. */
+  const styled = (baseId: number | undefined, top: boolean, bottom: boolean, left: boolean, right: boolean): number | null => {
+    const base = wb.styles.get(baseId)
+    if (preset === 'none') return wb.styles.intern({ ...base, border: undefined })
+    const b: NonNullable<CellStyle['border']> = {}
+    const set = (k: 'top' | 'bottom' | 'left' | 'right', on: boolean) => {
+      if (on) b[k] = e
+    }
+    switch (preset) {
+      case 'all':
+        set('top', true); set('bottom', true); set('left', true); set('right', true)
+        break
+      case 'outside':
+      case 'thickOutside':
+        set('top', top); set('bottom', bottom); set('left', left); set('right', right)
+        break
+      case 'inside':
+        set('top', !top); set('bottom', !bottom); set('left', !left); set('right', !right)
+        break
+      case 'top': set('top', top); break
+      case 'bottom': set('bottom', bottom); break
+      case 'left': set('left', left); break
+      case 'right': set('right', right); break
+    }
+    if (Object.keys(b).length === 0) return null
+    return wb.styles.intern({ ...base, border: { ...(base.border ?? {}), ...b } })
+  }
+  const applyCell = (row: number, col: number, baseId = sheet.styleIdAt(row, col)) => {
+    const id = styled(baseId, row === range.start.row, row === range.end.row, col === range.start.col, col === range.end.col)
+    if (id !== null) wb.setCellStyleId(sheetId, row, col, id)
+  }
   wb.transact(
     opts?.label ?? 'Borders',
     () => {
-      for (const a of iterateRange(range)) {
-        const top = a.row === range.start.row, bottom = a.row === range.end.row
-        const left = a.col === range.start.col, right = a.col === range.end.col
-        const e = preset === 'thickOutside' ? { ...edge, style: 'thick' as const } : edge
-        const b: NonNullable<CellStyle['border']> = {}
-        const set = (k: 'top' | 'bottom' | 'left' | 'right', on: boolean) => {
-          if (on) b[k] = e
-        }
-        switch (preset) {
-          case 'all':
-            set('top', true); set('bottom', true); set('left', true); set('right', true)
-            break
-          case 'outside':
-          case 'thickOutside':
-            set('top', top); set('bottom', bottom); set('left', left); set('right', right)
-            break
-          case 'inside':
-            set('top', !top); set('bottom', !bottom); set('left', !left); set('right', !right)
-            break
-          case 'top': set('top', top); break
-          case 'bottom': set('bottom', bottom); break
-          case 'left': set('left', left); break
-          case 'right': set('right', right); break
-        }
-        const base = wb.styles.get(sheet.styleIdAt(a.row, a.col))
-        const border = preset === 'none' ? undefined : { ...(base.border ?? {}), ...b }
-        if (preset !== 'none' && Object.keys(b).length === 0) continue
-        wb.setCellStyleId(sheetId, a.row, a.col, wb.styles.intern({ ...base, border }))
+      const fullCols = isFullCols(range)
+      if (!fullCols && !isFullRows(range)) {
+        for (const a of iterateRange(range)) applyCell(a.row, a.col)
+        return
       }
+      // Whole columns/rows: put the "interior" border on the column/row default style instead of
+      // materialising a million cells; only the two edge lines and existing cells are touched.
+      const axis = fullCols ? 'col' : 'row'
+      const lo = range.start[axis], hi = range.end[axis]
+      const edgeLo = fullCols ? range.start.row : range.start.col
+      const edgeHi = fullCols ? range.end.row : range.end.col
+      const pos = (line: number, along: number) => (fullCols ? { row: along, col: line } : { row: line, col: along })
+      const middle = [...sheet.cellsInRange(range)]
+        .filter(([a]) => (fullCols ? a.row : a.col) !== edgeLo && (fullCols ? a.row : a.col) !== edgeHi)
+        .map(([a]) => ({ a, base: sheet.styleIdAt(a.row, a.col) }))
+      for (let line = lo; line <= hi; line++) {
+        for (const along of [edgeLo, edgeHi]) {
+          const p = pos(line, along)
+          applyCell(p.row, p.col)
+        }
+      }
+      for (let line = lo; line <= hi; line++) {
+        const styles = fullCols ? sheet.colStyles : sheet.rowStyles
+        const id = fullCols
+          ? styled(styles.get(line), false, false, line === lo, line === hi)
+          : styled(styles.get(line), line === lo, line === hi, false, false)
+        if (id === null) continue
+        if (fullCols) wb.setColStyle(sheetId, line, id)
+        else wb.setRowStyle(sheetId, line, id)
+      }
+      for (const { a, base } of middle) applyCell(a.row, a.col, base)
     },
     o(opts)
   )
@@ -291,13 +336,72 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     'tables',
     p.tables.flatMap((t) => {
       const range = adj(t.range)
-      return range ? [{ ...t, range }] : []
+      if (!range) return []
+      return [axis === 'col' ? { ...t, range, columns: adjustTableColumns(t, at, count, insert) } : { ...t, range }]
     })
   )
   if (p.autoFilter) {
     const range = adj(p.autoFilter.range)
-    wb.setSheetProp(sheet.id, 'autoFilter', range ? { ...p.autoFilter, range } : undefined)
+    let next = range ? { ...p.autoFilter, range } : undefined
+    if (next && axis === 'col') {
+      // Filter criteria and sort keys are keyed by absolute column index: re-key them.
+      const columns: typeof next.columns = {}
+      for (const [k, v] of Object.entries(next.columns)) {
+        const i = shiftIndex(Number(k), at, count, insert)
+        if (i !== null) columns[i] = v
+      }
+      const sort = next.sort?.flatMap((s) => {
+        const col = shiftIndex(s.col, at, count, insert)
+        return col === null ? [] : [{ ...s, col }]
+      })
+      next = { ...next, columns, ...(next.sort ? { sort } : {}) }
+    }
+    wb.setSheetProp(sheet.id, 'autoFilter', next)
   }
+  // Charts and pictures move with the cells they are anchored to.
+  const moveAnchor = <T extends { anchor: ChartDef['anchor'] }>(item: T): T => {
+    const pt = (q: ChartDef['anchor']['from'], end: boolean) => {
+      let i = shiftIndex(q[axis], at, count, insert)
+      if (i === null) i = end ? Math.max(0, at - 1) : at
+      return { ...q, [axis]: i }
+    }
+    return { ...item, anchor: { from: pt(item.anchor.from, false), to: pt(item.anchor.to, true) } }
+  }
+  if (p.charts.length) wb.setSheetProp(sheet.id, 'charts', p.charts.map(moveAnchor))
+  if (p.images.length) wb.setSheetProp(sheet.id, 'images', p.images.map(moveAnchor))
+}
+
+/** New position of index `i` after inserting/deleting `count` lines at `at`; null when deleted. */
+function shiftIndex(i: number, at: number, count: number, insert: boolean): number | null {
+  if (i < at) return i
+  if (insert) return i + count
+  if (i < at + count) return null
+  return i - count
+}
+
+/** Keep a table's column list in step with columns inserted into / deleted from its range. */
+function adjustTableColumns(t: TableDef, at: number, count: number, insert: boolean): TableDef['columns'] {
+  const c1 = t.range.start.col
+  const c2 = t.range.end.col
+  const cols = [...t.columns]
+  const used = new Set(cols.map((c) => c.name.toLowerCase()))
+  const fresh = () => {
+    for (let n = 1; ; n++) {
+      const name = `Column${n}`
+      if (!used.has(name.toLowerCase())) {
+        used.add(name.toLowerCase())
+        return { name }
+      }
+    }
+  }
+  if (insert) {
+    if (at > c1 && at <= c2) cols.splice(at - c1, 0, ...Array.from({ length: count }, fresh))
+  } else {
+    const from = Math.max(at, c1)
+    const to = Math.min(at + count - 1, c2)
+    if (from <= to) cols.splice(from - c1, to - from + 1)
+  }
+  return cols
 }
 
 /** Rewrite every formula in the workbook (cells, names, CF, validation, charts) for a structural change. */
@@ -324,7 +428,11 @@ export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void 
       })
     }))
     if (JSON.stringify(cfs) !== JSON.stringify(p.conditionalFormats)) wb.setSheetProp(sheet.id, 'conditionalFormats', cfs)
-    const dvs = p.dataValidations.map((dv) => ({ ...dv, formulas: dv.formulas.map((f) => engine.adjustFormula(f, sheet.id, change)) }))
+    // A list source without "=" is a literal list ("Q1,Q2,Q3"), not references (see renderer listValues).
+    const dvs = p.dataValidations.map((dv) => ({
+      ...dv,
+      formulas: dv.formulas.map((f) => (dv.type === 'list' && !f.trimStart().startsWith('=') ? f : engine.adjustFormula(f, sheet.id, change)))
+    }))
     if (JSON.stringify(dvs) !== JSON.stringify(p.dataValidations)) wb.setSheetProp(sheet.id, 'dataValidations', dvs)
     const charts = p.charts.map((ch) => ({
       ...ch,
@@ -347,6 +455,17 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
   if (count <= 0) return
   const sheet = wb.getSheet(sheetId)!
   const what = axis === 'row' ? 'rows' : 'columns'
+  const max = axis === 'row' ? MAX_ROWS : MAX_COLS
+  if (at < 0 || at >= max) throw new Error(`Invalid ${axis} index ${at}.`)
+  if (!insert) count = Math.min(count, max - at)
+  else {
+    // Like Excel: refuse rather than push non-empty cells off the end of the sheet
+    // (for columns that would also corrupt the next row's cell keys).
+    const limit = max - count
+    const pushedOff = (key: number) => (axis === 'row' ? Math.floor(key / MAX_COLS) : key % MAX_COLS) >= limit
+    if ([...sheet.cells.keys(), ...sheet.comments.keys(), ...sheet.hyperlinks.keys()].some(pushedOff))
+      throw new Error(`Cannot insert ${what}: that would push non-empty cells off the end of the sheet.`)
+  }
   wb.transact(
     opts?.label ?? `${insert ? 'Insert' : 'Delete'} ${what}`,
     () => {
@@ -400,7 +519,9 @@ export function setSheetProps(wb: Workbook, sheetId: string, patch: Partial<Shee
 export function uniqueSheetName(wb: Workbook, base = 'Sheet'): string {
   if (!wb.getSheetByName(base) && base !== 'Sheet') return base
   for (let i = 1; ; i++) {
-    const name = base === 'Sheet' ? `Sheet${i}` : `${base} (${i + 1})`
+    // Sheet names are limited to 31 characters: truncate the base to make room for " (n)".
+    const suffix = ` (${i + 1})`
+    const name = base === 'Sheet' ? `Sheet${i}` : `${base.slice(0, 31 - suffix.length).trimEnd()}${suffix}`
     if (!wb.getSheetByName(name)) return name
   }
 }
@@ -446,6 +567,8 @@ export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void
   wb.transact(opts?.label ?? 'Delete sheet', () => {
     const change: StructuralChange = { kind: 'deleteSheet', sheetId, name: sheet.name }
     adjustAllFormulas(wb, change)
+    // Names scoped to the deleted sheet go with it (like Excel).
+    if (wb.names.some((n) => n.scopeSheetId === sheetId)) wb.setNames(wb.names.filter((n) => n.scopeSheetId !== sheetId))
     wb.removeSheet(sheetId)
     wb.noteStructural(change)
   }, o(opts))
@@ -569,15 +692,21 @@ export function pasteRange(
             wb.setCell(sheetId, row, col, data)
           }
         }
-        if ((mode === 'all' || mode === 'formats') && !transpose && clip.merges.length) {
-          const dr = dest.start.row + tr * h - clip.source.start.row
-          const dc = dest.start.col + tc * w - clip.source.start.col
-          const moved = clip.merges.map((m) => ({
-            start: { row: m.start.row + dr, col: m.start.col + dc },
-            end: { row: m.end.row + dr, col: m.end.col + dc }
-          }))
-          const keep = sheet.props.merges.filter((m) => !moved.some((n) => rangesIntersect(m, n)))
-          wb.setSheetProp(sheetId, 'merges', [...keep, ...moved])
+        if (mode === 'all' || mode === 'formats') {
+          // The pasted block replaces the merge layout of the area it covers.
+          const tile: RangeAddress = {
+            start: { row: dest.start.row + tr * h, col: dest.start.col + tc * w },
+            end: { row: Math.min(MAX_ROWS - 1, dest.start.row + tr * h + h - 1), col: Math.min(MAX_COLS - 1, dest.start.col + tc * w + w - 1) }
+          }
+          const dr = tile.start.row - clip.source.start.row
+          const dc = tile.start.col - clip.source.start.col
+          const moved = transpose
+            ? []
+            : clip.merges
+                .map((m) => ({ start: { row: m.start.row + dr, col: m.start.col + dc }, end: { row: m.end.row + dr, col: m.end.col + dc } }))
+                .filter((m) => m.end.row < MAX_ROWS && m.end.col < MAX_COLS)
+          const keep = sheet.props.merges.filter((m) => !rangesIntersect(m, tile) && !moved.some((n) => rangesIntersect(m, n)))
+          if (moved.length || keep.length !== sheet.props.merges.length) wb.setSheetProp(sheetId, 'merges', [...keep, ...moved])
         }
       }
     }
@@ -588,6 +717,47 @@ export function pasteRange(
   }
 }
 
+/** Prefix every sheet-less cell/range reference in the formula with `sheetName`. */
+function qualifyRefs(formula: string, sheetName: string): string {
+  let changed = false
+  const out = tokenize(formula).map((t) => {
+    if (t.type !== 'ref' || !t.ref || t.ref.sheet !== undefined || t.ref.kind === 'error') return t.text
+    changed = true
+    return formatRefInfo({ ...t.ref, sheet: sheetName }, quoteSheetName)
+  })
+  return changed ? out.join('') : formula
+}
+
+function* fromSheetStyles(wb: Workbook, sheetId: string, axis: 'row' | 'col', from: number, to: number): Generator<[number, number]> {
+  const sheet = wb.getSheet(sheetId)!
+  const map = axis === 'row' ? sheet.rowStyles : sheet.colStyles
+  for (const [i, id] of map) if (i >= from && i <= to) yield [i, id]
+}
+
+interface KeyedNote {
+  row: number
+  col: number
+  comment?: Comment
+  link?: Hyperlink
+}
+
+/** Comments and hyperlinks anchored inside `range`. */
+function collectKeyed(sheet: Sheet, range: RangeAddress): KeyedNote[] {
+  const out = new Map<number, KeyedNote>()
+  const inside = (key: number) => {
+    const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
+    return r >= range.start.row && r <= range.end.row && c >= range.start.col && c <= range.end.col
+  }
+  const entry = (key: number) => {
+    let e = out.get(key)
+    if (!e) out.set(key, (e = { row: Math.floor(key / MAX_COLS), col: key % MAX_COLS }))
+    return e
+  }
+  for (const [k, v] of sheet.comments) if (inside(k)) entry(k).comment = v
+  for (const [k, v] of sheet.hyperlinks) if (inside(k)) entry(k).link = v
+  return [...out.values()]
+}
+
 /** Cut + paste: moves cells and rewrites references that pointed at them. */
 export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress, toSheetId: string, toTopLeft: CellAddress, opts?: CmdOpts): void {
   const clip = snapshotRange(wb, fromSheetId, from)
@@ -596,15 +766,32 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   if (dRow === 0 && dCol === 0 && fromSheetId === toSheetId) return
   const size = rangeSize(from)
   const dest = { start: toTopLeft, end: { row: toTopLeft.row + size.rows - 1, col: toTopLeft.col + size.cols - 1 } }
+  if (dest.start.row < 0 || dest.start.col < 0 || dest.end.row >= MAX_ROWS || dest.end.col >= MAX_COLS) throw new Error('The destination is outside the sheet.')
+  const notes = collectKeyed(wb.getSheet(fromSheetId)!, from)
   wb.transact(opts?.label ?? 'Move cells', () => {
+    const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []
+    const rowStyles = isFullRows(from) ? [...fromSheetStyles(wb, fromSheetId, 'row', from.start.row, from.end.row)] : []
     clearRange(wb, fromSheetId, from, 'all')
+    clearRange(wb, toSheetId, dest, 'comments')
+    clearRange(wb, toSheetId, dest, 'hyperlinks')
+    for (const [c, id] of colStyles) wb.setColStyle(toSheetId, c + dCol, id)
+    for (const [r, id] of rowStyles) wb.setRowStyle(toSheetId, r + dRow, id)
+    // Comments and hyperlinks travel with their cells.
+    for (const n of notes) {
+      const row = n.row + dRow, col = n.col + dCol
+      if (n.comment) wb.setComment(toSheetId, row, col, n.comment)
+      if (n.link) wb.setHyperlink(toSheetId, row, col, n.link)
+    }
     const fromSheet = wb.getSheet(fromSheetId)!
     wb.setSheetProp(fromSheetId, 'merges', fromSheet.props.merges.filter((m) => !rangesIntersect(m, from)))
-    // Moved formulas keep their references exactly (no relative shift) — paste raw.
+    // Moved formulas keep their references exactly (no relative shift) — paste raw. Across sheets,
+    // unqualified references must keep pointing at the source sheet, so qualify them first.
     const toSheet = wb.getSheet(toSheetId)!
+    const sourceName = fromSheetId !== toSheetId ? fromSheet.name : undefined
     clip.cells.forEach((row, i) =>
       row.forEach((c, j) => {
-        const data: CellData | undefined = c ? { value: c.formula !== undefined ? null : c.value, formula: c.formula, styleId: c.styleId } : undefined
+        const formula = c?.formula !== undefined && sourceName !== undefined ? qualifyRefs(c.formula, sourceName) : c?.formula
+        const data: CellData | undefined = c ? { value: formula !== undefined ? null : c.value, formula, styleId: c.styleId } : undefined
         if (data && data.formula === undefined) delete data.formula
         if (data && !data.styleId) delete data.styleId
         wb.setCell(toSheetId, dest.start.row + i, dest.start.col + j, data)
@@ -664,7 +851,19 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
     })
     .map((x) => x.r)
   const engine = wb.engine
+  const notes = collectKeyed(sheet, body)
+  const destOf = new Map(sorted.map((row, i) => [row.src, body.start.row + i]))
   wb.transact(opts?.label ?? 'Sort', () => {
+    // Comments and hyperlinks move with their rows.
+    if (notes.length) {
+      clearRange(wb, sheetId, body, 'comments')
+      clearRange(wb, sheetId, body, 'hyperlinks')
+      for (const n of notes) {
+        const row = destOf.get(n.row)!
+        if (n.comment) wb.setComment(sheetId, row, n.col, n.comment)
+        if (n.link) wb.setHyperlink(sheetId, row, n.col, n.link)
+      }
+    }
     sorted.forEach((row, i) => {
       const destRow = body.start.row + i
       row.cells.forEach((cell, j) => {
@@ -683,8 +882,12 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
 // Misc helpers used by UI and tools
 // ---------------------------------------------------------------------------
 
-/** The text shown in the formula bar for a cell. Number-formatting is NOT applied here. */
-export function editText(cell: Cell | undefined): string {
+/**
+ * The text shown in the formula bar / in-cell editor for a cell. Pass the cell's effective
+ * number format so dates, times and percentages are shown the way Excel's formula bar does
+ * ("1/2/2024", "1:30:00 PM", "5%") instead of raw serials; the text re-parses to the same value.
+ */
+export function editText(cell: Cell | undefined, numberFormat?: string): string {
   if (!cell) return ''
   if (cell.formula !== undefined) return '=' + cell.formula
   const v = cell.value
@@ -695,7 +898,31 @@ export function editText(cell: Cell | undefined): string {
     const looksParsed = parseInput(v)
     return looksParsed.value !== v || looksParsed.formula !== undefined ? "'" + v : v
   }
-  return String(v)
+  if (!Number.isFinite(v)) return String(v)
+  const kind = formatKind(numberFormat)
+  if (kind === 'percent') return num15(v * 100) + '%'
+  if ((kind === 'date' || kind === 'time') && v >= 0 && v < 2958466) {
+    const p = serialToParts(v)
+    const h12 = p.hour % 12 || 12
+    const time = `${h12}:${String(p.minute).padStart(2, '0')}:${String(p.second).padStart(2, '0')} ${p.hour < 12 ? 'AM' : 'PM'}`
+    const hasTime = p.hour || p.minute || p.second
+    if (kind === 'time' && v < 1) return time
+    if (v >= 1) return `${p.month}/${p.day}/${p.year}${hasTime ? ' ' + time : ''}`
+  }
+  // Like Excel's formula bar: at most 15 significant digits (0.1+0.2 shows as 0.3).
+  return num15(v)
+}
+
+const num15 = (n: number) => String(parseFloat(n.toPrecision(15)))
+
+function formatKind(fmt: string | undefined): 'date' | 'time' | 'percent' | null {
+  if (!fmt || fmt === 'General') return null
+  fmt = fmt.replace(/AM\/PM|A\/P/gi, '')
+  if (isDateFormat(fmt)) return 'date'
+  const bare = fmt.split(';')[0].replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/\[[^\]]*\]/g, (b) => (/^\[(h+|m+|s+)\]$/i.test(b) ? 'h' : ''))
+  if (/[hs]/i.test(bare) && !/[0#?]/.test(bare)) return 'time'
+  if (bare.includes('%')) return 'percent'
+  return null
 }
 
 export { cellKey, normalizeRange }

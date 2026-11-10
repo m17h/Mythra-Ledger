@@ -13,7 +13,14 @@ export function ensureClaudeExecutor(): void {
   let currentSession = ''
   let replacingFromTool = false
   const staleSessions = new Set<string>()
-  window.api.claude.onEvent(event => { if (event.type === 'session') currentSession = event.id })
+  window.api.claude.onEvent(event => {
+    if (event.type === 'session') {
+      currentSession = event.id
+      // Explicit history resume starts a new agent against the current document.
+      // Only the previous, cancelled incarnation of this chat was stale.
+      staleSessions.delete(event.id)
+    }
+  })
   window.api.claude.onToolCancel(id => { cancelled.add(id); resolveApproval(id, false); if (cancelled.size > 500) cancelled.delete(cancelled.values().next().value!) })
   window.api.claude.onToolRequest(async (request: ToolRequest) => {
     const { requestId } = request

@@ -3,12 +3,10 @@
  * Uses Cmd on macOS and Ctrl elsewhere as the primary modifier.
  */
 import { run } from './registry'
-import { useDoc, activeSheet } from '../state/doc'
 import { useUi, isMac, modKey } from '../state/ui'
 import { goEnd, goHome, moveActive, moveAfterCommit, pageMove, selectColumns } from './nav'
 import { beginEdit, cancelEdit, canPoint, commitEdit, pointMove } from '../editing/session'
 import { cycleAbsolute } from '../formula/tokens'
-import * as cmd from '@core/commands'
 import { pasteInternal } from '../clipboard/clipboard'
 
 interface Shortcut {
@@ -157,11 +155,8 @@ export function gridKeyDown(e: KeyboardEvent): void {
       return
     case 'Backspace': {
       e.preventDefault()
-      const doc = useDoc.getState()
-      const a = doc.selection.active
-      const sheet = activeSheet()
-      const c = sheet.getCell(a.row, a.col)
-      if (c && (c.value !== null || c.formula !== undefined)) cmd.clearRange(doc.workbook, sheet.id, { start: a, end: a }, 'contents')
+      // Like typing a replacement, this is only a draft until committed. In
+      // particular, Escape and a protected-cell refusal must not delete data.
       beginEdit({ text: '', mode: 'enter' })
       return
     }

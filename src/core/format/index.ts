@@ -778,6 +778,13 @@ function renderDate(sec: Section, serial: number, fill: { char: string; index: n
   const unit = 86400 * Math.pow(10, digits)
   const rounded = Math.round(serial * unit) / unit
   const p = serialToParts(rounded)
+  // Excel renders serial 0 (e.g. a date-formatted reference to a blank cell) as the fictitious
+  // 0-Jan-1900 rather than 31-Dec-1899.
+  if (Math.floor(rounded) === 0) {
+    p.year = 1900
+    p.month = 1
+    p.day = 0
+  }
   const totalSeconds = Math.round(rounded * 86400 * Math.pow(10, digits)) / Math.pow(10, digits)
   let out = ''
   const pad2 = (n: number) => (n < 10 ? '0' + n : String(n))

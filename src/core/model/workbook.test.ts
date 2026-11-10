@@ -64,3 +64,104 @@ describe('Workbook core', () => {
     expect([1, 2, 3].map((r) => s.getValue(r, 0))).toEqual(['c', 'b', 'a'])
   })
 })
+
+describe('Workbook.historyToken (save-point tracking)', () => {
+  const edit = (wb: Workbook, v: string) => cmd.setCellInput(wb, wb.sheets[0].id, 0, 0, v)
+
+  it('is restored exactly by undo and redo', () => {
+    const wb = new Workbook()
+    const t0 = wb.historyToken
+    edit(wb, '1')
+    const t1 = wb.historyToken
+    edit(wb, '2')
+    const t2 = wb.historyToken
+    expect(new Set([t0, t1, t2]).size).toBe(3)
+    wb.undo()
+    expect(wb.historyToken).toBe(t1)
+    wb.undo()
+    expect(wb.historyToken).toBe(t0)
+    wb.redo()
+    expect(wb.historyToken).toBe(t1)
+    wb.redo()
+    expect(wb.historyToken).toBe(t2)
+  })
+
+  it('gives a fresh token when a new edit branches off at the same depth', () => {
+    const wb = new Workbook()
+    edit(wb, '1')
+    const saved = wb.historyToken
+    wb.undo()
+    edit(wb, '9')
+    expect(wb.historyToken).not.toBe(saved)
+    wb.undo()
+    edit(wb, '1') // same content, different branch: still a different history position
+    expect(wb.historyToken).not.toBe(saved)
+  })
+
+  it('changes after withoutHistory mutations, and no history position matches the old save', () => {
+    const wb = new Workbook()
+    edit(wb, '1')
+    const saved = wb.historyToken
+    wb.withoutHistory(() => wb.setCell(wb.sheets[0].id, 5, 5, { value: 'x' }))
+    expect(wb.historyToken).not.toBe(saved)
+    wb.undo()
+    wb.redo()
+    expect(wb.historyToken).not.toBe(saved)
+    const after = wb.historyToken
+    wb.undo()
+    wb.redo()
+    expect(wb.historyToken).toBe(after)
+  })
+
+  it('is unchanged by rolled-back and no-op transactions', () => {
+    const wb = new Workbook()
+    edit(wb, '1')
+    const saved = wb.historyToken
+    expect(() => wb.transact('boom', () => { edit(wb, '2'); throw new Error('boom') })).toThrow()
+    expect(wb.historyToken).toBe(saved)
+    expect(() => wb.withoutHistory(() => { wb.setCell(wb.sheets[0].id, 3, 3, { value: 1 }); throw new Error('x') })).toThrow()
+    expect(wb.historyToken).toBe(saved)
+    edit(wb, '1') // same value: no ops, no history entry
+    expect(wb.historyToken).toBe(saved)
+  })
+
+  it('stays correct when history is truncated at maxHistory', () => {
+    const wb = new Workbook()
+    wb.maxHistory = 3
+    const tokens = [wb.historyToken]
+    for (let i = 1; i <= 5; i++) {
+      edit(wb, String(i))
+      tokens.push(wb.historyToken)
+    }
+    // Only 3 undo steps remain: undoing them all lands on the state after edit 2.
+    while (wb.undo());
+    expect(wb.historyToken).toBe(tokens[2])
+    expect(wb.sheets[0].getValue(0, 0)).toBe(2)
+    while (wb.redo());
+    expect(wb.historyToken).toBe(tokens[5])
+  })
+
+  it('survives clearHistory without changing the current token', () => {
+    const wb = new Workbook()
+    edit(wb, '1')
+    const saved = wb.historyToken
+    wb.clearHistory()
+    expect(wb.historyToken).toBe(saved)
+    edit(wb, '2')
+    expect(wb.historyToken).not.toBe(saved)
+  })
+})
+
+describe('dates', () => {
+  it('serial 0 is the fictitious 1/0/1900 (Saturday), times on day 0 keep their clock', async () => {
+    const { serialToParts } = await import('./dates')
+    expect(serialToParts(0)).toMatchObject({ year: 1900, month: 1, day: 0, weekday: 6, hour: 0 })
+    expect(serialToParts(0.5)).toMatchObject({ year: 1900, month: 1, day: 0, hour: 12 })
+    expect(serialToParts(1)).toMatchObject({ year: 1900, month: 1, day: 1, weekday: 0 }) // Excel: WEEKDAY(1) = 1 (Sunday)
+    expect(serialToParts(60).weekday).toBe(3)
+    expect(serialToParts(61).weekday).toBe(4)
+    expect(serialToParts(45292).weekday).toBe(1) // 2024-01-01 was a Monday
+    expect(serialToParts(60)).toMatchObject({ year: 1900, month: 2, day: 29 })
+    expect(serialToParts(61)).toMatchObject({ year: 1900, month: 3, day: 1 })
+  })
+})

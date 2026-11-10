@@ -8,6 +8,7 @@ import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { applyAutoFilter, CUSTOM_OPS, distinctValues, type ColumnFilter } from './logic'
 import { focusGrid } from '../grid/controller'
+import { trapTabKey } from '../dialogs/focus'
 
 export function FilterMenu(): React.JSX.Element | null {
   const fm = useUi((s) => s.filterMenu)
@@ -92,7 +93,20 @@ export function FilterMenu(): React.JSX.Element | null {
   const left = Math.min(fm.x, window.innerWidth - 270)
   const topPos = Math.min(fm.y, window.innerHeight - 440)
   return (
-    <div className="filter-menu" ref={ref} style={{ left, top: Math.max(4, topPos) }} role="dialog" aria-label="Filter">
+    <div className="filter-menu" ref={ref} style={{ left: Math.max(4, left), top: Math.max(4, topPos) }} role="dialog" aria-label="Filter"
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        trapTabKey(e, e.currentTarget)
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          close()
+        } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !(e.target instanceof HTMLSelectElement)) {
+          e.preventDefault()
+          if (mode === 'custom') okCustom()
+          else if (mode === 'top10') setCol({ top10: top })
+          else if (checked.size > 0) okList()
+        }
+      }}>
       <button className="fm-item" onClick={() => sort(false)}>{numeric ? 'Sort Smallest to Largest' : 'Sort A to Z'}</button>
       <button className="fm-item" onClick={() => sort(true)}>{numeric ? 'Sort Largest to Smallest' : 'Sort Z to A'}</button>
       <div className="fm-sep" />

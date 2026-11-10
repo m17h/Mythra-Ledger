@@ -28,7 +28,8 @@ export interface FindMatch {
 }
 
 function cellText(wb: Workbook, sheetId: string, cell: Cell, lookIn: 'formulas' | 'values'): string {
-  if (lookIn === 'formulas') return editText(cell)
+  // Match text constants without the "'" prefix editText adds to number-like text (Excel matches '007 as 007).
+  if (lookIn === 'formulas') return cell.formula === undefined && typeof cell.value === 'string' ? cell.value : editText(cell)
   const sheet = wb.getSheet(sheetId)
   const fmt = sheet ? wb.styles.get(cell.styleId).numberFormat : undefined
   return formatCellValue(cell.value, fmt).text
@@ -109,16 +110,20 @@ export function replaceInText(text: string, query: string, replacement: string, 
   const re = makeMatcher(query, matchCase, entireCell)
   if (!re.test(text)) return null
   re.lastIndex = 0
-  return text.replace(re, () => replacement)
+  // A pattern such as "*" also matches the empty string at the end; Excel replaces the cell once.
+  return text.replace(re, (m: string, offset: number) => (m === '' && offset > 0 ? '' : replacement))
 }
 
 /** Replace a single matched cell. Returns true when it changed. */
 export function replaceOne(wb: Workbook, m: FindMatch, query: string, replacement: string, opts: FindOptions, cmdOpts?: CmdOpts): boolean {
   const cell = wb.getSheet(m.sheetId)?.getCell(m.row, m.col)
   if (!cell) return false
-  const next = replaceInText(editText(cell), query, replacement, opts.matchCase, opts.entireCell)
+  const forcedText = cell.formula === undefined && typeof cell.value === 'string' && editText(cell).startsWith("'")
+  const source = cell.formula === undefined && typeof cell.value === 'string' ? cell.value : editText(cell)
+  const next = replaceInText(source, query, replacement, opts.matchCase, opts.entireCell)
   if (next === null) return false
-  setCellInput(wb, m.sheetId, m.row, m.col, next, { label: 'Replace', ...cmdOpts })
+  // Text that looked like a number/date stays text after replacing (keeps its apostrophe prefix).
+  setCellInput(wb, m.sheetId, m.row, m.col, forcedText ? "'" + next : next, { label: 'Replace', ...cmdOpts })
   return true
 }
 

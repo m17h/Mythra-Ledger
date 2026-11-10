@@ -250,7 +250,9 @@ function buildTextCriteria(crit: string): Predicate {
   }
   if (rest === '') {
     if (op === '=') return (v) => v === null || v === ''
-    if (op === '<>') return (v) => !(v === null || v === '')
+    // Excel quirk: "=" matches blanks AND formulas returning "", while "<>" excludes only truly
+    // empty cells (a formula returning "" is "not empty"), so the two are not complements.
+    if (op === '<>') return (v) => v !== null
     return () => false
   }
   const n = parseNumber(rest)

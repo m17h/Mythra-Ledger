@@ -105,6 +105,8 @@ function parseTimeText(t: string): { serial: number; format: string } | null {
 }
 
 function validDate(y: number, mo: number, d: number): boolean {
+  // Excel's 1900 date system only covers 1900-01-01 .. 9999-12-31; anything else stays text.
+  if (y < 1900 || y > 9999) return false
   if (mo < 1 || mo > 12 || d < 1) return false
   const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate()
   return d <= dim || (y === 1900 && mo === 2 && d === 29)

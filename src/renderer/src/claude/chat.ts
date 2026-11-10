@@ -6,7 +6,7 @@ export interface ChatMessage extends HistoryMessage { thinking?: string; tools?:
 interface ChatState { messages: ChatMessage[]; busy: boolean; sessionId: string; error: string; cost: number; inputTokens: number; outputTokens: number; append(message: ChatMessage): void; reset(messages?: ChatMessage[]): void }
 export const useChat = create<ChatState>((set) => ({ messages: [], busy: false, sessionId: '', error: '', cost: 0, inputTokens: 0, outputTokens: 0,
   append: message => set(s => ({ messages: [...s.messages, message], error: '' })),
-  reset: (messages = []) => set({ messages, busy: false, error: '', cost: 0, inputTokens: 0, outputTokens: 0 })
+  reset: (messages = []) => set({ messages, busy: false, sessionId: '', error: '', cost: 0, inputTokens: 0, outputTokens: 0 })
 }))
 let started = false
 function id(): string { return globalThis.crypto.randomUUID() }
@@ -25,7 +25,7 @@ export function ensureChatBridge(): void {
   started = true
   window.api.claude.onEvent((event: ClaudeEvent) => {
     switch (event.type) {
-      case 'busy': useChat.setState({ busy: event.busy }); break
+      case 'busy': useChat.setState(s => ({ busy: event.busy, ...(!event.busy ? { messages: s.messages.map(m => ({ ...m, tools: m.tools?.map(t => t.done ? t : { ...t, done: true, error: 'Tool ended without a result. Inspect the workbook before retrying.' }) })) } : {}) })); break
       case 'session': useChat.setState({ sessionId: event.id }); break
       case 'error': useChat.setState({ error: event.message, busy: false }); break
       case 'text': updateAssistant(m => ({ ...m, text: m.text + event.text })); break
