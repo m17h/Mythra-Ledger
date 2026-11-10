@@ -33,8 +33,27 @@ describe('extendSeries', () => {
   })
   it('increments text with trailing numbers', () => {
     expect(vals(extendSeries(v('Item 1'), 2))).toEqual(['Item 2', 'Item 3'])
-    expect(vals(extendSeries(v('Q1', 'Q3'), 2))).toEqual(['Q5', 'Q7'])
+    expect(vals(extendSeries(v('Week 1', 'Week 3'), 2))).toEqual(['Week 5', 'Week 7'])
     expect(vals(extendSeries(v('file001'), 1))).toEqual(['file002'])
+  })
+  it('cycles quarters Q1..Q4 like Excel (Q, Qtr, Quarter; any case)', () => {
+    expect(vals(extendSeries(v('Q1', 'Q2', 'Q3', 'Q4'), 5))).toEqual(['Q1', 'Q2', 'Q3', 'Q4', 'Q1'])
+    expect(vals(extendSeries(v('Q3'), 3))).toEqual(['Q4', 'Q1', 'Q2'])
+    expect(vals(extendSeries(v('Q1', 'Q3'), 3))).toEqual(['Q1', 'Q3', 'Q1'])
+    expect(vals(extendSeries(v('Qtr1'), 4))).toEqual(['Qtr2', 'Qtr3', 'Qtr4', 'Qtr1'])
+    expect(vals(extendSeries(v('Qtr 4'), 2))).toEqual(['Qtr 1', 'Qtr 2'])
+    expect(vals(extendSeries(v('Quarter 2'), 3))).toEqual(['Quarter 3', 'Quarter 4', 'Quarter 1'])
+    expect(vals(extendSeries(v('q4'), 1))).toEqual(['q1'])
+    expect(vals(extendSeries(v('Q1'), 2, { backwards: true }))).toEqual(['Q4', 'Q3'])
+    // Not quarters: other prefixes, numbers outside 1..4 and words merely starting with Q keep counting.
+    expect(vals(extendSeries(v('Q5'), 2))).toEqual(['Q6', 'Q7'])
+    expect(vals(extendSeries(v('Qty 4'), 1))).toEqual(['Qty 5'])
+    expect(vals(extendSeries(v('Item 4'), 1))).toEqual(['Item 5'])
+  })
+  it('cycles month and weekday names past the end of the year/week', () => {
+    expect(vals(extendSeries(v('Nov', 'Dec'), 2))).toEqual(['Jan', 'Feb'])
+    expect(vals(extendSeries(v('December'), 1))).toEqual(['January'])
+    expect(vals(extendSeries(v('Fri', 'Sat'), 2))).toEqual(['Sun', 'Mon'])
   })
   it('repeats plain text cycles', () => {
     expect(vals(extendSeries(v('a', 'b'), 3))).toEqual(['a', 'b', 'a'])
@@ -79,6 +98,16 @@ describe('autoFill command', () => {
     expect(s.getValue(2, 4)).toBe('Item 3')
     autoFill(wb, s.id, parseRange('E5')!, parseRange('C5:E5')!, { mode: 'copy' })
     expect(s.getValue(4, 2)).toBe('Item 5')
+  })
+  it('fills a quarter series down and undo removes it', () => {
+    const wb = new Workbook()
+    const s = wb.sheets[0]
+    cmd.setRangeInputs(wb, s.id, { row: 0, col: 0 }, [['Q1'], ['Q2'], ['Q3'], ['Q4']])
+    autoFill(wb, s.id, parseRange('A1:A4')!, parseRange('A1:A8')!)
+    expect([4, 5, 6, 7].map((r) => s.getValue(r, 0))).toEqual(['Q1', 'Q2', 'Q3', 'Q4'])
+    wb.undo()
+    expect([4, 5, 6, 7].map((r) => s.getValue(r, 0))).toEqual([null, null, null, null])
+    expect(s.getValue(3, 0)).toBe('Q4')
   })
   it('fillDown copies the first row', () => {
     const wb = new Workbook()

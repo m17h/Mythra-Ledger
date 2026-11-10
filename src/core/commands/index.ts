@@ -303,8 +303,11 @@ export function adjustRangeForBand(r: RangeAddress, axis: 'row' | 'col', at: num
   const k = axis
   let s = r.start[k], e = r.end[k]
   if (insert) {
+    const last = (axis === 'row' ? MAX_ROWS : MAX_COLS) - 1
     if (s >= at) s += count
-    if (e >= at) e += count
+    // Whole-column / whole-row ranges (A:A) stay whole; a range pushed entirely off the sheet is gone.
+    if (e >= at) e = Math.min(last, e + count)
+    if (s > last) return null
   } else {
     const delEnd = at + count - 1
     if (s > delEnd) s -= count
@@ -369,6 +372,92 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
   }
   if (p.charts.length) wb.setSheetProp(sheet.id, 'charts', p.charts.map(moveAnchor))
   if (p.images.length) wb.setSheetProp(sheet.id, 'images', p.images.map(moveAnchor))
+
+  // Frozen panes: the split moves when lines are inserted/deleted above (left of) it.
+  if (p.freeze) {
+    const key = axis === 'row' ? 'rows' : 'cols'
+    const n = p.freeze[key]
+    let next = n
+    if (insert) {
+      if (at < n) next = Math.min(n + count, axis === 'row' ? MAX_ROWS - 1 : MAX_COLS - 1)
+    } else {
+      next = n - Math.max(0, Math.min(n, at + count) - at)
+    }
+    if (next !== n) {
+      const freeze = { ...p.freeze, [key]: next }
+      wb.setSheetProp(sheet.id, 'freeze', freeze.rows || freeze.cols ? freeze : undefined)
+    }
+  }
+
+  // Print area and print titles behave like range references (cleared when fully deleted).
+  if (p.print) {
+    const print = { ...p.print }
+    if (print.printArea) {
+      const r = adj(print.printArea)
+      if (r) print.printArea = r
+      else delete print.printArea
+    }
+    const titlesKey = axis === 'row' ? 'printTitlesRows' : 'printTitlesCols'
+    const titles = print[titlesKey]
+    if (titles) {
+      const span = adjustSpan(titles[0], titles[1], axis, at, count, insert)
+      if (span) print[titlesKey] = span
+      else delete print[titlesKey]
+    }
+    if (JSON.stringify(print) !== JSON.stringify(p.print)) wb.setSheetProp(sheet.id, 'print', print)
+  }
+
+  // Outline groups expand / shrink / shift, and disappear when all their lines are deleted.
+  const groupsKey = axis === 'row' ? 'rowGroups' : 'colGroups'
+  const groups = p[groupsKey]
+  if (groups.length) {
+    const next = groups.flatMap((g) => {
+      const span = adjustSpan(g.start, g.end, axis, at, count, insert)
+      return span ? [{ ...g, start: span[0], end: span[1] }] : []
+    })
+    if (JSON.stringify(next) !== JSON.stringify(groups)) wb.setSheetProp(sheet.id, groupsKey, next)
+  }
+}
+
+/** A 1-D span [start, end] (inclusive) adjusted like a range reference; null when fully deleted. */
+function adjustSpan(start: number, end: number, axis: 'row' | 'col', at: number, count: number, insert: boolean): [number, number] | null {
+  const r = adjustRangeForBand({ start: { row: start, col: start }, end: { row: end, col: end } }, axis, at, count, insert)
+  return r ? [r.start[axis], r.end[axis]] : null
+}
+
+/**
+ * Like Excel, newly inserted rows take the formatting (row style, height, cell styles) of the row
+ * above — or the row below when inserting at the top — and new columns that of the column to the
+ * left (or right at column A). Only formats are copied, never values. Runs after `insertBand`.
+ */
+function inheritInsertedFormat(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at: number, count: number): void {
+  const max = axis === 'row' ? MAX_ROWS : MAX_COLS
+  const src = at > 0 ? at - 1 : at + count
+  if (src >= max) return
+  const lineStyles = axis === 'row' ? sheet.rowStyles : sheet.colStyles
+  const otherStyles = axis === 'row' ? sheet.colStyles : sheet.rowStyles
+  const sizes = axis === 'row' ? sheet.rowHeights : sheet.colWidths
+  const lineStyle = lineStyles.get(src)
+  const size = sizes.get(src)
+  const band: RangeAddress =
+    axis === 'row' ? { start: { row: src, col: 0 }, end: { row: src, col: MAX_COLS - 1 } } : { start: { row: 0, col: src }, end: { row: MAX_ROWS - 1, col: src } }
+  // Cells whose style differs from what the line/cross-line defaults already give them.
+  const styled: [number, number][] = []
+  for (const [a, cell] of sheet.cellsInRange(band)) {
+    if (!cell.styleId) continue
+    const other = axis === 'row' ? a.col : a.row
+    if (cell.styleId === (lineStyle ?? otherStyles.get(other) ?? 0)) continue
+    styled.push([other, cell.styleId])
+  }
+  for (let i = at; i < at + count; i++) {
+    if (lineStyle !== undefined) axis === 'row' ? wb.setRowStyle(sheet.id, i, lineStyle) : wb.setColStyle(sheet.id, i, lineStyle)
+    if (size !== undefined) axis === 'row' ? wb.setRowHeight(sheet.id, i, size) : wb.setColWidth(sheet.id, i, size)
+    for (const [other, styleId] of styled) {
+      const row = axis === 'row' ? i : other
+      const col = axis === 'row' ? other : i
+      wb.setCell(sheet.id, row, col, { value: null, styleId })
+    }
+  }
 }
 
 /** New position of index `i` after inserting/deleting `count` lines at `at`; null when deleted. */
@@ -451,6 +540,62 @@ export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void 
   if (JSON.stringify(names) !== JSON.stringify(wb.names)) wb.setNames(names)
 }
 
+/**
+ * Conditional-format and validation formulas are written relative to the top-left cell of the
+ * rule's first range. When a delete removes that top-left line, Excel keeps the formula relative
+ * to the new top-left instead of turning its references into #REF!: re-anchor the formula (in the
+ * pre-delete coordinates) on the cell that becomes the new top-left, so the normal reference
+ * adjustment afterwards yields the right text. Must run BEFORE the band is deleted.
+ */
+function reanchorRelativeRules(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at: number, count: number): void {
+  const engine = wb.engine
+  if (!engine) return
+  const newAnchor = (ranges: RangeAddress[]): { from: CellAddress; to: CellAddress } | null => {
+    if (!ranges.length) return null
+    const from = ranges[0].start
+    for (const r of ranges) {
+      const adjusted = adjustRangeForBand(r, axis, at, count, false)
+      if (!adjusted) continue
+      // Position (before the delete) of the cell that becomes the new top-left.
+      const i = adjusted.start[axis]
+      const to = { ...adjusted.start, [axis]: i >= at ? i + count : i }
+      return to.row === from.row && to.col === from.col ? null : { from, to }
+    }
+    return null
+  }
+  const move = (f: string, m: { from: CellAddress; to: CellAddress }) => {
+    const eq = f.trimStart().startsWith('=')
+    const body = eq ? f.trimStart().slice(1) : f
+    const next = engine.translateFormula(body, m.from, m.to)
+    return next === body ? f : (eq ? '=' : '') + next
+  }
+  const p = sheet.props
+  let cfChanged = false
+  const cfs = p.conditionalFormats.map((cf) => {
+    const m = newAnchor(cf.ranges)
+    if (!m) return cf
+    cfChanged = true
+    return {
+      ...cf,
+      rules: cf.rules.map((r) => {
+        if (r.type === 'expression') return { ...r, formula: move(r.formula, m) }
+        if (r.type === 'cellIs') return { ...r, values: r.values.map((v) => move(v, m)) }
+        return r
+      })
+    }
+  })
+  if (cfChanged) wb.setSheetProp(sheet.id, 'conditionalFormats', cfs)
+  let dvChanged = false
+  const dvs = p.dataValidations.map((dv) => {
+    const m = newAnchor(dv.ranges)
+    if (!m) return dv
+    dvChanged = true
+    // Literal lists ("Yes,No") are not formulas.
+    return { ...dv, formulas: dv.formulas.map((f) => (dv.type === 'list' && !f.trimStart().startsWith('=') ? f : move(f, m))) }
+  })
+  if (dvChanged) wb.setSheetProp(sheet.id, 'dataValidations', dvs)
+}
+
 function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: number, count: number, insert: boolean, opts?: CmdOpts): void {
   if (count <= 0) return
   const sheet = wb.getSheet(sheetId)!
@@ -469,9 +614,11 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
   wb.transact(
     opts?.label ?? `${insert ? 'Insert' : 'Delete'} ${what}`,
     () => {
+      if (!insert) reanchorRelativeRules(wb, sheet, axis, at, count)
       if (insert) wb.insertBand(sheetId, axis, at, count)
       else wb.deleteBand(sheetId, axis, at, count)
       adjustSheetGeometry(wb, sheet, axis, at, count, insert)
+      if (insert) inheritInsertedFormat(wb, sheet, axis, at, count)
       const kind = (insert ? 'insert' : 'delete') + (axis === 'row' ? 'Rows' : 'Cols')
       adjustAllFormulas(wb, { kind, sheetId, at, count } as StructuralChange)
     },
@@ -558,7 +705,47 @@ export function renameSheet(wb: Workbook, sheetId: string, name: string, opts?: 
     const change: StructuralChange = { kind: 'renameSheet', sheetId, oldName, newName: name }
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)
+    // Internal hyperlinks ("#Sheet2!A1", "#'My Sheet'!A1") follow the sheet like formula references.
+    for (const s of wb.sheets) {
+      for (const [key, link] of [...s.hyperlinks]) {
+        const target = renameLinkTarget(link.target, oldName, name)
+        if (target !== null) wb.setHyperlink(s.id, Math.floor(key / MAX_COLS), key % MAX_COLS, { ...link, target })
+      }
+    }
   }, o(opts))
+}
+
+/** Split an internal hyperlink target "#Sheet!Ref" / "#'My Sheet'!Ref" into its sheet name and the rest. */
+export function parseInternalLink(target: string): { sheet: string; ref: string } | null {
+  if (!target.startsWith('#')) return null
+  const body = target.slice(1)
+  if (body.startsWith("'")) {
+    let i = 1
+    let name = ''
+    while (i < body.length) {
+      if (body[i] === "'") {
+        if (body[i + 1] === "'") {
+          name += "'"
+          i += 2
+          continue
+        }
+        break
+      }
+      name += body[i++]
+    }
+    if (body[i] !== "'" || body[i + 1] !== '!') return null
+    return { sheet: name, ref: body.slice(i + 2) }
+  }
+  const bang = body.indexOf('!')
+  if (bang <= 0) return null
+  return { sheet: body.slice(0, bang), ref: body.slice(bang + 1) }
+}
+
+/** New target for an internal hyperlink after a sheet rename, or null when it doesn't point at `oldName`. */
+function renameLinkTarget(target: string, oldName: string, newName: string): string | null {
+  const parsed = parseInternalLink(target)
+  if (!parsed || parsed.sheet.toLowerCase() !== oldName.toLowerCase()) return null
+  return `#${quoteSheetName(newName)}!${parsed.ref}`
 }
 
 export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void {
@@ -569,6 +756,8 @@ export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void
     adjustAllFormulas(wb, change)
     // Names scoped to the deleted sheet go with it (like Excel).
     if (wb.names.some((n) => n.scopeSheetId === sheetId)) wb.setNames(wb.names.filter((n) => n.scopeSheetId !== sheetId))
+    // Internal hyperlinks to the deleted sheet are left as they are: like Excel, a link location is
+    // plain text, so it simply stops resolving (and works again if a sheet of that name comes back).
     wb.removeSheet(sheetId)
     wb.noteStructural(change)
   }, o(opts))
@@ -588,7 +777,17 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   for (const [k, v] of src.colStyles) copy.colStyles.set(k, v)
   for (const [k, v] of src.comments) copy.comments.set(k, structuredClone(v))
   for (const [k, v] of src.hyperlinks) copy.hyperlinks.set(k, { ...v })
-  wb.transact(opts?.label ?? 'Duplicate sheet', () => wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1), o(opts))
+  wb.transact(opts?.label ?? 'Duplicate sheet', () => {
+    wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
+    // Like Excel, sheet-scoped names are copied to the new sheet, re-pointed at the copy.
+    const local = wb.names.filter((n) => n.scopeSheetId === sheetId)
+    if (local.length) {
+      const engine = wb.engine
+      const repoint: StructuralChange = { kind: 'renameSheet', sheetId: copy.id, oldName: src.name, newName: copy.name }
+      const copies = local.map((n) => ({ ...n, scopeSheetId: copy.id, formula: engine ? engine.adjustFormula(n.formula, copy.id, repoint) : n.formula }))
+      wb.setNames([...wb.names, ...copies])
+    }
+  }, o(opts))
   return copy
 }
 
@@ -610,6 +809,16 @@ export interface ClipboardData {
   source: RangeAddress
   cells: (ClipboardCell | null)[][]
   merges: RangeAddress[]
+  /** Comments (notes) and hyperlinks in the range, at offsets from the source top-left. Pasted by 'all' / 'noBorders'. */
+  notes?: ClipboardNote[]
+}
+
+export interface ClipboardNote {
+  /** Offset from the top-left of the copied range. */
+  row: number
+  col: number
+  comment?: Comment
+  link?: Hyperlink
 }
 
 export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress): ClipboardData {
@@ -627,7 +836,13 @@ export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress
   const merges = sheet.props.merges.filter(
     (m) => m.start.row >= range.start.row && m.end.row <= range.end.row && m.start.col >= range.start.col && m.end.col <= range.end.col
   )
-  return { sourceSheetId: sheetId, source: range, cells, merges }
+  const notes: ClipboardNote[] = collectKeyed(sheet, range).map((n) => ({
+    row: n.row - range.start.row,
+    col: n.col - range.start.col,
+    ...(n.comment ? { comment: structuredClone(n.comment) } : {}),
+    ...(n.link ? { link: { ...n.link } } : {})
+  }))
+  return { sourceSheetId: sheetId, source: range, cells, merges, notes }
 }
 
 /**
@@ -707,6 +922,22 @@ export function pasteRange(
                 .filter((m) => m.end.row < MAX_ROWS && m.end.col < MAX_COLS)
           const keep = sheet.props.merges.filter((m) => !rangesIntersect(m, tile) && !moved.some((n) => rangesIntersect(m, n)))
           if (moved.length || keep.length !== sheet.props.merges.length) wb.setSheetProp(sheetId, 'merges', [...keep, ...moved])
+        }
+        if ((mode === 'all' || mode === 'noBorders') && clip.notes) {
+          // Paste All brings the notes and hyperlinks along, replacing those in the pasted area
+          // (Paste Values / Formulas / Formats leave the destination's notes alone, like Excel).
+          const top = dest.start.row + tr * h
+          const left = dest.start.col + tc * w
+          const tile: RangeAddress = { start: { row: top, col: left }, end: { row: Math.min(MAX_ROWS - 1, top + h - 1), col: Math.min(MAX_COLS - 1, left + w - 1) } }
+          clearRange(wb, sheetId, tile, 'comments')
+          clearRange(wb, sheetId, tile, 'hyperlinks')
+          for (const n of clip.notes) {
+            const row = top + (transpose ? n.col : n.row)
+            const col = left + (transpose ? n.row : n.col)
+            if (row >= MAX_ROWS || col >= MAX_COLS) continue
+            if (n.comment) wb.setComment(sheetId, row, col, structuredClone(n.comment))
+            if (n.link) wb.setHyperlink(sheetId, row, col, { ...n.link })
+          }
         }
       }
     }

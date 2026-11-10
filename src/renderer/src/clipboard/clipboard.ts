@@ -176,7 +176,8 @@ export function pasteInternal(opts: PasteOptions = {}): void {
             sourceSheetId: clip.data.sourceSheetId,
             source: { start: { row: clip.data.source.start.row + i, col: clip.data.source.start.col + j }, end: { row: clip.data.source.start.row + i, col: clip.data.source.start.col + j } },
             cells: [[c]],
-            merges: []
+            merges: [],
+            notes: clip.data.notes?.filter((n) => n.row === i && n.col === j).map((n) => ({ ...n, row: 0, col: 0 }))
           }
           const at = { row: dest.start.row + ti, col: dest.start.col + tj }
           if (at.row < MAX_ROWS && at.col < MAX_COLS) cmd.pasteRange(wb, sheetId, { start: at, end: at }, one, mode)

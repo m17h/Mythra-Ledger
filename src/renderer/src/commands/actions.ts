@@ -362,14 +362,20 @@ function openHyperlink(): void {
 
 export function followHyperlink(target: string): void {
   if (target.startsWith('#')) {
-    const ref = target.slice(1)
-    const bang = ref.lastIndexOf('!')
-    const sheetName = bang >= 0 ? ref.slice(0, bang).replace(/^'|'$/g, '') : null
-    const addr = bang >= 0 ? ref.slice(bang + 1) : ref
+    // "#'It''s'!A1" → sheet "It's"; "#A1" / "#Name" → current sheet / defined name.
+    const parsed = cmd.parseInternalLink(target)
     const { wb, doc } = ctx()
-    const s = sheetName ? wb.getSheetByName(sheetName) : null
-    if (s) doc.setActiveSheet(s.id)
-    void goToReference(addr)
+    if (parsed) {
+      const s = wb.getSheetByName(parsed.sheet)
+      if (!s) {
+        void useUi.getState().showMessage('Cellar', `Reference isn't valid: sheet "${parsed.sheet}" doesn't exist.`)
+        return
+      }
+      doc.setActiveSheet(s.id)
+      if (!goToReference(parsed.ref)) void useUi.getState().showMessage('Cellar', `Reference isn't valid: ${parsed.ref}`)
+      return
+    }
+    if (!goToReference(target.slice(1))) void useUi.getState().showMessage('Cellar', `Reference isn't valid: ${target.slice(1)}`)
     return
   }
   if (/^(https?:|mailto:)/i.test(target)) window.open(target, '_blank', 'noopener')

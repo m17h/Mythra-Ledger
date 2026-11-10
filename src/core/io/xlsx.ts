@@ -81,14 +81,18 @@ const excelValue = (v: CellValue): Xml => isError(v) ? { error: v.code } : v
 // e.g. XLOOKUP/IFS/TEXTJOIN written by us.
 const modelFormula = (formula: string) => fromFileFormula(formula)
 const excelFormula = (formula: string) => toFileFormula(formula)
+/** Rule/validation formulas: like cell formulas, but keep an optional leading "=" and leave plain numbers alone. */
+const keepEq = (f: string, conv: (x: string) => string) => /^-?\d+(\.\d+)?$/.test(f.trim()) ? f : f.startsWith('=') ? '=' + conv(f.slice(1)) : conv(f)
+const ruleFormulaToFile = (f: string) => keepEq(f, toFileFormula)
+const ruleFormulaFromFile = (f: string) => keepEq(f, fromFileFormula)
 const ranges = (s: string) => s.split(/\s+/).map(parseRange).filter((r): r is NonNullable<typeof r> => !!r)
 const stopFromExcel = (s: Xml) => `${s.type}${s.value === undefined ? '' : ':' + s.value}`
 const stopToExcel = (s: string) => { const [type, value] = s.split(':'); return { type, ...(value === undefined ? {} : { value: Number(value) }) } }
 function ruleFromExcel(r: Xml, palette = themes): ConditionalFormatRule | undefined {
   const style = fromExcelStyle(r.style, palette)
   switch (r.type) {
-    case 'cellIs': return { type: 'cellIs', operator: r.operator, values: (r.formulae ?? []).map(String), style }
-    case 'expression': return { type: 'expression', formula: String(r.formulae?.[0] ?? ''), style }
+    case 'cellIs': return { type: 'cellIs', operator: r.operator, values: (r.formulae ?? []).map((v: unknown) => ruleFormulaFromFile(String(v))), style }
+    case 'expression': return { type: 'expression', formula: ruleFormulaFromFile(String(r.formulae?.[0] ?? '')), style }
     case 'beginsWith': case 'endsWith': case 'notContainsText':
       return { type: 'containsText', operator: r.type === 'notContainsText' ? 'notContains' : r.type, text: r.text ?? '', style }
     case 'containsText':
@@ -107,8 +111,8 @@ function ruleFromExcel(r: Xml, palette = themes): ConditionalFormatRule | undefi
 function ruleToExcel(r: ConditionalFormatRule, ref = 'A1'): Xml {
   const style = 'style' in r ? toExcelStyle(r.style) : undefined
   switch (r.type) {
-    case 'cellIs': return { type: r.type, operator: r.operator, formulae: r.values, style }
-    case 'expression': return { type: r.type, formulae: [r.formula], style }
+    case 'cellIs': return { type: r.type, operator: r.operator, formulae: r.values.map(ruleFormulaToFile), style }
+    case 'expression': return { type: r.type, formulae: [ruleFormulaToFile(r.formula)], style }
     case 'containsText': {
       const text = `"${r.text.replace(/"/g, '""')}"`, cell = ref.split(':')[0]
       const f = r.operator === 'beginsWith' ? `LEFT(${cell},LEN(${text}))=${text}` : r.operator === 'endsWith' ? `RIGHT(${cell},LEN(${text}))=${text}` : `${r.operator === 'notContains' ? '' : 'NOT('}ISERROR(SEARCH(${text},${cell}))${r.operator === 'notContains' ? '' : ')'}`
@@ -308,7 +312,7 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
       })
       p.dataValidations = elements(rawXml, 'dataValidation').map(v => {
         const d = v.attrs
-        return { id: newId('dv'), ranges: ranges(d.sqref ?? ''), type: (!d.type || d.type === 'none' ? 'any' : d.type) as SheetProps['dataValidations'][number]['type'], operator: d.operator as SheetProps['dataValidations'][number]['operator'], formulas: ['formula1', 'formula2'].flatMap(tag => { const f = elements(v.body, tag)[0]; return f ? [d.type === 'list' ? listSourceFromFile(unescapeXml(f.body)) : unescapeXml(f.body)] : [] }), allowBlank: d.allowBlank === '1' || d.allowBlank === 'true', showDropdown: d.showDropDown === undefined ? undefined : d.showDropDown !== '1', errorTitle: d.errorTitle, errorMessage: d.error, errorStyle: d.errorStyle as SheetProps['dataValidations'][number]['errorStyle'], promptTitle: d.promptTitle, prompt: d.prompt }
+        return { id: newId('dv'), ranges: ranges(d.sqref ?? ''), type: (!d.type || d.type === 'none' ? 'any' : d.type) as SheetProps['dataValidations'][number]['type'], operator: d.operator as SheetProps['dataValidations'][number]['operator'], formulas: ['formula1', 'formula2'].flatMap(tag => { const f = elements(v.body, tag)[0]; return f ? [d.type === 'list' ? ((s: string) => s.startsWith('=') ? ruleFormulaFromFile(s) : s)(listSourceFromFile(unescapeXml(f.body))) : ruleFormulaFromFile(unescapeXml(f.body))] : [] }), allowBlank: d.allowBlank === '1' || d.allowBlank === 'true', showDropdown: d.showDropDown === undefined ? undefined : d.showDropDown !== '1', errorTitle: d.errorTitle, errorMessage: d.error, errorStyle: d.errorStyle as SheetProps['dataValidations'][number]['errorStyle'], promptTitle: d.promptTitle, prompt: d.prompt }
       })
       if (ws.autoFilter) {
         const ref = typeof ws.autoFilter === 'string' ? ws.autoFilter : `${typeof ws.autoFilter.from === 'string' ? ws.autoFilter.from : formatAddress({ row: ws.autoFilter.from.row - 1, col: ws.autoFilter.from.column - 1 })}:${typeof ws.autoFilter.to === 'string' ? ws.autoFilter.to : formatAddress({ row: ws.autoFilter.to.row - 1, col: ws.autoFilter.to.column - 1 })}`
@@ -398,7 +402,7 @@ export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
     }
     for (const merge of p.merges) ws.mergeCells(formatRange(merge))
     for (const cf of p.conditionalFormats) ws.addConditionalFormatting({ ref: cf.ranges.map(formatRange).join(' '), rules: cf.rules.map((r, i) => ({ ...ruleToExcel(r, formatRange(cf.ranges[0])), priority: cf.priority + i, stopIfTrue: cf.stopIfTrue })) })
-    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : f), allowBlank: dv.allowBlank, showErrorMessage: !!dv.errorMessage, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
+    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : ruleFormulaToFile(f)), allowBlank: dv.allowBlank, showErrorMessage: !!dv.errorMessage, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
     if (p.autoFilter) ws.autoFilter = formatRange(p.autoFilter.range)
     for (const t of p.tables) {
       const start = t.range.start, end = t.range.end

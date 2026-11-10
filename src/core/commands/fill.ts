@@ -77,6 +77,8 @@ export type FillMode = 'auto' | 'copy' | 'series'
 type Gen = (p: number) => FillItem
 
 const TEXT_NUM_RE = /^(.*?)(\d+)(\D*)$/
+/** Text before the number in Excel's quarter series: "Q1", "Qtr1", "Qtr 1", "Quarter 1" (any case). */
+const QUARTER_PREFIX_RE = /^(q|qtr|quarter) ?$/i
 
 function linearFit(ys: number[]): { a: number; b: number } {
   const n = ys.length
@@ -161,6 +163,21 @@ function buildGenerator(src: FillItem[], mode: FillMode): Gen {
     const parts = strs.map((s) => TEXT_NUM_RE.exec(s))
     if (parts.every((m) => m && m[1] === parts[0]![1] && m[3] === parts[0]![3])) {
       const nums = parts.map((m) => parseInt(m![2], 10))
+      // Quarters ("Q1", "Qtr 2", "Quarter 3") cycle through 1..4 like Excel instead of counting up.
+      if (QUARTER_PREFIX_RE.test(parts[0]![1]) && parts.every((m) => /^[1-4]$/.test(m![2]))) {
+        const step = k === 1 ? 1 : (((nums[1] - nums[0]) % 4) + 4) % 4
+        let consistent = step !== 0 || k === 1
+        for (let i = 2; i < k; i++) if ((((nums[i] - nums[i - 1]) % 4) + 4) % 4 !== step) consistent = false
+        if (consistent) {
+          const prefix = parts[0]![1]
+          const suffix = parts[0]![3]
+          return (p) => {
+            const q = ((((nums[0] - 1 + step * p) % 4) + 4) % 4) + 1
+            return { ...src[((p % k) + k) % k], value: prefix + q + suffix }
+          }
+        }
+        return cycle
+      }
       const pad = parts[0]![2].length
       const fit = k === 1 ? { a: nums[0], b: 1 } : linearFit(nums)
       const prefix = parts[0]![1]
