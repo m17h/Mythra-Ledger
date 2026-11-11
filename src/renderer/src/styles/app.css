@@ -131,6 +131,8 @@ button { cursor: default; }
 .rb-group-popup > .rb-group-label { margin-top: 5px; }
 .rb-popup { position: absolute; top: 100%; left: 0; z-index: 50; margin-top: 2px; }
 .rb-check { display: flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 4px; }
+.rb-stack > .rb-check { height: 22px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }
+.rb-check input { margin: 0 2px 0 0; }
 .rb-combo { position: relative; display: inline-flex; height: 24px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); }
 .rb-combo input { border: 0; outline: 0; background: transparent; min-width: 0; flex: 1; padding: 0 4px; font-size: 12px; }
 .rb-combo-arrow { border: 0; background: transparent; width: 16px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }

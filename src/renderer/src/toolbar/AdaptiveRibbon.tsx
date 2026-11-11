@@ -104,9 +104,13 @@ export function AdaptiveGroup(props: { label: string; icon: LucideIcon; compact?
     }
     setOpen(false)
   }, [reduction])
-  useLayoutEffect(() => {
-    if (open) popup.current?.querySelector<HTMLElement>('button:not(:disabled), input')?.focus()
-  }, [open])
+  // Focus the first control once FloatingLayer has positioned (and so un-hidden) the popup; hidden
+  // elements cannot take focus. One-frame fallback for transitions that delay visibility.
+  const focusPopup = () => {
+    const first = () => popup.current?.querySelector<HTMLElement>('button:not(:disabled), input')?.focus()
+    first()
+    if (!popup.current?.contains(document.activeElement) && typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(first)
+  }
   const I = props.icon
   return (
     <div className="rb-group rb-adaptive-group" role="group" aria-label={props.label} data-group={props.label} data-reduction={reduction} data-compact={!!props.compact} data-priority={props.priority ?? 0}>
@@ -115,7 +119,7 @@ export function AdaptiveGroup(props: { label: string; icon: LucideIcon; compact?
       <button ref={anchor} className="rb-btn rb-large rb-group-trigger" title={props.label} aria-label={props.label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)} onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true) } }}>
         <I size={22} strokeWidth={1.75} /><span className="rb-label">{props.label}</span><ChevronDown size={10} />
       </button>
-      {mounted && <FloatingLayer anchor={anchor} onClose={close} className="rb-group-layer" maxHeight={360} closing={closing}>
+      {mounted && <FloatingLayer anchor={anchor} onClose={close} className="rb-group-layer" maxHeight={360} closing={closing} onPlaced={focusPopup}>
         <div ref={popup} className="rb-group-popup" role="dialog" aria-label={props.label}>
           <div className="rb-group-body">{props.children}</div><div className="rb-group-label">{props.label}</div>
         </div>

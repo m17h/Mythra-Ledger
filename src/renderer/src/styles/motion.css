@@ -63,11 +63,13 @@
    (e.g. `.modal-backdrop.modeless .modal`). Components also mark closing surfaces `inert`. */
 [data-motion][data-state='closing'], [data-motion][data-state='closing'] * { pointer-events: none !important; }
 
+/* Transitions are disabled outright (0s), not shortened: a 1ms transition still applies to `visibility`,
+   so a just-shown menu or popup would be hidden for a frame and could not take keyboard focus. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 0s !important; transition-delay: 0s !important; }
 }
 /* File › Options › Reduce animations. */
-[data-reduce-motion] *, [data-reduce-motion] *::before, [data-reduce-motion] *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+[data-reduce-motion] *, [data-reduce-motion] *::before, [data-reduce-motion] *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 0s !important; transition-delay: 0s !important; }
 
 /* Launch: the title bar and ribbon drop in, then the formula bar, sheet and status bar rise into place. */
 @keyframes m-intro-down { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }

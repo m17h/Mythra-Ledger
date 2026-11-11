@@ -15,12 +15,13 @@ interface SubAt { x: number; y: number; flipX: number }
  * A submenu slot under its parent item; keeps the submenu mounted while it animates out.
  * Portalled to <body>: the parent menu's open/close animation uses `transform`, which would
  * otherwise make it the containing block of the fixed-position submenu and shift it.
- * React events still bubble through the parent item as before.
+ * React events still bubble through the parent item as before. An open submenu also animates out
+ * with its parent (portalled, it is not inside the parent's fading element).
  */
-function Submenu({ items, at, onDone, onBack, depth }: { items: MenuItem[]; at: SubAt | null; onDone: () => void; onBack: () => void; depth: number }): React.JSX.Element | null {
+function Submenu({ items, at, onDone, onBack, depth, parentClosing }: { items: MenuItem[]; at: SubAt | null; onDone: () => void; onBack: () => void; depth: number; parentClosing: boolean }): React.JSX.Element | null {
   const { value, closing } = usePresentValue(at, MOTION.fast)
   if (!value) return null
-  return createPortal(<MenuList items={items} x={value.x} y={value.y} flipX={value.flipX} onDone={onDone} onBack={onBack} depth={depth} closing={closing} />, document.body)
+  return createPortal(<MenuList items={items} x={value.x} y={value.y} flipX={value.flipX} onDone={onDone} onBack={onBack} depth={depth} closing={closing || parentClosing} />, document.body)
 }
 
 function MenuList({ items, x, y, flipX, onDone, onBack, depth, closing = false }: { items: MenuItem[]; x: number; y: number; /** Right edge to use when a submenu flips to the left of its item. */ flipX?: number; onDone: () => void; onBack?: () => void; depth: number; closing?: boolean }): React.JSX.Element {
@@ -124,7 +125,7 @@ function MenuList({ items, x, y, flipX, onDone, onBack, depth, closing = false }
             {isColor ? <span className="menu-swatch" style={{ background: it.label }} /> : <span className="menu-label">{it.label}</span>}
             {sc && <span className="menu-shortcut">{shortcutLabel(sc)}</span>}
             {it.submenu && <ChevronRight size={13} className="menu-arrow" />}
-            {it.submenu && <Submenu items={it.submenu} at={open === i ? sub : null} onDone={onDone} onBack={() => { setOpen(null); ref.current?.focus() }} depth={depth + 1} />}
+            {it.submenu && <Submenu items={it.submenu} at={open === i ? sub : null} onDone={onDone} onBack={() => { setOpen(null); ref.current?.focus() }} depth={depth + 1} parentClosing={closing} />}
           </li>
         )
       })}
