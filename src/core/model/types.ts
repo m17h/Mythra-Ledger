@@ -1,4 +1,5 @@
 import type { CellAddress, RangeAddress } from './address'
+import type { PivotDef } from '../pivot/types'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -15,6 +16,10 @@ export type ErrorCode =
   | '#SPILL!'
   | '#CALC!'
   | '#GETTING_DATA'
+  /** Connected-service errors (STOCKHISTORY, IMAGE, COPILOT, ...). */
+  | '#CONNECT!'
+  | '#BLOCKED!'
+  | '#BUSY!'
 
 export interface ErrorValue {
   type: 'error'
@@ -256,6 +261,14 @@ export interface ChartDef {
   xAxisTitle?: string
   yAxisTitle?: string
   style?: Record<string, unknown>
+  /** Stacking order among the sheet's charts and pictures (higher = in front). */
+  z?: number
+  /** Show value labels on points/bars/slices. */
+  dataLabels?: boolean
+  /** Major gridlines on the value axis (default on). */
+  gridlines?: boolean
+  /** Colour palette id (see core/charts/palette.ts); default Office colourful. */
+  palette?: string
 }
 
 export interface ImageDef {
@@ -264,6 +277,42 @@ export interface ImageDef {
   src: string
   anchor: ChartDef['anchor']
   name?: string
+  /** Stacking order among the sheet's charts and pictures (higher = in front). */
+  z?: number
+  /** Accessible description (alt text). */
+  alt?: string
+}
+
+export type SparklineType = 'line' | 'column' | 'winLoss'
+
+/** Excel sparkline group (x14:sparklineGroup): sparklines sharing type and formatting. */
+export interface SparklineGroup {
+  id: string
+  type: SparklineType
+  /** One sparkline per location cell; `source` is a reference without "=", e.g. "Sheet1!A2:L2". */
+  sparklines: { location: CellAddress; source: string }[]
+  color?: string
+  negativeColor?: string
+  markerColor?: string
+  highColor?: string
+  lowColor?: string
+  firstColor?: string
+  lastColor?: string
+  markers?: boolean
+  highPoint?: boolean
+  lowPoint?: boolean
+  firstPoint?: boolean
+  lastPoint?: boolean
+  negativePoints?: boolean
+  /** Horizontal axis line at zero. */
+  showAxis?: boolean
+  /** Line weight in points (default 0.75). */
+  lineWeight?: number
+  /** Vertical axis scaling: per sparkline, shared by the group, or a custom value. */
+  minAxis?: 'individual' | 'group' | number
+  maxAxis?: 'individual' | 'group' | number
+  displayEmptyCellsAs?: 'gap' | 'zero' | 'span'
+  rightToLeft?: boolean
 }
 
 export interface SheetProtection {
@@ -285,11 +334,34 @@ export interface PrintSettings {
   scale?: number
   margins?: { top: number; bottom: number; left: number; right: number; header: number; footer: number }
   printArea?: RangeAddress
+  /** Further areas of a multi-area print range (each prints on its own pages, after `printArea`). */
+  extraPrintAreas?: RangeAddress[]
   printTitlesRows?: [number, number]
   printTitlesCols?: [number, number]
   header?: string
   footer?: string
   gridlines?: boolean
+  /** Print row numbers and column letters (Excel "Headings"). */
+  headings?: boolean
+  centerHorizontally?: boolean
+  centerVertically?: boolean
+  /** Number of the first page (&P); undefined = 1 / automatic. */
+  firstPageNumber?: number
+  pageOrder?: 'downThenOver' | 'overThenDown'
+  blackAndWhite?: boolean
+  /** Manual page breaks: 0-based index of the first row / column of each new page. */
+  rowBreaks?: number[]
+  colBreaks?: number[]
+  differentFirst?: boolean
+  differentOddEven?: boolean
+  firstHeader?: string
+  firstFooter?: string
+  evenHeader?: string
+  evenFooter?: string
+  /** Header/footer "Align with page margins" (Excel default true; stored only when false). */
+  hfAlignWithMargins?: boolean
+  /** Header/footer "Scale with document" (Excel default true; stored only when false). */
+  hfScaleWithDoc?: boolean
 }
 
 export interface RowColGroup {
@@ -318,10 +390,14 @@ export interface SheetProps {
   tables: TableDef[]
   charts: ChartDef[]
   images: ImageDef[]
+  /** In-cell sparklines (Insert › Sparklines). Absent = none. */
+  sparklines?: SparklineGroup[]
   protection?: SheetProtection
   print?: PrintSettings
   rowGroups: RowColGroup[]
   colGroups: RowColGroup[]
+  /** PivotTables whose report lives on this sheet (Insert › PivotTable). Absent = none. */
+  pivots?: PivotDef[]
 }
 
 export interface DefinedName {

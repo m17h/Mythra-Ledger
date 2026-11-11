@@ -11,6 +11,8 @@ import { focusGrid } from '../grid/controller'
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
 import { documentName } from '../toolbar/TitleBar'
 import { TEMPLATES } from './templates'
+import { PrintPage } from './PrintPage'
+import { clampMinutes, type Theme } from '../state/settings'
 import './backstage.css'
 
 const fileCmd = (id: string) => window.dispatchEvent(new CustomEvent('cellar:command', { detail: id }))
@@ -150,7 +152,7 @@ function ExportPage(): React.JSX.Element {
   const items: [string, string, string, typeof FileDown][] = [
     ['file.saveAs', 'Excel Workbook (.xlsx)', 'Save a copy that opens in Microsoft Excel and other spreadsheet apps.', FileSpreadsheet],
     ['file.exportCsv', 'CSV (comma delimited)', 'Save the current sheet as plain values, one row per line.', FileText],
-    ['file.print', 'PDF', 'Print to "Save as PDF" (or "Microsoft Print to PDF") to keep the layout.', FileDown]
+    ['file.exportPdf', 'PDF (.pdf)', 'Save the active sheet as a PDF with its page setup: margins, headers and footers, print titles and scaling.', FileDown]
   ]
   return (
     <div className="bs-page">
@@ -160,16 +162,6 @@ function ExportPage(): React.JSX.Element {
           <button type="button" key={id} className="bs-export-item" onClick={() => file(id)}><I size={26} /><span><strong>{label}</strong><small>{desc}</small></span></button>
         ))}
       </div>
-    </div>
-  )
-}
-
-function PrintPage(): React.JSX.Element {
-  return (
-    <div className="bs-page">
-      <h1>Print</h1>
-      <div className="row gap"><button type="button" className="bs-big primary" onClick={() => file('file.print')}><Printer size={26} /><span>Print</span></button></div>
-      <p className="muted">The system print dialog lets you choose the printer, copies and pages. Print areas and print titles set on the sheet are respected.</p>
     </div>
   )
 }
@@ -197,6 +189,25 @@ function OptionsPage(): React.JSX.Element {
       <section className="bs-card bs-options">
         <h3>Motion</h3>
         <Toggle label="Reduce animations" hint="Open and close menus, dialogs and panels instantly. Cellar also follows your system's reduced-motion setting." checked={settings.reduceMotion} onChange={(v) => settings.update({ reduceMotion: v })} />
+      </section>
+      <section className="bs-card bs-options">
+        <h3>Personalize</h3>
+        <label className="bs-option bs-option-row">
+          <span><strong>Office Theme</strong><small>Dark mode darkens the ribbon, menus, dialogs and the sheet background. Cell colours you set are kept; automatic (black) text turns light.</small></span>
+          <select aria-label="Office Theme" value={settings.theme} onChange={(e) => settings.update({ theme: e.target.value as Theme })}>
+            <option value="system">Use system setting</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+      </section>
+      <section className="bs-card bs-options">
+        <h3>Save</h3>
+        <Toggle label="Save AutoRecover information" hint="While a workbook has unsaved changes, Cellar keeps a recovery copy in its own data folder (never over your file). After a crash you can reopen it from Document Recovery." checked={settings.autoRecover} onChange={(v) => settings.update({ autoRecover: v })} />
+        <label className="bs-option bs-option-row">
+          <span><strong>AutoRecover interval</strong><small>How often the recovery copy is updated.</small></span>
+          <span className="bs-inline">every <input type="number" aria-label="AutoRecover minutes" min={1} max={120} value={settings.autoRecoverMinutes} disabled={!settings.autoRecover} onChange={(e) => settings.update({ autoRecoverMinutes: clampMinutes(e.target.value) })} /> minutes</span>
+        </label>
       </section>
     </div>
   )

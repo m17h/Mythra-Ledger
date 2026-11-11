@@ -17,12 +17,13 @@ export interface Token {
   range?: RangeAddress
 }
 
-const REF_BODY = String.raw`(?:\$?[A-Za-z]{1,3}\$?\d{1,7}(?::\$?[A-Za-z]{1,3}\$?\d{1,7})?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?\d{1,7}:\$?\d{1,7})`
+// `.:` / `:.` / `.:.` are the trim-range operators (A1:.A10).
+const REF_BODY = String.raw`(?:\$?[A-Za-z]{1,3}\$?\d{1,7}(?:\.?:\.?\$?[A-Za-z]{1,3}\$?\d{1,7})?|\$?[A-Za-z]{1,3}\.?:\.?\$?[A-Za-z]{1,3}|\$?\d{1,7}\.?:\.?\$?\d{1,7})`
 const SHEET_PREFIX = String.raw`(?:'(?:[^']|'')+'|[A-Za-z_À-￿][\w.À-￿]*)!`
 const REF_RE = new RegExp(String.raw`^(${SHEET_PREFIX})?(${REF_BODY})(?![\w(!])`)
 const NUM_RE = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/
 const IDENT_RE = /^[A-Za-z_\\À-￿][\w.À-￿]*/
-const ERR_RE = /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!|GETTING_DATA)/i
+const ERR_RE = /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!|GETTING_DATA|CONNECT!|BLOCKED!|BUSY!)/i
 
 export function tokenize(text: string): Token[] {
   const out: Token[] = []
@@ -62,7 +63,7 @@ export function tokenize(text: string): Token[] {
         sheet = m[1].slice(0, -1)
         if (sheet.startsWith("'")) sheet = sheet.slice(1, -1).replace(/''/g, "'")
       }
-      const range = parseRange(m[2]) ?? undefined
+      const range = parseRange(m[2].replace(/\.?:\.?/, ':')) ?? undefined
       if (range) {
         out.push({ type: 'ref', text: m[0], start: i, end: i + m[0].length, sheet, range })
         i += m[0].length

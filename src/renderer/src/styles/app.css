@@ -186,6 +186,8 @@ button { cursor: default; }
 .fx-static { cursor: text; user-select: text; }
 .cell-editor { position: absolute; z-index: 20; box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgba(0, 0, 0, 0.2); line-height: 1.25; }
 .cell-editor .fx-mirror, .cell-editor .fx-textarea { padding: 1px 3px; }
+/* The textarea's own text is transparent (the mirror draws it), so the caret takes the cell's ink. */
+.cell-editor .fx-textarea { caret-color: var(--cell-ink, var(--grid-text)); }
 .fx-popup { position: fixed; z-index: 200; max-width: calc(100vw - 8px); display: flex; flex-direction: column; }
 .fx-autocomplete { margin: 0; padding: 4px 0; list-style: none; min-width: 220px; max-width: min(460px, calc(100vw - 8px)); max-height: inherit; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 12.5px; }
 .fx-autocomplete li { padding: 3px 10px; display: flex; flex-direction: column; }
@@ -351,3 +353,58 @@ button { cursor: default; }
 .cf-bar-swatch.active { outline: 2px solid var(--accent); }
 .cf-bar-swatch span { display: block; height: 100%; width: 70%; }
 .cf-scale { display: inline-block; width: 60px; height: 14px; border: 1px solid rgba(0, 0, 0, 0.15); }
+
+/* ---------------- Dark theme (File › Options › Office Theme) ----------------
+   Chrome, dialogs, menus and the grid swap to dark variables. Like Excel, explicitly coloured cell
+   fills and fonts keep their colours; "automatic" text, borders and the sheet background go dark. */
+[data-theme='dark'] {
+  --accent: #2e8b57;
+  --accent-strong: #7fd1a3;
+  --accent-soft: #1f3a2c;
+  --bg: #1f1f1f;
+  --canvas: #2a2a2a;
+  --surface: #262626;
+  --surface-2: #2d2d2d;
+  --border: #3d3d3d;
+  --border-strong: #575757;
+  --text: #e6e6e6;
+  --text-muted: #a3a3a3;
+  --hover: #3a3a3a;
+  --pressed: #2c4a3a;
+  --danger: #ff7b72;
+  --focus: #7fd1a3;
+  --grid-bg: #1e1e1e;
+  --grid-line: #3a3a3a;
+  --grid-text: #e8e8e8;
+  --grid-link: #6cb0ff;
+  --header-bg: #2b2b2b;
+  --header-text: #c8c8c8;
+  --header-border: #404040;
+  --header-sel-bg: #383d3a;
+  --header-sel-text: #8ad9ad;
+  --header-full-bg: #2f5a43;
+  --header-full-text: #e0f6ea;
+  --frozen-line: #626262;
+  --comment-mark: #ff6b5f;
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+[data-theme='dark'] .titlebar, [data-theme='dark'] .status-bar, [data-theme='dark'] .statusbar { background: #1a4a30; }
+[data-theme='dark'] .ribbon-file:hover { background: #38a86b; }
+[data-theme='dark'] .rb-btn.active, [data-theme='dark'] .rb-btn[aria-pressed='true'] { border-color: #3f6b53; }
+[data-theme='dark'] .ribbon-claude-btn { background: #333; color: #f2e7dd; border-color: rgba(255, 255, 255, 0.2); }
+[data-theme='dark'] .ribbon-claude-btn:hover { background: #3d3d3d; }
+[data-theme='dark'] .ribbon-claude-btn.active { background: #4a3328; border-color: var(--claude); }
+[data-theme='dark'] .fx-textarea { caret-color: var(--grid-text); }
+[data-theme='dark'] .fx-signature { background: #34331f; border-color: #5d5b3a; color: var(--text); }
+[data-theme='dark'] .scrollbar-thumb { background: #555a5f; }
+[data-theme='dark'] .scrollbar-thumb:hover { background: #6d7277; }
+[data-theme='dark'] .resize-tip, [data-theme='dark'] .hover-tip, [data-theme='dark'] .dv-prompt { background: #3a3926; border-color: #66633f; color: var(--text); }
+[data-theme='dark'] .hover-tip-comment { background: #403d22; }
+[data-theme='dark'] .menu-item.disabled, [data-theme='dark'] .fm-item:disabled { color: #6f747a; }
+[data-theme='dark'] .dlg-table td { border-bottom-color: #343434; }
+[data-theme='dark'] .modal-backdrop { background: rgba(0, 0, 0, 0.45); }
+[data-theme='dark'] .modal { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6); }
+[data-theme='dark'] .bs-nav { background: #1a4a30; }
+[data-theme='dark'] .claude-approval { background: #3a3122; border-color: #7a6440; color: #ecdcbf; }
+[data-theme='dark'] .claude-panel { --claude-accent: #7fd1a3; }

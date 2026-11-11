@@ -323,7 +323,9 @@ export function fillRight(wb: Workbook, sheetId: string, range: RangeAddress, op
  */
 export function fillSelectionInput(wb: Workbook, sheetId: string, ranges: RangeAddress[], active: CellAddress, raw: string, opts?: CmdOpts): void {
   const sheet = wb.getSheet(sheetId)!
-  const parsed = parseInput(raw)
+  const parsed = parseInput(raw, {
+    isName: (name) => wb.names.some((n) => n.name.toUpperCase() === name.toUpperCase() && (!n.scopeSheetId || n.scopeSheetId === sheetId)) || wb.sheets.some((s) => s.props.tables.some((t) => t.name.toUpperCase() === name.toUpperCase()))
+  })
   const engine = wb.engine
   wb.transact(
     opts?.label ?? 'Fill selection',

@@ -40,8 +40,10 @@ export function CellEditor(): React.JSX.Element | null {
     width: Math.max(width, 20),
     height: Math.max(height, 18),
     font,
-    color: st.font?.color ?? '#000',
-    background: st.fill?.color ?? '#fff',
+    // Explicit cell colours are kept; "automatic" ones follow the grid theme (light text in dark mode).
+    color: st.font?.color ?? 'var(--grid-text)',
+    background: st.fill?.color ?? 'var(--grid-bg)',
+    ['--cell-ink' as string]: st.font?.color ?? 'var(--grid-text)',
     textDecoration: [st.font?.underline ? 'underline' : '', st.font?.strike ? 'line-through' : ''].join(' ').trim() || undefined,
     whiteSpace: wrap ? 'pre-wrap' : 'pre'
   }

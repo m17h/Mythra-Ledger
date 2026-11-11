@@ -18,6 +18,8 @@ const ERROR_TYPES: Record<string, number> = {
   '#N/A': 7,
   '#GETTING_DATA': 8,
   '#SPILL!': 9,
+  '#CONNECT!': 10,
+  '#BLOCKED!': 11,
   '#CALC!': 14
 }
 

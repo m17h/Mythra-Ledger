@@ -10,6 +10,7 @@ import { formatCellValue, type FormattedValue } from '@core/format'
 import { mergeStyle } from '@core/model/styles'
 import type { Selection } from '../state/doc'
 import type { CfEvaluator, CfResult } from './cf'
+import { drawSparklines } from './sparklines'
 import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, type Pane, type Rect, type Viewport } from './layout'
 
 export interface Theme {
@@ -69,6 +70,8 @@ export interface RenderParams {
   flash?: Map<number, number>
   now: number
   filterButtons: FilterButtons | null
+  /** View › Page Break Preview: first row/column of each new printed page (dashed lines). */
+  pageBreaks?: { rows: number[]; cols: number[]; manualRows?: number[]; manualCols?: number[] } | null
 }
 
 // ---------------------------------------------------------------------------
@@ -185,7 +188,8 @@ function dashFor(style: BorderEdge['style']): number[] {
 
 /** Draw one border edge along a pixel line. Horizontal when y1 === y2. */
 function strokeEdge(ctx: CanvasRenderingContext2D, e: BorderEdge, x1: number, y1: number, x2: number, y2: number, zoom: number): void {
-  ctx.strokeStyle = e.color ?? '#000000'
+  // "Automatic" borders follow the theme's text colour (light in dark mode, like Excel).
+  ctx.strokeStyle = e.color ?? autoBorderColor
   const lw = lineWidthFor(e.style, zoom)
   ctx.lineWidth = lw
   ctx.setLineDash(dashFor(e.style))
@@ -280,8 +284,10 @@ interface MergeInfo {
   range: RangeAddress
 }
 
+let autoBorderColor = '#000000'
 export function drawGrid(ctx: CanvasRenderingContext2D, p: RenderParams): { animating: boolean } {
   const { vp, theme } = p
+  autoBorderColor = theme.text
   const g = vp.geom
   ctx.fillStyle = theme.bg
   ctx.fillRect(0, 0, vp.width, vp.height)
@@ -294,8 +300,30 @@ export function drawGrid(ctx: CanvasRenderingContext2D, p: RenderParams): { anim
   ctx.fillStyle = theme.frozenLine
   if (g.frozenRows > 0) ctx.fillRect(g.headerW, g.headerH + f.h - 1, vp.width - g.headerW, 1)
   if (g.frozenCols > 0) ctx.fillRect(g.headerW + f.w - 1, g.headerH, 1, vp.height - g.headerH)
+  if (p.pageBreaks) drawPageBreaks(ctx, p)
   if (g.headerH > 0 || g.headerW > 0) drawHeaders(ctx, p)
   return { animating }
+}
+
+/** Dashed page-break lines (manual breaks a little darker and longer-dashed), like Excel. */
+function drawPageBreaks(ctx: CanvasRenderingContext2D, p: RenderParams): void {
+  const { vp } = p, g = vp.geom, b = p.pageBreaks!
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(g.headerW, g.headerH, vp.width - g.headerW, vp.height - g.headerH)
+  ctx.clip()
+  ctx.lineWidth = 1
+  const line = (horizontal: boolean, at: number, manual: boolean) => {
+    ctx.strokeStyle = manual ? '#1f5fbf' : '#5b7fb8'
+    ctx.setLineDash(manual ? [8, 3] : [4, 3])
+    ctx.beginPath()
+    const v = Math.round(at) - 0.5
+    if (horizontal) { ctx.moveTo(g.headerW, v); ctx.lineTo(vp.width, v) } else { ctx.moveTo(v, g.headerH); ctx.lineTo(v, vp.height) }
+    ctx.stroke()
+  }
+  for (const r of b.rows) line(true, rowY(vp, r), !!b.manualRows?.includes(r))
+  for (const c of b.cols) line(false, colX(vp, c), !!b.manualCols?.includes(c))
+  ctx.restore()
 }
 
 function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): boolean {
@@ -401,6 +429,9 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
     ctx.fillStyle = res?.fill ?? st.fill?.color ?? theme.bg
     ctx.fillRect(rr.x, rr.y, rr.w - 1, rr.h - 1)
   }
+
+  // 3b. in-cell sparklines (behind text, like Excel)
+  if (sheet.props.sparklines?.length) drawSparklines(ctx, wb, sheet, rows, cols, ys, xs, (r) => g.rows.size(r), (c) => g.cols.size(c), zoom, theme.text)
 
   // 4. Claude flash highlight
   let animating = false

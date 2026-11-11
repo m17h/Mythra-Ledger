@@ -23,6 +23,7 @@ export { parseFormula, tryParse, FormulaSyntaxError, normalizeFunctionName } fro
 export type { Node as FormulaNode, StructSpec } from './parser'
 export { adjustFormulaText, translateFormulaText } from './adjust'
 export { numberToText, parseNumber } from './values'
+export { functionArgs, argAt, type ArgInfo } from './functionDocs'
 
 export function createEngine(wb: Workbook, options?: EngineOptions): FormulaEngine {
   const engine = new FormulaEngine(wb, options)

@@ -18,6 +18,12 @@ import { FilterMenu } from './filter/FilterMenu'
 import { Dialogs } from './dialogs/Dialogs'
 import { useUi } from './state/ui'
 import { registerActions } from './commands/actions'
+import { registerObjectActions } from './objects/objectActions'
+import { installObjectSelectionTracking } from './objects/state'
+import { registerFeatureActions } from './commands/featureActions'
+import { registerAnalysisActions } from './analysis/analysisActions'
+import { PivotFieldsPane } from './analysis/PivotPane'
+import { RecoveryPane } from './recovery/RecoveryPane'
 import { getCommand, run, setErrorReporter } from './commands/registry'
 import { handleShortcut } from './commands/keyboard'
 import { commitEdit } from './editing/session'
@@ -25,6 +31,10 @@ import { installFlashTracking } from './state/flash'
 import { focusGrid } from './grid/controller'
 
 registerActions()
+registerObjectActions()
+installObjectSelectionTracking()
+registerFeatureActions()
+registerAnalysisActions()
 installFlashTracking()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Cellar', message))
 
@@ -171,10 +181,12 @@ export function App(): React.JSX.Element {
       <Ribbon />
       {showFormulaBar && <FormulaBar />}
       <div className="main">
+        <RecoveryPane />
         <div className="workspace">
           <Grid />
           <SheetTabs />
         </div>
+        <PivotFieldsPane />
         {claudeMounted && <ClaudeDock open={showClaude} />}
       </div>
       <StatusBar />

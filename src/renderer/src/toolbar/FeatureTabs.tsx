@@ -1,0 +1,106 @@
+/**
+ * Page Layout and Review ribbon tabs (Excel's groups). Kept apart from Ribbon.tsx, which mounts them.
+ */
+import { FileText, Grid2x2Plus, Lock, MessageSquarePlus, MessageSquareX, PanelTop, Printer, Ruler, ScanLine, SeparatorHorizontal, SpellCheck2, StickyNote, Table2, Unlock, Maximize } from 'lucide-react'
+import { MARGIN_PRESETS, PAPERS, marginPresetOf, paperOf } from '@core/print/paper'
+import { isFitToPage } from '@core/print/pagination'
+import { cellKey } from '@core/model/address'
+import { useDoc } from '../state/doc'
+import { useUi, type MenuItem } from '../state/ui'
+import { run } from '../commands/registry'
+import { RButton, RCombo, RDropdown, RRow, RStack } from './controls'
+import { AdaptiveGroup as RGroup } from './AdaptiveRibbon'
+import { focusGrid } from '../grid/controller'
+
+const m = (label: string, command: string, arg?: unknown, extra: Partial<MenuItem> = {}): MenuItem => ({ label, command, arg, ...extra })
+const inches = (n: number) => `${n.toFixed(2).replace(/\.?0+$/, '')}"`
+
+function useSheet() {
+  const wb = useDoc((s) => s.workbook)
+  const sheetId = useDoc((s) => s.activeSheetId)
+  useDoc((s) => s.version)
+  useDoc((s) => s.selection)
+  return wb.getSheet(sheetId) ?? wb.sheets[0]
+}
+
+const PAGES = ['Automatic', '1 page', '2 pages', '3 pages', '4 pages', '5 pages', '6 pages', '7 pages', '8 pages', '9 pages']
+const pagesLabel = (n: number | undefined) => (!n ? 'Automatic' : n === 1 ? '1 page' : `${n} pages`)
+
+export function PageLayoutTab(): React.JSX.Element {
+  const sheet = useSheet()
+  const showPageBreaks = useUi((s) => s.showPageBreaks)
+  const p = sheet.props.print
+  const preset = marginPresetOf(p)
+  const fit = isFitToPage(p)
+  const check = (label: string, on: boolean, command: string) => (
+    <label className="rb-check"><input type="checkbox" checked={on} onChange={() => { run(command); focusGrid() }} /> {label}</label>
+  )
+  const marginsMenu = (): MenuItem[] => [
+    ...MARGIN_PRESETS.map((x) => m(`${x.label}   Top ${inches(x.margins.top)} Bottom ${inches(x.margins.bottom)} Left ${inches(x.margins.left)} Right ${inches(x.margins.right)}`, 'layout.margins', x.id, { checked: preset === x.id })),
+    { separator: true },
+    m('Custom Margins…', 'layout.margins', 'custom', { checked: preset === 'custom' })
+  ]
+  const orientationMenu = (): MenuItem[] => [m('Portrait', 'layout.orientation', 'portrait', { checked: p?.orientation !== 'landscape' }), m('Landscape', 'layout.orientation', 'landscape', { checked: p?.orientation === 'landscape' })]
+  const sizeMenu = (): MenuItem[] => [
+    ...PAPERS.map((x) => m(`${x.name}   ${x.detail}`, 'layout.size', x.code, { checked: paperOf(p).code === x.code })),
+    { separator: true },
+    m('More Paper Sizes…', 'layout.pageSetup', 'page')
+  ]
+  const areaMenu = (): MenuItem[] => [m('Set Print Area', 'layout.setPrintArea'), m('Add to Print Area', 'layout.addToPrintArea'), m('Clear Print Area', 'layout.clearPrintArea')]
+  const breaksMenu = (): MenuItem[] => [m('Insert Page Break', 'layout.insertPageBreak'), m('Remove Page Break', 'layout.removePageBreak'), m('Reset All Page Breaks', 'layout.resetPageBreaks'), { separator: true }, m('Page Break Preview', 'view.pageBreaks', undefined, { checked: showPageBreaks })]
+  const pagesMenu = (command: string, current: number | undefined): MenuItem[] => PAGES.map((label, i) => m(label, command, i === 0 ? 'auto' : i, { checked: fit ? (current || 0) === i : i === 0 })).concat([{ separator: true }, m('More Pages…', 'layout.pageSetup', 'page')])
+  const scale = fit ? '' : `${p?.scale ?? 100}%`
+  return (
+    <>
+      <RGroup label="Page Setup" icon={FileText} compact>
+        <RDropdown icon={Ruler} label="Margins" large items={marginsMenu} />
+        <RDropdown icon={PanelTop} label="Orientation" large items={orientationMenu} />
+        <RDropdown icon={FileText} label="Size" large items={sizeMenu} />
+        <RDropdown icon={ScanLine} label="Print Area" large items={areaMenu} />
+        <RDropdown icon={SeparatorHorizontal} label="Breaks" large items={breaksMenu} />
+        <RButton icon={Table2} label="Print Titles" command="layout.printTitles" large />
+        <RButton icon={Printer} label="Page Setup" command="layout.pageSetup" large />
+      </RGroup>
+      <RGroup label="Scale to Fit" icon={Maximize}>
+        <RStack>
+          <RRow><span className="rb-field-label">Width:</span><RDropdown label={pagesLabel(fit ? p?.fitToWidth : 0)} title="Width" showLabel items={() => pagesMenu('layout.scaleWidth', p?.fitToWidth)} /></RRow>
+          <RRow><span className="rb-field-label">Height:</span><RDropdown label={pagesLabel(fit ? p?.fitToHeight : 0)} title="Height" showLabel items={() => pagesMenu('layout.scaleHeight', p?.fitToHeight)} /></RRow>
+          <RRow><span className="rb-field-label">Scale:</span><RCombo label="Scale" width={64} value={scale} options={['10%', '25%', '50%', '75%', '100%', '125%', '150%', '200%', '400%']} onCommit={(v) => run('layout.scale', parseFloat(v))} /></RRow>
+        </RStack>
+      </RGroup>
+      <RGroup label="Sheet Options" icon={Grid2x2Plus}>
+        <RStack>
+          <span className="rb-field-label rb-col-head">Gridlines</span>
+          {check('View', sheet.props.showGridlines, 'view.toggleGridlines')}
+          {check('Print', !!p?.gridlines, 'layout.printGridlines')}
+        </RStack>
+        <RStack>
+          <span className="rb-field-label rb-col-head">Headings</span>
+          {check('View', sheet.props.showHeaders, 'view.toggleHeaders')}
+          {check('Print', !!p?.headings, 'layout.printHeadings')}
+        </RStack>
+      </RGroup>
+    </>
+  )
+}
+
+export function ReviewTab(): React.JSX.Element {
+  const sheet = useSheet()
+  const active = useDoc((s) => s.selection.active)
+  const hasNote = sheet.comments.has(cellKey(active.row, active.col))
+  const prot = !!sheet.props.protection?.enabled
+  return (
+    <>
+      <RGroup label="Proofing" icon={SpellCheck2}>
+        <RButton icon={SpellCheck2} label="Spelling" command="review.spelling" large />
+      </RGroup>
+      <RGroup label="Notes" icon={StickyNote} compact>
+        <RButton icon={hasNote ? StickyNote : MessageSquarePlus} label={hasNote ? 'Edit Note' : 'New Note'} command="review.newComment" large />
+        <RButton icon={MessageSquareX} label="Delete Note" command="review.deleteComment" large />
+      </RGroup>
+      <RGroup label="Protect" icon={Lock}>
+        <RButton icon={prot ? Unlock : Lock} label={prot ? 'Unprotect Sheet' : 'Protect Sheet'} command="review.protectSheet" active={prot} large />
+      </RGroup>
+    </>
+  )
+}

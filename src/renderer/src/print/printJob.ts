@@ -1,0 +1,154 @@
+/**
+ * Print / Save as PDF: mounts the rendered pages in a print-only root (styles/features.css hides
+ * the app under @media print), adds one named CSS @page per paper size, then asks the main process
+ * to open the system print dialog or write a PDF. The root is removed afterwards.
+ *
+ * Big jobs: the page range is applied before anything is built, jobs over CONFIRM_PAGES ask first,
+ * jobs over MAX_PAGES are refused with an explanation, and pages are built in small batches that
+ * yield to the UI (with progress in the status bar), so Escape/Cancel can stop a long build.
+ */
+import { useDoc } from '../state/doc'
+import { useUi } from '../state/ui'
+import { buildJob, jobPage, pageSizes, rangeCount, renderPage, type JobPage, type PrintJob, type PrintJobOptions } from './printRender'
+import { recoveredName } from '../recovery/autorecover'
+import { paperOf } from '@core/print/paper'
+import '../styles/features.css'
+
+interface PrintBridge {
+  print(job: { pageSize?: string | { width: number; height: number }; landscape?: boolean; copies?: number }): Promise<boolean>
+  pdf(options: { suggestedName?: string; openAfter?: boolean }): Promise<string | null>
+}
+const bridge = (): PrintBridge | undefined => (window as unknown as { api?: { print?: PrintBridge } }).api?.print
+
+/** Ask before building more pages than this. */
+export const CONFIRM_PAGES = 300
+/** Never build more pages than this in one job (memory). */
+export const MAX_PAGES = 3000
+
+export function fileNameOf(path: string | null): string {
+  return path ? path.split(/[\\/]/).at(-1) ?? path : 'Book1'
+}
+
+export function renderContext(total: number): { wb: ReturnType<typeof useDoc.getState>['workbook']; fileName: string; filePath: string | null; total: number; version: number } {
+  const st = useDoc.getState()
+  return { wb: st.workbook, fileName: st.filePath ? fileNameOf(st.filePath) : (recoveredName(st.workbook) ?? 'Book1'), filePath: st.filePath, total, version: st.version }
+}
+
+export function currentJob(opts: PrintJobOptions): PrintJob {
+  const st = useDoc.getState()
+  return buildJob(st.workbook, st.activeSheetId, st.selection.ranges, opts)
+}
+
+const NAMED: Record<number, string> = { 1: 'Letter', 5: 'Legal', 3: 'Tabloid', 8: 'A3', 9: 'A4', 11: 'A5' }
+
+function pageCss(pages: JobPage[]): string {
+  const sizes = pageSizes(pages)
+  const first = sizes[0]
+  const rules = sizes.map((s) => `@page p${s.key} { size: ${s.width}in ${s.height}in; margin: 0; }\n#cellar-print-root .pp-page[data-paper="${s.key}"] { page: p${s.key}; }`)
+  return `@page { size: ${first?.width ?? 8.5}in ${first?.height ?? 11}in; margin: 0; }\n${rules.join('\n')}`
+}
+
+/** Raised when the user cancels a long build. */
+export class PrintCancelled extends Error { constructor() { super('Cancelled') } }
+
+let cancelRequested = false
+/** Stop the page build in progress (Escape while "Preparing pages…" shows). */
+export function cancelPrintBuild(): void { cancelRequested = true }
+
+/** Decide whether a job of `count` pages may be built. Pure; exported for tests. */
+export function checkJobSize(count: number): 'empty' | 'ok' | 'confirm' | 'tooBig' {
+  if (count <= 0) return 'empty'
+  if (count > MAX_PAGES) return 'tooBig'
+  return count > CONFIRM_PAGES ? 'confirm' : 'ok'
+}
+
+/** Build the HTML for pages [from, to] (1-based) in batches that yield to the UI. */
+export async function buildPages(job: PrintJob, from: number, to: number, onProgress?: (done: number, total: number) => void): Promise<{ pages: JobPage[]; html: string }> {
+  const rc = renderContext(job.total)
+  const pages: JobPage[] = [], html: string[] = []
+  const count = to - from + 1
+  for (let i = from - 1; i < to; i++) {
+    if (cancelRequested) throw new PrintCancelled()
+    const p = jobPage(job, i)
+    if (!p) break
+    pages.push(p)
+    html.push(renderPage(p, rc))
+    if (pages.length % 20 === 0) {
+      onProgress?.(pages.length, count)
+      await new Promise((r) => setTimeout(r, 0))
+    }
+  }
+  return { pages, html: html.join('') }
+}
+
+async function withPrintRoot<T>(opts: PrintJobOptions, work: (first: JobPage) => Promise<T>): Promise<T | null> {
+  const ui = useUi.getState()
+  const job = currentJob(opts)
+  const from = Math.max(1, opts.from ?? 1), to = Math.min(job.total, opts.to ?? job.total)
+  const count = rangeCount(job, from, to)
+  const size = checkJobSize(count)
+  if (size === 'empty') { await ui.showMessage('Cellar', "We didn't find anything to print."); return null }
+  if (size === 'tooBig') {
+    await ui.showMessage('Cellar', `This would print ${count.toLocaleString()} pages. Cellar prints up to ${MAX_PAGES.toLocaleString()} pages at a time.\n\nSet a print area (Page Layout › Print Area), choose a page range in File › Print, or use Fit to pages.`)
+    return null
+  }
+  if (size === 'confirm' && (await ui.showMessage('Cellar', `This will print ${count.toLocaleString()} pages. Do you want to continue?`, ['Print', 'Cancel'])) !== 'Print') return null
+  cancelRequested = false
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') cancelPrintBuild() }
+  window.addEventListener('keydown', onKey, true)
+  const style = document.createElement('style')
+  const root = document.createElement('div')
+  try {
+    const built = await buildPages(job, from, to, (done, total) => ui.set({ status: `Preparing pages… ${done} of ${total} (Esc to cancel)` }))
+    style.id = 'cellar-print-css'
+    style.textContent = pageCss(built.pages)
+    root.id = 'cellar-print-root'
+    root.setAttribute('aria-hidden', 'true')
+    root.innerHTML = built.html
+    document.head.appendChild(style)
+    document.body.appendChild(root)
+    await document.fonts?.ready
+    await Promise.all(Array.from(root.querySelectorAll('img')).map((img) => img.decode().catch(() => {})))
+    await new Promise((r) => requestAnimationFrame(() => r(null)))
+    useUi.getState().set({ status: null })
+    return await work(built.pages[0])
+  } catch (e) {
+    if (e instanceof PrintCancelled) return null
+    throw e
+  } finally {
+    window.removeEventListener('keydown', onKey, true)
+    if (useUi.getState().status?.startsWith('Preparing pages')) useUi.getState().set({ status: null })
+    root.remove()
+    style.remove()
+  }
+}
+
+function driverPage(p: JobPage | undefined): { pageSize?: string | { width: number; height: number }; landscape: boolean } {
+  if (!p) return { landscape: false }
+  const print = p.sheet.props.print
+  const landscape = print?.orientation === 'landscape'
+  const named = NAMED[paperOf(print).code]
+  if (named) return { pageSize: named, landscape }
+  const w = (landscape ? p.layout.paper.height : p.layout.paper.width) / 96 * 25400
+  const h = (landscape ? p.layout.paper.width : p.layout.paper.height) / 96 * 25400
+  return { pageSize: { width: w, height: h }, landscape }
+}
+
+/** Print the job's pages through the system print dialog. */
+export async function printJob(opts: PrintJobOptions & { copies?: number }): Promise<boolean> {
+  const api = bridge()
+  const r = await withPrintRoot(opts, async (first) => {
+    if (!api) { window.print(); return true }
+    return api.print({ ...driverPage(first), copies: opts.copies })
+  })
+  return r === true
+}
+
+/** Save the job's pages as a PDF via a save dialog. Resolves the path, or null when cancelled. */
+export async function exportPdf(opts: PrintJobOptions = { what: 'active' }, openAfter = false): Promise<string | null> {
+  const api = bridge()
+  if (!api) return null
+  const st = useDoc.getState()
+  const suggested = st.filePath ? fileNameOf(st.filePath) : (recoveredName(st.workbook) ?? 'Book1')
+  return (await withPrintRoot(opts, () => api.pdf({ suggestedName: suggested, openAfter }))) ?? null
+}

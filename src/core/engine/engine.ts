@@ -17,6 +17,14 @@
  *    keeps dynamic references (INDIRECT/OFFSET) and spill growth correct.
  *  - Dynamic-array results spill into neighbouring cells (cell.spillParent);
  *    if blocked the anchor shows #SPILL!.
+ *
+ * Scale
+ *  - Formulas are parsed once per shape (shape.ts: the text with its plain references
+ *    abstracted), and each shape's dependency plan is worked out once, so building the
+ *    graph for 800k filled-down formulas costs a scan per formula, not a parse.
+ *  - Inserting/deleting rows or columns rebuilds the graph but keeps cached values (cells move
+ *    with the formulas that reference them) and only recalculates what the band can change
+ *    (rebuildForBand).
  */
 import { MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '../model/address'
 import { nowSerial } from '../model/dates'
@@ -29,6 +37,71 @@ import { FormulaSyntaxError, parseFormula, type Node } from './parser'
 import { ERR, isErr, lookupKey, Matrix, type Area, type Scalar } from './values'
 import { getFunction } from './functions/registry'
 import { adjustFormulaText, translateFormulaText } from './adjust'
+import { instantiateShape, scanShape, shapeTemplate } from './shape'
+import type { RefInfo } from './tokenizer'
+
+/**
+ * Precedents of a formula shape, worked out once from its template AST: the indexes (in source
+ * order) of the references that register as dependencies, plus the node flags. Null when the
+ * template needs the general walk (names, tables, LAMBDA calls, spill refs, unknown functions).
+ */
+interface DepPlan {
+  refs: number[]
+  volatile: boolean
+  usesHidden: boolean
+  positional: boolean
+  errRef: boolean
+}
+const depPlans = new WeakMap<Node, DepPlan | null>()
+
+function depPlan(t: Node): DepPlan | null {
+  let p = depPlans.get(t)
+  if (p !== undefined) return p
+  const plan: DepPlan = { refs: [], volatile: false, usesHidden: false, positional: false, errRef: false }
+  let idx = 0
+  const walk = (node: Node): boolean => {
+    switch (node.type) {
+      case 'ref':
+        plan.refs.push(idx++)
+        return true
+      case 'func': {
+        const def = getFunction(node.name)
+        if (!def) return false
+        if (def.volatile) plan.volatile = true
+        if (def.usesHidden) plan.usesHidden = true
+        if (def.refOnly) plan.positional = true
+        for (const a of node.args) {
+          if (def.refOnly && a.type === 'ref') {
+            idx++ // a reference argument, not a dependency (counted to keep indexes aligned)
+            continue
+          }
+          if (!walk(a)) return false
+        }
+        return true
+      }
+      case 'unary':
+      case 'postfix':
+        return walk(node.arg)
+      case 'bin':
+        return walk(node.left) && walk(node.right)
+      case 'union':
+        return node.items.every(walk)
+      case 'err':
+        if (node.code === '#REF!') plan.errRef = true
+        return true
+      case 'name':
+      case 'struct':
+      case 'call':
+      case 'spill':
+        return false
+      default:
+        return true
+    }
+  }
+  p = walk(t) ? plan : null
+  depPlans.set(t, p)
+  return p
+}
 import './functions'
 
 // ---------------------------------------------------------------------------
@@ -46,10 +119,20 @@ interface Rect {
 export class FNode implements TarjanFields {
   ast: Node | null = null
   parseError: string | null = null
-  readonly cellDeps: [SheetState, number][] = []
-  readonly groups: [SheetState, RangeGroup<FNode>][] = []
+  /** Single-cell precedents as flat [sheet, key, sheet, key, ...] pairs (null: none). */
+  cellDeps: (SheetState | number)[] | null = null
+  /** Range precedents as flat [sheet, group, ...] pairs (null: none). */
+  groups: (SheetState | RangeGroup<FNode>)[] | null = null
   volatile = false
   usesHidden = false
+  /** Uses a function whose result depends on reference geometry, not values (ROW, ROWS, FORMULATEXT, ...). */
+  positional = false
+  /** Reads a defined name / LET variable / user LAMBDA. */
+  usesName = false
+  /** Reads a table (structured reference or table name). */
+  usesTable = false
+  /** Contains a #REF! reference (or one to a missing sheet). */
+  errRef = false
   dirty = false
   computing = false
   iterMember = false
@@ -78,7 +161,8 @@ type Vertex = FNode | RangeGroup<FNode>
 
 export class SheetState {
   readonly nodes = new Map<number, FNode>()
-  readonly cellDeps = new Map<number, Set<FNode>>()
+  /** Referenced cell key -> the formula using it, or a set when several do (most cells have one). */
+  readonly cellDeps = new Map<number, FNode | Set<FNode>>()
   readonly ranges = new RangeIndex<FNode>()
   /** spill child cell key -> anchor node */
   readonly spillOwner = new Map<number, FNode>()
@@ -135,6 +219,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   private lateRects: Rect[] = []
   private circularHit = false
   private evalDepth = 0
+  /** Sheet state of the last readCell (formulas mostly read their own sheet). Reset by buildGraph. */
+  private lastRead: SheetState | undefined
   /** Exact-match lookup indexes (VLOOKUP/MATCH/XLOOKUP), invalidated by writes/dirtiness inside their area. */
   private lookupCache = new Map<string, { sheetId: string; r1: number; c1: number; r2: number; c2: number; index: Map<string, number> }>()
   /** Number of formula evaluations performed (diagnostics / tests). */
@@ -156,7 +242,89 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   // =========================================================================
 
   rebuild(): void {
+    this.recalcFrom(this.buildGraph().nodes, [])
+  }
+
+  /**
+   * After inserting/deleting rows or columns, every cell moved together with the formulas that
+   * reference it, so cached values stay valid. Rebuild the graph (cheap: one parse per formula
+   * shape) but only recalculate what the band can change: formulas whose references touch the
+   * band's edge (ranges that grew or shrank, refs restored by undo), #REF! formulas, positional
+   * functions, spills, tables, names (when they changed) and any cells edited in the same step.
+   * The edge region covers both directions, so it also handles undo/redo and rollbacks.
+   */
+  private rebuildForBand(band: Extract<StructuralChange, { kind: 'insertRows' | 'deleteRows' | 'insertCols' | 'deleteCols' }>, cs: ChangeSet): void {
+    const { nodes, spillAnchors } = this.buildGraph()
+    const ss = this.states.get(band.sheetId)!
+    const rows = band.kind === 'insertRows' || band.kind === 'deleteRows'
+    const d = band.count
+    // Direction of what actually happened: undo and rollback reverse the recorded change.
+    const reversed = (cs.origin === 'undo') !== !!cs.rolledBack
+    const inserted = (band.kind === 'insertRows' || band.kind === 'insertCols') !== reversed
+    const max = (rows ? MAX_ROWS : MAX_COLS) - 1
+    // Inserted lines: references into them (ranges that grew; refs restored by undoing a delete).
+    // Deleted lines: ranges across the seam [at-1, at] (they shrank); deleted single refs are #REF!.
+    const lo = inserted ? band.at : Math.max(0, band.at - 1)
+    const hi = Math.min(inserted ? band.at + d - 1 : band.at, max)
+    const seeds = new Set<FNode>()
+    const alt = (st: SheetState, r: number, c: number, fn: (r: number, c: number) => void) => {
+      fn(r, c)
+      if (st !== ss) return
+      if (rows) {
+        fn(r + d, c)
+        fn(r - d, c)
+      } else {
+        fn(r, c + d)
+        fn(r, c - d)
+      }
+    }
+    // Spill anchors, from the spill cells' (possibly pre-shift) anchor addresses.
+    for (let i = 0; i < spillAnchors.length; i += 2) {
+      const st = spillAnchors[i] as SheetState
+      const k = spillAnchors[i + 1] as number
+      const r = Math.floor(k / MAX_COLS)
+      alt(st, r, k - r * MAX_COLS, (ar, ac) => {
+        const a = ar >= 0 && ac >= 0 ? st.nodes.get(key(ar, ac)) : undefined
+        if (a) seeds.add(a)
+      })
+    }
+    for (const n of nodes) {
+      if (n.errRef || n.positional || n.usesTable || n.arrayRange || (cs.names && n.usesName)) seeds.add(n)
+      else if (n.ss === ss && (rows ? n.row : n.col) >= lo && (rows ? n.row : n.col) <= hi) seeds.add(n)
+      else {
+        const v = n.ss.sheet.cells.get(n.key)?.value
+        if (isErr(v) && v.code === '#SPILL!') seeds.add(n)
+      }
+    }
+    const starts: Vertex[] = [...seeds]
+    const r1 = rows ? lo : 0
+    const r2 = rows ? hi : MAX_ROWS - 1
+    const c1 = rows ? 0 : lo
+    const c2 = rows ? MAX_COLS - 1 : hi
+    if (inserted) this.dependentsOfRect({ ss, r1, c1, r2, c2 }, starts)
+    else ss.ranges.queryRect(r1, c1, r2, c2, (g) => starts.push(g))
+    // Other edits in the same step: their keys may be in pre- or post-shift coordinates.
+    const rects: Rect[] = []
+    for (const [sheetId, keys] of cs.cells) {
+      const st = this.states.get(sheetId)
+      if (!st) continue
+      for (const k of keys) {
+        const r = Math.floor(k / MAX_COLS)
+        alt(st, r, k - r * MAX_COLS, (ar, ac) => {
+          if (ar < 0 || ac < 0 || ar >= MAX_ROWS || ac >= MAX_COLS) return
+          const node = st.nodes.get(key(ar, ac))
+          if (node) starts.push(node)
+          rects.push({ ss: st, r1: ar, c1: ac, r2: ar, c2: ac })
+        })
+      }
+    }
+    this.recalcFrom(starts, rects)
+  }
+
+  /** Rebuild sheet states, names, tables and the dependency graph from the workbook (no recalc). */
+  private buildGraph(): { nodes: FNode[]; spillAnchors: (SheetState | number)[] } {
     const wb = this.workbook
+    this.lastRead = undefined
     this.states.clear()
     this.lookupCache.clear()
     this.volatile.clear()
@@ -166,45 +334,65 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     this.pendingRects = []
     this.sheetByName.clear()
     this.sheetSig.clear()
+    const anchorKeys: (SheetState | number)[] = []
+    // One pass over every cell: drop stale spill values and collect the formula cells (nodes are
+    // created after names and tables are known). No copy of the cell map: deletions are deferred.
+    const fSheets: SheetState[] = []
+    const fKeys: number[] = []
+    const fCells: Cell[] = []
     for (const sheet of wb.sheets) {
       const ss = new SheetState(sheet)
       this.states.set(sheet.id, ss)
       this.sheetByName.set(sheet.name.toLowerCase(), sheet.id)
       this.sheetSig.set(sheet.id, this.signature(sheet))
-      // drop stale spill values and compute bounds
-      for (const [k, cell] of [...sheet.cells]) {
-        if (cell.spillParent !== undefined && cell.formula === undefined) {
+      let stale: number[] | null = null
+      for (const [k, cell] of sheet.cells) {
+        if (cell.formula !== undefined) {
+          fSheets.push(ss)
+          fKeys.push(k)
+          fCells.push(cell)
+        } else if (cell.spillParent !== undefined) {
+          anchorKeys.push(ss, key(cell.spillParent.row, cell.spillParent.col))
           if (cell.styleId) {
             cell.value = null
             delete cell.spillParent
-          } else {
-            sheet.cells.delete(k)
-            continue
-          }
+          } else (stale ??= []).push(k)
         }
-        const r = Math.floor(k / MAX_COLS)
-        const c = k - r * MAX_COLS
-        ss.touch(r, c)
       }
+      if (stale) for (const k of stale) sheet.cells.delete(k)
+      const b = sheet.cells.bounds()
+      if (b) ss.touch(b.end.row, b.end.col)
     }
     this.buildNames()
     this.buildTables()
     const all: FNode[] = []
-    for (const ss of this.states.values()) {
-      for (const [k, cell] of ss.sheet.cells) {
-        if (cell.formula === undefined) continue
-        const r = Math.floor(k / MAX_COLS)
-        const c = k - r * MAX_COLS
-        if (isArrayMember(cell, r, c)) continue
-        all.push(this.createNode(ss, k, r, c, cell))
-      }
+    for (let i = 0; i < fKeys.length; i++) {
+      const k = fKeys[i]
+      const cell = fCells[i]
+      const r = Math.floor(k / MAX_COLS)
+      const c = k - r * MAX_COLS
+      if (isArrayMember(cell, r, c)) continue
+      all.push(this.createNode(fSheets[i], k, r, c, cell))
     }
-    this.recalcFrom(all, [])
+    // [sheet, anchor key, ...] as recorded on the spill cells (stale after a band shift)
+    return { nodes: all, spillAnchors: anchorKeys }
   }
 
   onChange(cs: ChangeSet): void {
     if (cs.sheetList || cs.names || cs.structural.length) {
-      this.rebuild()
+      const band = !cs.sheetList && cs.structural.length === 1 ? cs.structural[0] : null
+      if (
+        band &&
+        (band.kind === 'insertRows' || band.kind === 'deleteRows' || band.kind === 'insertCols' || band.kind === 'deleteCols') &&
+        this.states.has(band.sheetId) &&
+        !this.circular.size &&
+        !this.pendingSeeds.size &&
+        !this.pendingRects.length &&
+        !this.workbook.props.iterativeCalc &&
+        this.workbook.props.calcMode !== 'manual'
+      )
+        this.rebuildForBand(band, cs)
+      else this.rebuild()
       return
     }
     const seeds = new Set<FNode>()
@@ -248,7 +436,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         this.compute(n)
         this.pendingSeeds.add(n)
       }
-      this.pendingRects.push(...rects)
+      for (const r of rects) this.pendingRects.push(r)
       return
     }
     this.recalcFrom([...seeds], rects)
@@ -334,7 +522,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     if (!n) return []
     const out: PrecedentRef[] = []
     const seen = new Set<string>()
-    for (const [ss, k] of n.cellDeps) {
+    const cd = n.cellDeps ?? []
+    for (let i = 0; i < cd.length; i += 2) {
+      const ss = cd[i] as SheetState
+      const k = cd[i + 1] as number
       const id = `${ss.id}:${k}`
       if (seen.has(id)) continue
       seen.add(id)
@@ -342,7 +533,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       const c = k - r * MAX_COLS
       out.push({ sheetId: ss.id, range: { start: { row: r, col: c }, end: { row: r, col: c } } })
     }
-    for (const [ss, g] of n.groups) {
+    const gs = n.groups ?? []
+    for (let i = 0; i < gs.length; i += 2) {
+      const ss = gs[i] as SheetState
+      const g = gs[i + 1] as RangeGroup<FNode>
       const id = `${ss.id}:${g.key}`
       if (seen.has(id)) continue
       seen.add(id)
@@ -356,7 +550,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const ss = this.states.get(sheetId)
     if (!ss) return []
     const set = new Set<FNode>()
-    ss.cellDeps.get(key(row, col))?.forEach((n) => set.add(n))
+    const e = ss.cellDeps.get(key(row, col))
+    if (e instanceof FNode) set.add(e)
+    else e?.forEach((n) => set.add(n))
     ss.ranges.queryCell(row, col, (g) => g.deps.forEach((n) => set.add(n)))
     return [...set].map((n) => ({ sheetId: n.ss.id, row: n.row, col: n.col }))
   }
@@ -392,8 +588,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   // =========================================================================
 
   readCell(sheetId: string, row: number, col: number): Scalar {
-    const ss = this.states.get(sheetId)
-    if (ss === undefined) return ERR.REF
+    let ss = this.lastRead
+    if (ss === undefined || ss.sheet.id !== sheetId) {
+      ss = this.states.get(sheetId)
+      if (ss === undefined) return ERR.REF
+      this.lastRead = ss
+    }
     const k = row * MAX_COLS + col
     const cells = ss.sheet.cells
     const cell = cells.get(k)
@@ -549,13 +749,26 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   private createNode(ss: SheetState, k: number, row: number, col: number, cell: Cell): FNode {
     const n = new FNode(ss, k, row, col, cell.formula!)
     if (cell.arrayRange) n.arrayRange = cell.arrayRange
-    try {
-      n.ast = parseFormula(n.formula)
-    } catch (e) {
-      n.ast = null
-      n.parseError = e instanceof FormulaSyntaxError ? e.message : String(e)
+    // Fast path: one parse and one dependency walk per formula shape.
+    const shape = scanShape(n.formula)
+    const t = shape && shapeTemplate(n.formula, shape)
+    const plan = t ? depPlan(t) : null
+    if (t && plan) {
+      n.ast = instantiateShape(t, shape!)
+      n.volatile = plan.volatile
+      n.usesHidden = plan.usesHidden
+      n.positional = plan.positional
+      n.errRef = plan.errRef
+      for (const i of plan.refs) this.addRefDep(n, ss, shape!.refs[i])
+    } else {
+      try {
+        n.ast = t ? instantiateShape(t, shape!) : parseFormula(n.formula)
+      } catch (e) {
+        n.ast = null
+        n.parseError = e instanceof FormulaSyntaxError ? e.message : String(e)
+      }
+      if (n.ast) this.collectDeps(n, n.ast, ss.id, 0)
     }
-    if (n.ast) this.collectDeps(n, n.ast, ss.id, 0)
     if (n.volatile) this.volatile.add(n)
     ss.nodes.set(k, n)
     return n
@@ -563,14 +776,21 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   private removeNode(n: FNode): void {
     if (n.spill) this.clearSpill(n)
-    for (const [ss, k] of n.cellDeps) {
-      const set = ss.cellDeps.get(k)
-      if (set) {
-        set.delete(n)
-        if (!set.size) ss.cellDeps.delete(k)
+    const cd = n.cellDeps
+    if (cd) {
+      for (let i = 0; i < cd.length; i += 2) {
+        const ss = cd[i] as SheetState
+        const k = cd[i + 1] as number
+        const e = ss.cellDeps.get(k)
+        if (e === n) ss.cellDeps.delete(k)
+        else if (e instanceof Set) {
+          e.delete(n)
+          if (!e.size) ss.cellDeps.delete(k)
+        }
       }
     }
-    for (const [ss, g] of n.groups) ss.ranges.remove(g, n)
+    const gs = n.groups
+    if (gs) for (let i = 0; i < gs.length; i += 2) (gs[i] as SheetState).ranges.remove(gs[i + 1] as RangeGroup<FNode>, n)
     if (n.ss.nodes.get(n.key) === n) n.ss.nodes.delete(n.key)
     this.volatile.delete(n)
     this.blocked.delete(n)
@@ -580,17 +800,32 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     n.dirty = false
   }
 
+  /** addAreaDep for an unqualified reference on the formula's own sheet (no Area allocation). */
+  private addRefDep(n: FNode, ss: SheetState, r: RefInfo): void {
+    if (r.r1 === r.r2 && r.c1 === r.c2) {
+      const k = key(r.r1, r.c1)
+      const e = ss.cellDeps.get(k)
+      if (e === undefined) ss.cellDeps.set(k, n)
+      else if (e instanceof Set) e.add(n)
+      else if (e !== n) ss.cellDeps.set(k, new Set([e, n]))
+      ;(n.cellDeps ??= []).push(ss, k)
+    } else {
+      ;(n.groups ??= []).push(ss, ss.ranges.add(r.r1, r.c1, r.r2, r.c2, n))
+    }
+  }
+
   private addAreaDep(n: FNode, a: Area): void {
     const ss = this.states.get(a.sheetId)
     if (!ss) return
     if (a.r1 === a.r2 && a.c1 === a.c2) {
       const k = key(a.r1, a.c1)
-      let set = ss.cellDeps.get(k)
-      if (!set) ss.cellDeps.set(k, (set = new Set()))
-      set.add(n)
-      n.cellDeps.push([ss, k])
+      const e = ss.cellDeps.get(k)
+      if (e === undefined) ss.cellDeps.set(k, n)
+      else if (e instanceof Set) e.add(n)
+      else if (e !== n) ss.cellDeps.set(k, new Set([e, n]))
+      ;(n.cellDeps ??= []).push(ss, k)
     } else {
-      n.groups.push([ss, ss.ranges.add(a.r1, a.c1, a.r2, a.c2, n)])
+      ;(n.groups ??= []).push(ss, ss.ranges.add(a.r1, a.c1, a.r2, a.c2, n))
     }
   }
 
@@ -599,7 +834,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     switch (node.type) {
       case 'ref': {
         const r = node.ref
-        if (r.kind === 'error') return
+        if (r.kind === 'error') {
+          n.errRef = true
+          return
+        }
         let ids: string[] | undefined
         if (r.sheet === undefined) ids = [sheetId]
         else if (r.sheet2 !== undefined) ids = this.sheetIdsBetween(r.sheet, r.sheet2)
@@ -608,9 +846,11 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           ids = id ? [id] : undefined
         }
         if (ids) for (const id of ids) this.addAreaDep(n, { sheetId: id, r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 })
+        else n.errRef = true
         return
       }
       case 'name': {
+        n.usesName = true
         if (depth > 20) return
         const sid = node.sheet !== undefined ? this.sheetIdByName(node.sheet) : sheetId
         if (sid === undefined) return
@@ -620,12 +860,14 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           return
         }
         if (this.findTable(node.name)) {
+          n.usesTable = true
           const a = resolveStructured({ table: node.name, specials: [] }, this, sheetId, n.row, n.col)
           if (!isErr(a)) this.addAreaDep(n, a)
         }
         return
       }
       case 'struct': {
+        n.usesTable = true
         const a = resolveStructured(node.spec, this, n.ss.id, n.row, n.col)
         if (!isErr(a)) this.addAreaDep(n, a)
         return
@@ -643,12 +885,14 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         if (def) {
           if (def.volatile) n.volatile = true
           if (def.usesHidden) n.usesHidden = true
+          if (def.refOnly) n.positional = true
           for (const a of node.args) {
             if (def.refOnly && a.type === 'ref') continue
             this.collectDeps(n, a, sheetId, depth)
           }
         } else {
           // user lambda through a defined name
+          n.usesName = true
           const nm = depth <= 20 ? this.lookupName(node.raw, sheetId) : undefined
           if (nm?.ast) this.collectDeps(n, nm.ast, sheetId, depth + 1)
           for (const a of node.args) this.collectDeps(n, a, sheetId, depth)
@@ -669,6 +913,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         return
       case 'union':
         for (const a of node.items) this.collectDeps(n, a, sheetId, depth)
+        return
+      case 'err':
+        // a bare #REF! left by a deleted reference (or typed): seeded after structural changes
+        if (node.code === '#REF!') n.errRef = true
         return
       default:
         return
@@ -707,7 +955,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   // Recalculation
   // =========================================================================
 
-  private recalcFrom(seeds: FNode[], rects: Rect[]): void {
+  private recalcFrom(seeds: Vertex[], rects: Rect[]): void {
     let curSeeds: Vertex[] = seeds
     for (const v of this.volatile) curSeeds.push(v)
     let curRects = rects
@@ -717,18 +965,15 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       for (const s of curSeeds) if (!(s instanceof FNode) || !s.removed) starts.push(s)
       for (const r of curRects) this.dependentsOfRect(r, starts)
       if (!starts.length) return
-      const sccs = this.tarjan(starts)
+      const order = this.tarjan(starts)
       this.lateRects = []
-      for (let i = sccs.length - 1; i >= 0; i--) {
-        const comp = sccs[i]
-        if (comp.length === 1) {
-          const v = comp[0]
-          if (v instanceof FNode) {
-            if (v.tSelf === this.pass) this.evalCycle([v])
-            else if (v.dirty) this.compute(v)
-          }
-        } else {
-          const nodes = comp.filter((v): v is FNode => v instanceof FNode)
+      for (let i = order.length - 1; i >= 0; i--) {
+        const e = order[i]
+        if (e instanceof FNode) {
+          if (e.tSelf === this.pass) this.evalCycle([e])
+          else if (e.dirty) this.compute(e)
+        } else if (Array.isArray(e)) {
+          const nodes = e.filter((v): v is FNode => v instanceof FNode)
           if (nodes.length) this.evalCycle(nodes)
         }
       }
@@ -745,15 +990,19 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     if (area <= ss.cellDeps.size) {
       for (let row = r.r1; row <= r.r2; row++) {
         for (let col = r.c1; col <= r.c2; col++) {
-          const set = ss.cellDeps.get(key(row, col))
-          if (set) for (const n of set) out.push(n)
+          const e = ss.cellDeps.get(key(row, col))
+          if (e instanceof FNode) out.push(e)
+          else if (e) for (const n of e) out.push(n)
         }
       }
     } else {
-      for (const [k, set] of ss.cellDeps) {
+      for (const [k, e] of ss.cellDeps) {
         const row = Math.floor(k / MAX_COLS)
         const col = k - row * MAX_COLS
-        if (row >= r.r1 && row <= r.r2 && col >= r.c1 && col <= r.c2) for (const n of set) out.push(n)
+        if (row >= r.r1 && row <= r.r2 && col >= r.c1 && col <= r.c2) {
+          if (e instanceof FNode) out.push(e)
+          else for (const n of e) out.push(n)
+        }
       }
     }
     ss.ranges.queryRect(r.r1, r.c1, r.r2, r.c2, (g) => out.push(g))
@@ -763,20 +1012,46 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     if (!(v instanceof FNode)) return [...v.deps]
     const out: Vertex[] = []
     const ss = v.ss
-    const set = ss.cellDeps.get(v.key)
-    if (set) for (const n of set) out.push(n)
-    ss.ranges.queryCell(v.row, v.col, (g) => out.push(g))
+    const e = ss.cellDeps.get(v.key)
+    if (e instanceof FNode) out.push(e)
+    else if (e) for (const n of e) out.push(n)
+    ss.ranges.queryCellInto(v.row, v.col, out)
     if (v.spill) this.dependentsOfRect({ ss, r1: v.row, c1: v.col, r2: v.spill.r2, c2: v.spill.c2 }, out)
     return out
   }
 
+  /**
+   * Like neighbors, but a vertex with at most one neighbour returns it bare (or null) instead of
+   * allocating an array: the common case in long chains.
+   */
+  private neighborsLite(v: Vertex): Vertex | Vertex[] | null {
+    if (!(v instanceof FNode)) return v.deps.size === 1 ? v.deps.values().next().value! : v.deps.size ? [...v.deps] : null
+    const ss = v.ss
+    if (!v.spill && !ss.ranges.mayContain(v.row, v.col)) {
+      const e = ss.cellDeps.get(v.key)
+      if (e === undefined || e instanceof FNode) return e ?? null
+    }
+    const out = this.neighbors(v)
+    return out.length === 1 ? out[0] : out.length ? out : null
+  }
+
   /** Iterative Tarjan SCC. Returns components in reverse topological order. Marks visited FNodes dirty. */
-  private tarjan(starts: Vertex[]): Vertex[][] {
+  /**
+   * Iterative Tarjan SCC. Returns components in reverse topological order: a lone vertex as
+   * itself, a cycle as an array. Marks visited FNodes dirty. The DFS frames live in parallel
+   * arrays (no per-vertex frame objects; a 200k-cell chain is 200k frames deep).
+   */
+  private tarjan(starts: Vertex[]): (Vertex | Vertex[])[] {
     const pass = this.pass
     let index = 0
     const stack: Vertex[] = []
-    const sccs: Vertex[][] = []
-    const frames: { v: Vertex; nb: Vertex[]; i: number }[] = []
+    const out: (Vertex | Vertex[])[] = []
+    const fv: Vertex[] = []
+    /** Each frame's neighbours: an array, a single vertex, or null. */
+    const fnb: (Vertex | Vertex[] | null)[] = []
+    const fi: number[] = []
+    let depth = 0
+    const cache = this.lookupCache
     const visit = (v: Vertex) => {
       v.tPass = pass
       v.tIdx = v.tLow = index++
@@ -784,45 +1059,55 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       stack.push(v)
       if (v instanceof FNode) {
         v.dirty = true
-        if (this.lookupCache.size) this.invalidate(v.ss.id, v.row, v.col, v.spill ? v.spill.r2 : v.row, v.spill ? v.spill.c2 : v.col)
+        if (cache.size) this.invalidate(v.ss.id, v.row, v.col, v.spill ? v.spill.r2 : v.row, v.spill ? v.spill.c2 : v.col)
       }
-      frames.push({ v, nb: this.neighbors(v), i: 0 })
+      fv[depth] = v
+      fnb[depth] = this.neighborsLite(v)
+      fi[depth] = 0
+      depth++
     }
     for (const s of starts) {
       if (s.tPass === pass) continue
       visit(s)
-      while (frames.length) {
-        const fr = frames[frames.length - 1]
-        if (fr.i < fr.nb.length) {
-          const w = fr.nb[fr.i++]
+      while (depth) {
+        const d = depth - 1
+        const v = fv[d]
+        const nb = fnb[d]
+        if (nb !== null && fi[d] < (Array.isArray(nb) ? nb.length : 1)) {
+          const w = Array.isArray(nb) ? nb[fi[d]++] : (fi[d]++, nb)
           if (w instanceof FNode && w.removed) continue
-          if (w === fr.v) {
+          if (w === v) {
             w.tSelf = pass
             continue
           }
           if (w.tPass !== pass) visit(w)
-          else if (w.tOn && w.tIdx < fr.v.tLow) fr.v.tLow = w.tIdx
+          else if (w.tOn && w.tIdx < v.tLow) v.tLow = w.tIdx
           continue
         }
-        frames.pop()
-        const v = fr.v
-        if (frames.length) {
-          const p = frames[frames.length - 1].v
+        depth--
+        fnb[depth] = null
+        if (depth) {
+          const p = fv[depth - 1]
           if (v.tLow < p.tLow) p.tLow = v.tLow
         }
         if (v.tLow === v.tIdx) {
-          const comp: Vertex[] = []
-          let w: Vertex
-          do {
-            w = stack.pop()!
-            w.tOn = false
-            comp.push(w)
-          } while (w !== v)
-          sccs.push(comp)
+          const top = stack.pop()!
+          top.tOn = false
+          if (top === v) out.push(v)
+          else {
+            const comp: Vertex[] = [top]
+            let w: Vertex
+            do {
+              w = stack.pop()!
+              w.tOn = false
+              comp.push(w)
+            } while (w !== v)
+            out.push(comp)
+          }
         }
       }
     }
-    return sccs
+    return out
   }
 
   private ensure(n: FNode): void {

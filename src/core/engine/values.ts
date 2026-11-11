@@ -33,7 +33,10 @@ export const ERR = {
   NA: mk('#N/A'),
   SPILL: mk('#SPILL!'),
   CALC: mk('#CALC!'),
-  GETTING_DATA: mk('#GETTING_DATA')
+  GETTING_DATA: mk('#GETTING_DATA'),
+  CONNECT: mk('#CONNECT!'),
+  BLOCKED: mk('#BLOCKED!'),
+  BUSY: mk('#BUSY!')
 } as const
 
 const ERR_BY_CODE: Record<string, ErrorValue> = {}
@@ -66,7 +69,8 @@ export class Matrix {
 
   static fromRows(rows: Scalar[][]): Matrix {
     const r = rows.length
-    const c = r ? Math.max(...rows.map((x) => x.length)) : 0
+    let c = 0
+    for (const x of rows) if (x.length > c) c = x.length // a loop: spreading 100k+ rows overflows the stack
     const data: Scalar[] = new Array(r * c)
     for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) data[i * c + j] = rows[i][j] ?? ERR.NA
     return new Matrix(r, c, data)

@@ -79,7 +79,7 @@ export function findAll(wb: Workbook, query: string, opts: FindOptions): FindMat
       if (re.test(text)) hits.push({ sheetId: sheet.id, row, col, text })
     }
     hits.sort((a, b) => (opts.searchBy === 'columns' ? a.col - b.col || a.row - b.row : a.row - b.row || a.col - b.col))
-    out.push(...hits)
+    for (const h of hits) out.push(h)
   }
   return out
 }

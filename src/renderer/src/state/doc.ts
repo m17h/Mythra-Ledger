@@ -22,7 +22,11 @@ export interface DocState {
   dirty: boolean
   /** Bumped on every workbook change so React subscribers re-render. */
   version: number
-  setWorkbook(wb: Workbook, filePath?: string | null): void
+  /**
+   * Replace the document. `unsaved`: the workbook has never been saved anywhere (a recovered
+   * AutoRecover copy), so it stays dirty, even after undoing every edit, until a successful save.
+   */
+  setWorkbook(wb: Workbook, filePath?: string | null, opts?: { unsaved?: boolean }): void
   setActiveSheet(id: string): void
   setSelection(sel: Selection): void
   markSaved(filePath: string): void
@@ -59,6 +63,8 @@ export const useDoc = create<DocState>((set, get) => {
   // Identity, not history depth/version: undo can revisit a saved cursor, while
   // a new edit after undo creates a different branch at the same depth.
   let savedToken = wb.historyToken
+  /** True until markSaved for documents with no saved baseline (recovered files). */
+  let unsavedBaseline = false
   const listen = (w: Workbook) => {
     unsubscribe?.()
     unsubscribe = w.on((cs) => {
@@ -67,7 +73,7 @@ export const useDoc = create<DocState>((set, get) => {
       const layoutTouched = cs.layout.size > 0 || cs.sheetProps.size > 0 || cs.structural.length > 0 || cs.sheetList
       set({
         version: st.version + 1,
-        dirty: w.historyToken !== savedToken,
+        dirty: unsavedBaseline || w.historyToken !== savedToken,
         lastChange: cs,
         layoutVersion: layoutTouched ? st.layoutVersion + 1 : st.layoutVersion,
         activeSheetId: activeStillExists ? st.activeSheetId : (w.sheets.find((s) => !s.props.hidden) ?? w.sheets[0]).id
@@ -92,16 +98,17 @@ export const useDoc = create<DocState>((set, get) => {
     lastChange: null,
     layoutVersion: 0,
     sheetSelections: {},
-    setWorkbook(w, filePath = null) {
+    setWorkbook(w, filePath = null, opts) {
       if (!w.engine) createEngine(w)
       savedToken = w.historyToken
+      unsavedBaseline = !!opts?.unsaved
       listen(w)
       const first = w.sheets.find((s) => !s.props.hidden) ?? w.sheets[0]
       set({
         workbook: w,
         activeSheetId: first.id,
         filePath,
-        dirty: false,
+        dirty: unsavedBaseline,
         version: get().version + 1,
         layoutVersion: get().layoutVersion + 1,
         lastChange: null,
@@ -118,6 +125,7 @@ export const useDoc = create<DocState>((set, get) => {
     setSelection: (selection) => set({ selection }),
     markSaved: (filePath) => {
       savedToken = get().workbook.historyToken
+      unsavedBaseline = false
       set({ filePath, dirty: false })
     }
   }

@@ -8,6 +8,7 @@ import { MAX_COLS, MAX_ROWS, quoteSheetName, type CellAddress } from '../model/a
 import type { StructuralChange } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { formatRefInfo, tokenize, type RefInfo, type Token } from './tokenizer'
+import { isVerifiedShape, scanShape, type Shape } from './shape'
 
 const REF_ERR = '#REF!'
 
@@ -67,6 +68,15 @@ function bandChange(info: RefInfo, change: Extract<StructuralChange, { kind: 'in
  * for a structural change. Deleted references become #REF!.
  */
 export function adjustFormulaText(formula: string, formulaSheetId: string, change: StructuralChange, wb: Workbook): string {
+  // Fast path: a verified shape has only plain references on the formula's own sheet, so only
+  // those can change and nothing needs re-tokenizing (insert rows on a 4M-cell sheet).
+  const shape = scanShape(formula)
+  if (shape && isVerifiedShape(shape)) return adjustShaped(formula, shape, formulaSheetId, change, wb)
+  return adjustFormulaTokens(formula, formulaSheetId, change, wb)
+}
+
+/** adjustFormulaText via the full tokenizer (exported for tests of the fast path). */
+export function adjustFormulaTokens(formula: string, formulaSheetId: string, change: StructuralChange, wb: Workbook): string {
   const tokens = tokenize(formula)
   let changed = false
   const parts: string[] = []
@@ -85,6 +95,24 @@ export function adjustFormulaText(formula: string, formulaSheetId: string, chang
     parts.push(text)
   }
   return changed ? parts.join('') : formula
+}
+
+function adjustShaped(formula: string, shape: Shape, formulaSheetId: string, change: StructuralChange, wb: Workbook): string {
+  if (!shape.refs.length || change.kind === 'renameSheet' || change.kind === 'deleteSheet') return formula
+  if (change.kind !== 'moveRange' && change.sheetId !== formulaSheetId) return formula
+  const own = () => formulaSheetId
+  let out = ''
+  let last = 0
+  for (let i = 0; i < shape.refs.length; i++) {
+    const next = adjustRef(shape.refs[i], change, formulaSheetId, own, wb)
+    if (next === null) continue
+    const s = shape.spans[2 * i]
+    const e = shape.spans[2 * i + 1]
+    if (next === formula.slice(s, e)) continue
+    out += formula.slice(last, s) + next
+    last = e
+  }
+  return last ? out + formula.slice(last) : formula
 }
 
 function sameName(a: string | undefined, b: string): boolean {

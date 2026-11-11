@@ -68,7 +68,7 @@ export function importCsv(data: string | ArrayBuffer | Uint8Array, options: CsvO
   const rows = parseCsv(text, options.delimiter)
   if (rows.length > MAX_ROWS || rows.some(r => r.length > MAX_COLS)) throw new Error('CSV exceeds worksheet limits')
   const wb = new Workbook({ empty: true })
-  wb.withoutHistory(() => {
+  wb.loadWithoutRollback(() => {
     const sheet = new Sheet(newId('sheet'), options.sheetName ?? 'Sheet1')
     wb.insertSheet(sheet)
     rows.forEach((row, r) => row.forEach((raw, c) => {

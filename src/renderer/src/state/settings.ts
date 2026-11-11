@@ -1,41 +1,90 @@
 /**
  * App-wide preferences (File › Options). Stored per user in localStorage; never written into
  * workbooks. Per-sheet view switches (e.g. View › Gridlines) still live on the sheet itself.
+ * Mirrors Quill's settings (theme, Quick Access Toolbar, Reduce animations).
  */
 import { create } from 'zustand'
+
+export type Theme = 'light' | 'dark' | 'system'
 
 export interface Settings {
   /** Draw cell gridlines. Off hides them on every sheet without changing the file. */
   showGridlines: boolean
   /** Turn off opening/closing animations. */
   reduceMotion: boolean
+  /** Office theme: Light, Dark, or follow the operating system. */
+  theme: Theme
+  /** Command ids shown in the title bar's Quick Access Toolbar, in order. */
+  qat: string[]
+  /** Save AutoRecover information while a workbook has unsaved changes. */
+  autoRecover: boolean
+  /** AutoRecover interval in minutes (1–120). */
+  autoRecoverMinutes: number
+  /** Spelling options (Review › Spelling › Options). */
+  spellIgnoreUppercase: boolean
+  spellIgnoreNumbers: boolean
+  spellIgnoreInternet: boolean
 }
 
 const KEY = 'cellar.settings'
-const DEFAULTS: Settings = { showGridlines: true, reduceMotion: false }
+export const DEFAULT_QAT = ['file.new', 'file.open', 'file.save', 'edit.undo', 'edit.redo']
+export const DEFAULTS: Settings = {
+  showGridlines: true, reduceMotion: false, theme: 'light', qat: DEFAULT_QAT, autoRecover: true, autoRecoverMinutes: 2,
+  spellIgnoreUppercase: true, spellIgnoreNumbers: true, spellIgnoreInternet: true
+}
 
-function load(): Settings {
+const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d)
+export const clampMinutes = (v: unknown): number => {
+  const n = Math.round(Number(v))
+  return Number.isFinite(n) ? Math.min(120, Math.max(1, n)) : DEFAULTS.autoRecoverMinutes
+}
+
+export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): Settings {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>
+    const raw = JSON.parse(storage?.getItem(KEY) ?? '{}') as Partial<Record<keyof Settings, unknown>>
+    if (!raw || typeof raw !== 'object') return { ...DEFAULTS }
     return {
-      showGridlines: typeof raw.showGridlines === 'boolean' ? raw.showGridlines : DEFAULTS.showGridlines,
-      reduceMotion: typeof raw.reduceMotion === 'boolean' ? raw.reduceMotion : DEFAULTS.reduceMotion
+      showGridlines: bool(raw.showGridlines, DEFAULTS.showGridlines),
+      reduceMotion: bool(raw.reduceMotion, DEFAULTS.reduceMotion),
+      theme: raw.theme === 'dark' || raw.theme === 'system' || raw.theme === 'light' ? raw.theme : DEFAULTS.theme,
+      qat: Array.isArray(raw.qat) ? [...new Set(raw.qat.filter((x): x is string => typeof x === 'string'))].slice(0, 30) : [...DEFAULTS.qat],
+      autoRecover: bool(raw.autoRecover, DEFAULTS.autoRecover),
+      autoRecoverMinutes: raw.autoRecoverMinutes === undefined ? DEFAULTS.autoRecoverMinutes : clampMinutes(raw.autoRecoverMinutes),
+      spellIgnoreUppercase: bool(raw.spellIgnoreUppercase, DEFAULTS.spellIgnoreUppercase),
+      spellIgnoreNumbers: bool(raw.spellIgnoreNumbers, DEFAULTS.spellIgnoreNumbers),
+      spellIgnoreInternet: bool(raw.spellIgnoreInternet, DEFAULTS.spellIgnoreInternet)
     }
   } catch {
     return { ...DEFAULTS }
   }
 }
 
+/** Resolve "system" against the OS appearance. */
+export function resolvedTheme(theme: Theme): 'light' | 'dark' {
+  if (theme !== 'system') return theme
+  return globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+let lastNativeTheme: Theme | null = null
 function applyToDocument(s: Settings): void {
-  if (typeof document !== 'undefined') document.documentElement.toggleAttribute('data-reduce-motion', s.reduceMotion)
+  if (typeof document === 'undefined') return
+  document.documentElement.toggleAttribute('data-reduce-motion', s.reduceMotion)
+  const next = resolvedTheme(s.theme)
+  if (document.documentElement.dataset.theme !== next) document.documentElement.dataset.theme = next
+  // The window frame, native menus/dialogs and new-window background follow the same choice.
+  if (lastNativeTheme !== s.theme) {
+    lastNativeTheme = s.theme
+    void (globalThis as { api?: { theme?: { set(t: Theme): Promise<void> } } }).api?.theme?.set(s.theme).catch(() => {})
+  }
 }
 
 export const useSettings = create<Settings & { update(patch: Partial<Settings>): void }>((set, get) => {
-  const initial = typeof localStorage === 'undefined' ? { ...DEFAULTS } : load()
+  const initial = typeof localStorage === 'undefined' ? { ...DEFAULTS } : loadSettings()
   applyToDocument(initial)
   return {
     ...initial,
     update(patch) {
+      if (patch.autoRecoverMinutes !== undefined) patch = { ...patch, autoRecoverMinutes: clampMinutes(patch.autoRecoverMinutes) }
       set(patch)
       const { update: _u, ...plain } = get()
       try { localStorage.setItem(KEY, JSON.stringify(plain)) } catch { /* storage unavailable */ }
@@ -43,3 +92,14 @@ export const useSettings = create<Settings & { update(patch: Partial<Settings>):
     }
   }
 })
+
+// "Use system setting" follows OS changes live; other windows follow changes made in this one.
+if (typeof window !== 'undefined') {
+  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyToDocument(useSettings.getState()))
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY) return
+    const next = loadSettings()
+    useSettings.setState(next)
+    applyToDocument(next)
+  })
+}

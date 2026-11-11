@@ -1,0 +1,81 @@
+/* Data-analysis UI: Insert Function / Function Arguments, Goal Seek, PivotTable dialogs and the
+   PivotTable Fields pane. Colours come from the app's CSS variables (light and dark themes). */
+
+/* ----- Insert Function ----- */
+.ifn-search { display: flex; gap: 6px; align-items: flex-end; }
+.ifn-search .field { flex: 1; margin-bottom: 0; }
+.ifn-search .btn { margin-bottom: 1px; }
+.ifn-list { height: 190px; }
+.ifn-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ifn-help { min-height: 64px; }
+
+/* ----- Function Arguments ----- */
+.fa-box { padding: 8px 10px 6px; }
+.fa-box legend { font-weight: 600; padding: 0 4px; }
+.fa-rows { display: flex; flex-direction: column; gap: 4px; max-height: 210px; overflow: auto; }
+.fa-row { display: grid; grid-template-columns: 112px minmax(0, 1fr) minmax(0, 150px); gap: 8px; align-items: center; }
+.fa-label { text-align: right; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fa-label.required { color: var(--text); font-weight: 600; }
+.fa-row.focused .fa-label { color: var(--accent-strong); }
+.fa-row input { width: 100%; min-width: 0; }
+.fa-preview { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.fa-result-line { margin: 6px 0 4px; color: var(--text-muted); text-align: right; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fa-desc { margin: 6px 0; }
+.fa-argdesc { margin: 4px 0 8px; color: var(--text); min-height: 34px; }
+.fa-argdesc b { font-weight: 600; }
+.fa-result { padding-top: 6px; border-top: 1px solid var(--border); }
+
+/* Inline argument help under the formula signature tooltip */
+.fx-arg-desc { margin-top: 3px; max-width: 420px; white-space: normal; color: var(--text-muted); font-size: 11.5px; line-height: 1.35; }
+.fx-arg-desc b { color: var(--text); font-weight: 600; }
+
+/* ----- Goal Seek ----- */
+.gs-form .field input { width: 100%; }
+.gs-status p { margin: 0 0 8px; }
+.gs-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-bottom: 8px; }
+
+/* ----- PivotTable dialogs ----- */
+.pv-create .field input { width: 100%; }
+.pv-section { font-weight: 600; margin: 10px 0 6px; }
+.pv-section:first-child { margin-top: 0; }
+.pv-create .check { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+.pv-vfs .field input, .pv-vfs .field select { width: 100%; }
+.pv-tabs { display: flex; gap: 2px; margin: 10px 0 6px; border-bottom: 1px solid var(--border); }
+.pv-tab { background: none; border: 1px solid transparent; border-bottom: none; padding: 5px 10px; color: var(--text-muted); cursor: pointer; border-radius: var(--radius) var(--radius) 0 0; font: inherit; }
+.pv-tab.active { color: var(--text); border-color: var(--border); background: var(--surface); margin-bottom: -1px; }
+.pv-agg-list { height: 150px; margin: 6px 0 10px; }
+
+/* ----- PivotTable Fields pane ----- */
+.pv-pane {
+  width: 272px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  color: var(--text);
+  min-height: 0;
+  overflow: hidden;
+}
+.pv-pane-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-weight: 600; border-bottom: 1px solid var(--border); }
+.pv-pane-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.pv-hint { color: var(--text-muted); font-size: 12px; }
+.pv-search { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: var(--radius); padding: 3px 6px; background: var(--surface); color: var(--text-muted); }
+.pv-search input { flex: 1; border: none; outline: none; background: transparent; color: var(--text); font: inherit; min-width: 0; }
+.pv-fields { border: 1px solid var(--border); border-radius: var(--radius); max-height: 34vh; min-height: 80px; overflow: auto; padding: 4px 0; }
+.pv-field { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px; cursor: grab; color: var(--text); }
+.pv-field:hover { background: var(--hover); }
+.pv-field .check { display: flex; gap: 6px; align-items: center; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pv-areas { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pv-area { border: 1px solid var(--border); border-radius: var(--radius); min-height: 92px; padding: 4px; display: flex; flex-direction: column; gap: 3px; transition: background var(--motion-fast, 120ms), border-color var(--motion-fast, 120ms); }
+.pv-area.over { border-color: var(--accent); background: var(--accent-soft); }
+.pv-area-title { font-size: 11.5px; color: var(--text-muted); padding: 0 2px 2px; }
+.pv-chip { display: flex; align-items: center; gap: 3px; border: 1px solid var(--border-strong); background: var(--bg); border-radius: 4px; padding: 1px 2px 1px 3px; cursor: grab; font-size: 12px; animation: m-fade-in var(--motion-fast, 120ms) ease-out backwards; }
+.pv-chip-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-grip { color: var(--text-muted); flex: none; }
+.pv-chip-menu { flex: none; padding: 1px; }
+.pv-itemfilter { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 6px; background: var(--bg); display: flex; flex-direction: column; gap: 3px; animation: m-fade-in var(--motion-base, 180ms) ease-out backwards; }
+.pv-itemfilter .check { display: flex; gap: 6px; align-items: center; }
+.pv-itemlist { max-height: 150px; overflow: auto; padding-left: 2px; }
+.pv-itemfilter-buttons { justify-content: flex-end; margin-top: 4px; }
+.pv-ribbon-name { display: inline-block; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 3px 4px; color: var(--text-muted); }

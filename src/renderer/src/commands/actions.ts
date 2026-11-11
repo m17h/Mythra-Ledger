@@ -612,7 +612,6 @@ export function registerActions(): void {
       const on = !sheet.props.protection?.enabled
       cmd.setSheetProps(wb, sheetId, { protection: on ? { enabled: true, allowFormatCells: false } : undefined }, { label: on ? 'Protect sheet' : 'Unprotect sheet' })
     }),
-    D('insert.chart', 'Chart', () => msg('Charts are not available yet in this version of Cellar.')),
     D('insert.table', 'Table', () => {
       const region = dataRegion()
       if (!region) return msg('Select a range of data first.')
@@ -789,7 +788,7 @@ export function registerActions(): void {
     // ----- claude / app -----
     D('claude.newChat', 'New Claude Chat', () => claudeEvent('newChat')),
     D('claude.focus', 'Ask Claude', () => claudeEvent('focus'), 'Mod+Shift+K'),
-    D('app.settings', 'Settings', () => msg('Settings are coming soon.')),
+    D('app.settings', 'Settings', () => useUi.getState().set({ backstage: 'options', menu: null }), 'Mod+,'),
     D('format.applyPainter', 'Apply Format Painter', () => applyPainter()),
     D('edit.commit', 'Enter', () => void commitEdit('down'))
   ])

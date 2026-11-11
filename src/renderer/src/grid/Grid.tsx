@@ -9,6 +9,7 @@ import { autoFill } from '@core/commands/fill'
 import { useDoc } from '../state/doc'
 import { useUi, modKey } from '../state/ui'
 import { useSettings } from '../state/settings'
+import { pageBreaksFor } from '../print/pageBreaks'
 import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, type Viewport, type Hit } from './layout'
 import { drawGrid, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
@@ -25,6 +26,7 @@ import { autofitColumns, autofitRows } from './autofit'
 import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus'
 import { CellEditor } from '../editing/CellEditor'
 import { GridOverlays } from './GridOverlays'
+import { ObjectLayer } from '../objects/ObjectLayer'
 import { Exit } from '../motion/Exit'
 import { Scrollbar } from './Scrollbar'
 import { copySelection, pasteClipboard } from '../clipboard/clipboard'
@@ -155,6 +157,7 @@ export function Grid(): React.JSX.Element {
         editingCell: st.editing && st.editing.sheetId === st.sheet.id ? { row: st.editing.row, col: st.editing.col } : null,
         cf: cfRef.current.ev,
         flash: claudeFlash.get(st.sheet.id),
+        pageBreaks: pageBreaksFor(st.sheet, useDoc.getState().version),
         now,
         filterButtons: af
           ? {
@@ -215,6 +218,17 @@ export function Grid(): React.JSX.Element {
     p.over = true
     if (!p.raf) p.raf = requestAnimationFrame(draw)
   }, [draw])
+
+  // Light/dark theme switch (File › Options › Office Theme): re-read the canvas colours and repaint.
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const mo = new MutationObserver(() => { themeRef.current = readTheme(host); invalidate() })
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    // View › Page Break Preview toggles the dashed page-break lines.
+    const off = useUi.subscribe((s, prev) => { if (s.showPageBreaks !== prev.showPageBreaks) invalidate() })
+    return () => { mo.disconnect(); off() }
+  }, [invalidate])
 
   // canvas sizing
   useLayoutEffect(() => {
@@ -891,6 +905,7 @@ export function Grid(): React.JSX.Element {
           tabIndex={0}
         />
         {editing && editing.sheetId === sheet.id && <CellEditor />}
+        <ObjectLayer />
         <GridOverlays />
         {resizeTip && (
           <div className="resize-tip" style={{ left: resizeTip.x, top: resizeTip.y }}>

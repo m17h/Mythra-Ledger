@@ -60,15 +60,38 @@ export function moveActive(dRow: number, dCol: number, opts: { extend?: boolean;
 }
 
 /** Enter/Tab movement: inside a multi-cell selection it wraps without collapsing. */
+/**
+ * Excel's "Tab then Enter" data entry: after typing across a row with Tab, Enter returns to the
+ * column where the Tab run started, one row down. Any other move (click, arrows) breaks the run,
+ * which we detect by the active cell no longer being where the last Tab left it.
+ */
+let tabRun: { sheetId: string; originCol: number; expected: CellAddress } | null = null
+
 export function moveAfterCommit(dir: 'down' | 'up' | 'right' | 'left'): void {
   const st = useDoc.getState()
   const sheet = activeSheet()
   const within = moveWithinSelection(st.selection, dir, sheet.props.merges)
   if (within) {
+    tabRun = null
     st.setSelection(within)
     revealCell(within.active)
     return
   }
+  const a = st.selection.active
+  const inRun = !!tabRun && tabRun.sheetId === st.activeSheetId && tabRun.expected.row === a.row && tabRun.expected.col === a.col
+  if (dir === 'right' || dir === 'left') {
+    const originCol = inRun ? tabRun!.originCol : a.col
+    moveActive(0, dir === 'right' ? 1 : -1)
+    tabRun = { sheetId: st.activeSheetId, originCol, expected: useDoc.getState().selection.active }
+    return
+  }
+  if (dir === 'down' && inRun) {
+    const originCol = tabRun!.originCol
+    tabRun = null
+    selectCell({ row: Math.min(MAX_ROWS - 1, a.row + 1), col: originCol })
+    return
+  }
+  tabRun = null
   const d = { down: [1, 0], up: [-1, 0], right: [0, 1], left: [0, -1] }[dir]
   moveActive(d[0], d[1])
 }

@@ -277,6 +277,38 @@ export function resolveStructured(spec: StructSpec, host: EngineHost, sheetId: s
   return { sheetId: hit.sheetId, r1, c1, r2, c2 }
 }
 
+/**
+ * TRIMRANGE / trim-range operators: drop blank rows and columns from the edges of an area.
+ * Modes: 0 none, 1 leading, 2 trailing, 3 both. A completely blank area gives #REF!.
+ */
+export function trimArea(area: Area, rowMode: number, colMode: number, host: EngineHost): Area | ErrorValue {
+  if (rowMode === 0 && colMode === 0) return area
+  const b = host.bounds(area.sheetId)
+  const r2 = Math.min(area.r2, b.maxRow)
+  const c2 = Math.min(area.c2, b.maxCol)
+  let minR = Infinity
+  let maxR = -1
+  let minC = Infinity
+  let maxC = -1
+  for (let r = area.r1; r <= r2; r++) {
+    for (let c = area.c1; c <= c2; c++) {
+      if (host.readCell(area.sheetId, r, c) === null) continue
+      if (r < minR) minR = r
+      if (r > maxR) maxR = r
+      if (c < minC) minC = c
+      if (c > maxC) maxC = c
+    }
+  }
+  if (maxR < 0) return ERR.REF
+  return {
+    sheetId: area.sheetId,
+    r1: rowMode & 1 ? minR : area.r1,
+    r2: rowMode & 2 ? maxR : area.r2,
+    c1: colMode & 1 ? minC : area.c1,
+    c2: colMode & 2 ? maxC : area.c2
+  }
+}
+
 function areaOf(v: Value): Area | null {
   if (v instanceof RefValue && v.areas.length === 1) return v.areas[0]
   return null
@@ -439,8 +471,18 @@ export function evalNode(node: Node, ctx: Ctx): Value {
       return errorFromCode(node.code) ?? ERR.VALUE
     case 'missing':
       return MISSING
-    case 'ref':
-      return resolveRef(node.ref, ctx.host, ctx.sheetId)
+    case 'ref': {
+      const v = resolveRef(node.ref, ctx.host, ctx.sheetId)
+      if (!node.ref.trim || !(v instanceof RefValue)) return v
+      const mode = node.ref.trim === 'all' ? 3 : node.ref.trim === 'leading' ? 1 : 2
+      const out: Area[] = []
+      for (const a of v.areas) {
+        const t = trimArea(a, mode, mode, ctx.host)
+        if (isErr(t)) return t
+        out.push(t)
+      }
+      return new RefValue(out)
+    }
     case 'array':
       return Matrix.fromRows(node.rows)
     case 'bin':

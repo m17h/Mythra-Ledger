@@ -27,10 +27,23 @@ const FUTURE_FUNCTIONS = new Set(
     'ANCHORARRAY FILTER RANDARRAY SEQUENCE SINGLE SORT SORTBY UNIQUE XLOOKUP XMATCH LET LAMBDA BYCOL BYROW ' +
     'CHOOSECOLS CHOOSEROWS DROP EXPAND HSTACK ISOMITTED MAKEARRAY MAP REDUCE SCAN TAKE TEXTAFTER TEXTBEFORE ' +
     'TEXTSPLIT TOCOL TOROW VSTACK WRAPCOLS WRAPROWS ARRAYTOTEXT VALUETOTEXT IMAGE GROUPBY PIVOTBY PERCENTOF ' +
-    'TRIMRANGE REGEXTEST REGEXEXTRACT REGEXREPLACE STOCKHISTORY FIELDVALUE'
+    'TRIMRANGE REGEXTEST REGEXEXTRACT REGEXREPLACE STOCKHISTORY FIELDVALUE ' +
+    // connected services / AI
+    'TRANSLATE DETECTLANGUAGE COPILOT PY'
   ).split(' ')
 )
-const WORKSHEET_NS = new Set(['FILTER', 'SORT'])
+const WORKSHEET_NS = new Set(['FILTER', 'SORT', 'PY'])
+
+/** Trim-range operators are stored in files as _xlfn._TRO_ALL(ref) / _TRO_LEADING(ref) / _TRO_TRAILING(ref). */
+const TRO: Record<string, 'all' | 'leading' | 'trailing'> = { _TRO_ALL: 'all', _TRO_LEADING: 'leading', _TRO_TRAILING: 'trailing' }
+const TRO_NAME = { all: '_TRO_ALL', leading: '_TRO_LEADING', trailing: '_TRO_TRAILING' } as const
+const TRO_COLON = { all: '.:.', leading: '.:', trailing: ':.' } as const
+
+/** Split reference text into its sheet prefix (with "!") and the A1 part. */
+function splitRefText(text: string): [string, string] {
+  const bang = text.lastIndexOf('!')
+  return [text.slice(0, bang + 1), text.slice(bang + 1)]
+}
 
 /** Names bound by LET / LAMBDA anywhere in the formula (upper-case, without `_xlpm.`). */
 function lambdaParams(node: FormulaNode, out: Set<string>): void {
@@ -74,6 +87,11 @@ export function toFileFormula(formula: string): string {
   }
   let out = ''
   for (const t of toks) {
+    if (t.type === 'ref' && t.ref?.trim) {
+      const [prefix, body] = splitRefText(t.text)
+      out += `_xlfn.${TRO_NAME[t.ref.trim]}(${prefix}${body.replace(/\.?:\.?/, ':')})`
+      continue
+    }
     if (t.type === 'function') {
       const name = normalizeFunctionName(t.text)
       if (FUTURE_FUNCTIONS.has(name) && name === t.text.toUpperCase()) {
@@ -92,7 +110,17 @@ export function toFileFormula(formula: string): string {
 /** OOXML formula text -> Cellar formula (drops `_xlfn.`, `_xlws.` and `_xlpm.` prefixes). */
 export function fromFileFormula(formula: string): string {
   let out = ''
-  for (const t of tokenize(formula)) {
+  const toks = tokenize(formula)
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i]
+    const tro = t.type === 'function' ? TRO[normalizeFunctionName(t.text)] : undefined
+    const ref = toks[i + 2]
+    if (tro && toks[i + 1]?.type === 'open' && ref?.type === 'ref' && ref.ref && ref.ref.kind !== 'cell' && ref.ref.kind !== 'error' && !ref.ref.trim && toks[i + 3]?.type === 'close') {
+      const [prefix, body] = splitRefText(ref.text)
+      out += prefix + body.replace(':', TRO_COLON[tro])
+      i += 3
+      continue
+    }
     if (t.type === 'function') out += t.text.replace(/^(?:_xlfn\.|_xlws\.)+/i, '')
     else if (t.type === 'name') out += t.text.replace(/^_xlpm\./i, '')
     else out += t.text

@@ -180,7 +180,10 @@ export function arrayNumbers(v: Value, ctx: Ctx): number[] {
 export function flatten(v: Value, ctx: Ctx): Scalar[] {
   if (v instanceof RefValue) {
     const out: Scalar[] = []
-    for (const a of v.areas) out.push(...ctx.areaMatrix(a).data)
+    // A single area is returned as is; several are appended with a loop (spreading a whole
+    // column's worth of arguments overflows the stack).
+    if (v.areas.length === 1) return ctx.areaMatrix(v.areas[0]).data
+    for (const a of v.areas) for (const x of ctx.areaMatrix(a).data) out.push(x)
     return out
   }
   if (v instanceof Matrix) return v.data

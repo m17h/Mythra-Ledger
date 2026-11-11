@@ -13,10 +13,16 @@ import { FormatCellsDialog } from './FormatCellsDialog'
 import { FindDialog } from './FindDialog'
 import { ConditionalDialog } from './ConditionalDialog'
 import { ValidationDialog } from './ValidationDialog'
+import { PageSetupDialog } from './PageSetupDialog'
+import { SpellingDialog } from './SpellingDialog'
 import {
-  CommentDialog, GoToDialog, HyperlinkDialog, InsertCellsDialog, InsertFunctionDialog, MessageDialog, NamesDialog,
+  CommentDialog, GoToDialog, HyperlinkDialog, InsertCellsDialog, MessageDialog, NamesDialog,
   PasteSpecialDialog, SizeDialog, SortDialog, UnhideSheetDialog
 } from './MiscDialogs'
+import { ChartDialog, SparklineDialog } from '../objects/ObjectDialogs'
+import { FunctionArgsDialog, InsertFunctionDialog } from '../analysis/FunctionDialogs'
+import { GoalSeekDialog } from '../analysis/GoalSeekDialog'
+import { PivotCreateDialog, PivotValueFieldDialog } from '../analysis/PivotDialogs'
 
 function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
   switch (d.type) {
@@ -35,6 +41,14 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'unhideSheet': return <UnhideSheetDialog />
     case 'message': return <MessageDialog d={d} />
     case 'insertCells': return <InsertCellsDialog mode={d.mode} />
+    case 'pageSetup': return <PageSetupDialog tab={d.tab} />
+    case 'spelling': return <SpellingDialog />
+    case 'chart': return <ChartDialog sheetId={d.sheetId} chartId={d.chartId} page={d.page} />
+    case 'sparklines': return <SparklineDialog sparkType={d.sparkType} />
+    case 'functionArgs': return <FunctionArgsDialog name={d.name} args={d.args} replace={d.replace} />
+    case 'goalSeek': return <GoalSeekDialog />
+    case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} />
+    case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} />
     default: return null
   }
 }

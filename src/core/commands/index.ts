@@ -21,11 +21,17 @@ import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
 import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, Hyperlink, SheetProps, SortKey, StructuralChange, TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
-import { parseInput } from './input'
+import { parseInput, type ParseInputOptions } from './input'
+import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, duplicatePivots } from './pivot'
 import { isDateFormat } from './fill'
+import { shiftBreaks } from './print'
+import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations } from './sparklines'
 import { serialToParts } from '../model/dates'
 
 export { parseInput } from './input'
+export * from './pivot'
+export * from './goalSeek'
+export * from './flashFill'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -74,7 +80,7 @@ function writeInput(wb: Workbook, sheetId: string, row: number, col: number, inp
     if ('formula' in input) data = { value: null, formula: stripEq(input.formula), styleId }
     else data = { value: input.value, styleId }
   } else if (typeof input === 'string') {
-    const parsed = parseInput(input)
+    const parsed = parseInput(input, inputOptions(wb, sheetId))
     if (parsed.impliedFormat) {
       const fmt = wb.styles.get(styleId).numberFormat
       if (!fmt || fmt === 'General') styleId = wb.styles.apply(styleId, { numberFormat: parsed.impliedFormat })
@@ -86,6 +92,17 @@ function writeInput(wb: Workbook, sheetId: string, row: number, col: number, inp
   if (!data.styleId) delete data.styleId
   if (data.formula === undefined) delete data.formula
   wb.setCell(sheetId, row, col, data)
+}
+
+/** parseInput options for typing into `sheetId`: defined names (workbook or this sheet) and tables resolve. */
+export function inputOptions(wb: Workbook, sheetId: string): ParseInputOptions {
+  return {
+    isName: (name) => {
+      const up = name.toUpperCase()
+      return wb.names.some((n) => n.name.toUpperCase() === up && (!n.scopeSheetId || n.scopeSheetId === sheetId)) ||
+        wb.sheets.some((s) => s.props.tables.some((t) => t.name.toUpperCase() === up))
+    }
+  }
 }
 
 function stripEq(f: string): string {
@@ -372,6 +389,8 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
   }
   if (p.charts.length) wb.setSheetProp(sheet.id, 'charts', p.charts.map(moveAnchor))
   if (p.images.length) wb.setSheetProp(sheet.id, 'images', p.images.map(moveAnchor))
+  // Sparklines live in cells: they shift with their rows/columns (and go when deleted).
+  if (p.sparklines?.length) wb.setSheetProp(sheet.id, 'sparklines', shiftSparklineLocations(p.sparklines, axis, at, count, insert))
 
   // Frozen panes: the split moves when lines are inserted/deleted above (left of) it.
   if (p.freeze) {
@@ -393,9 +412,12 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
   if (p.print) {
     const print = { ...p.print }
     if (print.printArea) {
-      const r = adj(print.printArea)
-      if (r) print.printArea = r
+      // Every area of a multi-area print range adjusts; deleted ones drop out.
+      const all = [print.printArea, ...(print.extraPrintAreas ?? [])].map(adj).filter((r): r is RangeAddress => !!r)
+      if (all.length) print.printArea = all[0]
       else delete print.printArea
+      if (all.length > 1) print.extraPrintAreas = all.slice(1)
+      else delete print.extraPrintAreas
     }
     const titlesKey = axis === 'row' ? 'printTitlesRows' : 'printTitlesCols'
     const titles = print[titlesKey]
@@ -403,6 +425,13 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
       const span = adjustSpan(titles[0], titles[1], axis, at, count, insert)
       if (span) print[titlesKey] = span
       else delete print[titlesKey]
+    }
+    // Manual page breaks move with their lines.
+    const breaksKey = axis === 'row' ? 'rowBreaks' : 'colBreaks'
+    if (print[breaksKey]) {
+      const moved = shiftBreaks(print[breaksKey], at, count, insert)
+      if (moved) print[breaksKey] = moved
+      else delete print[breaksKey]
     }
     if (JSON.stringify(print) !== JSON.stringify(p.print)) wb.setSheetProp(sheet.id, 'print', print)
   }
@@ -498,15 +527,21 @@ export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void 
   const engine = wb.engine
   if (!engine) return
   for (const sheet of wb.sheets) {
-    for (const [key, cell] of [...sheet.cells]) {
+    // Formula text only: every referenced cell moves with the change, so the cached values stay
+    // valid (one batched undo op; the engine re-reads formulas for the structural change).
+    const keys: number[] = []
+    const texts: string[] = []
+    const cells: Cell[] = []
+    for (const [key, cell] of sheet.cells) {
       if (cell.formula === undefined) continue
       const next = engine.adjustFormula(cell.formula, sheet.id, change)
       if (next !== cell.formula) {
-        const d = toCellData(cell)
-        d.formula = next
-        wb.setCell(sheet.id, Math.floor(key / MAX_COLS), key % MAX_COLS, d)
+        keys.push(key)
+        texts.push(next)
+        cells.push(cell)
       }
     }
+    wb.adjustFormulasInPlace(sheet.id, keys, texts, cells)
     const p = sheet.props
     const cfs = p.conditionalFormats.map((cf) => ({
       ...cf,
@@ -530,10 +565,16 @@ export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void 
         values: engine.adjustFormula(s.values, sheet.id, change),
         categories: s.categories && engine.adjustFormula(s.categories, sheet.id, change),
         xValues: s.xValues && engine.adjustFormula(s.xValues, sheet.id, change),
-        sizes: s.sizes && engine.adjustFormula(s.sizes, sheet.id, change)
+        sizes: s.sizes && engine.adjustFormula(s.sizes, sheet.id, change),
+        // A series name that is a cell reference ("Sheet1!$B$1") follows its cell too.
+        ...(s.name && /!\$?[A-Z]{1,3}\$?\d+$/i.test(s.name) ? { name: engine.adjustFormula(s.name, sheet.id, change) } : {})
       }))
     }))
     if (JSON.stringify(charts) !== JSON.stringify(p.charts)) wb.setSheetProp(sheet.id, 'charts', charts)
+    if (p.sparklines?.length) {
+      const sparks = adjustSparklineSources(p.sparklines, (f) => engine.adjustFormula(f, sheet.id, change))
+      if (JSON.stringify(sparks) !== JSON.stringify(p.sparklines)) wb.setSheetProp(sheet.id, 'sparklines', sparks)
+    }
   }
   const firstSheet = wb.sheets[0]?.id ?? ''
   const names = wb.names.map((n) => ({ ...n, formula: engine.adjustFormula(n.formula, n.scopeSheetId ?? firstSheet, change) }))
@@ -608,7 +649,11 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
     // (for columns that would also corrupt the next row's cell keys).
     const limit = max - count
     const pushedOff = (key: number) => (axis === 'row' ? Math.floor(key / MAX_COLS) : key % MAX_COLS) >= limit
-    if ([...sheet.cells.keys(), ...sheet.comments.keys(), ...sheet.hyperlinks.keys()].some(pushedOff))
+    const any = (keys: Iterable<number>) => {
+      for (const k of keys) if (pushedOff(k)) return true
+      return false
+    }
+    if (any(sheet.cells.keys()) || any(sheet.comments.keys()) || any(sheet.hyperlinks.keys()))
       throw new Error(`Cannot insert ${what}: that would push non-empty cells off the end of the sheet.`)
   }
   wb.transact(
@@ -621,6 +666,7 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
       if (insert) inheritInsertedFormat(wb, sheet, axis, at, count)
       const kind = (insert ? 'insert' : 'delete') + (axis === 'row' ? 'Rows' : 'Cols')
       adjustAllFormulas(wb, { kind, sheetId, at, count } as StructuralChange)
+      adjustPivotsForBand(wb, { kind, sheetId, at, count } as StructuralChange, (r) => adjustRangeForBand(r, axis, at, count, insert))
     },
     o(opts)
   )
@@ -754,6 +800,7 @@ export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void
   wb.transact(opts?.label ?? 'Delete sheet', () => {
     const change: StructuralChange = { kind: 'deleteSheet', sheetId, name: sheet.name }
     adjustAllFormulas(wb, change)
+    breakPivotSources(wb, sheetId)
     // Names scoped to the deleted sheet go with it (like Excel).
     if (wb.names.some((n) => n.scopeSheetId === sheetId)) wb.setNames(wb.names.filter((n) => n.scopeSheetId !== sheetId))
     // Internal hyperlinks to the deleted sheet are left as they are: like Excel, a link location is
@@ -768,6 +815,7 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   const copy = new Sheet(newId('sheet'), uniqueSheetName(wb, src.name))
   copy.props = structuredClone({ ...src.props, name: copy.props.name })
   copy.props.tables = [] // table names must be unique; not copied for now
+  copy.props.pivots = duplicatePivots(wb, copy.props.pivots) // fresh ids, unique names
   for (const [k, c] of src.cells) copy.cells.set(k, { ...c, value: c.value, spillParent: undefined })
   for (const [k, v] of src.rowHeights) copy.rowHeights.set(k, v)
   for (const [k, v] of src.colWidths) copy.colWidths.set(k, v)
@@ -1030,9 +1078,12 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     )
     const moved = clip.merges.map((m) => ({ start: { row: m.start.row + dRow, col: m.start.col + dCol }, end: { row: m.end.row + dRow, col: m.end.col + dCol } }))
     if (moved.length) wb.setSheetProp(toSheetId, 'merges', [...toSheet.props.merges.filter((m) => !moved.some((n) => rangesIntersect(m, n))), ...moved])
+    // Sparklines drawn in the moved cells travel with them.
+    moveSparklineLocations(wb, fromSheetId, from, toSheetId, dRow, dCol)
     const change: StructuralChange = { kind: 'moveRange', sheetId: fromSheetId, from, toSheetId, dRow, dCol }
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)
+    adjustPivotsForMove(wb, change)
   }, o(opts))
 }
 

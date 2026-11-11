@@ -7,6 +7,8 @@ import { colLetters } from '../tokenizer'
 import { quoteSheetName } from '../../model/address'
 import { define } from './registry'
 import { lookupKey } from '../values'
+import { pivotAt } from '../../commands/pivot'
+import { pivotLookup } from '../../pivot/compute'
 import {
   ERR,
   isErr,
@@ -535,7 +537,31 @@ define(C, [
     sig: 'GETPIVOTDATA(data_field, pivot_table, [field1, item1], ...)',
     desc: 'Extracts data stored in a PivotTable.',
     kinds: 'a',
-    fn: () => ERR.REF
+    // Reads the pivot's source directly, so it recalculates on every change.
+    volatile: true,
+    fn: (args, ctx) => {
+      const [field, table, ...pairs] = args
+      if (!(table instanceof RefValue)) throw isErr(table) ? table : ERR.REF
+      const a = table.areas[0]
+      const wb = ctx.host.workbook
+      const pivot = pivotAt(wb, a.sheetId, a.r1, a.c1)
+      if (!pivot) throw ERR.REF
+      const name = ctx.scalar(field)
+      if (isErr(name)) throw name
+      if (pairs.length % 2) throw ERR.REF
+      const items: [string, ReturnType<Ctx['scalar']>][] = []
+      for (let i = 0; i < pairs.length; i += 2) {
+        const f = ctx.scalar(pairs[i])
+        const v = ctx.scalar(pairs[i + 1])
+        if (isErr(f)) throw f
+        if (isErr(v)) throw v
+        items.push([String(f), v])
+      }
+      // Resolved against the last refreshed report (filters, hidden items, Show Values As).
+      const hit = pivotLookup(pivot, String(name ?? ''), items)
+      if (!hit) throw ERR.REF
+      return ctx.host.readCell(a.sheetId, pivot.location.row + hit[0], pivot.location.col + hit[1])
+    }
   }
 ])
 

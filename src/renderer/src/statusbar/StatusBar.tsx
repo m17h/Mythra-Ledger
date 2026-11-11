@@ -1,15 +1,14 @@
 /**
  * Status bar: mode indicator, selection statistics, zoom slider.
  */
-import { useMemo } from 'react'
 import { Minus, Plus } from 'lucide-react'
-import { cellKey } from '@core/model/address'
 import { formatCellValue } from '@core/format'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { run } from '../commands/registry'
 import { setZoom } from '../commands/actions'
 import { canPoint } from '../editing/session'
+import { useSelectionStats } from './selectionStats'
 
 export function StatusBar(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
@@ -20,37 +19,13 @@ export function StatusBar(): React.JSX.Element {
   const calculating = useUi((s) => s.calculating)
   const clip = useUi((s) => s.clip)
   const painter = useUi((s) => s.painter)
+  /** Transient app status: AutoRecover saves, print preparation progress. */
+  const status = useUi((s) => s.status)
   const sheet = wb.getSheet(sheetId)!
   const zoom = sheet.props.zoom
 
-  const stats = useMemo(() => {
-    let sum = 0
-    let count = 0
-    let numCount = 0
-    let min = Infinity
-    let max = -Infinity
-    const seen = sel.ranges.length > 1 ? new Set<number>() : null
-    for (const r of sel.ranges) {
-      for (const [a, c] of sheet.cellsInRange(r)) {
-        if (seen) {
-          const k = cellKey(a.row, a.col)
-          if (seen.has(k)) continue
-          seen.add(k)
-        }
-        if (sheet.hiddenRows.has(a.row) || sheet.hiddenCols.has(a.col)) continue
-        const v = c.value
-        if (v === null || v === '') continue
-        count++
-        if (typeof v === 'number') {
-          numCount++
-          sum += v
-          if (v < min) min = v
-          if (v > max) max = v
-        }
-      }
-    }
-    return { sum, count, numCount, min, max }
-  }, [sel, sheet, version])
+  // Clipped to the used range and time-sliced for huge selections (see selectionStats.ts).
+  const stats = useSelectionStats(sheet, sel.ranges, version)
 
   const fmt = wb.styles.get(sheet.styleIdAt(sel.active.row, sel.active.col)).numberFormat
   const show = (n: number) => formatCellValue(Math.round(n * 1e10) / 1e10, fmt && fmt !== '@' ? fmt : 'General').text
@@ -62,6 +37,7 @@ export function StatusBar(): React.JSX.Element {
       <span className="status-mode">{calculating ? 'Calculating…' : mode}</span>
       {clip && !editing && <span className="status-hint">{clip.cut ? 'Select destination and press Enter or choose Paste' : 'Select destination and press Enter or choose Paste'}</span>}
       {painter && <span className="status-hint">Format Painter: click a cell to apply formatting</span>}
+      {status && <span className="status-hint">{status}</span>}
       {sheet.props.protection?.enabled && <span className="status-hint">Protected</span>}
       {wb.props.calcMode === 'manual' && <span className="status-hint">Manual calculation</span>}
       <span className="status-spacer" />

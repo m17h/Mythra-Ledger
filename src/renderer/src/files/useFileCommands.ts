@@ -3,6 +3,9 @@ import { Workbook } from '@core/model/workbook'
 import { importXlsx, exportXlsx } from '@core/io/xlsx'
 import { importCsv, exportCsv } from '@core/io/csv'
 import { useDoc } from '@renderer/state/doc'
+import { useUi } from '@renderer/state/ui'
+import { recoveredName, recoverySuggestedPath } from '@renderer/recovery/autorecover'
+import { exportPdf } from '@renderer/print/printJob'
 import type { AppCommand } from '../../../shared/appCommands'
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
@@ -26,10 +29,11 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     let lastTitle = ''
     const syncTitle = () => {
       const state = useDoc.getState()
-      const key = JSON.stringify([state.filePath, state.dirty])
+      const title = state.filePath ? undefined : recoveredName(state.workbook) ?? undefined
+      const key = JSON.stringify([state.filePath, state.dirty, title])
       if (key === lastTitle) return
       lastTitle = key
-      api.app.setTitle({ path: state.filePath, dirty: state.dirty })
+      api.app.setTitle({ path: state.filePath, dirty: state.dirty, title })
     }
     const save = (saveAs = false): Promise<boolean> => {
       if (saving) return saving
@@ -38,7 +42,8 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         const state = useDoc.getState(), wb = state.workbook, version = state.version
         let path = workbookPath(state.filePath)
         if (saveAs || !path) {
-          const suggested = state.filePath ? state.filePath.replace(/\.(csv|tsv)$/i, '.xlsx') : undefined
+          // A recovered workbook suggests its original location; the user confirms it in Save As.
+          const suggested = state.filePath ? state.filePath.replace(/\.(csv|tsv)$/i, '.xlsx') : recoverySuggestedPath(wb)
           path = await api.files.saveAsDialog(suggested) ?? undefined
           if (!path) return false
         }
@@ -80,7 +85,9 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
           break
         }
         case 'file.close': if (await beforeAction.current?.() !== false) api.app.close(); break
-        case 'file.print': if (await beforeAction.current?.() !== false) await api.app.print(); break
+        // Ctrl+P opens File › Print (settings + preview), like Excel; printing happens from there.
+        case 'file.print': if (await beforeAction.current?.() !== false) useUi.getState().set({ backstage: 'print', menu: null }); break
+        case 'file.exportPdf': if (await beforeAction.current?.() !== false) await exportPdf({ what: 'active' }); break
       }
     }
     const enqueue = (work: () => Promise<unknown>) => { queue = queue.then(async () => { if (!disposed) await work() }).catch(report) }

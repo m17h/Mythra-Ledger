@@ -17,6 +17,10 @@ import { RButton, RColor, RCombo, RDropdown, RRow, RSplit, RStack } from './cont
 import { AdaptiveRibbon, AdaptiveGroup as RGroup } from './AdaptiveRibbon'
 import { focusGrid } from '../grid/controller'
 import { ClaudeLogo } from '../claude/ClaudeLogo'
+import { PageLayoutTab, ReviewTab } from './FeatureTabs'
+import { ContextualTabBody, ContextualTabs, InsertObjectGroups, type RibbonTabId } from '../objects/ObjectTabs'
+import { FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
+import { SeparatorHorizontal } from 'lucide-react'
 
 const FONTS = ['Calibri', 'Aptos', 'Arial', 'Arial Black', 'Cambria', 'Candara', 'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Helvetica', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana']
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '20', '22', '24', '26', '28', '36', '48', '72']
@@ -269,11 +273,10 @@ function InsertTab(): React.JSX.Element {
   return (
     <>
       <RGroup label="Tables" icon={Table}>
+        <PivotTableButton />
         <RButton icon={Table} label="Table" command="insert.table" large />
       </RGroup>
-      <RGroup label="Charts" icon={ChartColumn}>
-        <RButton icon={ChartColumn} label="Chart" command="insert.chart" large />
-      </RGroup>
+      <InsertObjectGroups />
       <RGroup label="Cells" icon={Rows3} compact>
         <RStack>
           <RButton icon={Rows3} label="Rows Above" command="insert.rowsAbove" showLabel />
@@ -328,6 +331,7 @@ function DataTab(): React.JSX.Element {
   const af = !!wb.getSheet(sheetId)?.props.autoFilter
   return (
     <>
+      <QueriesGroup />
       <RGroup label="Sort & Filter" icon={Filter}>
         <RStack>
           <RButton icon={ArrowDownAZ} label="Sort A to Z" command="data.sortAsc" />
@@ -342,9 +346,11 @@ function DataTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Data Tools" icon={ShieldCheck} compact>
         <RButton icon={Columns3} label="Text to Columns" command="data.textToColumns" large />
+        <FlashFillButton />
         <RButton icon={Trash2} label="Remove Duplicates" command="data.removeDuplicates" large />
         <RButton icon={ShieldCheck} label="Data Validation" command="data.validation" large />
       </RGroup>
+      <ForecastGroup />
     </>
   )
 }
@@ -355,6 +361,7 @@ function ViewTab(): React.JSX.Element {
   useDoc((s) => s.version)
   const showFormulaBar = useUi((s) => s.showFormulaBar)
   const showClaude = useUi((s) => s.showClaude)
+  const showPageBreaks = useUi((s) => s.showPageBreaks)
   const sheet = wb.getSheet(sheetId)!
   const check = (label: string, on: boolean, command: string) => (
     <label className="rb-check">
@@ -382,8 +389,9 @@ function ViewTab(): React.JSX.Element {
         <RDropdown icon={Snowflake} label="Freeze Panes" large items={freezeMenu} />
         <RButton icon={ClaudeLogo} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
       </RGroup>
-      <RGroup label="Protect" icon={Lock}>
-        <RButton icon={Lock} label={sheet.props.protection?.enabled ? 'Unprotect Sheet' : 'Protect Sheet'} command="sheet.protect" large />
+      <RGroup label="Workbook Views" icon={Lock} compact>
+        <RButton icon={Rows3} label="Normal" active={!showPageBreaks} onClick={() => useUi.getState().set({ showPageBreaks: false })} large />
+        <RButton icon={SeparatorHorizontal} label="Page Break Preview" command="view.pageBreaks" active={showPageBreaks} large />
       </RGroup>
     </>
   )
@@ -392,13 +400,15 @@ function ViewTab(): React.JSX.Element {
 const TABS = [
   ['home', 'Home'],
   ['insert', 'Insert'],
+  ['pageLayout', 'Page Layout'],
   ['formulas', 'Formulas'],
   ['data', 'Data'],
+  ['review', 'Review'],
   ['view', 'View']
 ] as const
 
 /** A fresh measurement owner per tab prevents stale reductions or open group popups. */
-function RibbonBody({ tab }: { tab: typeof TABS[number][0] }): React.JSX.Element {
+function RibbonBody({ tab }: { tab: RibbonTabId }): React.JSX.Element {
   return (
     <div className="ribbon-content">
       <AdaptiveRibbon key={tab}>
@@ -406,7 +416,11 @@ function RibbonBody({ tab }: { tab: typeof TABS[number][0] }): React.JSX.Element
         {tab === 'insert' && <InsertTab />}
         {tab === 'formulas' && <FormulasTab />}
         {tab === 'data' && <DataTab />}
+        {tab === 'pageLayout' && <PageLayoutTab />}
+        {tab === 'review' && <ReviewTab />}
         {tab === 'view' && <ViewTab />}
+        <ContextualTabBody tab={tab} />
+        <PivotTabBody tab={tab} />
       </AdaptiveRibbon>
     </div>
   )
@@ -431,6 +445,8 @@ export function Ribbon(): React.JSX.Element {
             {label}
           </button>
         ))}
+        <ContextualTabs tab={tab} collapsed={collapsed} />
+        <PivotContextualTab tab={tab} collapsed={collapsed} />
         <span className="ribbon-tabs-spacer" />
         <button className="icon-btn ribbon-collapse" aria-label={collapsed ? 'Pin the ribbon' : 'Collapse the ribbon'} title={collapsed ? 'Pin the Ribbon' : 'Collapse the Ribbon'} onClick={() => useUi.getState().set({ ribbonCollapsed: !collapsed })}>
           {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}

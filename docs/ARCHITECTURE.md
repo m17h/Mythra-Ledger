@@ -24,6 +24,8 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   engine/            Formula engine (parser, evaluator, functions, dependency graph)
   format/            Number-format rendering (Excel format codes)
   io/                xlsx / csv import & export (exceljs; works in browser and node)
+  pivot/             PivotTable model (types.ts, stored in SheetProps.pivots) + pure report computation
+  flashfill/         Flash Fill program inference (pure); commands/flashFill.ts applies it
   api/               Claude tool implementations (JSON in -> commands -> JSON out)
 src/shared/          Types shared by main/preload/renderer (e.g. appCommands.ts menu command ids)
 src/main/            Electron main process (window, menus, dialogs, fs, Claude Agent SDK)

@@ -6,6 +6,7 @@ import type { CellValue } from '../model/types'
 import { formatCellValue } from '../format'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { chartSchema, ruleSchema, tableSchema, validationSchema } from './definitions'
+import type { PivotDef } from '../pivot/types'
 
 export interface ToolContext {
   wb: Workbook
@@ -66,6 +67,52 @@ function selection(ctx: ToolContext): ToolResult {
   return { sheet: s.name, sheetId: s.id, activeCell: formatAddress(a), ranges: ctx.selection.ranges.map(formatRange), preview }
 }
 
+type PivotArgs = ReturnType<typeof toolRegistry.pivot_table.schema.parse>
+/** PivotTable tool: thin wrapper over the pivot commands (errors become tool errors). */
+function pivotTool(ctx: ToolContext, a: PivotArgs): ToolResult {
+  const wb = ctx.wb
+  const describe = (sheetId: string, p: PivotDef) => ({ id: p.id, name: p.name, sheet: wb.getSheet(sheetId)?.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null, rows: p.rows, cols: p.cols, values: p.values, filters: p.filters, layout: p.layout ?? 'compact' })
+  const axis = (xs: PivotArgs['rows']) => xs?.map(x => (typeof x === 'string' ? { field: x } : x))
+  const filters = (xs: PivotArgs['filters']) => xs?.map(x => (typeof x === 'string' ? { field: x } : x))
+  const values = (xs: PivotArgs['values'], def: PivotDef) => xs?.map(x => { const v = typeof x === 'string' ? { field: x } : x; return { ...v, agg: v.agg ?? cmd.suggestValueField(wb, def, v.field).agg } })
+  const options = (def: PivotDef): Partial<PivotDef> => {
+    const out: Partial<PivotDef> = {}
+    if (a.rows) out.rows = axis(a.rows)
+    if (a.cols) out.cols = axis(a.cols)
+    if (a.filters) out.filters = filters(a.filters)
+    if (a.values) out.values = values(a.values, def)
+    for (const k of ['layout', 'subtotals', 'rowGrandTotals', 'colGrandTotals', 'autoRefresh'] as const) if (a[k] !== undefined) (out as Record<string, unknown>)[k] = a[k]
+    if (a.name && a.action === 'update') out.name = a.name
+    return out
+  }
+  const find = () => { const key = a.id ?? a.name; if (!key) throw new Error('id or name is required'); const hit = cmd.findPivot(wb, key); if (!hit) throw new Error(`PivotTable not found: ${key}. Use action "list".`); return hit }
+  try {
+    switch (a.action) {
+      case 'list': return { pivots: cmd.allPivots(wb).map(x => describe(x.sheetId, x.pivot)) }
+      case 'refresh_all': { const errors = cmd.refreshAllPivots(wb, { ...opts, force: a.overwrite }); return { message: Object.keys(errors).length ? 'Refreshed PivotTables; some were skipped (see errors). Ask the user before retrying with overwrite: true.' : 'Refreshed all PivotTables', errors } }
+      case 'refresh': { const { sheetId, pivot } = find(); return { message: 'Refreshed PivotTable', ...describe(sheetId, cmd.refreshPivot(wb, sheetId, pivot.id, { ...opts, force: a.overwrite })) } }
+      case 'delete': { const { sheetId, pivot } = find(); cmd.deletePivot(wb, sheetId, pivot.id, opts); return { message: `Deleted ${pivot.name}` } }
+      case 'update': { const { sheetId, pivot } = find(); return { message: 'Updated PivotTable', ...describe(sheetId, cmd.updatePivot(wb, sheetId, pivot.id, options(pivot), { ...opts, force: a.overwrite })) } }
+      case 'create': {
+        const src = target(ctx, need(a.source, 'source'))
+        const source = { sheetId: src.s.id, range: src.r }
+        const probe: PivotDef = { id: '', name: '', source, location: { row: 0, col: 0 }, rows: [], cols: [], values: [], filters: [] }
+        const dest = a.destination?.trim() ?? 'new'
+        const at = dest.toLowerCase() === 'new' ? null : target(ctx, dest)
+        const o = options(probe)
+        const made = cmd.createPivot(wb, { source, newSheet: !at, sheetId: at?.s.id, location: at?.r.start, name: a.name, rows: o.rows, cols: o.cols, values: o.values, filters: o.filters, layout: o.layout, force: a.overwrite }, opts)
+        const extra: Partial<PivotDef> = {}
+        for (const k of ['subtotals', 'rowGrandTotals', 'colGrandTotals', 'autoRefresh'] as const) if (a[k] !== undefined) (extra as Record<string, unknown>)[k] = a[k]
+        const final = Object.keys(extra).length ? cmd.updatePivot(wb, made.sheetId, made.pivot.id, extra, { ...opts, force: a.overwrite }) : made.pivot
+        return { message: `Created ${final.name}`, ...describe(made.sheetId, final) }
+      }
+    }
+  } catch (e) {
+    if (e instanceof cmd.PivotError) throw new Error(e.message)
+    throw e
+  }
+}
+
 /** Throws useful errors; the IPC executor turns these into MCP isError results. */
 export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolResult {
   if (!isToolName(name)) throw new Error(`Unknown Cellar tool: ${name}`)
@@ -93,7 +140,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
   // Each branch parses a concrete schema, preserving precise inferred types.
   switch (name) {
     case 'get_selection': return selection(ctx)
-    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names, sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
+    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names, sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
     case 'read_range': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet)
       const { rows, cols } = rangeSize(r); const total = rows * cols; const end = Math.min(total, a.offset + a.limit)
@@ -244,6 +291,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'recalculate': { const a = toolRegistry[name].schema.parse(raw); if (!wb.engine) throw new Error('Formula engine is not ready.'); wb.engine.recalculate(a.full); return { message: 'Recalculated workbook' } }
     case 'undo': case 'redo': { const label = name === 'undo' ? wb.undoLabel : wb.redoLabel; if (!label || !labels.get(wb)?.has(label)) throw new Error(`Cannot ${name}: the next step is not a Claude tool change. Use the app's history controls.`); return { message: name === 'undo' ? wb.undo() ? 'Undid Claude change' : 'Nothing to undo' : wb.redo() ? 'Redid Claude change' : 'Nothing to redo' } }
     case 'create_new_workbook': { toolRegistry[name].schema.parse(raw); if (ctx.dirty !== false && (wb.canUndo || wb.names.length || wb.sheets.length > 1 || wb.sheets.some(s => s.cells.size || s.props.tables.length || s.props.charts.length || s.comments.size || s.hyperlinks.size))) throw new Error('Save the current workbook first; unsaved content will not be discarded.'); const next = new Workbook(); ctx.replaceWorkbook(next); return { message: 'Created empty workbook' } }
+    case 'pivot_table': return pivotTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'apply_operations': { const a = toolRegistry[name].schema.parse(raw); return { message: `Applied ${a.operations.length} operations in one undo step`, results: a.operations.map(x => dispatch(ctx, x.tool as ToolName, x.args)) } }
   }
 }

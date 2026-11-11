@@ -113,6 +113,22 @@ export class RangeIndex<T> {
     for (const g of this.large) if (g.contains(r, c)) cb(g)
   }
 
+  /** False when no group can contain cell (r, c) (cheap pre-check, no allocation). */
+  mayContain(r: number, c: number): boolean {
+    if (this.large.size) return true
+    const list = this.buckets.get((r >> ROW_SHIFT) * COL_BUCKETS + (c >> COL_SHIFT))
+    if (!list) return false
+    for (const g of list) if (g.contains(r, c)) return true
+    return false
+  }
+
+  /** Push the groups containing cell (r, c) onto `out` (queryCell without a callback). */
+  queryCellInto(r: number, c: number, out: unknown[]): void {
+    const list = this.buckets.get((r >> ROW_SHIFT) * COL_BUCKETS + (c >> COL_SHIFT))
+    if (list) for (const g of list) if (g.contains(r, c)) out.push(g)
+    if (this.large.size) for (const g of this.large) if (g.contains(r, c)) out.push(g)
+  }
+
   /** Groups intersecting the rectangle. Each group reported once. */
   queryRect(r1: number, c1: number, r2: number, c2: number, cb: (g: RangeGroup<T>) => void): void {
     const rb1 = r1 >> ROW_SHIFT

@@ -21,9 +21,11 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.322",
+    "dictionary-en": "^4.0.0",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.2",
     "lucide-react": "^1.71.0",
+    "nspell": "^2.1.5",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "zod": "^4.6.7",

@@ -91,6 +91,22 @@ function lastVisible(start: number, dir: 1 | -1, isHidden: (i: number) => boolea
 }
 
 function nextNonEmpty(sheet: Sheet, from: CellAddress, dRow: number, dCol: number, hidden: AxisHidden): CellAddress | null {
+  // Walk the row/column directly when that is cheaper than scanning every stored cell
+  // (Ctrl+Down on a 4M-cell sheet: a few lookups instead of a 4M-entry scan).
+  const distance = dRow > 0 ? MAX_ROWS - 1 - from.row : dRow < 0 ? from.row : dCol > 0 ? MAX_COLS - 1 - from.col : from.col
+  const used = sheet.usedRange()
+  if (!used) return null
+  const limit = dRow > 0 ? used.end.row - from.row : dRow < 0 ? from.row - used.start.row : dCol > 0 ? used.end.col - from.col : from.col - used.start.col
+  if (Math.min(distance, limit) <= sheet.cells.size) {
+    for (let i = 1; i <= limit; i++) {
+      const row = from.row + dRow * i
+      const col = from.col + dCol * i
+      if (dRow !== 0 ? hidden.rowHidden(row) : hidden.colHidden(col)) continue
+      const cell = sheet.getCell(row, col)
+      if (cell && (cell.formula !== undefined || (cell.value !== null && cell.value !== ''))) return { row, col }
+    }
+    return null
+  }
   let best: CellAddress | null = null
   for (const [key, cell] of sheet.cells) {
     if (cell.formula === undefined && (cell.value === null || cell.value === '')) continue
@@ -225,18 +241,22 @@ export function currentRegion(sheet: Sheet, at: CellAddress): RangeAddress | nul
   let any = has(at.row, at.col)
   for (let dr = -1; dr <= 1 && !any; dr++) for (let dc = -1; dc <= 1 && !any; dc++) if (has(at.row + dr, at.col + dc)) any = true
   if (!any) return null
+  // Grow each edge as far as it goes before trying the others (a 200k-row block is one tight loop
+  // down the edge, not 200k rounds that each rescan the full height). Expand while any cell along
+  // the outer neighbour line (incl. diagonals) is non-empty; repeat until no edge moves.
+  const rowHas = (r: number) => { for (let c = c0 - 1; c <= c1 + 1; c++) if (has(r, c)) return true; return false }
+  const colHas = (c: number) => { for (let r = r0 - 1; r <= r1 + 1; r++) if (has(r, c)) return true; return false }
+  // Never look past the stored cells (empty sheets beyond the used range cannot extend a region).
+  const used = sheet.usedRange()
+  const maxR = Math.min(MAX_ROWS - 1, (used?.end.row ?? 0) + 1)
+  const maxC = Math.min(MAX_COLS - 1, (used?.end.col ?? 0) + 1)
   let grew = true
-  let guard = 0
-  while (grew && guard++ < 10000) {
+  while (grew) {
     grew = false
-    // try each edge: expand if any cell along the outer neighbour line (incl. diagonals) is non-empty
-    const rowHas = (r: number) => { for (let c = c0 - 1; c <= c1 + 1; c++) if (has(r, c)) return true; return false }
-    const colHas = (c: number) => { for (let r = r0 - 1; r <= r1 + 1; r++) if (has(r, c)) return true; return false }
-    if (r0 > 0 && rowHas(r0 - 1)) { r0--; grew = true }
-    if (r1 < MAX_ROWS - 1 && rowHas(r1 + 1)) { r1++; grew = true }
-    if (c0 > 0 && colHas(c0 - 1)) { c0--; grew = true }
-    if (c1 < MAX_COLS - 1 && colHas(c1 + 1)) { c1++; grew = true }
-    if ((r1 - r0) * (c1 - c0) > 4_000_000) break
+    while (r1 < maxR && rowHas(r1 + 1)) { r1++; grew = true }
+    while (r0 > 0 && rowHas(r0 - 1)) { r0--; grew = true }
+    while (c1 < maxC && colHas(c1 + 1)) { c1++; grew = true }
+    while (c0 > 0 && colHas(c0 - 1)) { c0--; grew = true }
   }
   return { start: { row: r0, col: c0 }, end: { row: r1, col: c1 } }
 }

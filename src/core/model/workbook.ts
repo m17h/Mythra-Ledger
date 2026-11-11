@@ -1,4 +1,4 @@
-import { cellKey, keyToAddress, type CellAddress } from './address'
+import { cellKey, MAX_COLS, type CellAddress } from './address'
 import { Sheet } from './sheet'
 import { StyleTable } from './styles'
 import type {
@@ -34,6 +34,12 @@ export interface ChangeSet {
   names: boolean
   /** Structural operations, in order (insert/delete rows etc.). */
   structural: StructuralChange[]
+  /**
+   * The transaction failed and its changes were rolled back: the document is back where it
+   * started, though the marks above describe the attempted changes (structural ones in their
+   * forward direction).
+   */
+  rolledBack?: boolean
 }
 
 function emptyChangeSet(origin: ChangeOrigin, label?: string): ChangeSet {
@@ -80,6 +86,18 @@ interface HistoryEntry {
   ops: Op[]
   /** Identity of the document state right after this entry is applied (see Workbook.historyToken). */
   token: object
+  /** Ops not retained by a bounded-rollback load (see Workbook.loadWithoutRollback); counts the rest. */
+  dropped?: number
+  /** Only set by loadWithoutRollback: ops may be dropped past HISTORYLESS_OP_CAP. */
+  bounded?: boolean
+}
+
+/** Thrown by Workbook.loadWithoutRollback when a load failed past the point where it can be undone. */
+export class PartialLoadError extends Error {
+  constructor(readonly cause: unknown, readonly mutations: number) {
+    super(`Loading failed after ${mutations} changes and was not rolled back: ${cause instanceof Error ? cause.message : String(cause)}`)
+    this.name = 'PartialLoadError'
+  }
 }
 
 let idCounter = 0
@@ -118,6 +136,8 @@ export class Workbook {
   /** Identity of the state at the bottom of the undo stack. */
   private baseToken: object = {}
   maxHistory = 500
+  /** Ops retained (for rollback on error) inside one loadWithoutRollback transaction. */
+  static HISTORYLESS_OP_CAP = 100_000
 
   constructor(opts: { empty?: boolean } = {}) {
     if (!opts.empty) {
@@ -185,13 +205,19 @@ export class Workbook {
     try {
       result = fn()
     } catch (err) {
-      for (let i = entry.ops.length - 1; i >= 0; i--) entry.ops[i].undo()
       this.current = null
+      if (entry.dropped) {
+        // A bounded load past its cap cannot be rolled back: say so loudly, never half-silently.
+        this.emit(cs)
+        throw new PartialLoadError(err, entry.ops.length + entry.dropped)
+      }
+      for (let i = entry.ops.length - 1; i >= 0; i--) entry.ops[i].undo()
+      cs.rolledBack = true
       if (entry.ops.length) this.emit(cs)
       throw err
     }
     this.current = null
-    if (entry.ops.length) {
+    if (entry.ops.length || entry.dropped) {
       if (!this.suspendHistory) {
         this.undoStack.push(entry)
         // The oldest reachable state is now the one right after the dropped entry.
@@ -205,7 +231,29 @@ export class Workbook {
     return result
   }
 
-  /** Run mutations without recording history (e.g. file load). Still emits changes. */
+  /**
+   * Run `fn` as a continuation of the most recent undo step, for dependent recomputation that
+   * must undo together with the edit that caused it (e.g. a PivotTable auto-refresh after a source
+   * edit). `token` is `historyToken` captured right after that edit; if anything else was done or
+   * undone since, `fn` simply becomes its own step.
+   */
+  transactInto<T>(token: object, label: string, fn: () => T, origin: ChangeOrigin = 'system'): T {
+    const top = this.undoStack[this.undoStack.length - 1]
+    if (this.current || this.suspendHistory || !top || top.token !== token || this.redoStack.length) return this.transact(label, fn, origin)
+    const result = this.transact(label, fn, origin)
+    const last = this.undoStack[this.undoStack.length - 1]
+    if (last !== top && this.undoStack[this.undoStack.length - 2] === top) {
+      this.undoStack.pop()
+      for (const op of last.ops) top.ops.push(op)
+      top.token = last.token
+    }
+    return result
+  }
+
+  /**
+   * Run mutations without recording history (view state, temporary probes). Still emits changes.
+   * If `fn` throws, every mutation is rolled back (all undo closures are kept for that).
+   */
   withoutHistory<T>(fn: () => T, origin: ChangeOrigin = 'import'): T {
     this.suspendHistory++
     try {
@@ -215,6 +263,25 @@ export class Workbook {
     }
   }
 
+  /**
+   * Like withoutHistory, for building a FRESH workbook (file import): to bound memory, it stops
+   * keeping undo closures after HISTORYLESS_OP_CAP mutations. If `fn` throws after that point the
+   * changes are NOT rolled back and a PartialLoadError is thrown — the caller must discard the
+   * workbook. Never use this on a document the user is editing.
+   */
+  loadWithoutRollback<T>(fn: () => T, origin: ChangeOrigin = 'import'): T {
+    if (this.canUndo || this.canRedo) throw new Error('loadWithoutRollback is only for fresh workbooks (file import); use withoutHistory')
+    this.suspendHistory++
+    this.boundedLoads++
+    try {
+      return this.transact('load', fn, origin)
+    } finally {
+      this.boundedLoads--
+      this.suspendHistory--
+    }
+  }
+  private boundedLoads = 0
+
   private record(op: Op): void {
     if (!this.current) {
       // Auto-wrap a lone mutation.
@@ -223,7 +290,11 @@ export class Workbook {
     }
     op.redo()
     op.mark(this.current.cs)
-    this.current.entry.ops.push(op)
+    const entry = this.current.entry
+    // A bounded load never keeps its entry: past a cap, stop holding an undo closure (and the
+    // before/after cell data) per mutation. Importing 4M cells otherwise peaks at ~1GB extra.
+    if (this.boundedLoads && entry.ops.length >= Workbook.HISTORYLESS_OP_CAP) entry.dropped = (entry.dropped ?? 0) + 1
+    else entry.ops.push(op)
   }
 
   get canUndo(): boolean {
@@ -318,6 +389,31 @@ export class Workbook {
       undo: () => write(before),
       mark: (cs) => markCell(cs, sheetId, key)
     })
+  }
+
+  /**
+   * Rewrite the formula text of existing formula cells in place, keeping their cached values: the
+   * reference adjustment that accompanies a structural change (insert/delete rows, sheet rename,
+   * move), where every referenced cell moves with the formula so the results stay valid. One undo
+   * op for the whole batch. Cells are not marked individually (the change is not a data edit);
+   * callers must also record the structural change, which makes the engine re-read the formulas.
+   */
+  adjustFormulasInPlace(sheetId: string, keys: number[], formulas: string[], cells?: Cell[]): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    if (!keys.length) return
+    // `cells` (the current objects at `keys`) saves a lookup per formula on the first application;
+    // undo/redo look the cells up again, since other ops may have replaced the objects meanwhile.
+    let now = cells
+    const before: string[] = new Array(keys.length)
+    for (let i = 0; i < keys.length; i++) before[i] = (now ? now[i] : sheet.cells.get(keys[i]))?.formula ?? formulas[i]
+    const write = (fs: string[]) => {
+      for (let i = 0; i < keys.length; i++) {
+        const cell = now ? now[i] : sheet.cells.get(keys[i])
+        if (cell && cell.formula !== undefined) cell.formula = fs[i]
+      }
+      now = undefined
+    }
+    this.record({ redo: () => write(formulas), undo: () => write(before), mark: (cs) => cs.layout.add(sheetId) })
   }
 
   /** Convenience: change only the style id of a cell, keeping its content. */
@@ -561,20 +657,46 @@ function axisMaps(sheet: Sheet, axis: 'row' | 'col') {
 }
 
 function coord(key: number, axis: 'row' | 'col'): number {
-  const a = keyToAddress(key)
-  return axis === 'row' ? a.row : a.col
-}
-
-function moveKey(key: number, axis: 'row' | 'col', delta: number): number {
-  const a = keyToAddress(key)
-  return axis === 'row' ? cellKey(a.row + delta, a.col) : cellKey(a.row, a.col + delta)
+  const row = Math.floor(key / MAX_COLS)
+  return axis === 'row' ? row : key - row * MAX_COLS
 }
 
 function shiftKeyed<V>(map: Map<number, V>, axis: 'row' | 'col', from: number, delta: number): void {
-  const moving: [number, V][] = []
-  for (const [k, v] of map) if (coord(k, axis) >= from) moving.push([k, v])
-  for (const [k] of moving) map.delete(k)
-  for (const [k, v] of moving) map.set(moveKey(k, axis, delta), v)
+  const rows = axis === 'row'
+  const step = rows ? delta * MAX_COLS : delta
+  let moving = 0
+  for (const k of map.keys()) {
+    const r = Math.floor(k / MAX_COLS)
+    if ((rows ? r : k - r * MAX_COLS) >= from) moving++
+  }
+  if (!moving) return
+  if (moving * 2 > map.size) {
+    // Most entries move (e.g. a row inserted near the top of a big sheet): clearing and refilling is
+    // about twice as fast as millions of deletes, which leave the hash table full of holes.
+    const keys = new Float64Array(map.size)
+    const vals: V[] = new Array(map.size)
+    let i = 0
+    for (const [k, v] of map) {
+      const r = Math.floor(k / MAX_COLS)
+      keys[i] = (rows ? r : k - r * MAX_COLS) >= from ? k + step : k
+      vals[i++] = v
+    }
+    map.clear()
+    for (let j = 0; j < i; j++) map.set(keys[j], vals[j])
+    return
+  }
+  const keys = new Float64Array(moving)
+  const vals: V[] = new Array(moving)
+  let i = 0
+  for (const [k, v] of map) {
+    const r = Math.floor(k / MAX_COLS)
+    if ((rows ? r : k - r * MAX_COLS) >= from) {
+      keys[i] = k
+      vals[i++] = v
+    }
+  }
+  for (let j = 0; j < i; j++) map.delete(keys[j])
+  for (let j = 0; j < i; j++) map.set(keys[j] + step, vals[j])
 }
 
 function shiftIndexMap<V>(map: Map<number, V>, from: number, delta: number): void {

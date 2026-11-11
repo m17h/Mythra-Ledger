@@ -21,6 +21,67 @@ export function defaultSheetProps(name: string): SheetProps {
 }
 
 /**
+ * Cell storage that tracks its own bounding box, so `usedRange()` is O(1) instead of a scan of
+ * every cell (which costs ~100ms on a 4M-cell sheet and used to run after every edit).
+ * Adding a cell grows the box; deleting a cell on its edge marks it stale (rescanned lazily).
+ */
+export class CellMap extends Map<number, Cell> {
+  private minR = Infinity
+  private maxR = -1
+  private minC = Infinity
+  private maxC = -1
+  private stale = false
+
+  override set(key: number, cell: Cell): this {
+    if (!this.stale) {
+      const row = Math.floor(key / MAX_COLS)
+      const col = key - row * MAX_COLS
+      if (row < this.minR) this.minR = row
+      if (row > this.maxR) this.maxR = row
+      if (col < this.minC) this.minC = col
+      if (col > this.maxC) this.maxC = col
+    }
+    return super.set(key, cell)
+  }
+
+  override delete(key: number): boolean {
+    const had = super.delete(key)
+    if (had && !this.stale) {
+      const row = Math.floor(key / MAX_COLS)
+      const col = key - row * MAX_COLS
+      if (row === this.minR || row === this.maxR || col === this.minC || col === this.maxC) this.stale = true
+    }
+    return had
+  }
+
+  override clear(): void {
+    super.clear()
+    this.minR = this.minC = Infinity
+    this.maxR = this.maxC = -1
+    this.stale = false
+  }
+
+  /** Bounding box of all stored cells (empty-but-styled ones included), or null. */
+  bounds(): RangeAddress | null {
+    if (this.stale) {
+      this.stale = false
+      this.minR = this.minC = Infinity
+      this.maxR = this.maxC = -1
+      for (const key of this.keys()) {
+        const row = Math.floor(key / MAX_COLS)
+        const col = key - row * MAX_COLS
+        if (row < this.minR) this.minR = row
+        if (row > this.maxR) this.maxR = row
+        if (col < this.minC) this.minC = col
+        if (col > this.maxC) this.maxC = col
+      }
+    }
+    if (this.maxR < 0 || this.size === 0) return null
+    return { start: { row: this.minR, col: this.minC }, end: { row: this.maxR, col: this.maxC } }
+  }
+}
+
+/**
  * Raw sheet storage. Methods on this class do NOT record undo history and do
  * NOT emit change events — all user-visible mutations must go through
  * `Workbook` mutation methods (inside `workbook.transact`). Read freely.
@@ -31,7 +92,7 @@ export class Sheet {
   readonly id: string
   props: SheetProps
   /** Sparse cell storage keyed by cellKey(row, col). */
-  readonly cells = new Map<number, Cell>()
+  readonly cells = new CellMap()
   readonly rowHeights = new Map<number, number>()
   readonly colWidths = new Map<number, number>()
   readonly hiddenRows = new Set<number>()
@@ -76,20 +137,7 @@ export class Sheet {
 
   /** Bounding box of all non-empty cells, or null when the sheet is empty. */
   usedRange(): RangeAddress | null {
-    let minR = Infinity
-    let minC = Infinity
-    let maxR = -1
-    let maxC = -1
-    for (const key of this.cells.keys()) {
-      const row = Math.floor(key / MAX_COLS)
-      const col = key % MAX_COLS
-      if (row < minR) minR = row
-      if (row > maxR) maxR = row
-      if (col < minC) minC = col
-      if (col > maxC) maxC = col
-    }
-    if (maxR < 0) return null
-    return { start: { row: minR, col: minC }, end: { row: maxR, col: maxC } }
+    return this.cells.bounds()
   }
 
   /** Iterate non-empty cells inside a range (efficient for sparse sheets). */

@@ -49,6 +49,14 @@ export type DialogState =
   | { type: 'unhideSheet' }
   | { type: 'message'; title: string; message: string; buttons?: string[]; onResult?: (button: string) => void }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }
+  | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'design' | 'data' }
+  | { type: 'sparklines'; sparkType: 'line' | 'column' | 'winLoss' }
+  | { type: 'pageSetup'; tab?: 'page' | 'margins' | 'headerFooter' | 'sheet' }
+  | { type: 'spelling' }
+  | { type: 'functionArgs'; name: string; args?: string[]; replace?: { start: number; end: number } }
+  | { type: 'goalSeek' }
+  | { type: 'pivotCreate'; pivotId?: string }
+  | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number }
 
 export type MenuKind = 'cell' | 'rowHeader' | 'colHeader' | 'sheetTab' | 'custom'
 
@@ -102,7 +110,9 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'formulas' | 'data' | 'view'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'pictureFormat' | 'sparkline' | 'pivotAnalyze'
+  /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */
+  showPageBreaks: boolean
   ribbonCollapsed: boolean
   /** Format painter: style snapshot to apply on next selection. */
   painter: { styles: number[][]; sticky: boolean } | null
@@ -139,6 +149,7 @@ export const useUi = create<UiState>((set, get) => ({
   status: null,
   calculating: false,
   lastFill: null,
+  showPageBreaks: false,
   set: (patch) => set(patch),
   setEditing: (editing) => set({ editing }),
   patchEditing: (p) => {

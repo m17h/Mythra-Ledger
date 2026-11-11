@@ -15,7 +15,10 @@ export const APP_COMMANDS = [
   'format.conditional', 'format.autofitCols', 'format.autofitRows',
   'data.sortAsc', 'data.sortDesc', 'data.sortCustom', 'data.filter', 'data.validation', 'data.removeDuplicates',
   'data.textToColumns', 'formulas.recalc', 'formulas.names', 'formulas.showFormulas',
-  'claude.newChat', 'claude.focus', 'app.settings'
+  'claude.newChat', 'claude.focus', 'app.settings',
+  'file.exportPdf', 'layout.pageSetup', 'layout.setPrintArea', 'layout.clearPrintArea', 'layout.insertPageBreak',
+  'layout.removePageBreak', 'layout.resetPageBreaks', 'layout.printTitles', 'view.pageBreaks',
+  'review.spelling', 'review.newComment', 'review.deleteComment', 'review.protectSheet'
 ] as const
 
 export type AppCommand = (typeof APP_COMMANDS)[number]

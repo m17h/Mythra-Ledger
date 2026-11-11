@@ -5,6 +5,10 @@ import { attachSession, loadRecentFiles, openInWindow, registerFileIpc, supporte
 import { installMenu } from './menu'
 import { registerQuitHandler } from './quit'
 import { initialBounds, rememberBounds } from './windows/bounds'
+import { loadTheme, registerThemeIpc, windowBackground } from './theme'
+import { registerRecoveryIpc, trackRecoveryWindow } from './recovery'
+import { registerPrintIpc } from './print'
+import { attachSpellMenu, registerSpellIpc } from './spell'
 
 const earlyFiles: string[] = []
 let windowsReady = false
@@ -14,10 +18,10 @@ function argvFiles(argv: string[], cwd = process.cwd()): string[] {
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     ...initialBounds(), minWidth: 900, minHeight: 600, title: 'Untitled — Cellar', show: false,
-    backgroundColor: '#f3f4f6',
-    webPreferences: { preload: join(import.meta.dirname, '../preload/index.mjs'), sandbox: false, contextIsolation: true, nodeIntegration: false }
+    backgroundColor: windowBackground(),
+    webPreferences: { preload: join(import.meta.dirname, '../preload/index.mjs'), sandbox: false, contextIsolation: true, nodeIntegration: false, spellcheck: true }
   })
-  attachSession(win); rememberBounds(win)
+  attachSession(win); rememberBounds(win); trackRecoveryWindow(win); attachSpellMenu(win)
   win.on('ready-to-show', () => win.show())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => { if (url !== win.webContents.getURL()) event.preventDefault() })
@@ -45,6 +49,7 @@ else {
   void app.whenReady().then(async () => {
     registerClaudeIpc()
     registerFileIpc(createWindow)
+    loadTheme(); registerThemeIpc(); registerRecoveryIpc(createWindow); registerPrintIpc(); registerSpellIpc()
     await loadRecentFiles(() => installMenu(createWindow))
     installMenu(createWindow)
     const win = createWindow()

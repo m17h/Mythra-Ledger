@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto'
 import type { DirtyQuery, DirtyResponse, DocumentState } from '../../preload/app'
 import type { AppCommand } from '../../shared/appCommands'
 import { ipcOwner as owner } from '../security'
+import { markApprovedClose } from '../recovery'
+import { registerImageIpc } from './images'
 
 interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
 const sessions = new Map<number, Session>()
@@ -88,7 +90,7 @@ export function attachSession(win: BrowserWindow): void {
     event.preventDefault()
     if (state.checking) return
     state.checking = true
-    void confirmDiscard(win).then(ok => { if (ok && !win.isDestroyed()) { state.bypassClose = true; win.close() } }).catch(error => console.error('Could not close document:', error)).finally(() => { state.checking = false })
+    void confirmDiscard(win).then(ok => { if (ok && !win.isDestroyed()) { state.bypassClose = true; markApprovedClose(win.id); win.close() } }).catch(error => console.error('Could not close document:', error)).finally(() => { state.checking = false })
   })
   win.on('closed', () => {
     sessions.delete(win.id)
@@ -130,7 +132,7 @@ async function checkDiscard(win: BrowserWindow): Promise<boolean> {
   const result = await askRenderer(win, 'save')
   return result?.saved === true && result.dirty === false
 }
-export function bypassAllClose(): void { for (const state of sessions.values()) state.bypassClose = true }
+export function bypassAllClose(): void { for (const [id, state] of sessions) { state.bypassClose = true; markApprovedClose(id) } }
 
 export function registerFileIpc(createWindow: () => BrowserWindow): void {
   // send() has no rejection channel: silently reject untrusted frames rather
@@ -197,4 +199,5 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     await atomicWrite(valid, text); return valid
   })
   ipcMain.handle('files:recent', event => { owner(event); return getRecentFiles() })
+  registerImageIpc()
 }

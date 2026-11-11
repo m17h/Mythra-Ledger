@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Workbook } from './workbook'
+import { PartialLoadError, Workbook } from './workbook'
+import { Sheet } from './sheet'
 import { parseRange } from './address'
 import * as cmd from '../commands'
 
@@ -163,5 +164,40 @@ describe('dates', () => {
     expect(serialToParts(45292).weekday).toBe(1) // 2024-01-01 was a Monday
     expect(serialToParts(60)).toMatchObject({ year: 1900, month: 2, day: 29 })
     expect(serialToParts(61)).toMatchObject({ year: 1900, month: 3, day: 1 })
+  })
+})
+
+describe('bounded-rollback loads', () => {
+  it('withoutHistory always rolls back, however many ops', () => {
+    const wb = new Workbook()
+    const id = wb.sheets[0].id
+    const cap = Workbook.HISTORYLESS_OP_CAP
+    Workbook.HISTORYLESS_OP_CAP = 5
+    try {
+      expect(() => wb.withoutHistory(() => { for (let i = 0; i < 20; i++) wb.setCell(id, i, 0, { value: i }); throw new Error('x') })).toThrow('x')
+      expect(wb.sheets[0].cells.size).toBe(0)
+    } finally {
+      Workbook.HISTORYLESS_OP_CAP = cap
+    }
+  })
+  it('loadWithoutRollback drops ops past the cap and reports a failed load explicitly', () => {
+    const wb = new Workbook({ empty: true })
+    const cap = Workbook.HISTORYLESS_OP_CAP
+    Workbook.HISTORYLESS_OP_CAP = 5
+    try {
+      const s = new Sheet('s1', 'Sheet1')
+      expect(() => wb.loadWithoutRollback(() => { wb.insertSheet(s); for (let i = 0; i < 20; i++) wb.setCell('s1', i, 0, { value: i }); throw new Error('bad file') })).toThrow(PartialLoadError)
+      // under the cap it still rolls back fully
+      const wb2 = new Workbook({ empty: true })
+      expect(() => wb2.loadWithoutRollback(() => { wb2.insertSheet(new Sheet('s2', 'S')); throw new Error('early') })).toThrow('early')
+      expect(wb2.sheets).toHaveLength(0)
+    } finally {
+      Workbook.HISTORYLESS_OP_CAP = cap
+    }
+  })
+  it('refuses documents with history', () => {
+    const wb = new Workbook()
+    wb.setCell(wb.sheets[0].id, 0, 0, { value: 1 })
+    expect(() => wb.loadWithoutRollback(() => 1)).toThrow(/fresh workbooks/)
   })
 })

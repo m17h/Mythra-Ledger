@@ -3,7 +3,7 @@
  * colouring (mirror layer), function autocomplete and signature tooltip.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { listFunctions, type FunctionInfo } from '@core/engine'
+import { argAt, functionArgs, listFunctions, type FunctionInfo } from '@core/engine'
 import { useUi } from '../state/ui'
 import { useDoc } from '../state/doc'
 import { autocompletePrefix, coloredRefs, functionAtCaret } from '../formula/tokens'
@@ -25,6 +25,17 @@ function functions(): FunctionInfo[] {
 export function findFunction(name: string): FunctionInfo | undefined {
   const up = name.toUpperCase()
   return functions().find((f) => f.name.toUpperCase() === up)
+}
+
+/** The current argument's description under the signature (like Excel's argument tooltip). */
+function ArgHelp({ name, index }: { name: string; index: number }): React.JSX.Element | null {
+  const help = useMemo(() => argAt(functionArgs(name), index), [name, index])
+  if (!help) return null
+  return (
+    <div className="fx-arg-desc">
+      <b>{help.displayName}</b> {help.arg.description}
+    </div>
+  )
 }
 
 interface Props {
@@ -183,7 +194,8 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
           ref={ta}
           className="fx-textarea"
           defaultValue={text}
-          spellCheck={false}
+          // Native spellcheck (squiggles + right-click suggestions) for text, never for formulas.
+          spellCheck={!/^[=+\-@]/.test(text)}
           autoComplete="off"
           aria-label={ariaLabel}
           onKeyDown={onKeyDown}
@@ -227,6 +239,7 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
               </span>
             ))}
             {sigParts.tail}
+            <ArgHelp name={sig.info.name} index={sig.arg} />
           </div>
         )}
       </FormulaPopup>

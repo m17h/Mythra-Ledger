@@ -1,0 +1,384 @@
+/**
+ * Renders printed pages as static HTML (absolutely positioned boxes in CSS px at 96 dpi). The same
+ * markup is shown in File › Print's preview and placed in the print-only root for the system print
+ * dialog / PDF export, so what you preview is what prints.
+ *
+ * Every page: header and footer (Excel codes), and up to four blocks (title rows/cols × page body)
+ * plus optional headings. Each block clips its own cells so merges and overflowing text stop at the
+ * block edge, like Excel. Colours are always "light": automatic text is black on white paper.
+ */
+import { colToLetters, type RangeAddress } from '@core/model/address'
+import type { Sheet } from '@core/model/sheet'
+import type { Workbook } from '@core/model/workbook'
+import type { BorderEdge, Cell, CellStyle, PrintSettings } from '@core/model/types'
+import { formatHeaderFooter, type HfRun, type HfSections } from '@core/print/headerFooter'
+import { pageAt, paginate, type PageDef, type PageLayout, type PaginateOptions } from '@core/print/pagination'
+import { paperOf } from '@core/print/paper'
+import { mergeStyle } from '@core/model/styles'
+import { formatted, fontFamily } from '../grid/render'
+import { CfEvaluator } from '../grid/cf'
+
+export interface PrintJobOptions {
+  what: 'active' | 'workbook' | 'selection'
+  ignorePrintArea?: boolean
+  /** 1-based inclusive page range over the whole job. */
+  from?: number
+  to?: number
+}
+
+export interface JobPage {
+  sheet: Sheet
+  layout: PageLayout
+  page: PageDef
+  /** Number printed by &P. */
+  number: number
+  /** First page of its sheet (for "Different first page"). */
+  firstOfSheet: boolean
+}
+
+export interface JobSheet {
+  sheet: Sheet
+  layout: PageLayout
+  /** 0-based index of this sheet's first page within the job. */
+  start: number
+  /** &P number of this sheet's first page. */
+  firstNumber: number
+}
+
+/**
+ * A print job is compact: per-sheet layouts (row/column bands) and a page count. Pages are produced
+ * on demand (jobPage / pagesInRange), so even a huge selection costs only its bands, not its pages.
+ */
+export interface PrintJob { sheets: JobSheet[]; total: number }
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const px = (n: number) => `${Math.round(n * 100) / 100}px`
+
+/** Lay out the job (cheap: bands only, no page list and no HTML). */
+export function buildJob(wb: Workbook, activeSheetId: string, selection: RangeAddress[], opts: PrintJobOptions): PrintJob {
+  const list = opts.what === 'workbook' ? wb.sheets.filter((s) => !s.props.hidden) : [wb.getSheet(activeSheetId) ?? wb.sheets[0]]
+  const sheets: JobSheet[] = []
+  let total = 0, next = 1
+  for (const sheet of list) {
+    const po: PaginateOptions = { ignorePrintArea: opts.ignorePrintArea }
+    if (opts.what === 'selection') po.areas = selection
+    const layout = paginate(sheet, sheet.props.print, po)
+    const firstNumber = sheet.props.print?.firstPageNumber ?? next
+    sheets.push({ sheet, layout, start: total, firstNumber })
+    total += layout.pageCount
+    next = firstNumber + layout.pageCount
+  }
+  return { sheets, total }
+}
+
+/** The job's page at 0-based `index` (null when out of range). */
+export function jobPage(job: PrintJob, index: number): JobPage | null {
+  if (!Number.isInteger(index) || index < 0 || index >= job.total) return null
+  for (const js of job.sheets) {
+    const local = index - js.start
+    if (local < 0 || local >= js.layout.pageCount) continue
+    const page = pageAt(js.layout, local)
+    return page ? { sheet: js.sheet, layout: js.layout, page, number: js.firstNumber + local, firstOfSheet: local === 0 } : null
+  }
+  return null
+}
+
+/** Number of pages in a 1-based inclusive page range (no pages are built). */
+export function rangeCount(job: PrintJob, from?: number, to?: number): number {
+  const a = Math.max(1, from ?? 1), b = Math.min(job.total, to ?? job.total)
+  return Math.max(0, b - a + 1)
+}
+
+/** Pages within the requested page range (1-based, inclusive), at most `limit` of them. */
+export function pagesInRange(job: PrintJob, from?: number, to?: number, limit = Infinity): JobPage[] {
+  const a = Math.max(1, from ?? 1), b = Math.min(job.total, to ?? job.total, a - 1 + limit)
+  const out: JobPage[] = []
+  for (let i = a - 1; i < b; i++) out.push(jobPage(job, i)!)
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// geometry helpers
+// ---------------------------------------------------------------------------
+
+interface Axis { from: number; to: number; pos: number[]; size: number }
+function axis(from: number, to: number, size: (i: number) => number): Axis {
+  const pos: number[] = []
+  let t = 0
+  for (let i = from; i <= to; i++) { pos.push(t); t += size(i) }
+  return { from, to, pos, size: t }
+}
+/** Offset of line `i` relative to the axis start (works outside the axis too, for merges). */
+function offset(a: Axis, i: number, size: (i: number) => number): number {
+  if (i >= a.from && i <= a.to) return a.pos[i - a.from]
+  let t = 0
+  if (i < a.from) { for (let k = i; k < a.from; k++) t -= size(k); return t }
+  t = a.size
+  for (let k = a.to + 1; k < i; k++) t += size(k)
+  return t
+}
+
+function edgeCss(e: BorderEdge): string {
+  const color = e.color ?? '#000000'
+  switch (e.style) {
+    case 'medium': return `2px solid ${color}`
+    case 'thick': return `3px solid ${color}`
+    case 'double': return `3px double ${color}`
+    case 'dashed': return `1px dashed ${color}`
+    case 'mediumDashed': case 'mediumDashDot': case 'mediumDashDotDot': case 'slantDashDot': return `2px dashed ${color}`
+    case 'dotted': case 'hair': return `1px dotted ${color}`
+    case 'dashDot': case 'dashDotDot': return `1px dashed ${color}`
+    default: return `1px solid ${color}`
+  }
+}
+const edgeWidth = (e: BorderEdge) => (e.style === 'thick' || e.style === 'double' ? 3 : /^medium|slant/.test(e.style) ? 2 : 1)
+
+function fontCss(st: CellStyle, wb: Workbook): string {
+  const f = st.font ?? {}
+  const pt = (f.size ?? wb.props.defaultFont.size) * (f.vertAlign ? 0.75 : 1)
+  const deco = [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].filter(Boolean).join(' ')
+  return `font-family:${esc(fontFamily(f.name, wb.props.defaultFont.name)).replace(/&quot;/g, "'")};font-size:${pt}pt;${f.bold ? 'font-weight:bold;' : ''}${f.italic ? 'font-style:italic;' : ''}${deco ? `text-decoration:${deco};` : ''}${f.underline === 'double' || f.underline === 'doubleAccounting' ? 'text-decoration-style:double;' : ''}`
+}
+
+const isEmpty = (c: Cell | undefined) => !c || (c.formula === undefined && (c.value === null || c.value === ''))
+
+// ---------------------------------------------------------------------------
+// blocks
+// ---------------------------------------------------------------------------
+
+interface BlockCtx { wb: Workbook; sheet: Sheet; print: PrintSettings; cf: CfEvaluator | null }
+
+function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, number], x: number, y: number): { html: string; w: number; h: number } {
+  const { wb, sheet, print } = ctx
+  const rh = (i: number) => sheet.rowHeight(i), cw = (i: number) => sheet.colWidth(i)
+  const ra = axis(rows[0], rows[1], rh), ca = axis(cols[0], cols[1], cw)
+  const parts: string[] = []
+  const merges = sheet.props.merges.filter((m) => m.start.row <= rows[1] && m.end.row >= rows[0] && m.start.col <= cols[1] && m.end.col >= cols[0])
+  const mergeAt = (r: number, c: number) => merges.find((m) => r >= m.start.row && r <= m.end.row && c >= m.start.col && c <= m.end.col)
+  const styleAt = (r: number, c: number) => {
+    const base = wb.styles.get(sheet.styleIdAt(r, c))
+    const res = ctx.cf?.evaluate(r, c) ?? null
+    return { st: res?.style ? mergeStyle(base, res.style) : base, res }
+  }
+
+  // 1. fills (non-merged cells)
+  for (let r = rows[0]; r <= rows[1]; r++) {
+    const h = rh(r)
+    if (!h) continue
+    for (let c = cols[0]; c <= cols[1]; c++) {
+      const w = cw(c)
+      if (!w || mergeAt(r, c)) continue
+      const { st, res } = styleAt(r, c)
+      const fill = res?.fill ?? st.fill?.color
+      if (fill && !print.blackAndWhite) parts.push(`<div class="pp-fill" style="left:${px(ca.pos[c - cols[0]])};top:${px(ra.pos[r - rows[0]])};width:${px(w)};height:${px(h)};background:${esc(fill)}"></div>`)
+    }
+  }
+  // 2. gridlines
+  if (print.gridlines) {
+    for (let c = cols[0]; c <= cols[1] + 1; c++) {
+      if (c <= cols[1] && !cw(c)) continue
+      parts.push(`<div class="pp-gv" style="left:${px(c > cols[1] ? ca.size - 1 : ca.pos[c - cols[0]])};height:${px(ra.size)}"></div>`)
+    }
+    for (let r = rows[0]; r <= rows[1] + 1; r++) {
+      if (r <= rows[1] && !rh(r)) continue
+      parts.push(`<div class="pp-gh" style="top:${px(r > rows[1] ? ra.size - 1 : ra.pos[r - rows[0]])};width:${px(ca.size)}"></div>`)
+    }
+  }
+  // 3. merged cells (covering the gridlines inside them)
+  for (const m of merges) {
+    const mx = offset(ca, m.start.col, cw), my = offset(ra, m.start.row, rh)
+    let w = 0, h = 0
+    for (let c = m.start.col; c <= m.end.col; c++) w += cw(c)
+    for (let r = m.start.row; r <= m.end.row; r++) h += rh(r)
+    const { st, res } = styleAt(m.start.row, m.start.col)
+    const fill = print.blackAndWhite ? '#ffffff' : res?.fill ?? st.fill?.color ?? '#ffffff'
+    const inset = print.gridlines ? 1 : 0
+    parts.push(`<div class="pp-fill" style="left:${px(mx + inset)};top:${px(my + inset)};width:${px(w - inset)};height:${px(h - inset)};background:${esc(fill)}"></div>`)
+    const cell = sheet.getCell(m.start.row, m.start.col)
+    if (cell && !isEmpty(cell) && !res?.hideValue) parts.push(textBox(ctx, cell, st, mx, my, w, h, mx, mx + w, true))
+    parts.push(bordersOf(st, mx, my, w, h))
+  }
+  // 4. borders, then text (non-merged)
+  for (let r = rows[0]; r <= rows[1]; r++) {
+    const h = rh(r)
+    if (!h) continue
+    const y0 = ra.pos[r - rows[0]]
+    for (let c = cols[0]; c <= cols[1]; c++) {
+      const w = cw(c)
+      if (!w || mergeAt(r, c)) continue
+      const x0 = ca.pos[c - cols[0]]
+      const { st, res } = styleAt(r, c)
+      if (st.border) parts.push(bordersOf(st, x0, y0, w, h))
+      const cell = sheet.getCell(r, c)
+      if (!cell || isEmpty(cell) || res?.hideValue) continue
+      // Text spills into empty neighbours (not for numbers, wrapped or filled text), as on screen.
+      let left = x0, right = x0 + w
+      const al = st.alignment ?? {}
+      const fv = formatted(cell, st.numberFormat)
+      const spills = typeof cell.value === 'string' && !al.wrapText && !al.shrinkToFit && al.horizontal !== 'fill' && !fv.fill
+      if (spills) {
+        const h0 = al.horizontal && al.horizontal !== 'general' ? al.horizontal : fv.align
+        if (h0 === 'left' || h0 === 'center' || h0 === 'justify' || h0 === 'distributed') for (let k = c + 1; k <= cols[1] && isEmpty(sheet.getCell(r, k)) && !mergeAt(r, k); k++) right += cw(k)
+        if (h0 === 'right' || h0 === 'center') for (let k = c - 1; k >= cols[0] && isEmpty(sheet.getCell(r, k)) && !mergeAt(r, k); k--) left -= cw(k)
+        if (h0 === 'center') { const half = Math.min(x0 - left, right - x0 - w); left = x0 - half; right = x0 + w + half }
+      }
+      parts.push(textBox(ctx, cell, st, x0, y0, w, h, left, right, false))
+    }
+  }
+  // 5. pictures anchored in this block
+  for (const im of sheet.props.images) {
+    const a = im.anchor
+    if (a.to.row < rows[0] || a.from.row > rows[1] || a.to.col < cols[0] || a.from.col > cols[1]) continue
+    const ix = offset(ca, a.from.col, cw) + (a.from.dx ?? 0), iy = offset(ra, a.from.row, rh) + (a.from.dy ?? 0)
+    const ex = offset(ca, a.to.col, cw) + (a.to.dx ?? 0), ey = offset(ra, a.to.row, rh) + (a.to.dy ?? 0)
+    if (!/^data:image\//.test(im.src)) continue
+    parts.push(`<img class="pp-img" alt="" src="${esc(im.src)}" style="left:${px(ix)};top:${px(iy)};width:${px(Math.max(1, ex - ix))};height:${px(Math.max(1, ey - iy))}">`)
+  }
+  return { html: `<div class="pp-block" style="left:${px(x)};top:${px(y)};width:${px(ca.size)};height:${px(ra.size)}">${parts.join('')}</div>`, w: ca.size, h: ra.size }
+}
+
+function bordersOf(st: CellStyle, x: number, y: number, w: number, h: number): string {
+  const b = st.border
+  if (!b) return ''
+  let out = ''
+  if (b.top) out += `<div class="pp-b" style="left:${px(x)};top:${px(y - Math.floor(edgeWidth(b.top) / 2))};width:${px(w + 1)};border-top:${edgeCss(b.top)}"></div>`
+  if (b.bottom) out += `<div class="pp-b" style="left:${px(x)};top:${px(y + h - Math.ceil(edgeWidth(b.bottom) / 2))};width:${px(w + 1)};border-top:${edgeCss(b.bottom)}"></div>`
+  if (b.left) out += `<div class="pp-b" style="left:${px(x - Math.floor(edgeWidth(b.left) / 2))};top:${px(y)};height:${px(h + 1)};border-left:${edgeCss(b.left)}"></div>`
+  if (b.right) out += `<div class="pp-b" style="left:${px(x + w - Math.ceil(edgeWidth(b.right) / 2))};top:${px(y)};height:${px(h + 1)};border-left:${edgeCss(b.right)}"></div>`
+  return out
+}
+
+function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: number, w: number, h: number, left: number, right: number, merged: boolean): string {
+  const fv = formatted(cell, st.numberFormat)
+  const al = st.alignment ?? {}
+  const horiz = al.horizontal && al.horizontal !== 'general' ? al.horizontal : fv.align
+  const ta = horiz === 'centerContinuous' || horiz === 'distributed' ? 'center' : horiz === 'fill' ? 'left' : horiz
+  const va = al.vertical === 'top' ? 'flex-start' : al.vertical === 'middle' || al.vertical === 'justify' || al.vertical === 'distributed' ? 'center' : 'flex-end'
+  const color = ctx.print.blackAndWhite ? '#000000' : fv.color ?? st.font?.color ?? '#000000'
+  const indent = (al.indent ?? 0) * 9
+  const pad = `padding:0 ${px(2 + (ta === 'right' ? indent : 0))} 1px ${px(2 + (ta === 'left' ? indent : 0))};`
+  let text = fv.text
+  if (cell.value === true || cell.value === false) text = text.toUpperCase()
+  const wrap = !!al.wrapText
+  let inner: string
+  if (fv.fill && !wrap) {
+    inner = `<span class="pp-fillrow"><span>${esc(text.slice(0, fv.fill.index))}</span><span>${esc(text.slice(fv.fill.index))}</span></span>`
+  } else inner = `<span class="pp-t">${esc(text)}</span>`
+  const rot = al.textRotation
+  const rotate = rot && rot !== 0 ? rot === 255 ? 'writing-mode:vertical-rl;text-orientation:upright;' : '' : ''
+  const transform = rot && rot !== 255 ? `transform:rotate(${rot <= 90 ? -rot : rot - 90}deg);` : ''
+  return `<div class="pp-cell${wrap ? ' wrap' : ''}" style="left:${px(merged ? x0 : left)};top:${px(y0)};width:${px(merged ? w : right - left)};height:${px(h)};justify-content:${ta === 'left' ? 'flex-start' : ta === 'right' ? 'flex-end' : ta === 'justify' ? 'stretch' : 'center'};align-items:${va};text-align:${ta === 'justify' ? 'justify' : ta};${pad}color:${esc(color)};${fontCss(st, ctx.wb)}${rotate}${transform}${st.font?.vertAlign === 'superscript' ? 'vertical-align:super;' : ''}">${inner}</div>`
+}
+
+function headingsBlock(kind: 'cols' | 'rows', sheet: Sheet, segs: [number, number][], x: number, y: number, size: number): string {
+  const out: string[] = []
+  let t = 0
+  for (const [a, b] of segs) for (let i = a; i <= b; i++) {
+    const s = kind === 'cols' ? sheet.colWidth(i) : sheet.rowHeight(i)
+    if (!s) continue
+    const label = kind === 'cols' ? colToLetters(i) : String(i + 1)
+    out.push(kind === 'cols'
+      ? `<div class="pp-head" style="left:${px(t)};top:0;width:${px(s)};height:${px(size)}">${label}</div>`
+      : `<div class="pp-head" style="left:0;top:${px(t)};width:${px(size)};height:${px(s)}">${label}</div>`)
+    t += s
+  }
+  return `<div class="pp-block" style="left:${px(x)};top:${px(y)};width:${px(kind === 'cols' ? t : size)};height:${px(kind === 'cols' ? size : t)}">${out.join('')}</div>`
+}
+
+function runsHtml(runs: HfRun[], k = 1): string {
+  return runs.map((r) => {
+    const css = `${r.font ? `font-family:'${esc(r.font)}';` : ''}${r.size ? `font-size:${r.size * k}pt;` : ''}${r.bold ? 'font-weight:bold;' : r.bold === false ? 'font-weight:normal;' : ''}${r.italic ? 'font-style:italic;' : ''}${r.underline ? 'text-decoration:underline;' : ''}${r.strike ? 'text-decoration:line-through;' : ''}${r.color ? `color:${esc(r.color)};` : ''}${r.vertAlign ? `vertical-align:${r.vertAlign === 'superscript' ? 'super' : 'sub'};font-size:smaller;` : ''}`
+    return css ? `<span style="${css}">${esc(r.text)}</span>` : esc(r.text)
+  }).join('')
+}
+
+/** `k` scales the text (Scale with document). */
+function hfHtml(s: HfSections, cls: string, style: string, k = 1): string {
+  if (!s.left.length && !s.center.length && !s.right.length) return ''
+  return `<div class="pp-hf ${cls}" style="${style}${k !== 1 ? `font-size:${11 * k}pt;` : ''}"><div class="l">${runsHtml(s.left, k)}</div><div class="c">${runsHtml(s.center, k)}</div><div class="r">${runsHtml(s.right, k)}</div></div>`
+}
+
+export interface RenderContext {
+  wb: Workbook
+  fileName: string
+  filePath: string | null
+  total: number
+  now?: Date
+  /** Document version (bumps on every edit/recalc); conditional-format results are cached per version. */
+  version?: number
+}
+
+const cfCache = new WeakMap<Sheet, { rules: unknown; version: number; cf: CfEvaluator }>()
+function cfFor(wb: Workbook, sheet: Sheet, version: number | undefined): CfEvaluator | null {
+  if (!sheet.props.conditionalFormats.length) return null
+  const hit = cfCache.get(sheet)
+  // Results depend on cell values (top 10, averages, …): reuse only within one document version.
+  if (version !== undefined && hit && hit.rules === sheet.props.conditionalFormats && hit.version === version) return hit.cf
+  const cf = new CfEvaluator(wb, sheet)
+  if (version !== undefined) cfCache.set(sheet, { rules: sheet.props.conditionalFormats, version, cf })
+  return cf
+}
+
+/** Header/footer left/right inset when "Align with page margins" is off (Excel's default margin). */
+const HF_FIXED_INSET = 0.7
+
+/** HTML for one printed page (a fixed-size .pp-page box). */
+export function renderPage(jp: JobPage, rc: RenderContext): string {
+  const { sheet, layout, page } = jp
+  const print = sheet.props.print ?? {}
+  const wb = rc.wb
+  const m = layout.margins, P = 96
+  const ctx: BlockCtx = { wb, sheet, print, cf: cfFor(wb, sheet, rc.version) }
+  const s = layout.scale
+  const headW = print.headings ? layout.heading.width : 0, headH = print.headings ? layout.heading.height : 0
+  const colSegs: [number, number][] = [...(page.titleCols ? [page.titleCols] : []), page.cols]
+  const rowSegs: [number, number][] = [...(page.titleRows ? [page.titleRows] : []), page.rows]
+  const blocks: string[] = []
+  let bodyW = 0, bodyH = 0
+  let y = headH
+  for (const rs of rowSegs) {
+    let x = headW, h = 0
+    for (const cs of colSegs) {
+      const b = renderBlock(ctx, rs, cs, x, y)
+      blocks.push(b.html)
+      x += b.w; h = b.h
+    }
+    bodyW = x; y += h
+  }
+  bodyH = y
+  if (print.headings) {
+    blocks.push(headingsBlock('cols', sheet, colSegs, headW, 0, headH))
+    blocks.push(headingsBlock('rows', sheet, rowSegs, 0, headH, headW))
+    blocks.push(`<div class="pp-head" style="left:0;top:0;width:${px(headW)};height:${px(headH)}"></div>`)
+  }
+  const cw = layout.content.width, ch = layout.content.height
+  const ox = print.centerHorizontally ? Math.max(0, (cw - bodyW * s) / 2) : 0
+  const oy = print.centerVertically ? Math.max(0, (ch - bodyH * s) / 2) : 0
+  const pick = (base?: string, first?: string, even?: string) => (print.differentFirst && jp.firstOfSheet ? first : print.differentOddEven && jp.number % 2 === 0 ? even : base)
+  const hctx = { page: jp.number, pages: rc.total, sheet: sheet.name, file: rc.fileName, path: rc.filePath, now: rc.now }
+  const header = formatHeaderFooter(pick(print.header, print.firstHeader, print.evenHeader), hctx)
+  const footer = formatHeaderFooter(pick(print.footer, print.firstFooter, print.evenFooter), hctx)
+  // Align with page margins (default): headers line up with the sheet's left/right margins.
+  const align = print.hfAlignWithMargins !== false
+  const sideStyle = `left:${px((align ? m.left : HF_FIXED_INSET) * P)};right:${px((align ? m.right : HF_FIXED_INSET) * P)};`
+  // Scale with document (default): header text scales with the print scale.
+  const k = print.hfScaleWithDoc !== false ? s : 1
+  const paper = paperOf(print)
+  return `<div class="pp-page${print.blackAndWhite ? ' bw' : ''}" data-paper="${paper.code}-${print.orientation ?? 'portrait'}" style="width:${px(layout.paper.width)};height:${px(layout.paper.height)}">`
+    + hfHtml(header, 'pp-header', `${sideStyle}top:${px(m.header * P)};`, k)
+    + `<div class="pp-content" style="left:${px(m.left * P)};top:${px(m.top * P)};width:${px(cw)};height:${px(ch)}"><div class="pp-sheet" style="left:${px(ox)};top:${px(oy)};width:${px(bodyW)};height:${px(bodyH)};transform:scale(${s})">${blocks.join('')}</div></div>`
+    + hfHtml(footer, 'pp-footer', `${sideStyle}bottom:${px(m.footer * P)};`, k)
+    + '</div>'
+}
+
+/** Distinct page sizes in a job, for named CSS @page rules. */
+export function pageSizes(pages: JobPage[]): { key: string; width: number; height: number }[] {
+  const out = new Map<string, { key: string; width: number; height: number }>()
+  for (const p of pages) {
+    const print = p.sheet.props.print
+    const key = `${paperOf(print).code}-${print?.orientation ?? 'portrait'}`
+    if (!out.has(key)) out.set(key, { key, width: p.layout.paper.width / 96, height: p.layout.paper.height / 96 })
+  }
+  return [...out.values()]
+}
+

@@ -44,6 +44,8 @@ export interface RefInfo {
   ac1: boolean
   ar2: boolean
   ac2: boolean
+  /** Trim-range operator on a range: `A1.:A9` leading, `A1:.A9` trailing, `A1.:.A9` all (blank edge rows/cols are dropped). */
+  trim?: 'leading' | 'trailing' | 'all'
 }
 
 export interface Token {
@@ -66,7 +68,7 @@ export interface Token {
   error?: string
 }
 
-const ERROR_LITERALS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA']
+const ERROR_LITERALS = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA', '#CONNECT!', '#BLOCKED!', '#BUSY!']
 
 const WORD_CHAR = /[A-Za-z0-9_.\\? -￿]/
 const NAME_START = /[A-Za-z_\\ -￿]/
@@ -78,8 +80,12 @@ function colFromLetters(s: string): number {
 }
 
 const CELL_RE = /^(\$?)([A-Za-z]{1,3})(\$?)([0-9]{1,7})/
-const COLS_RE = /^(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})/
-const ROWS_RE = /^(\$?)([0-9]{1,7}):(\$?)([0-9]{1,7})/
+const COLS_RE = /^(\$?)([A-Za-z]{1,3})(\.?):(\.?)(\$?)([A-Za-z]{1,3})/
+const ROWS_RE = /^(\$?)([0-9]{1,7})(\.?):(\.?)(\$?)([0-9]{1,7})/
+
+function trimKind(lead: boolean, trail: boolean): RefInfo['trim'] {
+  return lead && trail ? 'all' : lead ? 'leading' : trail ? 'trailing' : undefined
+}
 
 interface CellMatch {
   len: number
@@ -114,15 +120,22 @@ function matchReference(s: string, i: number): { len: number; info: Omit<RefInfo
   }
   const a = matchCellLoose(s, i)
   if (a) {
-    // range A1:B2 ?
-    if (s[i + a.len] === ':') {
-      const b = matchCell(s, i + a.len + 1)
+    // range A1:B2 ? (optionally with trim dots: A1.:B2, A1:.B2, A1.:.B2)
+    let p = i + a.len
+    const lead = s[p] === '.' && s[p + 1] === ':'
+    if (lead) p++
+    if (s[p] === ':') {
+      const trail = s[p + 1] === '.'
+      const q = p + 1 + (trail ? 1 : 0)
+      const b = matchCell(s, q)
       if (b) {
         const swapR = b.row < a.row
         const swapC = b.col < a.col
+        const trim = trimKind(lead, trail)
         return {
-          len: a.len + 1 + b.len,
+          len: q + b.len - i,
           info: {
+            ...(trim ? { trim } : {}),
             kind: 'range',
             r1: swapR ? b.row : a.row,
             r2: swapR ? a.row : b.row,
@@ -144,18 +157,20 @@ function matchReference(s: string, i: number): { len: number; info: Omit<RefInfo
       }
     }
   }
-  const cm = COLS_RE.exec(s.slice(i, i + 9))
+  const cm = COLS_RE.exec(s.slice(i, i + 11))
   if (cm) {
     const end = i + cm[0].length
     const next = s[end]
     if (!(next !== undefined && (WORD_CHAR.test(next) || next === '(' || next === '!'))) {
       const x = colFromLetters(cm[2])
-      const y = colFromLetters(cm[4])
+      const y = colFromLetters(cm[6])
       if (x >= 0 && y >= 0 && x < MAX_COLS && y < MAX_COLS) {
         const sw = y < x
+        const trim = trimKind(cm[3] === '.', cm[4] === '.')
         return {
           len: cm[0].length,
           info: {
+            ...(trim ? { trim } : {}),
             kind: 'cols',
             r1: 0,
             r2: MAX_ROWS - 1,
@@ -163,25 +178,27 @@ function matchReference(s: string, i: number): { len: number; info: Omit<RefInfo
             c2: sw ? x : y,
             ar1: false,
             ar2: false,
-            ac1: sw ? cm[3] === '$' : cm[1] === '$',
-            ac2: sw ? cm[1] === '$' : cm[3] === '$'
+            ac1: sw ? cm[5] === '$' : cm[1] === '$',
+            ac2: sw ? cm[1] === '$' : cm[5] === '$'
           }
         }
       }
     }
   }
-  const rm = ROWS_RE.exec(s.slice(i, i + 17))
+  const rm = ROWS_RE.exec(s.slice(i, i + 19))
   if (rm) {
     const end = i + rm[0].length
     const next = s[end]
     if (!(next !== undefined && (WORD_CHAR.test(next) || next === '(' || next === '!' || next === ':'))) {
       const x = parseInt(rm[2], 10) - 1
-      const y = parseInt(rm[4], 10) - 1
+      const y = parseInt(rm[6], 10) - 1
       if (x >= 0 && y >= 0 && x < MAX_ROWS && y < MAX_ROWS) {
         const sw = y < x
+        const trim = trimKind(rm[3] === '.', rm[4] === '.')
         return {
           len: rm[0].length,
           info: {
+            ...(trim ? { trim } : {}),
             kind: 'rows',
             c1: 0,
             c2: MAX_COLS - 1,
@@ -189,8 +206,8 @@ function matchReference(s: string, i: number): { len: number; info: Omit<RefInfo
             r2: sw ? x : y,
             ac1: false,
             ac2: false,
-            ar1: sw ? rm[3] === '$' : rm[1] === '$',
-            ar2: sw ? rm[1] === '$' : rm[3] === '$'
+            ar1: sw ? rm[5] === '$' : rm[1] === '$',
+            ar2: sw ? rm[1] === '$' : rm[5] === '$'
           }
         }
       }
@@ -497,17 +514,18 @@ export function formatRefInfo(info: RefInfo, quote: (name: string) => string): s
   }
   const col = (c: number, abs: boolean) => (abs ? '$' : '') + colLetters(c)
   const row = (r: number, abs: boolean) => (abs ? '$' : '') + (r + 1)
+  const colon = info.trim === 'all' ? '.:.' : info.trim === 'leading' ? '.:' : info.trim === 'trailing' ? ':.' : ':'
   switch (info.kind) {
     case 'error':
       return prefix + '#REF!'
     case 'cell':
       return prefix + col(info.c1, info.ac1) + row(info.r1, info.ar1)
     case 'range':
-      return prefix + col(info.c1, info.ac1) + row(info.r1, info.ar1) + ':' + col(info.c2, info.ac2) + row(info.r2, info.ar2)
+      return prefix + col(info.c1, info.ac1) + row(info.r1, info.ar1) + colon + col(info.c2, info.ac2) + row(info.r2, info.ar2)
     case 'cols':
-      return prefix + col(info.c1, info.ac1) + ':' + col(info.c2, info.ac2)
+      return prefix + col(info.c1, info.ac1) + colon + col(info.c2, info.ac2)
     case 'rows':
-      return prefix + row(info.r1, info.ar1) + ':' + row(info.r2, info.ar2)
+      return prefix + row(info.r1, info.ar1) + colon + row(info.r2, info.ar2)
   }
 }
 
