@@ -1,20 +1,20 @@
 /**
  * Ribbon-style toolbar: Home / Insert / Formulas / Data / View.
  */
-import { useLayoutEffect, useRef, useState } from 'react'
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
-  Eye, FilePlus, Filter, FolderOpen, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
-  ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, Redo2, RefreshCw, Rows3, Save, Scissors,
+  Eye, Filter, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
+  ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, RefreshCw, Rows3, Scissors,
   Search, ShieldCheck, Sigma, Snowflake, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
-  Undo2, WrapText, ZoomIn, ZoomOut, Lock, Hash, ChevronLeft, ChevronRight
+  WrapText, ZoomIn, ZoomOut, Lock, Hash, ChevronDown, ChevronUp
 } from 'lucide-react'
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem } from '../state/ui'
 import { run } from '../commands/registry'
 import { FORMAT_PRESETS, presetFor } from '../format/numfmt'
-import { RButton, RColor, RCombo, RDropdown, RGroup, RRow, RSplit, RStack } from './controls'
+import { RButton, RColor, RCombo, RDropdown, RRow, RSplit, RStack } from './controls'
+import { AdaptiveRibbon, AdaptiveGroup as RGroup } from './AdaptiveRibbon'
 import { focusGrid } from '../grid/controller'
 import { ClaudeLogo } from '../claude/ClaudeLogo'
 
@@ -170,7 +170,7 @@ function HomeTab(): React.JSX.Element {
   const preset = presetFor(st.numberFormat)
   return (
     <>
-      <RGroup label="Clipboard">
+      <RGroup label="Clipboard" icon={ClipboardPaste} priority={-1}>
         <RSplit icon={ClipboardPaste} label="Paste" command="edit.paste" large items={() => [m('Paste', 'edit.paste'), m('Paste Values', 'edit.pasteValues'), m('Paste Formulas', 'edit.pasteFormulas'), m('Paste Formatting', 'edit.pasteFormats'), m('Transpose', 'edit.pasteTranspose'), sep, m('Paste Special…', 'edit.pasteSpecial')]} />
         <RStack>
           <RButton icon={Scissors} label="Cut" command="edit.cut" showLabel />
@@ -185,10 +185,10 @@ function HomeTab(): React.JSX.Element {
           />
         </RStack>
       </RGroup>
-      <RGroup label="Font">
+      <RGroup label="Font" icon={Bold} priority={-1}>
         <RStack>
           <RRow>
-            <RCombo label="Font" width={130} value={f.name ?? wb.props.defaultFont.name} options={FONTS} fontPreview onCommit={(v) => run('format.fontName', v)} />
+            <RCombo label="Font" width={118} value={f.name ?? wb.props.defaultFont.name} options={FONTS} fontPreview onCommit={(v) => run('format.fontName', v)} />
             <RCombo label="Font Size" width={52} value={String(f.size ?? wb.props.defaultFont.size)} options={SIZES} onCommit={(v) => run('format.fontSize', v)} />
             <RButton label="Increase Font Size" command="format.fontGrow"><span className="rb-text-icon">A<sup>▲</sup></span></RButton>
             <RButton label="Decrease Font Size" command="format.fontShrink"><span className="rb-text-icon small">A<sup>▼</sup></span></RButton>
@@ -204,14 +204,14 @@ function HomeTab(): React.JSX.Element {
           </RRow>
         </RStack>
       </RGroup>
-      <RGroup label="Alignment">
+      <RGroup label="Alignment" icon={AlignLeft} priority={-1}>
         <RStack>
           <RRow>
             <RButton icon={AlignVerticalJustifyStart} label="Top Align" command="format.valign" arg="top" active={al.vertical === 'top'} />
             <RButton icon={AlignVerticalJustifyCenter} label="Middle Align" command="format.valign" arg="middle" active={al.vertical === 'middle'} />
             <RButton icon={AlignVerticalJustifyEnd} label="Bottom Align" command="format.valign" arg="bottom" active={!al.vertical || al.vertical === 'bottom'} />
             <RDropdown label="Orientation" items={orientationMenu}><span className="rb-text-icon">ab↗</span></RDropdown>
-            <RButton icon={WrapText} label="Wrap Text" command="format.wrap" active={!!al.wrapText} showLabel />
+            <RButton icon={WrapText} label="Wrap Text" command="format.wrap" active={!!al.wrapText} />
           </RRow>
           <RRow>
             <RButton icon={AlignLeft} label="Align Left" command="format.align" arg="left" active={al.horizontal === 'left'} />
@@ -219,11 +219,11 @@ function HomeTab(): React.JSX.Element {
             <RButton icon={AlignRight} label="Align Right" command="format.align" arg="right" active={al.horizontal === 'right'} />
             <RButton icon={IndentDecrease} label="Decrease Indent" command="format.outdent" />
             <RButton icon={IndentIncrease} label="Increase Indent" command="format.indent" />
-            <RSplit icon={TableCellsMerge} label="Merge & Center" command="format.merge" arg="toggle" active={merged} showLabel items={mergeMenu} />
+            <RSplit icon={TableCellsMerge} label="Merge & Center" command="format.merge" arg="toggle" active={merged} items={mergeMenu} />
           </RRow>
         </RStack>
       </RGroup>
-      <RGroup label="Number">
+      <RGroup label="Number" icon={Hash} priority={-1}>
         <RStack>
           <RRow>
             <RDropdown label={preset?.label ?? 'Custom'} title="Number Format" items={numberMenu} showLabel>
@@ -239,26 +239,27 @@ function HomeTab(): React.JSX.Element {
           </RRow>
         </RStack>
       </RGroup>
-      <RGroup label="Styles">
-        <RDropdown icon={Highlighter} label="Conditional Formatting" large items={cfMenu} />
-        <RDropdown icon={Table} label="Format as Table" large items={() => [m('Format as Table', 'insert.table')]} />
-        <RDropdown icon={Paintbrush} label="Cell Styles" large items={cellStylesMenu} />
+      <RGroup label="Styles" icon={Paintbrush}>
+        <RStack>
+          <RDropdown icon={Highlighter} label="Conditional Formatting" showLabel items={cfMenu} />
+          <RDropdown icon={Table} label="Format as Table" showLabel items={() => [m('Format as Table', 'insert.table')]} />
+          <RDropdown icon={Paintbrush} label="Cell Styles" showLabel items={cellStylesMenu} />
+        </RStack>
       </RGroup>
-      <RGroup label="Cells">
+      <RGroup label="Cells" icon={Rows3} compact>
         <RSplit icon={Plus} label="Insert" command="insert.cells" large items={insertMenu} />
         <RSplit icon={Trash2} label="Delete" command="delete.cells" large items={deleteMenu} />
         <RDropdown icon={Rows3} label="Format" large items={formatMenu} />
       </RGroup>
-      <RGroup label="Editing">
+      <RGroup label="Editing" icon={Search}>
         <RStack>
           <RSplit icon={Sigma} label="AutoSum" command="formulas.autosum" arg="SUM" showLabel items={autosumMenu} />
           <RDropdown icon={Eraser} label="Clear" showLabel items={clearMenu} />
         </RStack>
-        <RDropdown icon={ArrowDownAZ} label="Sort & Filter" large items={sortMenu} />
-        <RDropdown icon={Search} label="Find & Select" large items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo')]} />
-      </RGroup>
-      <RGroup label="Claude">
-        <RButton icon={ClaudeLogo} label="Ask Claude" command="claude.focus" large />
+        <RStack>
+          <RDropdown icon={ArrowDownAZ} label="Sort & Filter" showLabel items={sortMenu} />
+          <RDropdown icon={Search} label="Find & Select" showLabel items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo')]} />
+        </RStack>
       </RGroup>
     </>
   )
@@ -267,13 +268,13 @@ function HomeTab(): React.JSX.Element {
 function InsertTab(): React.JSX.Element {
   return (
     <>
-      <RGroup label="Tables">
+      <RGroup label="Tables" icon={Table}>
         <RButton icon={Table} label="Table" command="insert.table" large />
       </RGroup>
-      <RGroup label="Charts">
+      <RGroup label="Charts" icon={ChartColumn}>
         <RButton icon={ChartColumn} label="Chart" command="insert.chart" large />
       </RGroup>
-      <RGroup label="Cells">
+      <RGroup label="Cells" icon={Rows3} compact>
         <RStack>
           <RButton icon={Rows3} label="Rows Above" command="insert.rowsAbove" showLabel />
           <RButton icon={Rows3} label="Rows Below" command="insert.rowsBelow" showLabel />
@@ -284,11 +285,11 @@ function InsertTab(): React.JSX.Element {
         </RStack>
         <RButton icon={Plus} label="New Sheet" command="insert.sheet" large />
       </RGroup>
-      <RGroup label="Links & Comments">
+      <RGroup label="Links & Comments" icon={Link} compact>
         <RButton icon={Link} label="Link" command="insert.hyperlink" large />
         <RButton icon={MessageSquare} label="Comment" command="insert.comment" large />
       </RGroup>
-      <RGroup label="Function">
+      <RGroup label="Function" icon={SquareFunction}>
         <RButton icon={SquareFunction} label="Insert Function" command="insert.function" large />
       </RGroup>
     </>
@@ -301,18 +302,18 @@ function FormulasTab(): React.JSX.Element {
   const showFormulas = useUi((s) => s.showFormulas)
   return (
     <>
-      <RGroup label="Function Library">
+      <RGroup label="Function Library" icon={SquareFunction} compact>
         <RButton icon={SquareFunction} label="Insert Function" command="insert.function" large />
         <RSplit icon={Sigma} label="AutoSum" command="formulas.autosum" arg="SUM" large items={autosumMenu} />
         <RDropdown icon={Calculator} label="Functions" large items={() => ['Financial', 'Logical', 'Text', 'Date & Time', 'Lookup & Reference', 'Math & Trig', 'Statistical', 'Information'].map((c) => m(c, 'insert.function', undefined, { action: () => useUi.getState().openDialog({ type: 'insertFunction', initial: c }) }))} />
       </RGroup>
-      <RGroup label="Defined Names">
+      <RGroup label="Defined Names" icon={Tags}>
         <RButton icon={Tags} label="Name Manager" command="formulas.names" large />
       </RGroup>
-      <RGroup label="Formula Auditing">
+      <RGroup label="Formula Auditing" icon={Eye}>
         <RButton icon={Eye} label="Show Formulas" command="formulas.showFormulas" active={showFormulas} large />
       </RGroup>
-      <RGroup label="Calculation">
+      <RGroup label="Calculation" icon={Calculator} compact>
         <RDropdown icon={Calculator} label={`Calculation: ${wb.props.calcMode === 'manual' ? 'Manual' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: wb.props.calcMode !== 'manual' }), m('Manual', 'formulas.calcMode', 'manual', { checked: wb.props.calcMode === 'manual' })]} />
         <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" large />
       </RGroup>
@@ -327,7 +328,7 @@ function DataTab(): React.JSX.Element {
   const af = !!wb.getSheet(sheetId)?.props.autoFilter
   return (
     <>
-      <RGroup label="Sort & Filter">
+      <RGroup label="Sort & Filter" icon={Filter}>
         <RStack>
           <RButton icon={ArrowDownAZ} label="Sort A to Z" command="data.sortAsc" />
           <RButton icon={ArrowDownZA} label="Sort Z to A" command="data.sortDesc" />
@@ -339,7 +340,7 @@ function DataTab(): React.JSX.Element {
           <RButton icon={RefreshCw} label="Reapply" command="data.reapplyFilter" showLabel />
         </RStack>
       </RGroup>
-      <RGroup label="Data Tools">
+      <RGroup label="Data Tools" icon={ShieldCheck} compact>
         <RButton icon={Columns3} label="Text to Columns" command="data.textToColumns" large />
         <RButton icon={Trash2} label="Remove Duplicates" command="data.removeDuplicates" large />
         <RButton icon={ShieldCheck} label="Data Validation" command="data.validation" large />
@@ -362,14 +363,14 @@ function ViewTab(): React.JSX.Element {
   )
   return (
     <>
-      <RGroup label="Show">
+      <RGroup label="Show" icon={Eye}>
         <RStack>
           {check('Gridlines', sheet.props.showGridlines, 'view.toggleGridlines')}
           {check('Headings', sheet.props.showHeaders, 'view.toggleHeaders')}
           {check('Formula Bar', showFormulaBar, 'view.toggleFormulaBar')}
         </RStack>
       </RGroup>
-      <RGroup label="Zoom">
+      <RGroup label="Zoom" icon={ZoomIn}>
         <RButton icon={ZoomIn} label="Zoom In" command="view.zoomIn" large />
         <RButton icon={ZoomOut} label="Zoom Out" command="view.zoomOut" large />
         <RStack>
@@ -377,11 +378,11 @@ function ViewTab(): React.JSX.Element {
           <RButton label="Zoom to Selection" command="view.zoomSelection" showLabel />
         </RStack>
       </RGroup>
-      <RGroup label="Window">
+      <RGroup label="Window" icon={Snowflake} compact>
         <RDropdown icon={Snowflake} label="Freeze Panes" large items={freezeMenu} />
         <RButton icon={ClaudeLogo} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
       </RGroup>
-      <RGroup label="Protect">
+      <RGroup label="Protect" icon={Lock}>
         <RButton icon={Lock} label={sheet.props.protection?.enabled ? 'Unprotect Sheet' : 'Protect Sheet'} command="sheet.protect" large />
       </RGroup>
     </>
@@ -396,39 +397,17 @@ const TABS = [
   ['view', 'View']
 ] as const
 
-/** Keep every group reachable without the platform's full-height scrollbar. */
+/** A fresh measurement owner per tab prevents stale reductions or open group popups. */
 function RibbonBody({ tab }: { tab: typeof TABS[number][0] }): React.JSX.Element {
-  const ref = useRef<HTMLDivElement>(null)
-  const [edges, setEdges] = useState({ left: false, right: false })
-  useLayoutEffect(() => {
-    const el = ref.current!
-    el.scrollLeft = 0
-    const update = () => {
-      const left = el.scrollLeft > 1
-      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
-      setEdges((old) => old.left === left && old.right === right ? old : { left, right })
-    }
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    el.addEventListener('scroll', update)
-    update()
-    return () => {
-      observer.disconnect()
-      el.removeEventListener('scroll', update)
-    }
-  }, [tab])
-  const scroll = (dir: number) => ref.current?.scrollBy({ left: dir * Math.max(200, ref.current.clientWidth * 0.7), behavior: 'smooth' })
   return (
     <div className="ribbon-content">
-      <div className="ribbon-body" ref={ref} role="tabpanel">
+      <AdaptiveRibbon key={tab}>
         {tab === 'home' && <HomeTab />}
         {tab === 'insert' && <InsertTab />}
         {tab === 'formulas' && <FormulasTab />}
         {tab === 'data' && <DataTab />}
         {tab === 'view' && <ViewTab />}
-      </div>
-      {edges.left && <button className="ribbon-scroll left" aria-label="Scroll ribbon left" onMouseDown={(e) => e.preventDefault()} onClick={() => scroll(-1)}><ChevronLeft size={14} /></button>}
-      {edges.right && <button className="ribbon-scroll right" aria-label="Scroll ribbon right" onMouseDown={(e) => e.preventDefault()} onClick={() => scroll(1)}><ChevronRight size={14} /></button>}
+      </AdaptiveRibbon>
     </div>
   )
 }
@@ -436,18 +415,10 @@ function RibbonBody({ tab }: { tab: typeof TABS[number][0] }): React.JSX.Element
 export function Ribbon(): React.JSX.Element {
   const tab = useUi((s) => s.ribbonTab)
   const collapsed = useUi((s) => s.ribbonCollapsed)
-  const wb = useDoc((s) => s.workbook)
-  useDoc((s) => s.version)
   return (
-    <div className="ribbon">
-      <div className="ribbon-tabs" role="tablist">
-        <div className="qat">
-          <button className="icon-btn" title="New (Ctrl+N)" aria-label="New" onClick={() => fileCmd('file.new')}><FilePlus size={15} /></button>
-          <button className="icon-btn" title="Open (Ctrl+O)" aria-label="Open" onClick={() => fileCmd('file.open')}><FolderOpen size={15} /></button>
-          <button className="icon-btn" title="Save (Ctrl+S)" aria-label="Save" onClick={() => fileCmd('file.save')}><Save size={15} /></button>
-          <button className="icon-btn" disabled={!wb.canUndo} title={wb.canUndo ? `Undo ${wb.undoLabel ?? ''}` : "Can't Undo"} aria-label="Undo" onClick={() => { run('edit.undo'); focusGrid() }}><Undo2 size={15} /></button>
-          <button className="icon-btn" disabled={!wb.canRedo} title={wb.canRedo ? `Redo ${wb.redoLabel ?? ''}` : "Can't Redo"} aria-label="Redo" onClick={() => { run('edit.redo'); focusGrid() }}><Redo2 size={15} /></button>
-        </div>
+    <div className={`ribbon ${collapsed ? 'collapsed' : ''}`}>
+      <div className="ribbon-tabs" role="tablist" aria-label="Ribbon">
+        <button className="ribbon-file" aria-haspopup="dialog" onClick={() => useUi.getState().set({ backstage: 'info', menu: null })}>File</button>
         {TABS.map(([id, label]) => (
           <button
             key={id}
@@ -460,25 +431,12 @@ export function Ribbon(): React.JSX.Element {
             {label}
           </button>
         ))}
-        <ClaudeTopButton />
+        <span className="ribbon-tabs-spacer" />
+        <button className="icon-btn ribbon-collapse" aria-label={collapsed ? 'Pin the ribbon' : 'Collapse the ribbon'} title={collapsed ? 'Pin the Ribbon' : 'Collapse the Ribbon'} onClick={() => useUi.getState().set({ ribbonCollapsed: !collapsed })}>
+          {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+        </button>
       </div>
       {!collapsed && <RibbonBody tab={tab} />}
     </div>
-  )
-}
-
-/** Top-bar toggle for the Claude panel. Closing only hides the panel; the chat keeps running. */
-function ClaudeTopButton(): React.JSX.Element {
-  const open = useUi((s) => s.showClaude)
-  return (
-    <button
-      className={`ribbon-claude-btn ${open ? 'active' : ''}`}
-      aria-pressed={open}
-      title={open ? 'Hide Claude (your chat stays open)' : 'Ask Claude (Ctrl+Shift+K)'}
-      onClick={() => run(open ? 'view.toggleClaude' : 'claude.focus')}
-    >
-      <ClaudeLogo size={15} />
-      <span>Claude</span>
-    </button>
   )
 }

@@ -12,6 +12,7 @@ import { beginEdit, cancelEdit, commitEdit } from '../editing/session'
 import { goToReference } from '../commands/actions'
 import { focusGrid } from '../grid/controller'
 import { run } from '../commands/registry'
+import { Exit } from '../motion/Exit'
 
 function NameBox(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
@@ -84,8 +85,8 @@ function NameBox(): React.JSX.Element {
       <button className="namebox-drop" aria-label="Defined names" onClick={() => setOpen((o) => !o)}>
         <ChevronDown size={12} />
       </button>
-      {open && (
-        <ul className="namebox-list" onMouseLeave={() => setOpen(false)}>
+      <Exit>{open && (
+        <ul className="namebox-list" onMouseLeave={() => setOpen(false)} data-motion="pop" data-state="open">
           {names.length === 0 && <li className="empty">No defined names</li>}
           {names.map((n) => (
             <li
@@ -101,7 +102,7 @@ function NameBox(): React.JSX.Element {
             </li>
           ))}
         </ul>
-      )}
+      )}</Exit>
     </div>
   )
 }

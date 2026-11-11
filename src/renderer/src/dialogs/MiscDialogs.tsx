@@ -9,24 +9,28 @@ import type { DefinedName, SortKey } from '@core/model/types'
 import { listFunctions } from '@core/engine'
 import { useDoc } from '../state/doc'
 import { useUi, type DialogState } from '../state/ui'
-import { Field, Modal, closeDialog } from './Modal'
+import { Field, Modal, closeDialog, useDialogClosing } from './Modal'
 import { ctx, dataRegion, goToReference, guessHeader } from '../commands/actions'
 import { pasteClipboard, pasteInternal } from '../clipboard/clipboard'
 import { beginEdit } from '../editing/session'
 import { clipToUsed } from '../grid/selection'
 import { trapTabKey } from './focus'
+import { motionState } from '../motion/presence'
 
 export function MessageDialog({ d }: { d: Extract<DialogState, { type: 'message' }> }): React.JSX.Element {
   const buttons = d.buttons ?? ['OK']
+  const closing = useDialogClosing()
   const done = (b: string) => {
     closeDialog()
     d.onResult?.(b)
   }
   return (
-    <div className="modal-backdrop">
+    <div className="modal-backdrop" data-motion="fade" data-state={motionState(closing)} inert={closing}>
       <div
         className="modal message"
         role="alertdialog"
+        data-motion="dialog"
+        data-state={motionState(closing)}
         aria-modal="true"
         aria-label={d.title}
         style={{ width: 400 }}

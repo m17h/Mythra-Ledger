@@ -9,9 +9,18 @@ import { useUi } from '../state/ui'
 import { applyAutoFilter, CUSTOM_OPS, distinctValues, type ColumnFilter } from './logic'
 import { focusGrid } from '../grid/controller'
 import { trapTabKey } from '../dialogs/focus'
+import { MOTION, motionState, usePresentValue } from '../motion/presence'
+import type { FilterMenuState } from '../state/ui'
 
 export function FilterMenu(): React.JSX.Element | null {
-  const fm = useUi((s) => s.filterMenu)
+  const live = useUi((s) => s.filterMenu)
+  // Keep the last menu on screen while it animates out; a menu for another column remounts.
+  const { value: fm, closing } = usePresentValue(live, MOTION.fast)
+  if (!fm) return null
+  return <FilterMenuBody key={`${fm.sheetId}:${fm.col}:${fm.x},${fm.y}`} fm={fm} closing={closing} />
+}
+
+function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean }): React.JSX.Element | null {
   const wb = useDoc((s) => s.workbook)
   useDoc((s) => s.version)
   const ref = useRef<HTMLDivElement>(null)
@@ -30,7 +39,8 @@ export function FilterMenu(): React.JSX.Element | null {
   const [top, setTop] = useState({ top: true, value: 10, percent: false })
 
   useEffect(() => {
-    if (!fm) return
+    // While closing, keep showing what the user saw rather than resetting to the new filter.
+    if (closing) return
     setSearch('')
     setMode('list')
     const allowed = current?.values ? new Set(current.values.map((v) => String(v ?? ''))) : new Set(values.map((v) => v.text))
@@ -45,15 +55,15 @@ export function FilterMenu(): React.JSX.Element | null {
   }, [fm, values])
 
   useEffect(() => {
-    if (!fm) return
+    if (closing) return
     const h = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) close()
     }
     window.addEventListener('mousedown', h)
     return () => window.removeEventListener('mousedown', h)
-  }, [fm])
+  }, [fm, closing])
 
-  if (!fm || !sheet || !af) return null
+  if (!sheet || !af) return null
   const close = () => {
     useUi.getState().set({ filterMenu: null })
     focusGrid()
@@ -94,6 +104,7 @@ export function FilterMenu(): React.JSX.Element | null {
   const topPos = Math.min(fm.y, window.innerHeight - 440)
   return (
     <div className="filter-menu" ref={ref} style={{ left: Math.max(4, left), top: Math.max(4, topPos) }} role="dialog" aria-label="Filter"
+      data-motion="pop" data-state={motionState(closing)} inert={closing}
       onKeyDown={(e) => {
         e.stopPropagation()
         trapTabKey(e, e.currentTarget)

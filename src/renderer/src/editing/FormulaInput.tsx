@@ -194,8 +194,8 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
           wrap={source === 'bar' && expanded ? 'soft' : 'off'}
         />
       </div>
-      {focused && ac && (
-        <FormulaPopup anchor={ta}>
+      <FormulaPopup anchor={ta} open={!!(focused && ac)}>
+        {ac && (
           <ul className="fx-autocomplete" ref={acList} role="listbox">
             {ac.items.map((f, i) => (
               <li
@@ -214,10 +214,10 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
               </li>
             ))}
           </ul>
-        </FormulaPopup>
-      )}
-      {focused && !ac && sig && sigParts && (
-        <FormulaPopup anchor={ta}>
+        )}
+      </FormulaPopup>
+      <FormulaPopup anchor={ta} open={!!(focused && !ac && sig && sigParts)}>
+        {sig && sigParts && (
           <div className="fx-signature">
             {sigParts.head}
             {sigParts.args.map((a, i) => (
@@ -228,8 +228,8 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
             ))}
             {sigParts.tail}
           </div>
-        </FormulaPopup>
-      )}
+        )}
+      </FormulaPopup>
     </>
   )
 }

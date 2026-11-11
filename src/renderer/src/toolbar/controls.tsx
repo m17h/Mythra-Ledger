@@ -8,6 +8,7 @@ import { getCommand, isEnabled, run } from '../commands/registry'
 import { openMenu } from '../menus/menus'
 import { shortcutLabel, type MenuItem } from '../state/ui'
 import { focusGrid } from '../grid/controller'
+import { motionState, usePresence } from '../motion/presence'
 
 type Icon = React.ComponentType<{ size?: number; strokeWidth?: number; color?: string }>
 
@@ -16,10 +17,15 @@ type Icon = React.ComponentType<{ size?: number; strokeWidth?: number; color?: s
  * The ribbon body scrolls horizontally (overflow hidden), so in-place absolute popovers get clipped.
  * Flips above the anchor when there is no room below, clamps to the window, and closes on outside
  * mousedown, Escape, window resize, or when any ancestor scrolls (the anchor would move away).
+ *
+ * Motion: pass `closing` (from usePresence) to have the layer itself pop in/out; it then exposes
+ * `data-placement="top"` when flipped so it rises from the anchor. While closing it stops
+ * listening for dismissal, keeps its position, and is inert. Omit `closing` to animate a child instead.
  */
-export function FloatingLayer(props: { anchor: React.RefObject<HTMLElement | null>; onClose: () => void; className?: string; matchWidth?: boolean; maxHeight?: number; children: React.ReactNode }): React.JSX.Element {
+export function FloatingLayer(props: { anchor: React.RefObject<HTMLElement | null>; onClose: () => void; className?: string; matchWidth?: boolean; maxHeight?: number; closing?: boolean; children: React.ReactNode }): React.JSX.Element {
   const layer = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ left: number; top: number; minWidth?: number; maxHeight: number } | null>(null)
+  const [pos, setPos] = useState<{ left: number; top: number; minWidth?: number; maxHeight: number; flip: boolean } | null>(null)
+  const closing = !!props.closing
   const close = useRef(props.onClose)
   close.current = props.onClose
   useLayoutEffect(() => {
@@ -36,9 +42,10 @@ export function FloatingLayer(props: { anchor: React.RefObject<HTMLElement | nul
     const width = Math.max(el.offsetWidth, props.matchWidth ? a.width : 0)
     const left = Math.max(margin, Math.min(a.left, window.innerWidth - width - margin))
     const top = flip ? Math.max(margin, a.top - gap - Math.min(h, maxHeight)) : a.bottom + gap
-    setPos({ left, top, minWidth: props.matchWidth ? a.width : undefined, maxHeight })
+    setPos({ left, top, minWidth: props.matchWidth ? a.width : undefined, maxHeight, flip })
   }, [props.anchor, props.matchWidth, props.maxHeight])
   useEffect(() => {
+    if (closing) return
     const down = (e: MouseEvent) => {
       const t = e.target as Node
       if (layer.current?.contains(t) || props.anchor.current?.contains(t)) return
@@ -57,11 +64,15 @@ export function FloatingLayer(props: { anchor: React.RefObject<HTMLElement | nul
       window.removeEventListener('resize', dismiss)
       window.removeEventListener('keydown', key, true)
     }
-  }, [props.anchor])
+  }, [props.anchor, closing])
   return createPortal(
     <div
       ref={layer}
       className={`floating-layer ${props.className ?? ''}`}
+      data-placement={pos?.flip ? 'top' : undefined}
+      data-motion={props.closing !== undefined && pos ? 'pop' : undefined}
+      data-state={props.closing !== undefined ? motionState(closing) : undefined}
+      inert={closing}
       style={pos ? { left: pos.left, top: pos.top, minWidth: pos.minWidth, maxHeight: pos.maxHeight } : { left: -9999, top: -9999, visibility: 'hidden' }}
     >
       {props.children}
@@ -195,6 +206,7 @@ export function RRow(props: { children: React.ReactNode }): React.JSX.Element {
 export function RCombo(props: { value: string; options: string[]; width: number; label: string; onCommit: (v: string) => void; fontPreview?: boolean }): React.JSX.Element {
   const [text, setText] = useState(props.value)
   const [open, setOpen] = useState(false)
+  const presence = usePresence(open)
   const [focused, setFocused] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLUListElement>(null)
@@ -237,8 +249,8 @@ export function RCombo(props: { value: string; options: string[]; width: number;
       <button className="rb-combo-arrow" tabIndex={-1} aria-label={`${props.label} list`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>
         <ChevronDown size={10} />
       </button>
-      {open && (
-        <FloatingLayer anchor={ref} onClose={() => setOpen(false)} matchWidth maxHeight={320}>
+      {presence.mounted && (
+        <FloatingLayer anchor={ref} onClose={() => setOpen(false)} matchWidth maxHeight={320} closing={presence.closing}>
         <ul className="rb-combo-list" role="listbox" ref={list}>
           {props.options.map((o) => (
             <li key={o} role="option" aria-selected={o === props.value} className={o === props.value ? 'active' : ''} style={props.fontPreview ? { fontFamily: `"${o}"` } : undefined} onMouseDown={(e) => { e.preventDefault(); commit(o) }}>
@@ -302,6 +314,7 @@ export function ColorPalette(props: { onPick: (c: string | undefined) => void; n
 export function RColor(props: { icon: Icon; label: string; command: string; initial: string; noneLabel: string }): React.JSX.Element {
   const [color, setColor] = useState<string | undefined>(props.initial)
   const [open, setOpen] = useState(false)
+  const presence = usePresence(open)
   const ref = useRef<HTMLDivElement>(null)
   const I = props.icon
   return (
@@ -315,8 +328,8 @@ export function RColor(props: { icon: Icon; label: string; command: string; init
       <button className="rb-split-arrow" aria-label={`${props.label} palette`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>
         <ChevronDown size={10} />
       </button>
-      {open && (
-        <FloatingLayer anchor={ref} onClose={() => setOpen(false)} maxHeight={560}>
+      {presence.mounted && (
+        <FloatingLayer anchor={ref} onClose={() => setOpen(false)} maxHeight={560} closing={presence.closing}>
           <ColorPalette
             noneLabel={props.noneLabel}
             onPick={(c) => {

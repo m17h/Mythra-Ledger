@@ -6,6 +6,9 @@ import { ClaudePanel } from '@renderer/claude/ClaudePanel'
 import { useFileCommands } from '@renderer/files/useFileCommands'
 import { APP_COMMANDS, type AppCommand } from '../../shared/appCommands'
 import { Ribbon } from './toolbar/Ribbon'
+import { TitleBar } from './toolbar/TitleBar'
+import { Backstage } from './backstage/Backstage'
+import { MOTION, motionState, usePresence } from './motion/presence'
 import { FormulaBar } from './toolbar/FormulaBar'
 import { Grid } from './grid/Grid'
 import { SheetTabs } from './sheets/SheetTabs'
@@ -82,10 +85,12 @@ export function handleAppCommand(id: string): void {
 function ClaudeDock({ open }: { open: boolean }): React.JSX.Element {
   const width = useUi((s) => s.claudeWidth)
   const drag = useRef<{ x: number; w: number } | null>(null)
+  // Slides in from the right; stays visible while it slides out, then hides (still mounted).
+  const { mounted, closing } = usePresence(open, MOTION.base)
   return (
     <>
       <div
-        hidden={!open}
+        hidden={!mounted}
         className="dock-resizer"
         role="separator"
         aria-orientation="vertical"
@@ -107,7 +112,7 @@ function ClaudeDock({ open }: { open: boolean }): React.JSX.Element {
         }}
         onDoubleClick={() => useUi.getState().set({ showClaude: false })}
       />
-      <aside className="claude-dock" hidden={!open} style={{ width, ...(open ? {} : { display: 'none' }) }} aria-label="Claude">
+      <aside className="claude-dock" hidden={!mounted} data-motion="slide-right" data-state={motionState(closing)} style={{ width, ...(mounted ? {} : { display: 'none' }) }} aria-label="Claude">
         <ClaudePanel />
       </aside>
     </>
@@ -118,6 +123,9 @@ export function App(): React.JSX.Element {
   const showClaude = useUi((s) => s.showClaude)
   const showFormulaBar = useUi((s) => s.showFormulaBar)
   const [claudeMounted, setClaudeMounted] = useState(showClaude)
+  // Launch animation: chrome drops in and the sheet rises into place once, when the window opens.
+  const [intro, setIntro] = useState(true)
+  useEffect(() => { const t = setTimeout(() => setIntro(false), 1200); return () => clearTimeout(t) }, [])
   useEffect(() => { if (showClaude) setClaudeMounted(true) }, [showClaude])
 
   // restore persisted layout prefs
@@ -147,7 +155,8 @@ export function App(): React.JSX.Element {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as Element | null
       if (t && (t.classList?.contains('grid-focus-sink') || isTextField(t) || t instanceof HTMLSelectElement)) return
-      if (t?.closest?.('.modal, .menu, .filter-menu, .claude-dock')) return
+      if (t?.closest?.('.modal, .menu, .filter-menu, .claude-dock, .backstage')) return
+      if (useUi.getState().backstage) return
       if (handleShortcut(e, false)) return
       if (e.key === 'Escape') focusGrid()
     }
@@ -156,8 +165,9 @@ export function App(): React.JSX.Element {
   }, [])
 
   return (
-    <div className="app">
+    <div className={`app ${intro ? 'app-intro' : ''}`}>
       <FileCommands />
+      <TitleBar />
       <Ribbon />
       {showFormulaBar && <FormulaBar />}
       <div className="main">
@@ -171,6 +181,7 @@ export function App(): React.JSX.Element {
       <ContextMenu />
       <FilterMenu />
       <Dialogs />
+      <Backstage />
     </div>
   )
 }

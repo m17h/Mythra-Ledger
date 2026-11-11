@@ -14,7 +14,7 @@ function argvFiles(argv: string[], cwd = process.cwd()): string[] {
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     ...initialBounds(), minWidth: 900, minHeight: 600, title: 'Untitled — Cellar', show: false,
-    backgroundColor: '#f8f7f3',
+    backgroundColor: '#f3f4f6',
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.mjs'), sandbox: false, contextIsolation: true, nodeIntegration: false }
   })
   attachSession(win); rememberBounds(win)

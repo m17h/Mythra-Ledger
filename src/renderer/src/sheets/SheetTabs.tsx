@@ -128,6 +128,8 @@ export function SheetTabs(): React.JSX.Element {
             {renaming === s.id ? (
               <input
                 className="sheet-rename"
+                data-motion="fade"
+                data-state="open"
                 autoFocus
                 value={name}
                 aria-label="Sheet name"

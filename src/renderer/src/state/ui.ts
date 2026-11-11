@@ -86,7 +86,12 @@ export interface FilterMenuState {
   y: number
 }
 
+/** Pages of the File tab (backstage). */
+export type BackstagePage = 'info' | 'new' | 'open' | 'export' | 'print' | 'options'
+
 export interface UiState {
+  /** File tab (backstage) page, or null when the workbook is showing. */
+  backstage: BackstagePage | null
   editing: EditState | null
   dialog: DialogState | null
   menu: MenuState | null
@@ -116,6 +121,7 @@ export interface UiState {
 }
 
 export const useUi = create<UiState>((set, get) => ({
+  backstage: null,
   editing: null,
   dialog: null,
   menu: null,

@@ -1,0 +1,79 @@
+/*
+ * Motion system. Elements opt in with data-motion="<kind>" and toggle data-state="open|closing"
+ * (see src/renderer/src/motion/presence.ts). Opening animations play on mount; closing animations
+ * play while the component keeps the element mounted for MOTION.fast/base/slow ms.
+ */
+:root {
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 260ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+@keyframes m-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes m-pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-3px) scale(0.98); } }
+@keyframes m-pop-up-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes m-pop-up-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(3px) scale(0.98); } }
+@keyframes m-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes m-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes m-dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes m-dialog-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(4px) scale(0.98); } }
+@keyframes m-slide-right-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+@keyframes m-slide-right-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(24px); } }
+@keyframes m-slide-left-in { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes m-slide-left-out { from { transform: none; } to { transform: translateX(-100%); } }
+@keyframes m-rise-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* Dropdowns, menus, popovers, tooltips that hang below their anchor. */
+[data-motion='pop'][data-state='open'] { animation: m-pop-in var(--motion-fast) var(--ease-out) backwards; transform-origin: top left; }
+[data-motion='pop'][data-state='closing'] { animation: m-pop-out var(--motion-fast) var(--ease-in) both; pointer-events: none; }
+/* Popovers that open upwards (flipped above their anchor). */
+[data-motion='pop'][data-placement='top'][data-state='open'] { animation-name: m-pop-up-in; transform-origin: bottom left; }
+[data-motion='pop'][data-placement='top'][data-state='closing'] { animation-name: m-pop-up-out; }
+/* Plain fades: modal backdrops, overlays. */
+[data-motion='fade'][data-state='open'] { animation: m-fade-in var(--motion-base) var(--ease-out) backwards; }
+[data-motion='fade'][data-state='closing'] { animation: m-fade-out var(--motion-fast) var(--ease-in) both; pointer-events: none; }
+/* Dialog boxes. */
+[data-motion='dialog'][data-state='open'] { animation: m-dialog-in var(--motion-base) var(--ease-out) backwards; }
+[data-motion='dialog'][data-state='closing'] { animation: m-dialog-out var(--motion-fast) var(--ease-in) both; pointer-events: none; }
+/* Side panels that come in from the right (Claude dock). */
+[data-motion='slide-right'][data-state='open'] { animation: m-slide-right-in var(--motion-slow) var(--ease-out) backwards; }
+[data-motion='slide-right'][data-state='closing'] { animation: m-slide-right-out var(--motion-base) var(--ease-in) both; pointer-events: none; }
+
+/* Submenus that open beside their parent item (right, or left when flipped at the window edge). */
+@keyframes m-pop-right-in { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
+@keyframes m-pop-right-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-3px); } }
+@keyframes m-pop-left-in { from { opacity: 0; transform: translateX(4px); } to { opacity: 1; transform: none; } }
+@keyframes m-pop-left-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(3px); } }
+[data-motion='pop'][data-placement='right'][data-state='open'] { animation-name: m-pop-right-in; }
+[data-motion='pop'][data-placement='right'][data-state='closing'] { animation-name: m-pop-right-out; }
+[data-motion='pop'][data-placement='left'][data-state='open'] { animation-name: m-pop-left-in; transform-origin: top right; }
+[data-motion='pop'][data-placement='left'][data-state='closing'] { animation-name: m-pop-left-out; }
+
+/* In-flow panels (Claude settings/history, approval cards): fade while the height opens/collapses,
+   so content below slides instead of jumping. Keyframes animate to/from the element's own sizes. */
+@keyframes m-drawer-in { from { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; overflow: hidden; } 99% { overflow: hidden; } }
+@keyframes m-drawer-out { from { overflow: hidden; } to { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; overflow: hidden; } }
+[data-motion='drawer'][data-state='open'] { animation: m-drawer-in var(--motion-base) var(--ease-out); }
+[data-motion='drawer'][data-state='closing'] { animation: m-drawer-out var(--motion-fast) var(--ease-in) both; pointer-events: none; }
+
+/* A closing surface never takes input, even where a more specific rule re-enables pointer events
+   (e.g. `.modal-backdrop.modeless .modal`). Components also mark closing surfaces `inert`. */
+[data-motion][data-state='closing'], [data-motion][data-state='closing'] * { pointer-events: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+}
+/* File › Options › Reduce animations. */
+[data-reduce-motion] *, [data-reduce-motion] *::before, [data-reduce-motion] *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+
+/* Launch: the title bar and ribbon drop in, then the formula bar, sheet and status bar rise into place. */
+@keyframes m-intro-down { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes m-intro-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.app-intro > .titlebar { animation: m-intro-down 420ms var(--ease-out) 40ms both; }
+.app-intro > .ribbon { animation: m-intro-down 460ms var(--ease-out) 110ms both; }
+.app-intro > .formula-bar { animation: m-intro-up 460ms var(--ease-out) 190ms both; }
+.app-intro > .main { animation: m-intro-up 560ms var(--ease-out) 240ms both; }
+.app-intro > .statusbar, .app-intro > .status-bar { animation: m-intro-up 460ms var(--ease-out) 330ms both; }

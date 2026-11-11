@@ -16,7 +16,7 @@
   --danger: #c42b1c;
   --focus: #1e7145;
   --grid-bg: #ffffff;
-  --grid-line: #e1e3e6;
+  --grid-line: #d4d7db;
   --grid-text: #000000;
   --grid-link: #0563c1;
   --header-bg: #f6f7f8;
@@ -49,26 +49,35 @@ button { cursor: default; }
 
 /* ---------------- Ribbon ---------------- */
 .ribbon { background: var(--surface-2); border-bottom: 1px solid var(--border); flex: none; }
-.ribbon-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 4px 8px 0; background: var(--accent); }
-.qat { display: flex; gap: 1px; margin-right: 10px; padding-bottom: 3px; }
-.qat .icon-btn { color: #fff; }
+/* Title bar (shared look with Quill): QAT, document name, Claude toggle. */
+.titlebar { display: flex; align-items: center; gap: 12px; height: 34px; padding: 0 10px; background: var(--accent); color: #fff; flex: none; position: relative; }
+.titlebar.mac { padding-left: 80px; }
+.qat { display: flex; align-items: center; gap: 1px; z-index: 1; }
+.qat .icon-btn { color: #fff; width: 26px; height: 26px; }
 .qat .icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
 .qat .icon-btn:disabled { opacity: 0.45; }
-.ribbon-tab { border: 0; background: transparent; color: #fff; padding: 5px 14px 6px; border-radius: 4px 4px 0 0; font-size: 12.5px; }
-.ribbon-tab:hover { background: rgba(255, 255, 255, 0.15); }
-.ribbon-claude-btn { margin: 0 0 4px auto; align-self: center; display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 9px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; background: #fff; color: #3d3929; font-size: 12px; font-weight: 600; cursor: pointer; }
+.titlebar-name { position: absolute; left: 50%; transform: translateX(-50%); max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; pointer-events: none; }
+.titlebar-app { opacity: 0.8; }
+.ribbon-claude-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px 3px 9px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; background: #fff; color: #3d3929; font-size: 12px; font-weight: 600; cursor: pointer; z-index: 1; transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease, transform var(--motion-fast) ease; }
 .ribbon-claude-btn:hover { background: #faf6f0; }
-.ribbon-claude-btn.active { background: #f4e6dc; border-color: #d97757; }
+.ribbon-claude-btn:active { transform: scale(0.97); }
+.ribbon-claude-btn.active { background: #f4e6dc; border-color: var(--claude); }
 .ribbon-claude-btn svg { display: block; }
-.ribbon-tab.active { background: var(--surface-2); color: var(--accent-strong); font-weight: 600; }
+/* Tab row: File button + tabs with an underline for the active tab. */
+.ribbon-tabs { display: flex; align-items: flex-end; gap: 1px; padding: 2px 6px 0; height: 36px; flex: none; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.ribbon.collapsed .ribbon-tabs { border-bottom: 0; }
+.ribbon-file { border: 0; background: var(--accent); color: #fff; padding: 5px 14px; margin: 0 4px 3px 0; border-radius: 4px; font-size: 12.5px; flex: none; transition: background var(--motion-fast) ease; }
+.ribbon-file:hover { background: var(--accent-strong); }
+.ribbon-tab { position: relative; border: 0; background: transparent; color: var(--text); padding: 6px 11px 7px; font-size: 12.5px; white-space: nowrap; flex: none; border-radius: 4px 4px 0 0; transition: background var(--motion-fast) ease, color var(--motion-fast) ease; }
+.ribbon-tab:hover { background: var(--hover); }
+.ribbon-tab::after { content: ''; position: absolute; left: 50%; right: 50%; bottom: 0; height: 3px; border-radius: 2px; background: var(--accent); opacity: 0; transition: left var(--motion-base) var(--ease-out), right var(--motion-base) var(--ease-out), opacity var(--motion-fast) ease; }
+.ribbon-tab.active { color: var(--accent-strong); font-weight: 600; }
+.ribbon-tab.active::after { left: 10px; right: 10px; opacity: 1; }
+.ribbon-tabs-spacer { flex: 1; }
+.ribbon-collapse { align-self: center; margin-bottom: 2px; }
 .ribbon-content { position: relative; }
-.ribbon-body { display: flex; align-items: stretch; height: 94px; padding: 4px 24px 0 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-.ribbon-body::-webkit-scrollbar { display: none; }
-.ribbon-scroll { position: absolute; top: 0; bottom: 0; width: 20px; padding: 0; border: 0; background: var(--surface-2); display: flex; align-items: center; justify-content: center; color: var(--text-muted); }
-.ribbon-scroll:hover { background: var(--hover); color: var(--accent); }
-.ribbon-scroll.left { left: 0; border-right: 1px solid var(--border); }
-.ribbon-scroll.right { right: 0; border-left: 1px solid var(--border); }
-.rb-group { display: flex; flex-direction: column; padding: 0 6px; border-right: 1px solid var(--border); flex: none; }
+.ribbon-body { display: flex; align-items: stretch; height: 94px; padding: 4px 6px 0; overflow: hidden; }
+.rb-group { display: flex; flex-direction: column; padding: 0 4px; border-right: 1px solid var(--border); flex: none; }
 .rb-group-body { flex: 1; display: flex; align-items: flex-start; gap: 2px; }
 .rb-group-label { text-align: center; color: var(--text-muted); font-size: 11px; padding: 1px 0 3px; white-space: nowrap; }
 .rb-stack > .rb-btn { height: 22px; }
@@ -96,6 +105,30 @@ button { cursor: default; }
 .rb-split-arrow { padding: 0 2px; }
 .rb-icon-wrap { display: inline-flex; flex-direction: column; align-items: center; position: relative; }
 .rb-color-bar { display: block; width: 16px; height: 4px; margin-top: -1px; border-radius: 1px; }
+/* Adaptive ribbon: probe is inert/offscreen and never changes the visible layout while measuring. */
+:is(.ribbon-body, .ribbon-measure) .rb-btn:not(.rb-large) { min-width: 24px; padding-inline: 3px; }
+:is(.ribbon-body, .ribbon-measure) .rb-split:not(.rb-large) .rb-split-main { padding-inline: 3px; }
+:is(.ribbon-body, .ribbon-measure) .rb-split:not(.rb-large) .rb-split-arrow { padding-inline: 1px; }
+.ribbon-measure { position: fixed; left: -10000px; top: 0; display: flex; width: max-content; height: 90px; visibility: hidden; pointer-events: none; }
+.rb-group-trigger.rb-btn { display: none; }
+.rb-adaptive-group[data-reduction='collapsed'] > .rb-group-body,
+.rb-adaptive-group[data-reduction='collapsed'] > .rb-group-label { display: none; }
+.rb-adaptive-group[data-reduction='collapsed'] > .rb-group-trigger { display: inline-flex; width: 72px; height: 86px; justify-content: center; }
+.rb-adaptive-group[data-compact='true']:is([data-reduction='compact'], [data-reduction='icons']) > .rb-group-body { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, 22px); align-content: start; }
+.rb-adaptive-group[data-compact='true']:is([data-reduction='compact'], [data-reduction='icons']) > .rb-group-body > .rb-stack { display: contents; }
+.rb-adaptive-group[data-compact='true']:is([data-reduction='compact'], [data-reduction='icons']) .rb-large { flex-direction: row; height: 22px; min-width: 26px; padding: 0 5px; justify-content: flex-start; gap: 4px; }
+.rb-adaptive-group[data-compact='true']:is([data-reduction='compact'], [data-reduction='icons']) .rb-large .rb-label { white-space: nowrap; text-align: left; max-width: none; font-size: 12px; }
+.rb-adaptive-group[data-compact='true']:is([data-reduction='compact'], [data-reduction='icons']) .rb-large svg:not(.rb-caret) { width: 16px; height: 16px; }
+.rb-adaptive-group[data-compact='true']:is([data-reduction='compact'], [data-reduction='icons']) .rb-split.rb-large { padding: 0; }
+.rb-adaptive-group[data-compact='true']:is([data-reduction='compact'], [data-reduction='icons']) .rb-split.rb-large .rb-split-main { flex-direction: row; padding: 0 4px; }
+.rb-adaptive-group[data-compact='true']:is([data-reduction='compact'], [data-reduction='icons']) .rb-split.rb-large .rb-split-arrow { height: auto; }
+/* Text-only commands keep their labels. Every icon-only command retains its native title/aria-label. */
+.rb-adaptive-group[data-reduction='icons'] .rb-btn:not(.rb-large):has(> svg, > .rb-text-icon) > .rb-label,
+.rb-adaptive-group[data-reduction='icons'] .rb-split:not(.rb-large) .rb-label,
+.rb-adaptive-group[data-reduction='icons'][data-compact='true'] .rb-large .rb-label { display: none; }
+.rb-group-popup { padding: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: auto; }
+.rb-group-popup > .rb-group-body { min-height: 70px; }
+.rb-group-popup > .rb-group-label { margin-top: 5px; }
 .rb-popup { position: absolute; top: 100%; left: 0; z-index: 50; margin-top: 2px; }
 .rb-check { display: flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 4px; }
 .rb-combo { position: relative; display: inline-flex; height: 24px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); }

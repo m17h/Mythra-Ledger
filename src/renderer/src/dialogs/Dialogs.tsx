@@ -1,7 +1,14 @@
 /**
  * Renders the currently open dialog from ui.dialog.
+ *
+ * The store closes a dialog immediately (results, promises and focus restoration don't wait); only
+ * the visual unmount is delayed so the last dialog can animate out. Modal/MessageDialog read the
+ * phase from DialogClosingContext.
  */
-import { useUi } from '../state/ui'
+import { Fragment } from 'react'
+import { useUi, type DialogState } from '../state/ui'
+import { MOTION, usePresentValue } from '../motion/presence'
+import { DialogClosingContext } from './Modal'
 import { FormatCellsDialog } from './FormatCellsDialog'
 import { FindDialog } from './FindDialog'
 import { ConditionalDialog } from './ConditionalDialog'
@@ -11,9 +18,7 @@ import {
   PasteSpecialDialog, SizeDialog, SortDialog, UnhideSheetDialog
 } from './MiscDialogs'
 
-export function Dialogs(): React.JSX.Element | null {
-  const d = useUi((s) => s.dialog)
-  if (!d) return null
+function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
   switch (d.type) {
     case 'formatCells': return <FormatCellsDialog tab={d.tab} />
     case 'find': return <FindDialog replace={d.replace} />
@@ -32,4 +37,24 @@ export function Dialogs(): React.JSX.Element | null {
     case 'insertCells': return <InsertCellsDialog mode={d.mode} />
     default: return null
   }
+}
+
+const dialogIds = new WeakMap<object, number>()
+let dialogSeq = 0
+
+export function Dialogs(): React.JSX.Element | null {
+  const d = useUi((s) => s.dialog)
+  const shown = usePresentValue(d, MOTION.fast)
+  if (!shown.value) return null
+  // Every opened dialog gets a fresh instance, so one opened while the previous is still
+  // animating out never inherits its state.
+  let id = dialogIds.get(shown.value)
+  if (id === undefined) dialogIds.set(shown.value, (id = ++dialogSeq))
+  return (
+    <DialogClosingContext.Provider value={shown.closing}>
+      <Fragment key={id}>
+        <DialogBody d={shown.value} />
+      </Fragment>
+    </DialogClosingContext.Provider>
+  )
 }

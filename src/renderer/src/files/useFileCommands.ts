@@ -97,6 +97,9 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       })
     })
     const offOpen = api.app.onOpenFile(path => enqueue(() => open(path)))
+    // File › Open › Recent dispatches this with an absolute path.
+    const onOpenPath = (e: Event) => { const path = (e as CustomEvent<unknown>).detail; if (typeof path === 'string' && path) enqueue(() => open(path)) }
+    window.addEventListener('cellar:open-path', onOpenPath)
     const offDoc = useDoc.subscribe(syncTitle)
     const custom = (event: Event) => { const cmd = (event as CustomEvent<AppCommand>).detail; if (typeof cmd === 'string') command(cmd) }
     const drag = (event: DragEvent) => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() }
@@ -113,7 +116,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     window.addEventListener('drop', drop, true)
     syncTitle()
     return () => {
-      disposed = true; offCommand(); offDirty(); offOpen(); offDoc()
+      disposed = true; offCommand(); offDirty(); offOpen(); offDoc(); window.removeEventListener('cellar:open-path', onOpenPath)
       window.removeEventListener('cellar:command', custom)
       window.removeEventListener('dragover', drag, true)
       window.removeEventListener('drop', drop, true)

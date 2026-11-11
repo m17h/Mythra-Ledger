@@ -8,6 +8,7 @@ import * as cmd from '@core/commands'
 import { autoFill } from '@core/commands/fill'
 import { useDoc } from '../state/doc'
 import { useUi, modKey } from '../state/ui'
+import { useSettings } from '../state/settings'
 import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, type Viewport, type Hit } from './layout'
 import { drawGrid, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
@@ -24,6 +25,7 @@ import { autofitColumns, autofitRows } from './autofit'
 import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus'
 import { CellEditor } from '../editing/CellEditor'
 import { GridOverlays } from './GridOverlays'
+import { Exit } from '../motion/Exit'
 import { Scrollbar } from './Scrollbar'
 import { copySelection, pasteClipboard } from '../clipboard/clipboard'
 
@@ -68,6 +70,7 @@ export function Grid(): React.JSX.Element {
   const editing = useUi((s) => s.editing)
   const clip = useUi((s) => s.clip)
   const showFormulas = useUi((s) => s.showFormulas)
+  const showGridlines = useSettings((s) => s.showGridlines)
   const painter = useUi((s) => s.painter)
   const sheet = wb.getSheet(sheetId) ?? wb.sheets[0]
   // usedRange scans every cell: compute once per document version, not per scroll frame
@@ -119,8 +122,8 @@ export function Grid(): React.JSX.Element {
   // drawing
   // --------------------------------------------------------------------------
 
-  const stateRef = useRef({ wb, sheet, selection, editing, clip, showFormulas })
-  stateRef.current = { wb, sheet, selection, editing, clip, showFormulas }
+  const stateRef = useRef({ wb, sheet, selection, editing, clip, showFormulas, showGridlines })
+  stateRef.current = { wb, sheet, selection, editing, clip, showFormulas, showGridlines }
   const cfRef = useRef<{ key: string; ev: CfEvaluator } | null>(null)
   const previewRef = useRef<{ fill: RangeAddress | null; move: RangeAddress | null; guide: { x?: number; y?: number } | null }>({ fill: null, move: null, guide: null })
 
@@ -148,6 +151,7 @@ export function Grid(): React.JSX.Element {
         theme,
         selection: st.selection,
         showFormulas: st.showFormulas,
+        showGridlines: st.showGridlines,
         editingCell: st.editing && st.editing.sheetId === st.sheet.id ? { row: st.editing.row, col: st.editing.col } : null,
         cf: cfRef.current.ev,
         flash: claudeFlash.get(st.sheet.id),
@@ -263,7 +267,7 @@ export function Grid(): React.JSX.Element {
     }
   }, [sheetId, invalidate])
 
-  useEffect(() => invalidate(), [version, layoutVersion, selection, editing, showFormulas, sheet, invalidate])
+  useEffect(() => invalidate(), [version, layoutVersion, selection, editing, showFormulas, showGridlines, sheet, invalidate])
   useEffect(() => invalidate(false), [clip, invalidate])
   useEffect(() => onFlash(() => invalidate()), [invalidate])
 
@@ -893,12 +897,12 @@ export function Grid(): React.JSX.Element {
             {resizeTip.text}
           </div>
         )}
-        {hoverTip && (
-          <div className={`hover-tip hover-tip-${hoverTip.kind}`} style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }}>
+        <Exit>{hoverTip && (
+          <div className={`hover-tip hover-tip-${hoverTip.kind}`} style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }} data-motion="fade" data-state="open">
             {hoverTip.author && <div className="hover-tip-author">{hoverTip.author}:</div>}
             {hoverTip.text}
           </div>
-        )}
+        )}</Exit>
       </div>
       <Scrollbar orientation="vertical" size={paneH} extent={ext.maxY + paneH} pos={scrollState.y} onScroll={(p) => setScroll(scroll.current.x, p)} />
       <Scrollbar orientation="horizontal" size={paneW} extent={ext.maxX + paneW} pos={scrollState.x} onScroll={(p) => setScroll(p, scroll.current.y)} />

@@ -32,7 +32,7 @@ export interface Theme {
 
 export const LIGHT_THEME: Theme = {
   bg: '#ffffff',
-  gridline: '#e1e3e6',
+  gridline: '#d4d7db',
   text: '#000000',
   link: '#0563c1',
   headerBg: '#f6f7f8',
@@ -62,6 +62,8 @@ export interface RenderParams {
   theme: Theme
   selection: Selection
   showFormulas: boolean
+  /** App preference (File › Options); the sheet's own View › Gridlines switch must also be on. */
+  showGridlines?: boolean
   editingCell: CellAddress | null
   cf: CfEvaluator
   flash?: Map<number, number>
@@ -361,14 +363,19 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
   }
 
   // 2. gridlines
-  if (sheet.props.showGridlines) {
+  if (sheet.props.showGridlines && p.showGridlines !== false) {
     ctx.fillStyle = theme.gridline
+    // Snap to device pixels: at 125%/150% display scaling a 1px line at a fractional position
+    // is anti-aliased across two pixels and almost disappears.
+    const dpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio || 1
+    const lw = Math.max(1, Math.floor(dpr)) / dpr
+    const snap = (v: number) => Math.round(v * dpr) / dpr
     const top = rows.length ? ys.get(rows[0])! : clip.y
     const bottom = rows.length ? ys.get(rows[rows.length - 1])! + g.rows.size(rows[rows.length - 1]) : clip.y + clip.h
     const left = cols.length ? xs.get(cols[0])! : clip.x
     const right = cols.length ? xs.get(cols[cols.length - 1])! + g.cols.size(cols[cols.length - 1]) : clip.x + clip.w
-    for (const c of cols) ctx.fillRect(xs.get(c)! + g.cols.size(c) - 1, top, 1, bottom - top)
-    for (const r of rows) ctx.fillRect(left, ys.get(r)! + g.rows.size(r) - 1, right - left, 1)
+    for (const c of cols) ctx.fillRect(snap(xs.get(c)! + g.cols.size(c)) - lw, top, lw, bottom - top)
+    for (const r of rows) ctx.fillRect(left, snap(ys.get(r)! + g.rows.size(r)) - lw, right - left, lw)
     // restore fills hidden by gridlines? Excel draws gridlines under fills: repaint filled cells' gridline pixels
     for (const r of rows) {
       const y = ys.get(r)!

@@ -1,11 +1,19 @@
 /**
  * Modal dialog shell (draggable title bar, Esc to close, Enter to submit).
  */
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useUi } from '../state/ui'
 import { focusGrid } from '../grid/controller'
 import { trapTabKey } from './focus'
+import { motionState } from '../motion/presence'
+
+/**
+ * True while the rendered dialog is playing its closing animation (set by <Dialogs/>). The store
+ * has already closed it: a closing dialog is inert, so it neither takes focus nor handles keys.
+ */
+export const DialogClosingContext = createContext(false)
+export const useDialogClosing = (): boolean => useContext(DialogClosingContext)
 
 export function closeDialog(): void {
   useUi.getState().closeDialog()
@@ -35,6 +43,7 @@ export function Modal(props: {
   const ref = useRef<HTMLDivElement>(null)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
+  const closing = useDialogClosing()
   const cancel = () => {
     props.onCancel?.()
     closeDialog()
@@ -50,14 +59,18 @@ export function Modal(props: {
     first?.focus()
   }, [])
   return (
-    <div className={`modal-backdrop ${props.modeless ? 'modeless' : ''}`} onMouseDown={(e) => e.target === e.currentTarget && !props.modeless && cancel()}>
+    <div className={`modal-backdrop ${props.modeless ? 'modeless' : ''}`} data-motion="fade" data-state={motionState(closing)} inert={closing} onMouseDown={(e) => e.target === e.currentTarget && !props.modeless && !closing && cancel()}>
       <div
         ref={ref}
         className="modal"
         role="dialog"
+        data-motion="dialog"
+        data-state={motionState(closing)}
         aria-modal={!props.modeless}
         aria-label={props.title}
-        style={{ width: props.width ?? 420, transform: `translate(${offset.x}px, ${offset.y}px)` }}
+        // Drag offset via the independent `translate` property so it composes with the open/close
+        // animation (which drives `transform`).
+        style={{ width: props.width ?? 420, translate: `${offset.x}px ${offset.y}px` }}
         onKeyDown={(e) => {
           if (!props.modeless) trapTabKey(e, e.currentTarget)
           if (e.key === 'Escape') {

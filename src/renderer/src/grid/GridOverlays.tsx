@@ -12,6 +12,7 @@ import { cellRect, rangeRect } from './layout'
 import { mergeRect } from './render'
 import { listValues, validationAt } from './validation'
 import { openMenu } from '../menus/menus'
+import { Exit } from '../motion/Exit'
 
 export function GridOverlays(): React.JSX.Element | null {
   useSyncExternalStore(subscribeViewport, viewportTick)
@@ -53,7 +54,7 @@ export function GridOverlays(): React.JSX.Element | null {
   }
   const prompt = dv && (dv.prompt || dv.promptTitle) && !editing && inView && !listOpen
 
-  let fillBtn: React.ReactNode = null
+  let fillBtn: React.ReactElement | null = null
   if (lastFill && lastFill.sheetId === sheetId && !editing) {
     const r = rangeRect(vp, lastFill.target)
     const x = r.x + r.w + 2
@@ -68,6 +69,8 @@ export function GridOverlays(): React.JSX.Element | null {
         <button
           className="autofill-options"
           style={{ left: x, top: y }}
+          data-motion="fade"
+          data-state="open"
           title="Auto Fill Options"
           aria-label="Auto Fill Options"
           onClick={(e) => {
@@ -102,11 +105,13 @@ export function GridOverlays(): React.JSX.Element | null {
           ▾
         </button>
       )}
-      {showArrow && listOpen && (
+      <Exit>{showArrow && listOpen && (
         <ul
           className="dv-list"
           role="listbox"
           tabIndex={-1}
+          data-motion="pop"
+          data-state="open"
           style={{ left: rc.x, top: rc.y + rc.h + 1, minWidth: rc.w + 20 }}
           ref={(el) => el?.focus()}
           onKeyDown={(e) => {
@@ -128,14 +133,14 @@ export function GridOverlays(): React.JSX.Element | null {
             </li>
           ))}
         </ul>
-      )}
-      {prompt && (
-        <div className="dv-prompt" style={{ left: rc.x + 8, top: rc.y + rc.h + 6 }}>
+      )}</Exit>
+      <Exit>{prompt && (
+        <div className="dv-prompt" style={{ left: rc.x + 8, top: rc.y + rc.h + 6 }} data-motion="fade" data-state="open">
           {dv.promptTitle && <b>{dv.promptTitle}</b>}
           {dv.prompt && <div>{dv.prompt}</div>}
         </div>
-      )}
-      {fillBtn}
+      )}</Exit>
+      <Exit>{fillBtn}</Exit>
     </>
   )
 }
