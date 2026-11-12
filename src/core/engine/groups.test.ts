@@ -116,6 +116,91 @@ describe('formula groups', () => {
   })
 })
 
+describe('cut/paste over long groups', () => {
+  const N = 400
+  /** A:B numbers; C = A+B, D chain, E = SUM($A$1:A1), F = C*$A$1, G = SUM(A1:B1), filled down N rows. */
+  const longSetup = (): unknown[] => {
+    const ops: unknown[] = []
+    for (let r = 0; r < N; r++) {
+      ops.push({ k: 'set', s: 0, r, c: 0, v: String((r * 7) % 13) })
+      ops.push({ k: 'set', s: 0, r, c: 1, v: String((r * 5) % 11) })
+    }
+    const fill = (c: number, first: string) => {
+      ops.push({ k: 'set', s: 0, r: 0, c, v: first })
+      ops.push({ k: 'fill', s: 0, a: [0, c, N - 1, c], dir: 'down' })
+    }
+    fill(2, '=A1+B1')
+    // the chain: D1 = C1, D2 = D1+C2 filled down from D2
+    ops.push({ k: 'set', s: 0, r: 0, c: 3, v: '=C1' }, { k: 'set', s: 0, r: 1, c: 3, v: '=D1+C2' })
+    ops.push({ k: 'fill', s: 0, a: [1, 3, N - 1, 3], dir: 'down' })
+    fill(4, '=SUM($A$1:A1)')
+    fill(5, '=C1*$A$1')
+    fill(6, '=SUM(A1:B1)')
+    // a sheet-list change rebuilds the live engine: the filled runs become groups
+    ops.push({ k: 'addSheet', name: 'Q1' })
+    return ops
+  }
+  // rows 151..170 of A:G to J151 (all inside the groups, away from their ends)
+  const cut = { k: 'move', s: 0, a: [150, 0, 169, 6], ts: -1, r: 150, c: 9 }
+  const cutInto = { k: 'move', s: 0, a: [10, 0, 14, 1], ts: -1, r: 300, c: 0 }
+
+  it('match the reference: cut, undo, redo, edits through the kept groups', () =>
+    expectSameBehaviour([
+      ...longSetup(),
+      cut,
+      { k: 'set', s: 0, r: 0, c: 0, v: '100' },
+      { k: 'set', s: 0, r: 160, c: 9, v: '7' },
+      { k: 'undo' },
+      { k: 'undo' },
+      { k: 'undo' },
+      { k: 'redo' },
+      { k: 'set', s: 0, r: 390, c: 1, v: '50' },
+      { k: 'undo' },
+      { k: 'undo' },
+      cutInto,
+      { k: 'undo' },
+      { k: 'redo' }
+    ] as never))
+
+  it('split only the members a cut rewrites; the head and tail of each group stay grouped', () => {
+    const side = newSide(LIVE)
+    for (const op of longSetup()) applyOp(side, op as never)
+    const eng = side.wb.engine as unknown as FormulaEngine
+    const s = side.wb.sheets[0]
+    const groups = eng.groupCount
+    const grouped = eng.groupedCellCount
+    expect(groups).toBe(5)
+    expect(grouped).toBeGreaterThanOrEqual(5 * N - 1)
+    applyOp(side, cut as never)
+    // C, F, G: members 150..169 moved (and read the block); D: 150..170 (170 reads D170);
+    // E reads $A$1:A(r+1), a range only partly inside the block: only its moved members leave
+    expect(eng.groupCount).toBe(2 * groups)
+    expect(eng.groupedCellCount).toBe(grouped - 5 * 20 - 1)
+    expect(s.getCell(170, 3)!.formula).toBe('M170+C171')
+    expect(s.getCell(171, 3)!.formula).toBe('D171+C172')
+    expect(s.getCell(160, 12)!.formula).toBe('M160+L161')
+    expect(s.getCell(200, 4)!.formula).toBe('SUM($A$1:A201)')
+    const sum = (c: number, to: number) => {
+      let t = 0
+      for (let r = 0; r <= to; r++) t += (s.getValue(r, c) as number) ?? 0
+      return t
+    }
+    // the chain runs through the moved members (now in M) and on through the kept tail
+    const chainEnd = s.getValue(N - 1, 3) as number
+    expect(chainEnd).toBe(sum(2, N - 1) + sum(11, 169))
+    expect(s.getValue(200, 4)).toBe(sum(0, 200))
+    side.wb.undo()
+    // the restored members re-join their groups
+    expect(eng.groupCount).toBe(groups)
+    expect(eng.groupedCellCount).toBe(grouped)
+    expect(s.getValue(N - 1, 3)).toBe(sum(2, N - 1))
+    side.wb.redo()
+    expect(eng.groupCount).toBe(2 * groups)
+    expect(eng.groupedCellCount).toBe(grouped - 5 * 20 - 1)
+    expect(s.getValue(N - 1, 3)).toBe(chainEnd)
+  })
+})
+
 describe('sorting grouped rows', () => {
   for (const n of [40, 5000]) {
     it(`keeps groups through a sort of ${n} rows (text, values, undo, redo)`, () => {

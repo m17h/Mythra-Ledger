@@ -661,6 +661,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   private trackedExtent = false
   /** Anchors to re-evaluate in the next round (spills displaced or unblocked this round). */
   private lateSeeds: FNode[] = []
+  /**
+   * Group members formulaCellsReferencing took out of their group without a node (their cell no
+   * longer held the member's text): the next onChange re-reads them (a text rewrite is not a cell
+   * edit; a rebuild drops the list). Row / column ids, so positions are looked up then.
+   */
+  private reread: { ss: SheetState; rid: number; cid: number }[] = []
   private circularHit = false
   private evalDepth = 0
   /** Sheet state of the last readCell (formulas mostly read their own sheet). Reset by buildGraph. */
@@ -1697,6 +1703,13 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     return this.groupSet.size
   }
 
+  /** Formula cells held by groups (members, not FNodes; diagnostics / tests). */
+  get groupedCellCount(): number {
+    let n = 0
+    for (const g of this.groupSet) n += g.size
+    return n
+  }
+
   /**
    * Rebuild: find vertical runs of one groupable formula (same template, same relative references)
    * in each column BEFORE nodes are created, and make them groups directly (their members get no
@@ -2549,6 +2562,59 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     return false
   }
 
+  /**
+   * For a cut/paste of the rectangle on sheet `ts` (or of a destination it overwrites): the member
+   * rows [lo, hi] (logical, inside the group) that may have a reference wholly INSIDE it, the only
+   * references whose text a move rewrites (adjustFormulaText: a reference inside the moved block
+   * moves with it; a cell inside the destination becomes #REF!; a range only partly inside keeps
+   * its text). Relative rows: member r reads rows r + d1 .. r + d2; a mixed reference spans from
+   * its fixed row to r + d. Joined over the references into one interval (a superset); a reference
+   * whose line left the sheet counts for every member. Null: none.
+   */
+  private membersReferencingInside(g: FGroup, ts: SheetState, r1: number, c1: number, r2: number, c2: number): [number, number] | null {
+    const host = g.ss as SheetState
+    const g1 = g.row1
+    const g2 = g.row2
+    const rows = ts.sheet.rows
+    const cols = ts.sheet.cols
+    let lo = g2 + 1
+    let hi = g1 - 1
+    for (const ref of g.refs) {
+      if ((ref.target ?? host) !== ts) continue
+      let x = g1
+      let y = g2
+      const a = cols.pos(ref.c1)
+      const b = cols.pos(ref.c2)
+      if (a >= 0 && b >= 0 && (Math.min(a, b) < c1 || Math.max(a, b) > c2)) continue
+      if (a >= 0 && b >= 0) {
+        if (ref.rel1 && ref.rel2) {
+          // r + min(d) >= r1 and r + max(d) <= r2
+          x = r1 - Math.min(ref.d1, ref.d2)
+          y = r2 - Math.max(ref.d1, ref.d2)
+        } else if (!ref.rel1 && !ref.rel2) {
+          const p = rows.pos(ref.d1)
+          const q = rows.pos(ref.d2)
+          if (p >= 0 && q >= 0 && (Math.min(p, q) < r1 || Math.max(p, q) > r2)) continue
+        } else {
+          // inside iff the fixed row and the member's row r + d both are
+          const f = rows.pos(ref.rel1 ? ref.d2 : ref.d1)
+          const d = ref.rel1 ? ref.d1 : ref.d2
+          if (f >= 0 && (f < r1 || f > r2)) continue
+          if (f >= 0) {
+            x = r1 - d
+            y = r2 - d
+          }
+        }
+      }
+      if (x < g1) x = g1
+      if (y > g2) y = g2
+      if (x > y) continue
+      if (x < lo) lo = x
+      if (y > hi) hi = y
+    }
+    return lo <= hi ? [lo, hi] : null
+  }
+
   /** The group holding the formula cell at (row, col), if any. */
   private groupAt(ss: SheetState, row: number, col: number): FGroup | undefined {
     const list = ss.groupsByCol.get(ss.sheet.cols.id(col))
@@ -2893,6 +2959,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const wb = this.workbook
     this.lastRead = undefined
     this.prevRead = undefined
+    this.reread = []
     this.syncTok()
     // The old nodes keep rendering formula text until every cell has been read (see formulaText).
     const old = this.textStates ?? this.states
@@ -3273,6 +3340,17 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           this.rebuildNow()
           return
         }
+      }
+    }
+    // group members a cut / paste's query took out of their group without a node (see reread)
+    if (this.reread.length) {
+      const reread = this.reread
+      this.reread = []
+      for (const { ss, rid, cid } of reread) {
+        if (this.states.get(ss.id) !== ss) continue
+        const r = ss.sheet.rows.pos(rid)
+        const c = ss.sheet.cols.pos(cid)
+        if (r >= 0 && c >= 0) this.cellChanged(ss, r * MAX_COLS + c, seeds, rects)
       }
     }
     this.rollingBack = !!cs.rolledBack
@@ -3686,7 +3764,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   }
 
   /**
-   * Every formula cell whose references may intersect `range` on `sheetId` (logical keys per sheet):
+   * Every formula cell whose references may intersect `range` on `sheetId` (logical keys per sheet;
+   * for a formula group, the members with a reference inside it, see membersReferencingInside):
    * a superset of the formulas whose text a cut/paste of that range rewrites. Null when unknown.
    */
   formulaCellsReferencing(sheetId: string, range: RangeAddress): { sheetId: string; keys: number[] }[] | null {
@@ -3699,14 +3778,33 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const found = new Set<FNode>()
     const hits: Vertex[] = []
     this.dependentsOfRect({ ss, r1, c1, r2, c2 }, hits)
+    // a group reading the range: the members with a reference inside it become ordinary formulas
+    // (their text will be rewritten); the members before and after them stay grouped (a member
+    // whose ranges only overlap the range keeps its text and recalculates through the cell edits)
+    const loose: [string, number][] = []
+    const splitReaders = (g: FGroup): void => {
+      if (g.removed) return
+      const m = this.membersReferencingInside(g, ss, r1, c1, r2, c2)
+      if (!m) return
+      for (const n of this.splitGroup(g, m[0], m[1], true)) found.add(n)
+      // members whose cell no longer holds their text got no node: a redo / undo rewrote it (not a
+      // cell edit) or the move wrote the cell. Report the cell so its new text is read.
+      const hs = g.ss as SheetState
+      const col = g.col
+      for (let r = m[0]; r <= m[1]; r++) {
+        if (hs.nodeAt(r, col)) continue
+        const cell = hs.sheet.cells.get(r * MAX_COLS + col)
+        if (!cell || cell.formula === undefined) continue
+        loose.push([hs.id, r * MAX_COLS + col])
+        this.reread.push({ ss: hs, rid: hs.sheet.rows.id(r), cid: g.cid })
+      }
+    }
     for (const v of hits) {
       if (v instanceof FNode) found.add(v)
       else if (v instanceof RangeGroup) {
         for (const n of [...v.deps] as unknown[]) {
-          // a group reading the range: its members become ordinary formulas (they will be rewritten)
-          if (n instanceof FGroup) {
-            if (!n.removed) for (const m of this.dissolve(n)) found.add(m)
-          } else found.add(n as FNode)
+          if (n instanceof FGroup) splitReaders(n)
+          else found.add(n as FNode)
         }
       }
     }
@@ -3716,7 +3814,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       for (const list of [...ss.groupsByCol.values()]) {
         for (const g of [...list]) {
           if (g.removed || !g.selfDown || !this.chainReadsRect(g, r1, c1, r2, c2)) continue
-          for (const m of this.dissolve(g)) found.add(m)
+          splitReaders(g)
         }
       }
     }
@@ -3731,6 +3829,11 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       let keys = bySheet.get(n.ss.id)
       if (!keys) bySheet.set(n.ss.id, (keys = []))
       keys.push(n.key)
+    }
+    for (const [id, key] of loose) {
+      let keys = bySheet.get(id)
+      if (!keys) bySheet.set(id, (keys = []))
+      keys.push(key)
     }
     return [...bySheet].map(([id, keys]) => ({ sheetId: id, keys }))
   }
