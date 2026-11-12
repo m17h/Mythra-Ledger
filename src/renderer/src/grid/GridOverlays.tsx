@@ -95,7 +95,7 @@ export function GridOverlays(): React.JSX.Element | null {
               { label: 'Fill Series', action: () => redo('series') },
               { label: 'Fill Formatting Only', action: () => redo('copy', 'formats') },
               { label: 'Fill Without Formatting', action: () => redo('auto', 'values') }
-            ])
+            ], e.currentTarget as HTMLElement)
           }}
         >
           ⊞▾

@@ -144,6 +144,9 @@ export function ContextMenu(): React.JSX.Element | null {
     if (!menu) return
     const close = (e: MouseEvent) => {
       if ((e.target as HTMLElement).closest?.('.menu')) return
+      // a press on the button that opened the menu: its click toggles the menu closed (closing it
+      // here would make that click reopen it)
+      if (menu.anchor && menu.anchor.contains(e.target as Node)) return
       useUi.getState().set({ menu: null })
     }
     const blur = () => useUi.getState().set({ menu: null })

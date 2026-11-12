@@ -76,6 +76,8 @@ export interface MenuState {
   x: number
   y: number
   items: MenuItem[]
+  /** The button that opened it (ribbon dropdowns): clicking it again closes the menu. */
+  anchor?: HTMLElement
 }
 
 export interface ClipState {

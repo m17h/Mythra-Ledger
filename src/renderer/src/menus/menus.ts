@@ -129,6 +129,15 @@ export function sheetTabMenu(sheetId: string): MenuItem[] {
   ]
 }
 
-export function openMenu(x: number, y: number, items: MenuItem[]): void {
-  useUi.getState().set({ menu: { x, y, items } })
+/**
+ * Open a menu at (x, y). With `anchor` (the button that opens it), a click on that button while
+ * its menu is open closes the menu instead (a toggle, as in Excel).
+ */
+export function openMenu(x: number, y: number, items: MenuItem[], anchor?: HTMLElement): void {
+  const open = useUi.getState().menu
+  if (anchor && open?.anchor === anchor) {
+    useUi.getState().set({ menu: null })
+    return
+  }
+  useUi.getState().set({ menu: { x, y, items, anchor } })
 }

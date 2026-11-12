@@ -94,7 +94,7 @@ export function TitleBar(): React.JSX.Element {
           aria-haspopup="menu"
           title="Customize Quick Access Toolbar"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => { const r = more.current!.getBoundingClientRect(); openMenu(r.left, r.bottom + 2, customizeMenu()) }}
+          onClick={() => { const r = more.current!.getBoundingClientRect(); openMenu(r.left, r.bottom + 2, customizeMenu(), more.current!) }}
         >
           <ChevronDown size={12} />
         </button>

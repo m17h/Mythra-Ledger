@@ -141,7 +141,7 @@ export function RDropdown(props: { icon?: Icon; label: string; items: () => Menu
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => {
         const r = ref.current!.getBoundingClientRect()
-        openMenu(r.left, r.bottom + 2, props.items())
+        openMenu(r.left, r.bottom + 2, props.items(), ref.current!)
       }}
     >
       {props.icon && <props.icon size={props.large ? 22 : 16} strokeWidth={1.75} />}
@@ -182,9 +182,9 @@ export function RSplit(props: { icon: Icon; label: string; command?: string; arg
         aria-label={`${props.label} options`}
         aria-haspopup="menu"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
+        onClick={(e) => {
           const r = ref.current!.getBoundingClientRect()
-          openMenu(r.left, r.bottom + 2, props.items())
+          openMenu(r.left, r.bottom + 2, props.items(), e.currentTarget)
         }}
       >
         <ChevronDown size={10} />
