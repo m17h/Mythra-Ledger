@@ -851,7 +851,11 @@ export function Grid(): React.JSX.Element {
     return () => { if (hoverTimer.current) clearTimeout(hoverTimer.current) }
   }, [sheetId, wb])
   useEffect(() => () => {
+    // Reset the handle too: React StrictMode (dev) unmounts and remounts every effect once, and a
+    // stale nonzero handle would make every later `if (!p.raf)` skip scheduling, so the grid would
+    // never paint.
     if (pending.current.raf) cancelAnimationFrame(pending.current.raf)
+    pending.current.raf = 0
     if (autoScrollTimer.current) clearInterval(autoScrollTimer.current)
     if (hoverTimer.current) clearTimeout(hoverTimer.current)
     drag.current = null
