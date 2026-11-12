@@ -2,7 +2,7 @@
  * Format Cells dialog: Number (custom codes + live preview), Alignment, Font, Border, Fill, Protection.
  */
 import { useMemo, useState } from 'react'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
 import type { BorderEdge, BorderStyle, CellStyle } from '@core/model/types'
 import { formatCellValue } from '@core/format'
 import { Field, Modal } from './Modal'

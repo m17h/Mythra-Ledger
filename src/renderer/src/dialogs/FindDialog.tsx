@@ -3,7 +3,10 @@
  */
 import { useState } from 'react'
 import { formatAddress } from '@core/model/address'
-import { findAll, findNext, replaceAll, replaceOne, type FindMatch, type FindOptions } from '@core/commands/findReplace'
+import type { FindMatch, FindOptions } from '@core/commands/findReplace'
+import { findCmd } from '../host/cmd'
+const { findAll, findNext, replaceAll, replaceOne } = findCmd
+import { after, docCall } from '../host/route'
 import { useDoc } from '../state/doc'
 import { Field, Modal } from './Modal'
 import { selectCell } from '../commands/nav'
@@ -37,32 +40,37 @@ export function FindDialog({ replace: initialReplace }: { replace: boolean }): R
   const next = (backwards = false) => {
     lastQuery = query
     const doc = useDoc.getState()
-    const m = findNext(wb, query, opts(), { ...doc.selection.active, sheetId: doc.activeSheetId }, backwards)
-    if (!m) {
-      setStatus('Cellar cannot find the data you’re searching for.')
-      return
-    }
-    setStatus('')
-    go(m)
+    // Matches come from the whole document (the replica only holds what is on screen).
+    void after(docCall(wb, 'findReplace', 'findNext', findNext, [query, opts(), { ...doc.selection.active, sheetId: doc.activeSheetId }, backwards], true), (m) => {
+      if (!m) {
+        setStatus('Cellar cannot find the data you’re searching for.')
+        return
+      }
+      setStatus('')
+      go(m)
+    })
   }
   const all = () => {
     lastQuery = query
-    const r = findAll(wb, query, opts())
-    setResults(r)
-    setStatus(`${r.length} cell(s) found`)
+    void after(docCall(wb, 'findReplace', 'findAll', findAll, [query, opts()], true), (r) => {
+      setResults(r)
+      setStatus(`${r.length} cell(s) found`)
+    })
   }
   const doReplace = () => {
     const doc = useDoc.getState()
     const a = doc.selection.active
     const o = opts()
-    const here = findAll(wb, query, { ...o, lookIn: 'formulas' }).find((m) => m.sheetId === doc.activeSheetId && m.row === a.row && m.col === a.col)
-    if (here) replaceOne(wb, here, query, repl, o)
-    next()
+    void after(docCall(wb, 'findReplace', 'findAll', findAll, [query, { ...o, lookIn: 'formulas' }], true), (found) => {
+      const here = found.find((m) => m.sheetId === doc.activeSheetId && m.row === a.row && m.col === a.col)
+      return after(here ? docCall(wb, 'findReplace', 'replaceOne', replaceOne, [here, query, repl, o]) : false, () => next())
+    })
   }
   const doReplaceAll = () => {
-    const n = replaceAll(wb, query, repl, opts())
-    setStatus(n ? `All done. We made ${n} replacement${n === 1 ? '' : 's'}.` : 'We couldn’t find anything to replace.')
-    setResults(null)
+    void after(docCall(wb, 'findReplace', 'replaceAll', replaceAll, [query, repl, opts()]), (n) => {
+      setStatus(n ? `All done. We made ${n} replacement${n === 1 ? '' : 's'}.` : 'We couldn’t find anything to replace.')
+      setResults(null)
+    })
   }
 
   return (

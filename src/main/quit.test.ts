@@ -1,35 +1,31 @@
-import { EventEmitter } from 'node:events'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-const mock = vi.hoisted(() => ({ app: undefined as any, windows: [] as any[], confirm: vi.fn(), bypass: vi.fn() }))
-vi.mock('electron', () => ({ app: { on: (...args: any[]) => mock.app.on(...args), quit: () => mock.app.quit() }, BrowserWindow: { getAllWindows: () => mock.windows } }))
-vi.mock('./io/session', () => ({ confirmDiscard: mock.confirm, bypassAllClose: mock.bypass }))
+import { beforeEach, expect, it, vi } from 'vitest'
+const m = vi.hoisted(() => ({ before: null as any, windows: [] as any[], confirm: vi.fn(), validate: vi.fn(), bypass: vi.fn(), quit: vi.fn(), handle: vi.fn() }))
+vi.mock('electron', () => ({ app: { on: (_: string, fn: any) => { m.before = fn }, quit: m.quit }, ipcMain: { handle: m.handle }, BrowserWindow: { getAllWindows: () => m.windows } }))
+vi.mock('./io/session', () => ({ confirmDiscard: m.confirm, validateDiscardApproval: m.validate, bypassAllClose: m.bypass }))
+vi.mock('./security', () => ({ ipcOwner: vi.fn() }))
 import { registerQuitHandler } from './quit'
-const flush = async () => { for (let i = 0; i < 4; i++) await Promise.resolve() }
-beforeEach(() => {
-  mock.app = Object.assign(new EventEmitter(), { quit: vi.fn() })
-  mock.windows = [{ isDestroyed: () => false }, { isDestroyed: () => false }]
-  mock.confirm.mockReset(); mock.bypass.mockReset()
-  registerQuitHandler()
+import { isQuitPending, setQuitPending } from './quitState'
+const settle = () => new Promise(r => setTimeout(r, 10))
+beforeEach(() => { vi.clearAllMocks(); setQuitPending(false); m.windows = [1, 2].map(id => ({ id, isDestroyed: () => false, webContents: { send: vi.fn() } })); m.confirm.mockResolvedValue(true); m.validate.mockResolvedValue(true); registerQuitHandler() })
+it('reconfirms an earlier changed window without repeating unchanged approvals', async () => {
+  let first = true
+  m.validate.mockImplementation(async w => { if (w.id === 1 && first) { first = false; return false }; return true })
+  const event = { preventDefault: vi.fn() }; m.before(event)
+  expect(isQuitPending()).toBe(true)
+  await settle()
+  expect(m.confirm.mock.calls.map(([w]) => w.id)).toEqual([1, 2, 1])
+  expect(m.validate).toHaveBeenCalledTimes(4)
+  expect(m.bypass).toHaveBeenCalledOnce(); expect(m.quit).toHaveBeenCalledOnce()
 })
-describe('cross-platform quit coordination', () => {
-  it('cancels quit if any window cancels, and allows a later retry', async () => {
-    mock.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-    const event = { preventDefault: vi.fn() }; mock.app.emit('before-quit', event)
-    await flush()
-    expect(event.preventDefault).toHaveBeenCalledOnce()
-    expect(mock.app.quit).not.toHaveBeenCalled(); expect(mock.bypass).not.toHaveBeenCalled()
-    mock.confirm.mockResolvedValue(true)
-    mock.app.emit('before-quit', event); await flush()
-    expect(mock.bypass).toHaveBeenCalledOnce(); expect(mock.app.quit).toHaveBeenCalledOnce()
-    const approved = { preventDefault: vi.fn() }; mock.app.emit('before-quit', approved)
-    expect(approved.preventDefault).not.toHaveBeenCalled()
-  })
-  it('does not duplicate prompts for repeated Cmd+Q / exit requests', async () => {
-    let answer!: (ok: boolean) => void
-    mock.confirm.mockReturnValue(new Promise(resolve => { answer = resolve }))
-    mock.app.emit('before-quit', { preventDefault() {} }); mock.app.emit('before-quit', { preventDefault() {} })
-    expect(mock.confirm).toHaveBeenCalledOnce()
-    answer(false); await flush(); expect(mock.app.quit).not.toHaveBeenCalled()
-  })
+it('unlocks every window after cancellation and never bypasses close', async () => {
+  m.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+  m.before({ preventDefault: vi.fn() }); await settle()
+  expect(isQuitPending()).toBe(false); expect(m.bypass).not.toHaveBeenCalled()
+  for (const w of m.windows) expect(w.webContents.send).toHaveBeenLastCalledWith('app:quit-pending', false)
+})
+it('includes a window created during confirmation in the consent pass', async () => {
+  m.confirm.mockImplementationOnce(async () => { m.windows.push({ id: 3, isDestroyed: () => false, webContents: { send: vi.fn() } }); return true })
+  m.before({ preventDefault: vi.fn() }); await settle()
+  expect(m.confirm.mock.calls.map(([w]) => w.id)).toEqual([1, 2, 3])
+  expect(m.quit).toHaveBeenCalledOnce()
 })

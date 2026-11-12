@@ -63,6 +63,8 @@ const LOOKAHEAD_CELLS = 400
 export interface SessionOptions {
   /** Cells the user may not change (locked cells on a protected sheet) are skipped. */
   isLocked?: (a: CellAddress) => boolean
+  /** Cell text source (DocumentHost: a snapshot of the whole sheet's text cells). */
+  textAt?: (a: CellAddress) => string | null
 }
 
 /** Iterates misspellings; Ignore/Change state lives here for one run of the dialog. */
@@ -80,6 +82,8 @@ export class SpellSession {
     this.ignoreAll = ignoreAll ?? new Set()
   }
   get progress(): { index: number; total: number } { return { index: this.index, total: this.cells.length } }
+  /** Supply the cell list later (DocumentHost: it comes from the whole sheet, asynchronously). */
+  setCells(cells: CellAddress[]): void { this.cells = cells; this.index = 0; this.offset = 0 }
 
   /** Stop the scan; a pending next() resolves null. */
   cancel(): void { this.cancelled = true }
@@ -91,6 +95,7 @@ export class SpellSession {
   rewind(issue: Issue): void { this.offset = issue.start }
 
   private textAt(a: CellAddress): string | null {
+    if (this.options.textAt) return this.options.textAt(a)
     const v = this.sheet.getCell(a.row, a.col)?.value
     return typeof v === 'string' ? v : null
   }

@@ -1,46 +1,59 @@
-/**
- * Tracks cells recently changed by Claude (ChangeSet.origin === 'claude') so the
- * grid can draw a brief highlight that fades out.
- */
-import { onDocChange } from './doc'
+/** Claude highlights retain immutable change sets, never copy/visit changed cells. */
+import { onDocChange, useDoc } from './doc'
 
-const FLASH_MS = 2200
-/** sheetId -> cellKey -> timestamp */
-export const claudeFlash = new Map<string, Map<number, number>>()
+export const FLASH_MS = 2200
+interface FlashBatch { keys: ReadonlySet<number>; time: number }
+export const claudeFlash = new Map<string, FlashBatch[]>()
 const listeners = new Set<() => void>()
-
 export function onFlash(l: () => void): () => void {
   listeners.add(l)
   return () => listeners.delete(l)
+}
+
+/** Visible-cell lookup; newest edit wins when animation windows overlap. */
+export function flashTime(sheetId: string, key: number): number | undefined {
+  const batches = claudeFlash.get(sheetId)
+  if (batches) for (let i = batches.length - 1; i >= 0; i--) if (batches[i].keys.has(key)) return batches[i].time
+  return undefined
 }
 
 let installed = false
 export function installFlashTracking(): void {
   if (installed) return
   installed = true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const expire = () => {
+    timer = undefined
+    if (pruneFlash()) timer = setTimeout(expire, FLASH_MS)
+  }
+  useDoc.subscribe((s, prev) => {
+    if (s.workbook !== prev.workbook) {
+      claudeFlash.clear()
+      for (const l of listeners) l()
+    }
+  })
   onDocChange((cs) => {
     if (cs.origin !== 'claude') return
     const now = performance.now()
+    pruneFlash(now)
     for (const [sheetId, keys] of cs.cells) {
-      let m = claudeFlash.get(sheetId)
-      if (!m) claudeFlash.set(sheetId, (m = new Map()))
-      let n = 0
-      for (const k of keys) {
-        m.set(k, now)
-        if (++n > 20000) break
-      }
+      if (!keys.size) continue
+      let batches = claudeFlash.get(sheetId)
+      if (!batches) claudeFlash.set(sheetId, (batches = []))
+      batches.push({ keys, time: now })
     }
+    if (!timer) timer = setTimeout(expire, FLASH_MS)
     for (const l of listeners) l()
   })
 }
 
-/** Drop expired entries; returns true when any highlight is still animating. */
+/** O(recent transactions), not O(changed cells). */
 export function pruneFlash(now = performance.now()): boolean {
-  let any = false
-  for (const [id, m] of claudeFlash) {
-    for (const [k, t] of m) if (now - t > FLASH_MS) m.delete(k)
-    if (!m.size) claudeFlash.delete(id)
-    else any = true
+  for (const [id, batches] of claudeFlash) {
+    let n = 0
+    while (n < batches.length && now - batches[n].time >= FLASH_MS) n++
+    if (n) batches.splice(0, n)
+    if (!batches.length) claudeFlash.delete(id)
   }
-  return any
+  return claudeFlash.size > 0
 }

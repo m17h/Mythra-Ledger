@@ -24,6 +24,23 @@ describe('engine regressions', () => {
     expect(t.ev('DAY(1)')).toBe(1)
   })
 
+  it('a rolled-back edit of a formula cell leaves it calculated (the restored data carries no value)', () => {
+    const t = book({ A1: '=1+1', B2: 1, B3: 2 })
+    const s = t.wb.sheets[0]
+    const ar = { start: { row: 1, col: 0 }, end: { row: 2, col: 0 } }
+    t.wb.transact('array', () => {
+      t.wb.setCell(s.id, 1, 0, { value: null, formula: 'B2:B3*10', arrayRange: ar })
+      t.wb.setCell(s.id, 2, 0, { value: null, formula: 'B2:B3*10', arrayRange: ar })
+    })
+    const boom = (edit: () => void) => expect(() => t.wb.transact('x', () => { edit(); throw new Error('boom') })).toThrow('boom')
+    boom(() => t.set('A1', '5'))
+    expect(t.get('A1')).toBe(2)
+    boom(() => t.wb.setCell(s.id, 1, 0, { value: 5 })) // the array's anchor (a raw write: typing into it is refused)
+    expect([t.get('A2'), t.get('A3')]).toEqual([10, 20])
+    boom(() => t.wb.setCell(s.id, 2, 0, undefined)) // a member
+    expect([t.get('A2'), t.get('A3')]).toEqual([10, 20])
+  })
+
   describe('xlsx file-format formulas', () => {
     it('prefixes post-2007 functions with _xlfn. (FILTER/SORT also _xlws.)', () => {
       expect(toFileFormula('XLOOKUP(1,A:A,B:B)+IFS(A1>0,1,TRUE,2)')).toBe('_xlfn.XLOOKUP(1,A:A,B:B)+_xlfn.IFS(A1>0,1,TRUE,2)')
@@ -55,5 +72,22 @@ describe('engine regressions', () => {
       const t = book({ A1: 1, A2: 2 })
       expect(t.ev(toFileFormula('LET(x,A1,LAMBDA(v,v*10)(x)+XLOOKUP(2,A1:A2,A1:A2))'))).toBe(12)
     })
+  })
+})
+
+describe('open-ended references INDEX picks from (seed 100730)', () => {
+  it('INDEX(E:G,4) spills E4:G4 even into its own open-ended reference: it never consults E:G\'s extent', () => {
+    // Excel: C2 shows 0, 0, 0 over C2:E2. E2 lies in E:G, but INDEX only reads E4:G4, so the spill
+    // is not circular (engine rule 5); it used to be flagged circular (0, no spill).
+    const t = book({ F2: 2, C2: '=INDEX(E:G,4)', E4: 7 })
+    expect([t.get('C2'), t.get('D2'), t.get('E2')]).toEqual([7, 0, 0])
+    expect((t.wb.engine as unknown as { getCircularReferences(): unknown[] }).getCircularReferences()).toEqual([])
+  })
+
+  it('a spill into an open-ended range the formula materialises stays circular (rule 2)', () => {
+    // D1 =TRANSPOSE(2:2) reads A2:B2 (row 2 up to its last used cell); its spill D1:D2 would extend row 2.
+    const t = book({ A2: 1, B2: 2, D1: '=TRANSPOSE(2:2)' })
+    expect([t.get('D1'), t.get('D2')]).toEqual([0, null])
+    expect((t.wb.engine as unknown as { getCircularReferences(): unknown[] }).getCircularReferences().length).toBe(1)
   })
 })

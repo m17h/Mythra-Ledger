@@ -15,9 +15,15 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:dochost": "vitest run --config vitest.dochost.config.ts",
+    "test:diff:long": "vitest run --config src/core/__diff__/vitest.long.config.ts",
     "verify": "npm run typecheck && npm run test && npm run build",
     "dist:win": "electron-vite build && electron-builder --win",
-    "dist:mac": "electron-vite build && electron-builder --mac"
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "bench": "node bench/perf/run.mjs",
+    "bench:quick": "node bench/perf/run.mjs --quick",
+    "bench:baseline": "node bench/perf/run.mjs --baseline",
+    "bench:status": "node bench/perf/run.mjs --status"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.322",

@@ -5,12 +5,14 @@
  * The pure part (`extendSeries`) is unit-tested; `autoFill`, `fillDown`,
  * `fillRight` and `fillSelectionInput` are undoable commands.
  */
-import { MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '../model/address'
+import { cellKey, MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '../model/address'
 import { dateToSerial, serialToParts } from '../model/dates'
 import type { CellData, CellValue } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { parseInput } from './input'
+import { verifiedTranslator } from './translateFast'
 import type { CmdOpts } from './index'
+import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere } from './arrays'
 
 // ---------------------------------------------------------------------------
 // Custom lists
@@ -224,6 +226,11 @@ export interface AutoFillOptions extends CmdOpts {
   what?: 'all' | 'formats' | 'values'
 }
 
+/** A cell on one of the lines a fill in `dir` writes: the source's columns (down / up) or rows. */
+function inFillLines(r: number, c: number, source: RangeAddress, dir: FillDirection): boolean {
+  return dir === 'down' || dir === 'up' ? c >= source.start.col && c <= source.end.col : r >= source.start.row && r <= source.end.row
+}
+
 /**
  * Fill from `source` into `target` (target includes the source, extended in one
  * direction). Shrinking (target inside source) clears the excluded cells, like Excel.
@@ -233,6 +240,12 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
   const engine = wb.engine
   const what = opts.what ?? 'all'
   const dir = fillDirection(source, target)
+  if (what !== 'formats') {
+    // filling into (or, shrinking, clearing) part of a legacy array is refused (Excel)
+    const inRect = (r: number, c: number, a: RangeAddress) => r >= a.start.row && r <= a.end.row && c >= a.start.col && c <= a.end.col
+    if (dir) assertWholeArraysWhere(sheet, target, (r, c) => inRect(r, c, target) && !inRect(r, c, source) && inFillLines(r, c, source, dir))
+    else assertWholeArraysWhere(sheet, source, (r, c) => inRect(r, c, source) && !inRect(r, c, target))
+  }
   wb.transact(
     opts.label ?? 'AutoFill',
     () => {
@@ -241,7 +254,7 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
         for (let r = source.start.row; r <= source.end.row; r++)
           for (let c = source.start.col; c <= source.end.col; c++) {
             if (r <= target.end.row && c <= target.end.col && r >= target.start.row && c >= target.start.col) continue
-            const cell = sheet.getCell(r, c)
+            const cell = sheet.cells.peek(cellKey(r, c))
             if (cell) wb.setCell(sheetId, r, c, cell.styleId ? { value: null, styleId: cell.styleId } : undefined)
           }
         return
@@ -258,9 +271,13 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
         for (let i = 0; i < srcLen; i++)
           srcAddrs.push(vertical ? { row: source.start.row + i, col: line } : { row: line, col: source.start.col + i })
         const items: FillItem[] = srcAddrs.map((a) => {
-          const c = sheet.getCell(a.row, a.col)
+          const c = sheet.cells.peek(cellKey(a.row, a.col))
           return { value: c?.formula !== undefined ? null : (c?.value ?? null), formula: c?.formula, format: wb.styles.get(sheet.styleIdAt(a.row, a.col)).numberFormat }
         })
+        if (engine && what !== 'formats' && (opts.mode === 'copy' || items.some((it) => it.formula !== undefined))) {
+          fillCycleLine(wb, sheetId, items, srcAddrs, count, backwards, vertical, line, source, what)
+          continue
+        }
         const out = extendSeries(items, count, { mode: opts.mode, backwards })
         out.forEach((item, i) => {
           const off = backwards ? -1 - i : srcLen + i
@@ -270,12 +287,17 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
           if (dest.row < 0 || dest.col < 0 || dest.row >= MAX_ROWS || dest.col >= MAX_COLS) return
           const srcIdx = ((off % srcLen) + srcLen) % srcLen
           const from = srcAddrs[srcIdx]
-          const srcCell = sheet.getCell(from.row, from.col)
-          const existing = sheet.getCell(dest.row, dest.col)
-          const styleId = what === 'values' ? existing?.styleId : sheet.styleIdAt(from.row, from.col) || undefined
+          const srcCell = sheet.cells.peek(cellKey(from.row, from.col))
+          const existing = sheet.cells.peek(cellKey(dest.row, dest.col))
+          // A source cell's effective format, owned by the destination: Normal stays Normal in a
+          // formatted line. (An empty source position keeps the old rule: it clears the destination.)
+          const srcStyle = sheet.styleIdAt(from.row, from.col)
+          const styleId = what === 'values' ? existing?.styleId : (srcCell ? wb.ownStyleId(sheet, dest.row, dest.col, srcStyle) : srcStyle) || undefined
           let data: CellData | undefined
           if (what === 'formats') {
             data = existing ? { value: existing.formula !== undefined ? null : existing.value, formula: existing.formula, styleId } : styleId ? { value: null, styleId } : undefined
+            // formatting part of a legacy array keeps the array (Excel)
+            if (data && existing?.arrayRange) data.arrayRange = structuredClone(existing.arrayRange)
           } else if (item.formula !== undefined) {
             const f = engine ? engine.translateFormula(item.formula, from, dest) : item.formula
             data = { value: null, formula: f, styleId }
@@ -292,6 +314,60 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
     opts.origin ?? 'user'
   )
 }
+
+/**
+ * One line of a fill whose series is a plain cycle of the source (copy mode, or any formula in the
+ * source): the same result as the general loop in autoFill, but each source formula is translated
+ * with a precompiled translator (verified against the engine), and destinations that already hold
+ * exactly the result are skipped without building cell data (re-filling 800k identical formulas).
+ */
+function fillCycleLine(
+  wb: Workbook,
+  sheetId: string,
+  items: FillItem[],
+  srcAddrs: CellAddress[],
+  count: number,
+  backwards: boolean,
+  vertical: boolean,
+  line: number,
+  source: RangeAddress,
+  what: 'all' | 'values'
+): void {
+  const sheet = wb.getSheet(sheetId)!
+  const engine = wb.engine!
+  const srcLen = srcAddrs.length
+  const destAt = (off: number): CellAddress => (vertical ? { row: source.start.row + off, col: line } : { row: line, col: source.start.col + off })
+  const inSheet = (a: CellAddress) => a.row >= 0 && a.col >= 0 && a.row < MAX_ROWS && a.col < MAX_COLS
+  const samples = [destAt(backwards ? -1 : srcLen), destAt(backwards ? -count : srcLen + count - 1)].filter(inSheet)
+  const srcStyles = srcAddrs.map((a) => sheet.styleIdAt(a.row, a.col) || undefined)
+  const srcCells = srcAddrs.map((a) => sheet.cells.peek(cellKey(a.row, a.col)))
+  const translators = items.map((it, k) => (it.formula !== undefined ? verifiedTranslator(engine, it.formula, srcAddrs[k], samples) : null))
+  for (let i = 0; i < count; i++) {
+    const off = backwards ? -1 - i : srcLen + i
+    const dest = destAt(off)
+    if (!inSheet(dest)) continue
+    const k = ((off % srcLen) + srcLen) % srcLen
+    const item = items[k]
+    const from = srcAddrs[k]
+    const existing = sheet.cells.peek(cellKey(dest.row, dest.col))
+    const styleId = what === 'values' ? existing?.styleId : srcCells[k] ? wb.ownStyleId(sheet, dest.row, dest.col, srcStyles[k] ?? 0) || undefined : srcStyles[k]
+    let data: CellData | undefined
+    if (item.formula !== undefined) {
+      const t = translators[k]
+      const f = t ? t(dest.row - from.row, dest.col - from.col) : engine.translateFormula(item.formula, from, dest)
+      // Already exactly this formula with this style: Workbook.setCell would find no change.
+      if (existing && existing.formula === f && existing.arrayRange === undefined && (existing.styleId ?? 0) === (styleId ?? 0)) continue
+      data = { value: null, formula: f, styleId }
+    } else {
+      data = { value: item.value, styleId }
+      if (item.value === null && !srcCells[k] && !styleId) data = undefined
+    }
+    if (data && !data.styleId) delete data.styleId
+    if (data && data.formula === undefined) delete data.formula
+    wb.setCell(sheetId, dest.row, dest.col, data)
+  }
+}
+
 
 /** Ctrl+D: copy the top row of each range down through the range. */
 export function fillDown(wb: Workbook, sheetId: string, range: RangeAddress, opts?: CmdOpts): void {
@@ -327,6 +403,11 @@ export function fillSelectionInput(wb: Workbook, sheetId: string, ranges: RangeA
     isName: (name) => wb.names.some((n) => n.name.toUpperCase() === name.toUpperCase() && (!n.scopeSheetId || n.scopeSheetId === sheetId)) || wb.sheets.some((s) => s.props.tables.some((t) => t.name.toUpperCase() === name.toUpperCase()))
   })
   const engine = wb.engine
+  // part of a legacy array is refused (Excel); a one-cell selection as typing (its anchor is editable)
+  for (const r of ranges) {
+    if (r.start.row === r.end.row && r.start.col === r.end.col) assertCellEditable(sheet, r.start.row, r.start.col)
+    else assertWholeArrays(sheet, r)
+  }
   wb.transact(
     opts?.label ?? 'Fill selection',
     () => {

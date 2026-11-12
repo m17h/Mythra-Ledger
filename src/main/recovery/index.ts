@@ -5,10 +5,14 @@
  * A window whose renderer crashes keeps its entry and, once reloaded, is offered it straight away.
  */
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { ipcOwner as owner } from '../security'
 import { RecoveryStore, validRecoveryId, type RecoveryInfo } from './store'
+import { approvePortWrite, hostSave, IoHostError } from '../io/ioHost/client'
+import { PortSnapshots } from './portSnapshots'
+import { openedFiles } from '../io/openedFiles'
+import { validRendererSave } from '../io/ioHost/protocol'
 
 const sessionId = randomUUID()
 let store: RecoveryStore | null = null
@@ -55,6 +59,7 @@ export function trackRecoveryWindow(win: BrowserWindow): void {
       })
   })
   win.on('closed', () => {
+    openedFiles.forget(id)
     const entry = entries.get(id)
     entries.delete(id)
     openOnLoad.delete(id)
@@ -85,6 +90,49 @@ export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
     const info = await getStore().save({ id: entryFor(win), sessionId, path, title, savedAt: Date.now() }, bytes)
     return { savedAt: info.savedAt }
   })
+  const metaOf = (meta: unknown) => {
+    const m = (meta && typeof meta === 'object' ? meta : {}) as { path?: unknown; title?: unknown }
+    return { path: typeof m.path === 'string' && m.path.length < 4096 ? m.path : null, title: typeof m.title === 'string' && m.title ? m.title.slice(0, 260) : 'Book1' }
+  }
+  // Incremental snapshot through the io-host (same request as a normal background save); main
+  // decides the destination (the entry's file in the AutoRecover folder).
+  ipcMain.handle('recovery:save-host', async (event, request: unknown, meta: unknown) => {
+    const win = owner(event)
+    const valid = validRendererSave(request)
+    const m = metaOf(meta)
+    let failure: { code: string; message: string } | null = null
+    const info = await getStore().saveSnapshot({ id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() }, async path => {
+      try { await hostSave({ ...valid, path, namespace: `window:${win.id}` }) } catch (error) {
+        if (error instanceof IoHostError && error.code !== 'failed') failure = { code: error.code, message: error.message }
+        throw error
+      }
+    }).catch(error => { if (failure) return null; throw error })
+    return info ? { savedAt: info.savedAt } : { error: failure }
+  })
+  // The same snapshot written by the io-host from a direct port (DocumentHost worker): main
+  // approves one window-bound, expiring write to a staging file of this window's entry, and
+  // commits it when the io-host reports it done. recovery:snapshot-done awaits that commit.
+  let portSnapshots: PortSnapshots | null = null
+  const snapshots = () => (portSnapshots ??= new PortSnapshots({ store: getStore(), approve: (windowId, path) => approvePortWrite(windowId, path, 'snapshot') }))
+  ipcMain.handle('recovery:approve-snapshot', async (event, meta: unknown) => {
+    const win = owner(event)
+    const m = metaOf(meta)
+    return snapshots().approve(win.id, { id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() })
+  })
+  ipcMain.handle('recovery:snapshot-done', async (event, token: unknown) => snapshots().done(owner(event).id, token))
+  // Journal batch (fsynced). `fileBase`: the journal starts from the user's saved file (main
+  // validates it is the window's document path and hashes it).
+  ipcMain.handle('recovery:journal', async (event, text: unknown, meta: unknown, fileBase: unknown) => {
+    const win = owner(event)
+    if (typeof text !== 'string') throw new Error('Expected journal text')
+    const m = metaOf(meta)
+    const base = typeof fileBase === 'string' ? fileBase : null
+    if (base !== null && (!isAbsolute(base) || !/\.xlsx$/i.test(base) || base !== m.path)) throw new Error('Invalid journal base')
+    const expectedHash = base ? openedFiles.digest(win.id, base) : undefined
+    if (base && !expectedHash) throw new Error('No matching opened file identity; AutoRecover needs a snapshot')
+    await getStore().appendJournal({ id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() }, text, base ? { fileBase: base, expectedHash } : undefined)
+    return { savedAt: Date.now() }
+  })
   ipcMain.handle('recovery:clear', async event => {
     const win = owner(event), id = entries.get(win.id)
     if (id) await getStore().remove(id)
@@ -114,7 +162,7 @@ export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
   ipcMain.handle('recovery:read', async (event, id: unknown) => {
     owner(event)
     if (!validRecoveryId(id) || !(await recoverable()).some(e => e.id === id)) throw new Error('That recovered file is no longer available.')
-    return getStore().read(id)
+    return getStore().readWithJournal(id)
   })
   ipcMain.handle('recovery:discard', async (event, id: unknown) => {
     owner(event)
@@ -126,5 +174,25 @@ export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
     if (!validRecoveryId(id) || !(await recoverable()).some(e => e.id === id)) throw new Error('That recovered file is no longer available.')
     const win = createWindow()
     openOnLoad.set(win.id, id)
+  })
+  // The window's document worker (DocumentHost) failed or stopped answering. Its renderer is alive
+  // but holds only a partial replica: treat it like a renderer crash — keep the AutoRecover copy and
+  // offer to recover it (reload; the page then restores it). A hang may also just keep waiting.
+  ipcMain.handle('recovery:host-failed', async (event, info: unknown) => {
+    const win = owner(event)
+    const i = (info && typeof info === 'object' ? info : {}) as { reason?: unknown; hung?: unknown }
+    const hung = i.hung === true
+    const keep = () => { entries.delete(win.id) } // detached: survives the close, recoverable on reload
+    if (!hung) keep()
+    const { response } = await dialog.showMessageBox(win, hung
+      ? { type: 'warning', message: 'Cellar is not responding in this window.', detail: 'A long operation may still be running. You can keep waiting, or recover the document from its most recent AutoRecover copy.', buttons: ['Keep Waiting', 'Recover'], defaultId: 0, cancelId: 0, noLink: true }
+      : { type: 'warning', message: 'Cellar’s document engine stopped in this window.', detail: 'Your most recent AutoRecover copy is kept. Recover reloads the window and restores it.', buttons: ['Recover', 'Close Window'], defaultId: 0, cancelId: 0, noLink: true })
+    if (win.isDestroyed()) return { action: 'gone' }
+    if (hung && response === 0) return { action: 'wait' }
+    keep()
+    if (!hung && response === 1) { win.destroy(); return { action: 'closed' } }
+    claimedBy = win.id
+    win.webContents.reload()
+    return { action: 'recover' }
   })
 }

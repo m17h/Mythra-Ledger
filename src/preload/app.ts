@@ -2,8 +2,8 @@ import { ipcRenderer } from 'electron'
 import type { AppCommand } from '../shared/appCommands'
 
 export interface DirtyQuery { id: string; action: 'query' | 'save' }
-export interface DirtyResponse { dirty: boolean; saved?: boolean }
-export interface DocumentState { path: string | null; dirty: boolean; title?: string }
+export interface DirtyResponse { dirty: boolean; saved?: boolean; revision?: number }
+export interface DocumentState { path: string | null; dirty: boolean; title?: string; revision?: number }
 
 function listen<T>(channel: string, cb: (value: T) => void): () => void {
   const handler = (_event: Electron.IpcRendererEvent, value: T) => cb(value)
@@ -11,6 +11,8 @@ function listen<T>(channel: string, cb: (value: T) => void): () => void {
   return () => ipcRenderer.removeListener(channel, handler)
 }
 export const appApi = {
+  onQuitPending: (cb: (pending: boolean) => void): (() => void) => listen('app:quit-pending', cb),
+  getQuitPending: (): Promise<boolean> => ipcRenderer.invoke('app:quit-pending'),
   onCommand: (cb: (command: AppCommand) => void): (() => void) => listen('app:command', cb),
   setTitle: (state: DocumentState): void => ipcRenderer.send('app:document-state', state),
   onDirtyQuery: (cb: (query: DirtyQuery) => void): (() => void) => listen('app:dirty-query', cb),

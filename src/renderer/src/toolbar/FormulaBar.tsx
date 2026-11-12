@@ -3,8 +3,8 @@
  */
 import { useEffect, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, X } from 'lucide-react'
-import { formatAddress, formatRange, quoteSheetName } from '@core/model/address'
-import * as cmd from '@core/commands'
+import { formatRange, quoteSheetName } from '@core/model/address'
+import { formulaDisplay, nameBoxDisplay } from '../state/selectors'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { FormulaInput } from '../editing/FormulaInput'
@@ -13,35 +13,25 @@ import { goToReference } from '../commands/actions'
 import { focusGrid } from '../grid/controller'
 import { run } from '../commands/registry'
 import { Exit } from '../motion/Exit'
+import { formulaBarKey } from './formulaBarKeyboard'
 
 function NameBox(): React.JSX.Element {
-  const wb = useDoc((s) => s.workbook)
-  const sel = useDoc((s) => s.selection)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  const editing = useUi((s) => s.editing)
   const names = useDoc((s) => s.workbook.names)
+  // Both stores can change the label; snapshots use string equality in each store.
+  useDoc(s => nameBoxDisplay(s, useUi.getState().editing))
+  useUi(s => nameBoxDisplay(useDoc.getState(), s.editing))
+  const display = nameBoxDisplay(useDoc.getState(), useUi.getState().editing)
   const [text, setText] = useState('')
   const [focused, setFocused] = useState(false)
   const [open, setOpen] = useState(false)
-  const last = sel.ranges[sel.ranges.length - 1]
-  const sheet = wb.getSheet(sheetId)
-
-  const display = (() => {
-    if (editing && editing.sheetId === sheetId) return formatAddress({ row: editing.row, col: editing.col })
-    // a defined name exactly matching the selection
-    if (sheet && sel.ranges.length === 1) {
-      const ref = `${quoteSheetName(sheet.name)}!${formatRange(last)}`.replace(/\$/g, '').toLowerCase()
-      const n = names.find((x) => x.formula.replace(/\$/g, '').replace(/^=/, '').toLowerCase() === ref)
-      if (n) return n.name
-    }
-    return formatAddress(sel.active)
-  })()
 
   useEffect(() => {
     if (!focused) setText(display)
   }, [display, focused])
 
   const submit = () => {
+    const { workbook: wb, selection: sel, activeSheetId: sheetId } = useDoc.getState()
+    const sheet = wb.getSheet(sheetId), last = sel.ranges[sel.ranges.length - 1]
     const t = text.trim()
     if (!t) return
     if (goToReference(t)) {
@@ -108,18 +98,9 @@ function NameBox(): React.JSX.Element {
 }
 
 export function FormulaBar(): React.JSX.Element {
-  const wb = useDoc((s) => s.workbook)
-  const sel = useDoc((s) => s.selection)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  useDoc((s) => s.version)
-  const editing = useUi((s) => s.editing)
+  const text = useDoc(formulaDisplay)
+  const editing = useUi((s) => !!s.editing)
   const expanded = useUi((s) => s.formulaBarExpanded)
-  const sheet = wb.getSheet(sheetId)
-  const m = sheet?.mergeAt(sel.active.row, sel.active.col)
-  const at = m ? m.start : sel.active
-  const cell = sheet?.getCell(at.row, at.col)
-  const text = cmd.editText(cell, sheet ? wb.styles.get(sheet.styleIdAt(at.row, at.col)).numberFormat : undefined)
-  const hidden = sheet?.props.protection?.enabled && wb.styles.get(sheet.styleIdAt(at.row, at.col)).protection?.hidden
 
   return (
     <div className={`formula-bar ${expanded ? 'expanded' : ''}`}>
@@ -143,13 +124,15 @@ export function FormulaBar(): React.JSX.Element {
             className="fx-input fx-bar-input fx-static"
             role="textbox"
             aria-label="Formula bar"
+            aria-readonly="true"
             tabIndex={0}
+            onKeyDown={e => formulaBarKey(e.nativeEvent, text)}
             onMouseDown={(e) => {
               e.preventDefault()
               if (beginEdit({ mode: 'edit', source: 'bar' })) useUi.getState().patchEditing({ source: 'bar', mode: 'edit' })
             }}
           >
-            <div className="fx-mirror">{hidden ? '' : text}</div>
+            <div className="fx-mirror">{text}</div>
           </div>
         )}
       </div>

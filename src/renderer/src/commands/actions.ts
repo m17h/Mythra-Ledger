@@ -3,9 +3,11 @@
  * (keyboard, ribbon, context menus, native menu) dispatches these ids.
  */
 import { MAX_COLS, MAX_ROWS, formatRange as a1Range, parseRange as cmdParseRange, type CellAddress, type RangeAddress } from '@core/model/address'
-import * as cmd from '@core/commands'
-import { fillDown, fillRight } from '@core/commands/fill'
-import type { CellStyle, CellValue } from '@core/model/types'
+import { cmd } from '../host/cmd'
+import type * as cmdTypes from '@core/commands'
+import { fillCmd } from '../host/cmd'
+const { fillDown, fillRight } = fillCmd
+import type { CellStyle } from '@core/model/types'
 import type { Sheet } from '@core/model/sheet'
 import { dateToSerial, timeToSerial } from '@core/model/dates'
 import { register } from './registry'
@@ -15,11 +17,14 @@ import { beginEdit, commitEdit } from '../editing/session'
 import { copySelection, pasteClipboard, pasteInternal } from '../clipboard/clipboard'
 import { focusGrid, revealCell, gridCtl } from '../grid/controller'
 import { selectAll, selectCell, selectRange } from './nav'
-import { boundingRange, cellIsEmpty, clipToUsed, currentRegion, isWholeCols, isWholeRows } from '../grid/selection'
+import { boundingRange, cellIsEmpty, clipToUsed, isWholeCols, isWholeRows } from '../grid/selection'
 import { adjustDecimals, COMMA_STYLE } from '../format/numfmt'
-import { applyAutoFilter, detectFilterRange } from '../filter/logic'
 import { autofitColumns, autofitRows } from '../grid/autofit'
 import { formatted } from '../grid/render'
+import { hostFor } from '../host/session'
+import { ViewSheet } from '../host/viewWorkbook'
+import { after, docQuery } from '../host/route'
+import { DOC_OPS, dataRegionOf, guessHeader as guessHeaderOf, guessSumRange as guessSumRangeOf, type OpResult } from '../host/docOps'
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -92,68 +97,63 @@ function mergedSpans(spans: { from: number; to: number }[]): { from: number; to:
 
 /** Header detection for sort/filter: first row text while data below differs, or bold. */
 export function guessHeader(sheet: Sheet, range: RangeAddress, wb = ctx().wb): boolean {
-  if (range.end.row <= range.start.row) return false
-  let textCount = 0
-  let cols = 0
-  let differs = false
-  for (let c = range.start.col; c <= Math.min(range.end.col, range.start.col + 50); c++) {
-    cols++
-    const v = sheet.getValue(range.start.row, c)
-    const below = sheet.getValue(range.start.row + 1, c)
-    if (typeof v === 'string' && v !== '') textCount++
-    if (typeof v === 'string' && typeof below !== 'string' && below !== null) differs = true
-    if (wb.styles.get(sheet.styleIdAt(range.start.row, c)).font?.bold && !wb.styles.get(sheet.styleIdAt(range.start.row + 1, c)).font?.bold) differs = true
+  return guessHeaderOf(wb, sheet, range)
+}
+
+/**
+ * Run a whole-sheet document operation (host/docOps.ts): locally and synchronously with the flag
+ * off, on the DocumentHost (against the authoritative workbook) with it on.
+ */
+export function runDocOp(name: string, arg?: unknown): void | Promise<void> {
+  const { wb, sheet, sheetId, sel, doc } = ctx()
+  const handle = (r: OpResult | void, navigate = true) => {
+    if (!r) return
+    if (navigate) {
+      if (r.activeSheetId && useDoc.getState().workbook.getSheet(r.activeSheetId)) doc.setActiveSheet(r.activeSheetId)
+      if (r.selection) useDoc.getState().setSelection(r.selection)
+    }
+    if (r.message) msg(r.message)
   }
-  return textCount === cols && differs
+  const host = hostFor(wb)
+  if (host) {
+    // A reply moves the view only if the user hasn't navigated since the op was sent.
+    const still = navigationUnchanged()
+    return host.op(name, arg).then((r) => handle(r, still()), (e: unknown) => msg(e instanceof Error ? e.message : String(e)))
+  }
+  handle(DOC_OPS[name].run({ wb, sheet, sheetId, selection: sel }, arg))
+}
+
+/**
+ * Snapshot of where the user is (document, sheet, selection). The returned check is true while
+ * nothing moved: an asynchronous reply may then move the view; otherwise the newer navigation wins.
+ */
+export function navigationUnchanged(): () => boolean {
+  const at = useDoc.getState()
+  const wb = at.workbook, sheetId = at.activeSheetId, selection = at.selection
+  return () => {
+    const now = useDoc.getState()
+    return now.workbook === wb && now.activeSheetId === sheetId && now.selection === selection
+  }
+}
+
+/** Stored cell count (the replica only holds visible tiles; the host mirrors the real count). */
+export function sheetCellCount(sheet: Sheet): number {
+  return sheet instanceof ViewSheet ? sheet.cellCount : sheet.cells.size
 }
 
 /** Range to sort/filter: the selection if multi-cell, else the current region. */
 export function dataRegion(): RangeAddress | null {
   const { sheet, sel } = ctx()
-  const r = lastRange()
-  if (r.start.row !== r.end.row || r.start.col !== r.end.col) {
-    if (isWholeCols(r) || isWholeRows(r)) return clipToUsed(r, sheet.usedRange())
-    return r
-  }
-  return currentRegion(sheet, sel.active)
+  return dataRegionOf(sheet, sel)
 }
 
 export function sortBy(desc: boolean): void {
-  const { wb, sheet, sheetId, sel } = ctx()
-  const af = sheet.props.autoFilter
-  let region = dataRegion()
-  let header: boolean
-  if (af && region && af.range.start.row <= sel.active.row && af.range.end.row >= sel.active.row && sel.ranges.length === 1 && lastRange().start.row === lastRange().end.row) {
-    region = af.range
-    header = true
-  } else header = region ? guessHeader(sheet, region) : false
-  if (!region) return msg('Select a cell in the data you want to sort.')
-  const col = Math.max(region.start.col, Math.min(region.end.col, sel.active.col))
-  cmd.sortRange(wb, sheetId, region, [{ col, descending: desc }], header, { label: desc ? 'Sort Z to A' : 'Sort A to Z' })
+  void runDocOp('sortBy', desc)
 }
 
 /** Excel's AutoSum range guess for a single cell. */
 export function guessSumRange(sheet: Sheet, at: CellAddress): RangeAddress | null {
-  const isNum = (r: number, c: number) => typeof sheet.getValue(r, c) === 'number' || sheet.getCell(r, c)?.formula !== undefined
-  const upBlock = (bottom: number): RangeAddress => {
-    let top = bottom
-    while (top - 1 >= 0 && isNum(top - 1, at.col)) top--
-    return { start: { row: top, col: at.col }, end: { row: bottom, col: at.col } }
-  }
-  if (at.row > 0 && isNum(at.row - 1, at.col)) return { ...upBlock(at.row - 1), end: { row: at.row - 1, col: at.col } }
-  if (at.col > 0 && isNum(at.row, at.col - 1)) {
-    let left = at.col - 1
-    while (left - 1 >= 0 && isNum(at.row, left - 1)) left--
-    return { start: { row: at.row, col: left }, end: { row: at.row, col: at.col - 1 } }
-  }
-  // skip blanks upward to the nearest numeric block
-  let r = at.row - 1
-  while (r >= 0 && cellIsEmpty(sheet, r, at.col)) r--
-  if (r >= 0 && isNum(r, at.col)) {
-    const b = upBlock(r)
-    return { start: b.start, end: { row: at.row - 1, col: at.col } }
-  }
-  return null
+  return guessSumRangeOf(sheet, at)
 }
 
 export function autoSum(fn = 'SUM'): void {
@@ -283,74 +283,15 @@ function hideBands(axis: 'row' | 'col', hidden: boolean): void {
 
 /** Toggle AutoFilter on the current data region. */
 export function toggleFilter(): void {
-  const { wb, sheet, sheetId } = ctx()
-  if (sheet.props.autoFilter) {
-    applyAutoFilter(wb, sheetId, undefined, 'Remove filter')
-    return
-  }
-  const region = dataRegion()
-  if (!region) return msg('Select a cell in a range of data, then try again.')
-  applyAutoFilter(wb, sheetId, { range: detectFilterRange(sheet, region), columns: {} }, 'Filter')
+  void runDocOp('toggleFilter')
 }
 
 function removeDuplicates(): void {
-  const { wb, sheet, sheetId } = ctx()
-  const region = dataRegion()
-  if (!region) return msg('Select a range of data first.')
-  const header = guessHeader(sheet, region)
-  const start = region.start.row + (header ? 1 : 0)
-  const seen = new Set<string>()
-  const keep: number[] = []
-  for (let r = start; r <= region.end.row; r++) {
-    const key = JSON.stringify(Array.from({ length: region.end.col - region.start.col + 1 }, (_, i) => {
-      const v = sheet.getValue(r, region.start.col + i)
-      return typeof v === 'string' ? v.toLowerCase() : v
-    }))
-    if (!seen.has(key)) {
-      seen.add(key)
-      keep.push(r)
-    }
-  }
-  const removed = region.end.row - start + 1 - keep.length
-  if (!removed) return msg('No duplicate values found.')
-  const engine = wb.engine
-  wb.transact('Remove duplicates', () => {
-    const snaps = keep.map((r) => Array.from({ length: region.end.col - region.start.col + 1 }, (_, i) => sheet.getCell(r, region.start.col + i)).map((c) => (c ? { ...c } : undefined)))
-    snaps.forEach((row, i) =>
-      row.forEach((c, j) => {
-        const dest = { row: start + i, col: region.start.col + j }
-        if (!c) return wb.setCell(sheetId, dest.row, dest.col, undefined)
-        const data = { value: c.formula !== undefined ? null : c.value, formula: c.formula, styleId: c.styleId } as { value: CellValue; formula?: string; styleId?: number }
-        if (data.formula !== undefined && engine) data.formula = engine.translateFormula(data.formula, { row: keep[i], col: dest.col }, dest)
-        if (data.formula === undefined) delete data.formula
-        if (!data.styleId) delete data.styleId
-        wb.setCell(sheetId, dest.row, dest.col, data)
-      })
-    )
-    cmd.clearRange(wb, sheetId, { start: { row: start + keep.length, col: region.start.col }, end: region.end }, 'all')
-  })
-  msg(`${removed} duplicate value${removed === 1 ? '' : 's'} found and removed; ${keep.length} unique value${keep.length === 1 ? '' : 's'} remain.`)
+  void runDocOp('removeDuplicates')
 }
 
 function textToColumns(): void {
-  const { wb, sheet, sheetId } = ctx()
-  const r = lastRange()
-  if (r.start.col !== r.end.col) return msg('Text to Columns can only convert one column at a time.')
-  const used = clipToUsed(r, sheet.usedRange()) ?? r
-  const texts: string[] = []
-  for (let row = used.start.row; row <= used.end.row; row++) {
-    const v = sheet.getValue(row, used.start.col)
-    texts.push(typeof v === 'string' ? v : v === null ? '' : String(v))
-  }
-  const sample = texts.join('\n')
-  const delim = sample.includes('\t') ? '\t' : sample.includes(',') ? ',' : sample.includes(';') ? ';' : sample.includes('|') ? '|' : ' '
-  wb.transact('Text to Columns', () => {
-    texts.forEach((t, i) => {
-      if (!t) return
-      const parts = t.split(delim).map((s) => s.trim())
-      parts.forEach((p, j) => cmd.setCellInput(wb, sheetId, used.start.row + i, used.start.col + j, p))
-    })
-  })
+  void runDocOp('textToColumns')
 }
 
 function openHyperlink(): void {
@@ -413,7 +354,7 @@ function parseA1Range(t: string): RangeAddress | null {
 }
 
 
-function clearWhat(what: cmd.ClearWhat, label: string): void {
+function clearWhat(what: cmdTypes.ClearWhat, label: string): void {
   const { wb, sheetId, sel } = ctx()
   wb.transact(label, () => {
     for (const r of sel.ranges) cmd.clearRange(wb, sheetId, r, what)
@@ -571,27 +512,19 @@ export function registerActions(): void {
     }, 'Mod+-'),
     D('delete.rows', 'Delete Rows', () => deleteBands('row')),
     D('delete.cols', 'Delete Columns', () => deleteBands('col')),
-    D('insert.sheet', 'Insert Sheet', () => {
-      const { wb, doc } = ctx()
-      const s = cmd.addSheet(wb, undefined, wb.sheetIndex(doc.activeSheetId) + 1)
-      doc.setActiveSheet(s.id)
-    }, 'Shift+F11'),
+    D('insert.sheet', 'Insert Sheet', () => runDocOp('addSheet', { index: ctx().wb.sheetIndex(ctx().doc.activeSheetId) + 1 }), 'Shift+F11'),
     D('delete.sheet', 'Delete Sheet', async (arg) => {
       const { wb, doc } = ctx()
       const id = typeof arg === 'string' ? arg : doc.activeSheetId
       const sheet = wb.getSheet(id)
       if (!sheet) return
-      if (sheet.cells.size) {
+      if (sheetCellCount(sheet)) {
         const b = await useUi.getState().showMessage('Delete Sheet', `Delete "${sheet.name}"? This sheet contains data. You can undo this.`, ['Delete', 'Cancel'])
         if (b !== 'Delete') return
       }
       tryCmd(() => cmd.deleteSheet(wb, id))
     }),
-    D('sheet.duplicate', 'Duplicate Sheet', (arg) => {
-      const { wb, doc } = ctx()
-      const s = cmd.duplicateSheet(wb, typeof arg === 'string' ? arg : doc.activeSheetId)
-      doc.setActiveSheet(s.id)
-    }),
+    D('sheet.duplicate', 'Duplicate Sheet', (arg) => runDocOp('duplicateSheet', typeof arg === 'string' ? arg : ctx().doc.activeSheetId)),
     D('sheet.rename', 'Rename Sheet', (arg) => void window.dispatchEvent(new CustomEvent('cellar:renameSheet', { detail: typeof arg === 'string' ? arg : ctx().doc.activeSheetId }))),
     D('sheet.hide', 'Hide Sheet', (arg) => {
       const { wb, doc } = ctx()
@@ -612,18 +545,7 @@ export function registerActions(): void {
       const on = !sheet.props.protection?.enabled
       cmd.setSheetProps(wb, sheetId, { protection: on ? { enabled: true, allowFormatCells: false } : undefined }, { label: on ? 'Protect sheet' : 'Unprotect sheet' })
     }),
-    D('insert.table', 'Table', () => {
-      const region = dataRegion()
-      if (!region) return msg('Select a range of data first.')
-      const { wb, sheet, sheetId } = ctx()
-      wb.transact('Format as table', () => {
-        cmd.formatRange(wb, sheetId, { start: region.start, end: { row: region.start.row, col: region.end.col } }, { font: { bold: true, color: '#FFFFFF' }, fill: { color: '#1E7145' } })
-        for (let r = region.start.row + 1; r <= region.end.row; r++)
-          if ((r - region.start.row) % 2 === 0) cmd.formatRange(wb, sheetId, { start: { row: r, col: region.start.col }, end: { row: r, col: region.end.col } }, { fill: { color: '#E2EFDA' } })
-        cmd.setBorders(wb, sheetId, region, 'all', { style: 'thin', color: '#A9D08E' })
-        if (!sheet.props.autoFilter) applyAutoFilter(wb, sheetId, { range: region, columns: {} })
-      })
-    }),
+    D('insert.table', 'Table', () => runDocOp('formatAsTable')),
     D('insert.comment', 'Comment', () => useUi.getState().openDialog({ type: 'comment' }), 'Shift+F2'),
     D('insert.hyperlink', 'Link', () => useUi.getState().openDialog({ type: 'hyperlink' }), 'Mod+K'),
     D('insert.function', 'Insert Function…', () => useUi.getState().openDialog({ type: 'insertFunction' }), 'Shift+F3'),
@@ -665,7 +587,7 @@ export function registerActions(): void {
             case 'topBottom': cmd.setBorders(wb, sheetId, r, 'top', edge); cmd.setBorders(wb, sheetId, r, 'bottom', edge); break
             case 'topThickBottom': cmd.setBorders(wb, sheetId, r, 'top', edge); cmd.setBorders(wb, sheetId, r, 'bottom', { ...edge, style: 'thick' }); break
             case 'topDoubleBottom': cmd.setBorders(wb, sheetId, r, 'top', edge); cmd.setBorders(wb, sheetId, r, 'bottom', { ...edge, style: 'double' }); break
-            default: cmd.setBorders(wb, sheetId, r, a.preset as cmd.BorderPreset, edge)
+            default: cmd.setBorders(wb, sheetId, r, a.preset as cmdTypes.BorderPreset, edge)
           }
         }
       })
@@ -689,15 +611,12 @@ export function registerActions(): void {
           return
         }
       }
-      const filled = (() => {
-        let n = 0
-        for (const [, c] of sheet.cellsInRange(r)) if (c.value !== null || c.formula !== undefined) n++
-        return n
-      })()
       const doMerge = () => wb.transact('Merge', () => sel.ranges.forEach((x) => cmd.mergeCells(wb, sheetId, x, m === 'toggle' ? 'center' : m)))
-      if (filled > 1) {
-        void useUi.getState().showMessage('Merge Cells', 'Merging cells only keeps the upper-left value and discards other values.', ['OK', 'Cancel']).then((b) => b === 'OK' && doMerge())
-      } else doMerge()
+      return after(docQuery<number>('countFilled', r), (filled) => {
+        if (filled > 1) {
+          void useUi.getState().showMessage('Merge Cells', 'Merging cells only keeps the upper-left value and discards other values.', ['OK', 'Cancel']).then((b) => b === 'OK' && doMerge())
+        } else doMerge()
+      })
     }),
     D('format.unmerge', 'Unmerge Cells', () => {
       const { wb, sheetId, sel } = ctx()
@@ -752,15 +671,8 @@ export function registerActions(): void {
     D('data.sortDesc', 'Sort Z to A', () => sortBy(true)),
     D('data.sortCustom', 'Custom Sort…', () => useUi.getState().openDialog({ type: 'sort' })),
     D('data.filter', 'Filter', () => toggleFilter(), 'Mod+Shift+L'),
-    D('data.clearFilter', 'Clear Filter', () => {
-      const { wb, sheet, sheetId } = ctx()
-      if (sheet.props.autoFilter) applyAutoFilter(wb, sheetId, { ...sheet.props.autoFilter, columns: {} }, 'Clear filter')
-    }, undefined, () => !!ctx().sheet.props.autoFilter),
-    D('data.reapplyFilter', 'Reapply', () => {
-      const { wb, sheet, sheetId } = ctx()
-      const af = sheet.props.autoFilter
-      if (af) applyAutoFilter(wb, sheetId, { ...af, range: detectFilterRange(sheet, af.range) }, 'Reapply filter')
-    }, 'Mod+Alt+L', () => !!ctx().sheet.props.autoFilter),
+    D('data.clearFilter', 'Clear Filter', () => runDocOp('clearFilter'), undefined, () => !!ctx().sheet.props.autoFilter),
+    D('data.reapplyFilter', 'Reapply', () => runDocOp('reapplyFilter'), 'Mod+Alt+L', () => !!ctx().sheet.props.autoFilter),
     D('data.validation', 'Data Validation…', () => useUi.getState().openDialog({ type: 'validation' })),
     D('data.removeDuplicates', 'Remove Duplicates', () => removeDuplicates()),
     D('data.textToColumns', 'Text to Columns', () => textToColumns()),

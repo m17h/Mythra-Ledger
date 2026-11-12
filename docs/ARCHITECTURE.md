@@ -38,7 +38,17 @@ src/renderer/src/    React UI
 ```
 
 ## Core rules
-1. **The Workbook (in the renderer) is the single source of truth.** Main never holds a copy.
+1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.
+   Where it lives inside the renderer depends on the DocumentHost flag (docs/PERFORMANCE_PLAN.md,
+   "DocumentHost"):
+   - flag off: on the UI thread (`useDoc().workbook` IS the document);
+   - flag on: in the DocumentHost worker (`src/renderer/src/host/`). The UI thread holds a
+     `ViewWorkbook` — a *partial* replica (visible tiles + mirrored metadata) that must never be
+     saved, exported or used to decide anything from whole-sheet data. UI code reaches the document
+     through `host/cmd.ts` (recorded commands), `runDocOp`/`docQuery`/`docCall` (host/route.ts) and
+     `hostFor(wb)` (null for a replaced document's replica: `isStaleReplica`). Saves and AutoRecover
+     snapshots are taken on the host and sent over its io-host port; a failed or hung host is handed
+     to AutoRecover recovery (host/failure.ts), never saved from the replica.
 2. **Mutate only through `src/core/commands` (or Workbook mutation methods inside `wb.transact`).**
    One command = one undo step. Claude edits pass `{ origin: 'claude' }` so they're undoable and visible.
 3. Computed formula values are written by the engine into `cell.value` and are not in history.
@@ -65,3 +75,4 @@ src/renderer/src/    React UI
 | `src/renderer/src/**` except `claude/` and `files/`; `src/renderer/index.html` | UI agent |
 | `src/main/index.ts`, `src/main/io/**`, `src/main/menu*`, `src/core/io/**`, `src/preload/index.ts`, `src/preload/files.ts`, `src/renderer/src/files/**`, `electron-builder.yml`, `build/**` | shell/IO agent |
 | `src/main/claude/**`, `src/core/api/**`, `src/preload/claude.ts`, `src/renderer/src/claude/**` | Claude-integration agent |
+| `src/renderer/src/host/**` (DocumentHost worker, protocol, replica, real-worker test harness) | DocumentHost agent |

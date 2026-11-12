@@ -17,6 +17,7 @@ vi.mock('./session', () => ({ ClaudeSession: class {
   send = vi.fn(); receive = vi.fn(); interrupt = vi.fn(); emit = vi.fn()
 } }))
 import { registerClaudeIpc } from './index'
+import { ipcOwner } from '../security'
 
 mock.app = new EventEmitter()
 registerClaudeIpc()
@@ -62,4 +63,13 @@ describe('Claude IPC session lifecycle (no requests to Claude)', () => {
     expect(mock.created[1].emit).toHaveBeenCalledWith({ type: 'session', id })
     e.sender.emit('destroyed')
   })
+})
+
+it('Claude privileged handlers delegate sender validation to the shared app:// guard', () => {
+  const e = event()
+  vi.mocked(ipcOwner).mockImplementationOnce(() => { throw new Error('Untrusted IPC sender') })
+  expect(() => call('settings', e)).toThrow('Untrusted IPC sender')
+  vi.mocked(ipcOwner).mockImplementationOnce(() => { throw new Error('Untrusted IPC sender') })
+  expect(() => mock.listeners.get('claude:tool-response')(e, {})).not.toThrow()
+  expect(ipcOwner).toHaveBeenCalledWith(e)
 })

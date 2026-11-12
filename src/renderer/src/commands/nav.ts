@@ -8,6 +8,7 @@ import { revealCell, gridCtl } from '../grid/controller'
 import {
   clampAddr,
   currentRegion,
+  currentRegionAsync,
   expandForMerges,
   extendTo,
   findDataEdge,
@@ -18,6 +19,8 @@ import {
   type AxisHidden
 } from '../grid/selection'
 import { visibleSpan } from '../grid/layout'
+import { useUi } from '../state/ui'
+import { hostFor } from '../host/session'
 
 export function hiddenOf(sheet: Sheet): AxisHidden {
   return { rowHidden: (r) => sheet.hiddenRows.has(r), colHidden: (c) => sheet.hiddenCols.has(c) }
@@ -43,6 +46,21 @@ export function selectRange(range: RangeAddress, active?: CellAddress, reveal = 
 
 export function moveActive(dRow: number, dCol: number, opts: { extend?: boolean; jump?: boolean } = {}): void {
   const st = useDoc.getState()
+  const host = opts.jump ? hostFor(st.workbook) : null
+  if (host) {
+    // DocumentHost: data edges can lie far outside the cached tiles; ask the host.
+    const from = opts.extend ? selectionFocus(st.selection) : st.selection.active
+    const token = { sel: st.selection, sheet: st.activeSheetId, wb: st.workbook }
+    void host.query<CellAddress>('edge', { from, dRow, dCol }).then((to) => {
+      const now = useDoc.getState()
+      if (now.selection !== token.sel || now.activeSheetId !== token.sheet || now.workbook !== token.wb) return
+      if (opts.extend) {
+        now.setSelection(extendTo(now.selection, to, activeSheet().props.merges))
+        revealCell(to)
+      } else selectCell(to)
+    }, () => {})
+    return
+  }
   const sheet = activeSheet()
   const hidden = hiddenOf(sheet)
   const merges = sheet.props.merges
@@ -134,18 +152,47 @@ export function goEnd(extend = false): void {
   } else selectCell(to)
 }
 
+let pendingSelectAll: { state: ReturnType<typeof useDoc.getState> } | null = null
+const SELECTING_REGION = 'Selecting region...'
 export function selectAll(): void {
-  const st = useDoc.getState()
-  const sheet = activeSheet()
-  const sel = st.selection
-  const region = currentRegion(sheet, sel.active)
+  const st = useDoc.getState(), sheet = activeSheet(), sel = st.selection
+  const wholeSheet = () => st.setSelection({ active: sel.active, ranges: [{ start: { row: 0, col: 0 }, end: { row: MAX_ROWS - 1, col: MAX_COLS - 1 } }] })
   const cur = sel.ranges[sel.ranges.length - 1]
-  const isRegion = region && cur && cur.start.row === region.start.row && cur.start.col === region.start.col && cur.end.row === region.end.row && cur.end.col === region.end.col
-  if (region && !isRegion && sel.ranges.length === 1) {
-    st.setSelection({ active: sel.active, ranges: [region] })
+  // Repeated Ctrl+A while a search is pending, or on a whole-sheet selection, is immediate.
+  const pending = pendingSelectAll?.state
+  const repeated = pending && pending.workbook === st.workbook && pending.activeSheetId === st.activeSheetId && pending.version === st.version && pending.selection === sel
+  if (repeated || (cur?.start.row === 0 && cur.start.col === 0 && cur.end.row === MAX_ROWS - 1 && cur.end.col === MAX_COLS - 1)) {
+    pendingSelectAll = null
+    if (useUi.getState().status === SELECTING_REGION) useUi.getState().set({ status: null })
+    wholeSheet()
     return
   }
-  st.setSelection({ active: sel.active, ranges: [{ start: { row: 0, col: 0 }, end: { row: MAX_ROWS - 1, col: MAX_COLS - 1 } }] })
+  const apply = (region: RangeAddress | null) => {
+    const isRegion = region && cur && cur.start.row === region.start.row && cur.start.col === region.start.col && cur.end.row === region.end.row && cur.end.col === region.end.col
+    if (region && !isRegion && sel.ranges.length === 1) st.setSelection({ active: sel.active, ranges: [region] })
+    else wholeSheet()
+  }
+  const host = hostFor(st.workbook)
+  if (!host && sheet.cells.size < 10_000) { apply(currentRegion(sheet, sel.active)); return }
+  const token = { state: st }
+  pendingSelectAll = token
+  const status = SELECTING_REGION
+  useUi.getState().set({ status })
+  const stale = () => {
+    const now = useDoc.getState()
+    return pendingSelectAll !== token || now.workbook !== st.workbook || now.version !== st.version || now.activeSheetId !== st.activeSheetId || now.selection !== sel
+  }
+  const region$ = host ? host.query<RangeAddress | null>('region', sel.active) : currentRegionAsync(sheet, sel.active, stale)
+  void region$.then(region => {
+    if (!stale()) apply(region)
+  }).catch((error: unknown) => {
+    console.error('Region selection failed', error)
+  }).finally(() => {
+    if (pendingSelectAll === token) {
+      pendingSelectAll = null
+      if (useUi.getState().status === status) useUi.getState().set({ status: null })
+    }
+  })
 }
 
 export function selectColumns(extendRow = false): void {

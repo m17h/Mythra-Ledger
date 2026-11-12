@@ -37,8 +37,8 @@ export function expandForMerges(merges: RangeAddress[], range: RangeAddress): Ra
 }
 
 export function cellIsEmpty(sheet: Sheet, row: number, col: number): boolean {
-  const c = sheet.getCell(row, col)
-  return !c || (c.formula === undefined && (c.value === null || c.value === ''))
+  const c = sheet.cells.peek(row * MAX_COLS + col)
+  return !c || ((c.value === null || c.value === '') && c.formula === undefined)
 }
 
 export interface AxisHidden {
@@ -102,7 +102,7 @@ function nextNonEmpty(sheet: Sheet, from: CellAddress, dRow: number, dCol: numbe
       const row = from.row + dRow * i
       const col = from.col + dCol * i
       if (dRow !== 0 ? hidden.rowHidden(row) : hidden.colHidden(col)) continue
-      const cell = sheet.getCell(row, col)
+      const cell = sheet.cells.peek(row * MAX_COLS + col)
       if (cell && (cell.formula !== undefined || (cell.value !== null && cell.value !== ''))) return { row, col }
     }
     return null
@@ -235,30 +235,65 @@ function rotateTo(ranges: RangeAddress[], i: number): RangeAddress[] {
 
 /** Ctrl+A: select the current region (data block around active), or the whole sheet if already selected / empty. */
 export function currentRegion(sheet: Sheet, at: CellAddress): RangeAddress | null {
+  const scan = regionSteps(sheet, at)
+  for (;;) {
+    const next = scan.next()
+    if (next.done) return next.value
+  }
+}
+
+/** The same exact region search, with checkpoints even within long empty boundary lines. */
+function* regionSteps(sheet: Sheet, at: CellAddress): Generator<void, RangeAddress | null> {
   const has = (r: number, c: number) => r >= 0 && c >= 0 && r < MAX_ROWS && c < MAX_COLS && !cellIsEmpty(sheet, r, c)
   let r0 = at.row, r1 = at.row, c0 = at.col, c1 = at.col
-  // must have some data adjacent
   let any = has(at.row, at.col)
   for (let dr = -1; dr <= 1 && !any; dr++) for (let dc = -1; dc <= 1 && !any; dc++) if (has(at.row + dr, at.col + dc)) any = true
   if (!any) return null
-  // Grow each edge as far as it goes before trying the others (a 200k-row block is one tight loop
-  // down the edge, not 200k rounds that each rescan the full height). Expand while any cell along
-  // the outer neighbour line (incl. diagonals) is non-empty; repeat until no edge moves.
-  const rowHas = (r: number) => { for (let c = c0 - 1; c <= c1 + 1; c++) if (has(r, c)) return true; return false }
-  const colHas = (c: number) => { for (let r = r0 - 1; r <= r1 + 1; r++) if (has(r, c)) return true; return false }
-  // Never look past the stored cells (empty sheets beyond the used range cannot extend a region).
   const used = sheet.usedRange()
-  const maxR = Math.min(MAX_ROWS - 1, (used?.end.row ?? 0) + 1)
-  const maxC = Math.min(MAX_COLS - 1, (used?.end.col ?? 0) + 1)
+  if (!used) return null
+  const maxR = Math.min(MAX_ROWS - 1, used.end.row + 1)
+  const maxC = Math.min(MAX_COLS - 1, used.end.col + 1)
+  let visits = 0
+  const filled = (_: number, c: { value: unknown; formula?: string }) => c.formula !== undefined || (c.value !== null && c.value !== '')
+  // Row / column probes go through the cell store, which skips empty lines and chunks in O(1).
+  function* rowHas(r: number): Generator<void, boolean> {
+    if (r < used!.start.row || r > used!.end.row) return false
+    if ((++visits & 127) === 0) yield
+    return sheet.cells.someInRow(r, filled, Math.max(used!.start.col, c0 - 1), Math.min(used!.end.col, c1 + 1))
+  }
+  function* colHas(c: number): Generator<void, boolean> {
+    // Do not scan 200k rows to prove a column outside the used area is empty.
+    if (c < used!.start.col || c > used!.end.col) return false
+    if ((++visits & 127) === 0) yield
+    return sheet.cells.someInColumn(c, filled, Math.max(used!.start.row, r0 - 1), Math.min(used!.end.row, r1 + 1))
+  }
   let grew = true
   while (grew) {
     grew = false
-    while (r1 < maxR && rowHas(r1 + 1)) { r1++; grew = true }
-    while (r0 > 0 && rowHas(r0 - 1)) { r0--; grew = true }
-    while (c1 < maxC && colHas(c1 + 1)) { c1++; grew = true }
-    while (c0 > 0 && colHas(c0 - 1)) { c0--; grew = true }
+    while (r1 < maxR && (yield* rowHas(r1 + 1))) { r1++; grew = true }
+    while (r0 > 0 && (yield* rowHas(r0 - 1))) { r0--; grew = true }
+    while (c1 < maxC && (yield* colHas(c1 + 1))) { c1++; grew = true }
+    while (c0 > 0 && (yield* colHas(c0 - 1))) { c0--; grew = true }
   }
   return { start: { row: r0, col: c0 }, end: { row: r1, col: c1 } }
+}
+
+/** Large Ctrl+A searches yield within a frame, and abandon stale documents/selections. */
+export async function currentRegionAsync(sheet: Sheet, at: CellAddress, cancelled: () => boolean): Promise<RangeAddress | null> {
+  const scheduler = (globalThis as typeof globalThis & { scheduler?: { yield(): Promise<void> } }).scheduler
+  const yieldTask = () => scheduler?.yield() ?? new Promise<void>(resolve => setTimeout(resolve, 0))
+  // Let pending feedback paint before touching data.
+  await yieldTask()
+  const scan = regionSteps(sheet, at)
+  while (!cancelled()) {
+    const deadline = performance.now() + 0.75
+    do {
+      const next = scan.next()
+      if (next.done) return next.value
+    } while (performance.now() < deadline)
+    await yieldTask()
+  }
+  return null
 }
 
 export function rangeCellCount(ranges: RangeAddress[]): number {

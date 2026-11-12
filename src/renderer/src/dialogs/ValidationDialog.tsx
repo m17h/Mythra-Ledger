@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { rangesIntersect, type RangeAddress } from '@core/model/address'
 import { newId } from '@core/model/workbook'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
 import type { DataValidation } from '@core/model/types'
 import { Field, Modal } from './Modal'
 import { ctx } from '../commands/actions'

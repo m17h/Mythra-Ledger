@@ -1,0 +1,7 @@
+sort numeric 200k x 20 (model only): 334.5 ms (marked 3996198)
+undo: 213.1 ms (marked 3996198)
+redo: 126.7 ms (marked 3996198)
+undo: 204.1 ms (marked 3996198)
+sort text (collator) 200k x 20: 426.3 ms (marked 3996654)
+undo: 290.9 ms (marked 3996654)
+re-sort already sorted (no-op): 561.2 ms (marked 3996654)

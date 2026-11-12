@@ -12,10 +12,12 @@ import {
   check,
   collectNumbers,
   compileCriteria,
+  criteriaMemoKey,
   devsq,
   flatten,
   ksum,
   mean,
+  memoGrids,
   num,
   numOr,
   pairedNumbers,
@@ -61,16 +63,47 @@ function ifsPairs(args: Value[], start: number, ctx: Ctx): [Grid, Predicate][] {
   return pairs
 }
 
-function valuesWhere(target: Value, pairs: [Grid, Predicate][], ctx: Ctx, strict = false): number[] {
+/** Memo key for a criteria function: name + every criteria value. */
+function critKey(name: string, args: Value[], start: number): string {
+  const crits: Scalar[] = []
+  for (let i = start; i < args.length; i += 2) crits.push(args[i] as Scalar)
+  return criteriaMemoKey(name, crits)
+}
+
+/** Count of positions matching every pair (COUNTIF / COUNTIFS), memoised per criteria. */
+function countWhere(pairs: [Grid, Predicate][], key: string, ctx: Ctx): number {
+  return memoGrids(
+    ctx,
+    pairs.map((p) => p[0]),
+    key,
+    () => {
+      let n = 0
+      const blanks = scanCriteria(pairs, () => n++, ctx)
+      return n + blanks
+    }
+  )
+}
+
+/**
+ * Aggregate (`agg`) of the numbers in `target` where every criteria pair matches (AVERAGEIF,
+ * MAXIFS, ...), memoised per criteria until any of the ranges changes.
+ */
+function aggWhere(target: Value, pairs: [Grid, Predicate][], key: string, ctx: Ctx, strict: boolean, agg: (xs: number[]) => number): number {
   const tg = strict ? toGrid(target, ctx) : resizedGrid(target, pairs[0][0], ctx)
-  if (strict && (tg.rows !== pairs[0][0].rows || tg.cols !== pairs[0][0].cols)) throw ERR.VALUE
-  const xs: number[] = []
-  scanCriteria(pairs, (r, c) => {
-    const v = tg.get(r, c)
-    if (typeof v === 'number') xs.push(v)
-    else if (isErr(v)) throw v
+  return memoGrids(ctx, [...pairs.map((p) => p[0]), tg], key, () => {
+    if (strict && (tg.rows !== pairs[0][0].rows || tg.cols !== pairs[0][0].cols)) throw ERR.VALUE
+    const xs: number[] = []
+    scanCriteria(
+      pairs,
+      (r, c) => {
+        const v = tg.get(r, c)
+        if (typeof v === 'number') xs.push(v)
+        else if (isErr(v)) throw v
+      },
+      ctx
+    )
+    return agg(xs)
   })
-  return xs
 }
 
 function countA(args: Value[], ctx: Ctx): number {
@@ -328,22 +361,14 @@ define(C, [
     sig: 'COUNTIF(range, criteria)',
     desc: 'Counts the number of cells within a range that meet the given condition.',
     kinds: 'av',
-    fn: ([r, crit], ctx) => {
-      let n = 0
-      const blanks = scanCriteria([[toGrid(r, ctx), compileCriteria(crit)]], () => n++)
-      return n + blanks
-    }
+    fn: ([r, crit], ctx) => countWhere([[toGrid(r, ctx), compileCriteria(crit)]], criteriaMemoKey('COUNTIF', [crit]), ctx)
   },
   {
     name: 'COUNTIFS',
     sig: 'COUNTIFS(criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Counts the number of cells specified by a given set of conditions or criteria.',
     kinds: '(av)',
-    fn: (args, ctx) => {
-      let n = 0
-      const blanks = scanCriteria(ifsPairs(args, 0, ctx), () => n++)
-      return n + blanks
-    }
+    fn: (args, ctx) => countWhere(ifsPairs(args, 0, ctx), critKey('COUNTIFS', args, 1), ctx)
   },
   {
     name: 'AVERAGE',
@@ -364,14 +389,14 @@ define(C, [
     sig: 'AVERAGEIF(range, criteria, [average_range])',
     desc: 'Finds the average (arithmetic mean) for the cells specified by a given condition or criteria.',
     kinds: 'ava',
-    fn: ([r, crit, avg], ctx) => S.average(valuesWhere(avg ?? r, [[toGrid(r, ctx), compileCriteria(crit)]], ctx))
+    fn: ([r, crit, avg], ctx) => aggWhere(avg ?? r, [[toGrid(r, ctx), compileCriteria(crit)]], criteriaMemoKey('AVERAGEIF', [crit]), ctx, false, S.average)
   },
   {
     name: 'AVERAGEIFS',
     sig: 'AVERAGEIFS(average_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Finds the average (arithmetic mean) for the cells specified by a given set of conditions or criteria.',
     kinds: 'a(av)',
-    fn: (args, ctx) => S.average(valuesWhere(args[0], ifsPairs(args, 1, ctx), ctx, true))
+    fn: (args, ctx) => aggWhere(args[0], ifsPairs(args, 1, ctx), critKey('AVERAGEIFS', args, 2), ctx, true, S.average)
   },
   {
     name: 'MAX',
@@ -406,14 +431,14 @@ define(C, [
     sig: 'MAXIFS(max_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Returns the maximum value among cells specified by a given set of conditions or criteria.',
     kinds: 'a(av)',
-    fn: (args, ctx) => S.maxOf(valuesWhere(args[0], ifsPairs(args, 1, ctx), ctx, true))
+    fn: (args, ctx) => aggWhere(args[0], ifsPairs(args, 1, ctx), critKey('MAXIFS', args, 2), ctx, true, S.maxOf)
   },
   {
     name: 'MINIFS',
     sig: 'MINIFS(min_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Returns the minimum value among cells specified by a given set of conditions or criteria.',
     kinds: 'a(av)',
-    fn: (args, ctx) => S.minOf(valuesWhere(args[0], ifsPairs(args, 1, ctx), ctx, true))
+    fn: (args, ctx) => aggWhere(args[0], ifsPairs(args, 1, ctx), critKey('MINIFS', args, 2), ctx, true, S.minOf)
   },
   {
     name: 'MEDIAN',

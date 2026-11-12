@@ -4,7 +4,9 @@
  */
 import { useMemo, useState } from 'react'
 import { formatRange, parseSheetRange, quoteSheetName, type RangeAddress } from '@core/model/address'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
+import { docCall } from '../host/route'
+import type * as cmdTypes from '@core/commands'
 import { AGG_LABELS, valueFieldName } from '@core/pivot/compute'
 import type { PivotAggregation, PivotShowAs } from '@core/pivot/types'
 import { useDoc } from '../state/doc'
@@ -67,23 +69,23 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
       if (!d) return setError('Destination reference is not valid.')
       dest = { sheetId: d.sheetId, location: d.range.start }
     }
-    const input: cmd.CreatePivotInput = { source: src, newSheet: !dest, sheetId: dest?.sheetId, location: dest?.location }
+    const input: cmdTypes.CreatePivotInput = { source: src, newSheet: !dest, sheetId: dest?.sheetId, location: dest?.location }
     try {
-      cmd.readPivotSource(wb, src)
+      await docCall(wb, 'cmd', 'readPivotSource', cmd.readPivotSource, [src], true)
     } catch (e) {
       return setError(e instanceof Error ? e.message : String(e))
     }
     closeDialog()
     if (dest) {
       const probe = { id: '', name: '', source: src, location: dest.location, rows: [], cols: [], values: [], filters: [] }
-      if (cmd.pivotConflicts(wb, dest.sheetId, probe)) {
+      if (await docCall(wb, 'cmd', 'pivotConflicts', cmd.pivotConflicts, [dest.sheetId, probe], true)) {
         const b = await ui.showMessage('Cellar', 'There’s already data in the destination. Do you want to replace it?', ['OK', 'Cancel'])
         if (b !== 'OK') return
         input.force = true
       }
     }
     try {
-      const made = cmd.createPivot(wb, input)
+      const made = await docCall(wb, 'cmd', 'createPivot', cmd.createPivot, [input])
       rememberPivot(made.sheetId, made.pivot.id)
       useDoc.getState().setActiveSheet(made.sheetId)
       const at = made.pivot.location

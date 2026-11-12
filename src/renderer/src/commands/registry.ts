@@ -12,6 +12,9 @@ export interface CommandDef {
   shortcut?: string
 }
 
+import { blockIfLoading, commandAllowedWhileLoading, isDocumentLoading } from '../files/loadingState'
+import { isQuitPending } from '../lifecycle/quitGate'
+
 const registry = new Map<string, CommandDef>()
 const listeners = new Set<(id: string) => void>()
 
@@ -28,8 +31,11 @@ export function allCommands(): CommandDef[] {
 }
 
 export function isEnabled(id: string): boolean {
+  if (isQuitPending()) return false
   const c = registry.get(id)
   if (!c) return false
+  // While a workbook streams in, only commands that cannot change it stay enabled.
+  if (isDocumentLoading() && !commandAllowedWhileLoading(id)) return false
   try {
     return c.enabled ? c.enabled() : true
   } catch {
@@ -39,11 +45,13 @@ export function isEnabled(id: string): boolean {
 
 /** Run a command. Returns false when unknown or disabled. */
 export function run(id: string, arg?: unknown): boolean {
+  if (isQuitPending()) return false
   const c = registry.get(id)
   if (!c) {
     console.warn(`Unknown command: ${id}`)
     return false
   }
+  if (isDocumentLoading() && !commandAllowedWhileLoading(id)) { blockIfLoading(); return false }
   if (c.enabled && !c.enabled()) return false
   try {
     const r = c.run(arg)

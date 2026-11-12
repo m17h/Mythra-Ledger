@@ -1,6 +1,8 @@
 /**
  * Status bar: mode indicator, selection statistics, zoom slider.
  */
+import { useShallow } from 'zustand/react/shallow'
+import { selectedSheet } from '../state/selectors'
 import { Minus, Plus } from 'lucide-react'
 import { formatCellValue } from '@core/format'
 import { useDoc } from '../state/doc'
@@ -11,41 +13,30 @@ import { canPoint } from '../editing/session'
 import { useSelectionStats } from './selectionStats'
 
 export function StatusBar(): React.JSX.Element {
-  const wb = useDoc((s) => s.workbook)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  const sel = useDoc((s) => s.selection)
-  const version = useDoc((s) => s.version)
-  const editing = useUi((s) => s.editing)
+  const { zoom, protectedSheet, manual, fmt } = useDoc(useShallow((s) => {
+    const sheet = selectedSheet(s), a = s.selection.active
+    return { zoom: sheet.props.zoom, protectedSheet: !!sheet.props.protection?.enabled,
+      manual: s.workbook.props.calcMode === 'manual', fmt: s.workbook.styles.get(sheet.styleIdAt(a.row, a.col)).numberFormat }
+  }))
+  const multiple = useDoc((s) => s.selection.ranges.length > 1 || s.selection.ranges.some(r => r.start.row !== r.end.row || r.start.col !== r.end.col))
+  const mode = useUi((s) => s.editing ? (canPoint(s.editing) ? 'Point' : s.editing.mode === 'enter' ? 'Enter' : 'Edit') : 'Ready')
+  const editing = mode !== 'Ready'
   const calculating = useUi((s) => s.calculating)
-  const clip = useUi((s) => s.clip)
-  const painter = useUi((s) => s.painter)
+  const clip = useUi((s) => !!s.clip)
+  const painter = useUi((s) => !!s.painter)
   /** Transient app status: AutoRecover saves, print preparation progress. */
   const status = useUi((s) => s.status)
-  const sheet = wb.getSheet(sheetId)!
-  const zoom = sheet.props.zoom
-
-  // Clipped to the used range and time-sliced for huge selections (see selectionStats.ts).
-  const stats = useSelectionStats(sheet, sel.ranges, version)
-
-  const fmt = wb.styles.get(sheet.styleIdAt(sel.active.row, sel.active.col)).numberFormat
-  const show = (n: number) => formatCellValue(Math.round(n * 1e10) / 1e10, fmt && fmt !== '@' ? fmt : 'General').text
-  const mode = editing ? (canPoint(editing) ? 'Point' : editing.mode === 'enter' ? 'Enter' : 'Edit') : 'Ready'
-  const multi = stats.count > 1
 
   return (
     <div className="status-bar" role="status">
       <span className="status-mode">{calculating ? 'Calculating…' : mode}</span>
-      {clip && !editing && <span className="status-hint">{clip.cut ? 'Select destination and press Enter or choose Paste' : 'Select destination and press Enter or choose Paste'}</span>}
+      {clip && !editing && <span className="status-hint">Select destination and press Enter or choose Paste</span>}
       {painter && <span className="status-hint">Format Painter: click a cell to apply formatting</span>}
       {status && <span className="status-hint">{status}</span>}
-      {sheet.props.protection?.enabled && <span className="status-hint">Protected</span>}
-      {wb.props.calcMode === 'manual' && <span className="status-hint">Manual calculation</span>}
+      {protectedSheet && <span className="status-hint">Protected</span>}
+      {manual && <span className="status-hint">Manual calculation</span>}
       <span className="status-spacer" />
-      {multi && stats.numCount > 0 && <span className="status-stat">Average: {show(stats.sum / stats.numCount)}</span>}
-      {multi && <span className="status-stat">Count: {stats.count}</span>}
-      {multi && stats.numCount > 0 && <span className="status-stat">Sum: {show(stats.sum)}</span>}
-      {multi && stats.numCount > 1 && <span className="status-stat status-extra">Min: {show(stats.min)}</span>}
-      {multi && stats.numCount > 1 && <span className="status-stat status-extra">Max: {show(stats.max)}</span>}
+      {multiple && <SelectionSummary fmt={fmt} />}
       <div className="zoom-control">
         <button className="icon-btn" aria-label="Zoom out" onClick={() => run('view.zoomOut')}>
           <Minus size={12} />
@@ -68,4 +59,22 @@ export function StatusBar(): React.JSX.Element {
       </div>
     </div>
   )
+}
+
+/** Only the statistics need a document-revision subscription; chrome does not. */
+function SelectionSummary({ fmt }: { fmt: string | undefined }): React.JSX.Element | null {
+  const sheet = useDoc(selectedSheet)
+  const ranges = useDoc(s => s.selection.ranges)
+  const revision = useDoc(s => s.version)
+  const stats = useSelectionStats(sheet, ranges, revision)
+  if (stats.pending) return <span className="status-stat" aria-live="polite">Calculating selection...</span>
+  if (stats.count <= 1) return null
+  const show = (n: number) => formatCellValue(Math.round(n * 1e10) / 1e10, fmt && fmt !== '@' ? fmt : 'General').text
+  return <>
+    {stats.numCount > 0 && <span className="status-stat">Average: {show(stats.sum / stats.numCount)}</span>}
+    <span className="status-stat">Count: {stats.count}</span>
+    {stats.numCount > 0 && <span className="status-stat">Sum: {show(stats.sum)}</span>}
+    {stats.numCount > 1 && <span className="status-stat status-extra">Min: {show(stats.min)}</span>}
+    {stats.numCount > 1 && <span className="status-stat status-extra">Max: {show(stats.max)}</span>}
+  </>
 }

@@ -3,10 +3,15 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { colToLetters } from '@core/model/address'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
-import { applyAutoFilter, CUSTOM_OPS, distinctValues, type ColumnFilter } from './logic'
+import { CUSTOM_OPS, distinctValues, type ColumnFilter } from './logic'
+import type { CellValue } from '@core/model/types'
+import { useDocValue } from '../host/useDocValue'
+import { docCall, docQuery } from '../host/route'
+import { filterCmd } from '../host/cmd'
+const { applyAutoFilter } = filterCmd
 import { focusGrid } from '../grid/controller'
 import { trapTabKey } from '../dialogs/focus'
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
@@ -27,7 +32,9 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
   const sheet = fm ? wb.getSheet(fm.sheetId) : undefined
   const af = sheet?.props.autoFilter
   const current: ColumnFilter | undefined = fm && af ? af.columns[fm.col] : undefined
-  const values = useMemo(() => (fm && sheet && af ? distinctValues(wb, sheet, af.range, fm.col) : []), [fm, sheet, af, wb])
+  // Distinct values of the whole filter column (the replica only holds the visible rows).
+  const { value: values } = useDocValue(() => (fm && sheet && af ? docCall(wb, 'filter', 'distinctValues', distinctValues, [sheet, af.range, fm.col], true) : []), [fm, sheet, af, wb], [] as ReturnType<typeof distinctValues>)
+  const { value: headerCell } = useDocValue(() => (fm && af ? docQuery<CellValue[]>('rowValues', { row: af.range.start.row, c1: fm.col, c2: fm.col }) : [null]), [fm, af], [null] as CellValue[])
   const [search, setSearch] = useState('')
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [mode, setMode] = useState<'list' | 'custom' | 'top10'>('list')
@@ -71,7 +78,7 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
   const numeric = values.filter((v) => v.text !== '').every((v) => v.numeric) && values.some((v) => v.numeric)
   const visible = values.filter((v) => (v.text || '(Blanks)').toLowerCase().includes(search.toLowerCase()))
   const allChecked = visible.every((v) => checked.has(v.text))
-  const header = sheet.getValue(af.range.start.row, fm.col)
+  const header = headerCell[0] ?? null
   const colName = typeof header === 'string' && header ? `"${header}"` : `Column ${colToLetters(fm.col)}`
 
   const setCol = (f: ColumnFilter | undefined) => {

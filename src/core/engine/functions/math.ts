@@ -10,9 +10,11 @@ import {
   check,
   collectNumbers,
   compileCriteria,
+  criteriaMemoKey,
   int,
   intOr,
   ksum,
+  memoGrids,
   num,
   numOr,
   pairedNumbers,
@@ -84,14 +86,21 @@ function gcd2(a: number, b: number): number {
 function sumifs(sumRange: Value, pairs: [Value, Scalar][], ctx: Ctx, strict = false): number {
   const grids = pairs.map(([r, c]) => [toGrid(r, ctx), compileCriteria(c)] as [ReturnType<typeof toGrid>, ReturnType<typeof compileCriteria>])
   const sg = strict ? toGrid(sumRange, ctx) : resizedGrid(sumRange, grids[0][0], ctx)
-  if (strict && (sg.rows !== grids[0][0].rows || sg.cols !== grids[0][0].cols)) throw ERR.VALUE
-  const xs: number[] = []
-  scanCriteria(grids, (r, c) => {
-    const v = sg.get(r, c)
-    if (typeof v === 'number') xs.push(v)
-    else if (isErr(v)) throw v
+  const key = criteriaMemoKey(strict ? 'SUMIFS' : 'SUMIF', pairs.map((p) => p[1]))
+  return memoGrids(ctx, [...grids.map((g) => g[0]), sg], key, () => {
+    if (strict && (sg.rows !== grids[0][0].rows || sg.cols !== grids[0][0].cols)) throw ERR.VALUE
+    const xs: number[] = []
+    scanCriteria(
+      grids,
+      (r, c) => {
+        const v = sg.get(r, c)
+        if (typeof v === 'number') xs.push(v)
+        else if (isErr(v)) throw v
+      },
+      ctx
+    )
+    return ksum(xs)
   })
-  return ksum(xs)
 }
 
 /** SUBTOTAL/AGGREGATE dispatch. */

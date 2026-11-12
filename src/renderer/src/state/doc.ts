@@ -6,6 +6,9 @@ import { create } from 'zustand'
 import type { RangeAddress, CellAddress } from '@core/model/address'
 import { Workbook, type ChangeSet } from '@core/model/workbook'
 import { createEngine } from '@core/engine'
+import { docHostEnabled } from '../host/flag'
+import { adoptWorkbook, startHost } from '../host/session'
+import { ViewWorkbook } from '../host/viewWorkbook'
 
 export interface Selection {
   /** The active cell (where typing goes). */
@@ -29,7 +32,11 @@ export interface DocState {
   setWorkbook(wb: Workbook, filePath?: string | null, opts?: { unsaved?: boolean }): void
   setActiveSheet(id: string): void
   setSelection(sel: Selection): void
-  markSaved(filePath: string): void
+  /**
+   * The document was saved at `filePath`. `token` (IO agent): the workbook's historyToken captured
+   * when the save's snapshot was taken; edits made while a background save was writing stay dirty.
+   */
+  markSaved(filePath: string, token?: object): void
   // ----- extensions (UI agent) -----
   /** The most recent ChangeSet (null after setWorkbook). */
   lastChange: ChangeSet | null
@@ -40,6 +47,8 @@ export interface DocState {
 }
 
 function newWorkbook(): Workbook {
+  // Experimental DocumentHost: the document lives in a worker; this is its view replica.
+  if (docHostEnabled()) return startHost(() => useDoc)
   const wb = new Workbook()
   createEngine(wb)
   return wb
@@ -71,6 +80,9 @@ export const useDoc = create<DocState>((set, get) => {
       const st = get()
       const activeStillExists = w.getSheet(st.activeSheetId)
       const layoutTouched = cs.layout.size > 0 || cs.sheetProps.size > 0 || cs.structural.length > 0 || cs.sheetList
+      // A file streaming in (progressive open) commits 'import' batches that move historyToken; they
+      // are part of the loaded file, not edits. Keep a clean document clean across them.
+      if (cs.origin === 'import' && !st.dirty && !unsavedBaseline) savedToken = w.historyToken
       set({
         version: st.version + 1,
         dirty: unsavedBaseline || w.historyToken !== savedToken,
@@ -99,6 +111,12 @@ export const useDoc = create<DocState>((set, get) => {
     layoutVersion: 0,
     sheetSelections: {},
     setWorkbook(w, filePath = null, opts) {
+      // DocumentHost: an ordinary workbook becomes the host's document; its replica arrives with
+      // the reset (synchronously in-process, after a load in the worker).
+      if (docHostEnabled() && !(w instanceof ViewWorkbook)) {
+        void adoptWorkbook(w, filePath, opts).catch((e) => console.error('Could not hand the workbook to the document host', e))
+        return
+      }
       if (!w.engine) createEngine(w)
       savedToken = w.historyToken
       unsavedBaseline = !!opts?.unsaved
@@ -122,11 +140,19 @@ export const useDoc = create<DocState>((set, get) => {
       const saved = { ...st.sheetSelections, [st.activeSheetId]: st.selection }
       set({ activeSheetId: id, sheetSelections: saved, selection: saved[id] ?? defaultSel() })
     },
-    setSelection: (selection) => set({ selection }),
-    markSaved: (filePath) => {
-      savedToken = get().workbook.historyToken
+    setSelection: (selection) => {
+      const prev = get().selection
+      if (prev === selection || (prev.active.row === selection.active.row && prev.active.col === selection.active.col &&
+        prev.ranges.length === selection.ranges.length && prev.ranges.every((r, i) => {
+          const n = selection.ranges[i]
+          return r.start.row === n.start.row && r.start.col === n.start.col && r.end.row === n.end.row && r.end.col === n.end.col
+        }))) return
+      set({ selection })
+    },
+    markSaved: (filePath, token) => {
+      savedToken = token ?? get().workbook.historyToken
       unsavedBaseline = false
-      set({ filePath, dirty: false })
+      set({ filePath, dirty: get().workbook.historyToken !== savedToken })
     }
   }
 })

@@ -24,6 +24,7 @@ import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, duplicatePivots } from './pivot'
 import { isDateFormat } from './fill'
+import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, rangeInside } from './arrays'
 import { shiftBreaks } from './print'
 import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations } from './sparklines'
 import { serialToParts } from '../model/dates'
@@ -49,6 +50,8 @@ export type CellInput = string | number | boolean | null | { formula: string } |
 
 /** Type text into a cell exactly like a user would (parses numbers/dates/formulas). */
 export function setCellInput(wb: Workbook, sheetId: string, row: number, col: number, raw: string, opts?: CmdOpts): void {
+  // typing into a member of a multi-cell legacy array other than its anchor is refused (Excel)
+  assertCellEditable(wb.getSheet(sheetId)!, row, col)
   wb.transact(opts?.label ?? 'Edit cell', () => writeInput(wb, sheetId, row, col, raw), o(opts))
 }
 
@@ -60,6 +63,11 @@ export function setRangeInputs(
   rows: CellInput[][],
   opts?: CmdOpts
 ): void {
+  // part of a legacy array is refused (Excel); one cell: as setCellInput (its anchor is editable)
+  const sheet = wb.getSheet(sheetId)!
+  const width = rows.reduce((w, r) => Math.max(w, r.length), 0)
+  if (rows.length === 1 && width === 1) assertCellEditable(sheet, topLeft.row, topLeft.col)
+  else if (rows.length && width) assertWholeArrays(sheet, { start: topLeft, end: { row: topLeft.row + rows.length - 1, col: topLeft.col + width - 1 } })
   wb.transact(
     opts?.label ?? 'Edit cells',
     () => {
@@ -71,8 +79,7 @@ export function setRangeInputs(
 
 function writeInput(wb: Workbook, sheetId: string, row: number, col: number, input: CellInput): void {
   const sheet = wb.getSheet(sheetId)!
-  const existing = sheet.getCell(row, col)
-  let styleId = existing?.styleId ?? sheet.styleIdAt(row, col)
+  let styleId = sheet.cells.styleIdOf(row, col) ?? sheet.styleIdAt(row, col)
   let data: CellData
   if (input === null || input === undefined) {
     data = { value: null, styleId }
@@ -113,6 +120,11 @@ export type ClearWhat = 'all' | 'contents' | 'formats' | 'comments' | 'hyperlink
 
 export function clearRange(wb: Workbook, sheetId: string, range: RangeAddress, what: ClearWhat = 'contents', opts?: CmdOpts): void {
   const sheet = wb.getSheet(sheetId)!
+  // Refuse (before anything changes) rather than leave part of the range formatted.
+  if (what === 'formats' && !isFullCols(range) && !isFullRows(range) && lineFormatPositions(sheet, range) > CLEAR_FORMATS_LIMIT)
+    throw new Error('This range is too large to clear formats inside formatted rows or columns. Select whole rows or columns to clear their formats.')
+  // Clearing the contents of part of a legacy array is refused (Excel); formats, notes and links are not contents.
+  if (what === 'contents' || what === 'all') assertWholeArrays(sheet, range)
   wb.transact(
     opts?.label ?? 'Clear',
     () => {
@@ -130,9 +142,13 @@ export function clearRange(wb: Workbook, sheetId: string, range: RangeAddress, w
           else {
             const d = toCellData(cell)
             delete d.styleId
+            // Inside a formatted row/column the cell becomes Normal explicitly (Excel), not the line style.
+            const own = wb.ownStyleId(sheet, a.row, a.col, 0)
+            if (own) d.styleId = own
             wb.setCell(sheetId, a.row, a.col, d)
           }
         }
+        if (what === 'formats' && !isFullCols(range) && !isFullRows(range)) clearLineFormatsOnEmpty(wb, sheet, range)
       }
       if (what === 'all' || what === 'comments') {
         for (const key of [...sheet.comments.keys()]) {
@@ -149,6 +165,36 @@ export function clearRange(wb: Workbook, sheetId: string, range: RangeAddress, w
     },
     o(opts)
   )
+}
+
+/** Most empty positions Clear Formats writes an explicit Normal to (each is a stored cell). */
+const CLEAR_FORMATS_LIMIT = 1_000_000
+
+/** Positions of `range` a row or column style reaches (an upper bound: crossings count twice). */
+function lineFormatPositions(sheet: Sheet, range: RangeAddress): number {
+  let rows = 0
+  let cols = 0
+  for (const [r] of sheet.rowStyles) if (r >= range.start.row && r <= range.end.row) rows++
+  for (const [c] of sheet.colStyles) if (c >= range.start.col && c <= range.end.col) cols++
+  return rows * (range.end.col - range.start.col + 1) + cols * (range.end.row - range.start.row + 1)
+}
+
+/**
+ * Clear Formats on empty cells that a row or column style reaches: like Excel they become
+ * explicitly Normal. clearRange refuses ranges past CLEAR_FORMATS_LIMIT such positions up front
+ * (whole-line ranges clear the line styles instead).
+ */
+function clearLineFormatsOnEmpty(wb: Workbook, sheet: Sheet, range: RangeAddress): void {
+  const rows: number[] = []
+  const cols: number[] = []
+  for (const [r] of sheet.rowStyles) if (r >= range.start.row && r <= range.end.row) rows.push(r)
+  for (const [c] of sheet.colStyles) if (c >= range.start.col && c <= range.end.col) cols.push(c)
+  if (!rows.length && !cols.length) return
+  const visit = (r: number, c: number) => {
+    if (!sheet.cells.has(cellKey(r, c))) wb.setCell(sheet.id, r, c, { value: null, styleId: wb.styles.explicitDefault() })
+  }
+  for (const r of rows) for (let c = range.start.col; c <= range.end.col; c++) visit(r, c)
+  for (const c of cols) for (let r = range.start.row; r <= range.end.row; r++) visit(r, c)
 }
 
 // ---------------------------------------------------------------------------
@@ -169,12 +215,16 @@ export function formatRange(wb: Workbook, sheetId: string, range: RangeAddress, 
     opts?.label ?? 'Format cells',
     () => {
       if (isFullCols(range) || isFullRows(range)) {
+        // Excel: each existing cell of the line gets the patch on the format it DISPLAYS (its own, else
+        // its row's, else its column's), read before the line style changes. A spill cell inheriting
+        // a bold row 6 stays bold when column C is filled (seed 102665). Only existing cells are visited.
+        const shown = [...sheet.cellsInRange(range)].map(([a]) => [a.row, a.col, sheet.styleIdAt(a.row, a.col)] as const)
         if (isFullCols(range)) {
           for (let c = range.start.col; c <= range.end.col; c++) wb.setColStyle(sheetId, c, wb.styles.apply(sheet.colStyles.get(c), patch))
         } else {
           for (let r = range.start.row; r <= range.end.row; r++) wb.setRowStyle(sheetId, r, wb.styles.apply(sheet.rowStyles.get(r), patch))
         }
-        for (const [a, cell] of [...sheet.cellsInRange(range)]) wb.setCellStyleId(sheetId, a.row, a.col, wb.styles.apply(cell.styleId, patch))
+        for (const [row, col, id] of shown) wb.setCellStyleId(sheetId, row, col, wb.styles.apply(id, patch))
         return
       }
       for (const a of iterateRange(range)) {
@@ -273,24 +323,32 @@ export function setBorders(
 
 export function mergeCells(wb: Workbook, sheetId: string, range: RangeAddress, mode: 'merge' | 'center' | 'across' = 'merge', opts?: CmdOpts): void {
   const sheet = wb.getSheet(sheetId)!
+  const targets: RangeAddress[] =
+    mode === 'across'
+      ? Array.from({ length: rangeSize(range).rows }, (_, i) => ({
+          start: { row: range.start.row + i, col: range.start.col },
+          end: { row: range.start.row + i, col: range.end.col }
+        }))
+      : [range]
+  // Excel's "You can't change part of an array": a merge clears every cell but the top-left, so a
+  // CSE array touching a cleared cell must have all its cells cleared (checked before anything changes)
+  for (const t of targets) {
+    const { rows, cols } = rangeSize(t)
+    if (rows * cols < 2) continue
+    const r1 = Math.min(t.start.row, t.end.row), r2 = Math.max(t.start.row, t.end.row)
+    const c1 = Math.min(t.start.col, t.end.col), c2 = Math.max(t.start.col, t.end.col)
+    assertWholeArraysWhere(sheet, t, (r, c) => r >= r1 && r <= r2 && c >= c1 && c <= c2 && (r !== t.start.row || c !== t.start.col))
+  }
   wb.transact(
     opts?.label ?? 'Merge cells',
     () => {
-      const targets: RangeAddress[] =
-        mode === 'across'
-          ? Array.from({ length: rangeSize(range).rows }, (_, i) => ({
-              start: { row: range.start.row + i, col: range.start.col },
-              end: { row: range.start.row + i, col: range.end.col }
-            }))
-          : [range]
       let merges = sheet.props.merges.filter((m) => !targets.some((t) => rangesIntersect(m, t)))
       for (const t of targets) {
         const { rows, cols } = rangeSize(t)
         if (rows * cols < 2) continue
         // Excel keeps only the top-left value.
-        for (const [a] of [...sheet.cellsInRange(t)]) {
+        for (const [a, cell] of [...sheet.cellsInRange(t)]) {
           if (a.row === t.start.row && a.col === t.start.col) continue
-          const cell = sheet.getCell(a.row, a.col)!
           wb.setCell(sheetId, a.row, a.col, cell.styleId ? { value: null, styleId: cell.styleId } : undefined)
         }
         merges = [...merges, t]
@@ -468,16 +526,15 @@ function inheritInsertedFormat(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', 
   const sizes = axis === 'row' ? sheet.rowHeights : sheet.colWidths
   const lineStyle = lineStyles.get(src)
   const size = sizes.get(src)
-  const band: RangeAddress =
-    axis === 'row' ? { start: { row: src, col: 0 }, end: { row: src, col: MAX_COLS - 1 } } : { start: { row: 0, col: src }, end: { row: MAX_ROWS - 1, col: src } }
   // Cells whose style differs from what the line/cross-line defaults already give them.
   const styled: [number, number][] = []
-  for (const [a, cell] of sheet.cellsInRange(band)) {
-    if (!cell.styleId) continue
-    const other = axis === 'row' ? a.col : a.row
-    if (cell.styleId === (lineStyle ?? otherStyles.get(other) ?? 0)) continue
+  const consider = (other: number, cell: Cell) => {
+    if (!cell.styleId) return
+    if (cell.styleId === (lineStyle ?? otherStyles.get(other) ?? 0)) return
     styled.push([other, cell.styleId])
   }
+  if (axis === 'col') sheet.cells.forEachInColumn(src, (row, cell) => consider(row, cell))
+  else for (const [a, cell] of sheet.cellsInRange({ start: { row: src, col: 0 }, end: { row: src, col: MAX_COLS - 1 } })) consider(a.col, cell)
   for (let i = at; i < at + count; i++) {
     if (lineStyle !== undefined) axis === 'row' ? wb.setRowStyle(sheet.id, i, lineStyle) : wb.setColStyle(sheet.id, i, lineStyle)
     if (size !== undefined) axis === 'row' ? wb.setRowHeight(sheet.id, i, size) : wb.setColWidth(sheet.id, i, size)
@@ -522,18 +579,51 @@ function adjustTableColumns(t: TableDef, at: number, count: number, insert: bool
   return cols
 }
 
+/**
+ * For a cut/paste: the only formula cells whose text can change are those referencing the moved
+ * block or the overwritten destination, plus the moved formulas themselves. Asks the engine's
+ * graph for the first two; null (full scan) when the engine cannot tell.
+ */
+function moveCandidates(wb: Workbook, change: StructuralChange): Map<string, Set<number>> | null {
+  if (change.kind !== 'moveRange') return null
+  const ask = wb.engine?.formulaCellsReferencing
+  if (!ask) return null
+  const size = rangeSize(change.from)
+  const dest: RangeAddress = {
+    start: { row: change.from.start.row + change.dRow, col: change.from.start.col + change.dCol },
+    end: { row: change.from.start.row + change.dRow + size.rows - 1, col: change.from.start.col + change.dCol + size.cols - 1 }
+  }
+  const out = new Map<string, Set<number>>()
+  const add = (sheetId: string, key: number) => {
+    let set = out.get(sheetId)
+    if (!set) out.set(sheetId, (set = new Set()))
+    set.add(key)
+  }
+  for (const [sheetId, range] of [[change.sheetId, change.from], [change.toSheetId, dest]] as const) {
+    const refs = ask.call(wb.engine, sheetId, range)
+    if (!refs) return null
+    for (const r of refs) for (const k of r.keys) add(r.sheetId, k)
+  }
+  const toSheet = wb.getSheet(change.toSheetId)
+  if (toSheet) for (const [a, cell] of toSheet.cellsInRange(dest)) if (cell.formula !== undefined) add(toSheet.id, cellKey(a.row, a.col))
+  return out
+}
+
 /** Rewrite every formula in the workbook (cells, names, CF, validation, charts) for a structural change. */
 export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void {
   const engine = wb.engine
   if (!engine) return
+  // An engine that keys formula references on row/column ids keeps cell formulas right by itself.
+  const engineOwnsCells = engine.adjustCellFormulas?.(change) === true
+  const only = engineOwnsCells ? null : moveCandidates(wb, change)
   for (const sheet of wb.sheets) {
     // Formula text only: every referenced cell moves with the change, so the cached values stay
     // valid (one batched undo op; the engine re-reads formulas for the structural change).
     const keys: number[] = []
     const texts: string[] = []
     const cells: Cell[] = []
-    for (const [key, cell] of sheet.cells) {
-      if (cell.formula === undefined) continue
+    const visit = (cell: Cell, key: number) => {
+      if (cell.formula === undefined) return
       const next = engine.adjustFormula(cell.formula, sheet.id, change)
       if (next !== cell.formula) {
         keys.push(key)
@@ -541,6 +631,12 @@ export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void 
         cells.push(cell)
       }
     }
+    if (only) {
+      for (const key of [...(only.get(sheet.id) ?? [])].sort((a, b) => a - b)) {
+        const cell = sheet.cells.get(key)
+        if (cell) visit(cell, key)
+      }
+    } else if (!engineOwnsCells) sheet.cells.forEach(visit)
     wb.adjustFormulasInPlace(sheet.id, keys, texts, cells)
     const p = sheet.props
     const cfs = p.conditionalFormats.map((cf) => ({
@@ -653,29 +749,87 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
       for (const k of keys) if (pushedOff(k)) return true
       return false
     }
-    if (any(sheet.cells.keys()) || any(sheet.comments.keys()) || any(sheet.hyperlinks.keys()))
+    // The cell bounding box is exact, so it answers for every cell without a scan.
+    const used = sheet.cells.bounds()
+    if ((used && used.end[axis] >= limit) || any(sheet.comments.keys()) || any(sheet.hyperlinks.keys()))
       throw new Error(`Cannot insert ${what}: that would push non-empty cells off the end of the sheet.`)
   }
+  assertBandKeepsArrays(sheet, axis, at, count, insert)
+  // Fresh line ids (compacting them first when the id space ran out and nothing holds old ones).
+  wb.reserveIds(sheetId, axis, count)
   wb.transact(
     opts?.label ?? `${insert ? 'Insert' : 'Delete'} ${what}`,
     () => {
       if (!insert) reanchorRelativeRules(wb, sheet, axis, at, count)
-      if (insert) wb.insertBand(sheetId, axis, at, count)
-      else wb.deleteBand(sheetId, axis, at, count)
+      // the recorded change (with its line ids) is what the engine keys formula references on
+      const band = insert ? wb.insertBand(sheetId, axis, at, count) : wb.deleteBand(sheetId, axis, at, count)
       adjustSheetGeometry(wb, sheet, axis, at, count, insert)
       if (insert) inheritInsertedFormat(wb, sheet, axis, at, count)
       const kind = (insert ? 'insert' : 'delete') + (axis === 'row' ? 'Rows' : 'Cols')
-      adjustAllFormulas(wb, { kind, sheetId, at, count } as StructuralChange)
+      adjustAllFormulas(wb, band ?? ({ kind, sheetId, at, count } as StructuralChange))
       adjustPivotsForBand(wb, { kind, sheetId, at, count } as StructuralChange, (r) => adjustRangeForBand(r, axis, at, count, insert))
     },
     o(opts)
   )
 }
 
+/**
+ * Excel's "You can't change part of an array" for whole-line edits, checked before anything
+ * changes: an insert strictly inside a legacy (CSE) array's rows / columns, or a delete of some but
+ * not all of them, is refused. Inserting at or outside an array's edges moves it whole (its range
+ * follows its cells, see CellMap.syncArrayRanges); deleting lines holding all of it deletes it.
+ */
+function assertBandKeepsArrays(sheet: Sheet, axis: 'row' | 'col', at: number, count: number, insert: boolean): void {
+  const last = at + count - 1
+  for (const ar of sheet.arrayRanges()) {
+    const s = ar.start[axis]
+    const e = ar.end[axis]
+    const cuts = insert ? at > s && at <= e : at <= e && last >= s && (s < at || e > last)
+    if (cuts) throw new Error("You can't change part of an array.")
+  }
+}
+
 export const insertRows = (wb: Workbook, sheetId: string, at: number, count = 1, opts?: CmdOpts) => structural(wb, sheetId, 'row', at, count, true, opts)
 export const deleteRows = (wb: Workbook, sheetId: string, at: number, count = 1, opts?: CmdOpts) => structural(wb, sheetId, 'row', at, count, false, opts)
 export const insertCols = (wb: Workbook, sheetId: string, at: number, count = 1, opts?: CmdOpts) => structural(wb, sheetId, 'col', at, count, true, opts)
 export const deleteCols = (wb: Workbook, sheetId: string, at: number, count = 1, opts?: CmdOpts) => structural(wb, sheetId, 'col', at, count, false, opts)
+
+/**
+ * Drag whole rows / columns [from, from + count) so that they land before line `to` (Excel's
+ * Shift+drag of headers, i.e. cut + Insert Cut Cells), as one undo step. References to the moved
+ * lines follow them. `to` is a line index in the sheet BEFORE the move, outside the moved block.
+ */
+export function moveLines(wb: Workbook, sheetId: string, axis: 'row' | 'col', from: number, count: number, to: number, opts?: CmdOpts): void {
+  const max = axis === 'row' ? MAX_ROWS : MAX_COLS
+  if (count <= 0 || (to >= from && to <= from + count)) return
+  if (from < 0 || from + count > max || to < 0 || to > max) throw new Error(`Invalid ${axis} move.`)
+  const what = axis === 'row' ? 'rows' : 'columns'
+  wb.reserveIds(sheetId, axis, 2 * count)
+  wb.transact(opts?.label ?? `Move ${what}`, () => {
+    // Make room at the target, move the lines' contents there, then close the gap they left.
+    structural(wb, sheetId, axis, to, count, true)
+    const src = to < from ? from + count : from
+    const band = (at: number): RangeAddress =>
+      axis === 'row' ? { start: { row: at, col: 0 }, end: { row: at + count - 1, col: MAX_COLS - 1 } } : { start: { row: 0, col: at }, end: { row: MAX_ROWS - 1, col: at + count - 1 } }
+    moveRange(wb, sheetId, band(src), sheetId, band(to).start)
+    // Sizes / hidden flags travel with their lines (moveRange moves cells, styles and notes).
+    const sheet = wb.getSheet(sheetId)!
+    const sizes = axis === 'row' ? sheet.rowHeights : sheet.colWidths
+    const hidden = axis === 'row' ? sheet.hiddenRows : sheet.hiddenCols
+    for (let i = 0; i < count; i++) {
+      const size = sizes.get(src + i)
+      const isHidden = hidden.has(src + i)
+      if (axis === 'row') {
+        wb.setRowHeight(sheetId, to + i, size)
+        wb.setRowHidden(sheetId, to + i, isHidden)
+      } else {
+        wb.setColWidth(sheetId, to + i, size)
+        wb.setColHidden(sheetId, to + i, isHidden)
+      }
+    }
+    structural(wb, sheetId, axis, src, count, false)
+  }, o(opts))
+}
 
 // ---------------------------------------------------------------------------
 // Rows / columns sizing & visibility
@@ -849,6 +1003,8 @@ export interface ClipboardCell {
   value: CellValue
   formula?: string
   styleId?: number
+  /** The legacy (CSE) array formula this cell belongs to, in source coordinates. */
+  arrayRange?: RangeAddress
 }
 
 /** A snapshot of a range, independent of later edits (what Ctrl+C captures). */
@@ -876,8 +1032,15 @@ export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress
   for (let i = 0; i < rows; i++) {
     const row: (ClipboardCell | null)[] = []
     for (let j = 0; j < cols; j++) {
-      const c = sheet.getCell(range.start.row + i, range.start.col + j)
-      row.push(c ? { value: c.value, formula: c.formula, styleId: c.styleId } : null)
+      // peek: a read never turns typed cells into objects
+      const c = sheet.cells.peek(cellKey(range.start.row + i, range.start.col + j))
+      if (!c) row.push(null)
+      else {
+        // The effective format (own, else row / column style): a paste reproduces how the cell looks.
+        const cc: ClipboardCell = { value: c.value, formula: c.formula, styleId: sheet.styleIdAt(range.start.row + i, range.start.col + j) || undefined }
+        if (c.arrayRange) cc.arrayRange = structuredClone(c.arrayRange)
+        row.push(cc)
+      }
     }
     cells.push(row)
   }
@@ -915,6 +1078,19 @@ export function pasteRange(
   const tilesC = d.cols % w === 0 ? d.cols / w : 1
   const sheet = wb.getSheet(sheetId)!
   const engine = wb.engine
+  const covered: RangeAddress = {
+    start: dest.start,
+    end: { row: Math.min(MAX_ROWS - 1, dest.start.row + h * tilesR - 1), col: Math.min(MAX_COLS - 1, dest.start.col + w * tilesC - 1) }
+  }
+  // Only a paste that changes contents is refused over part of a legacy array: formats may change
+  // on any part of one, as in Excel.
+  if (mode !== 'formats') assertWholeArrays(sheet, covered)
+  /** A copied cell's array range at its paste position, when its whole array was copied (not transposed) and fits. */
+  const pastedArray = (ar: RangeAddress | undefined, dr: number, dc: number): RangeAddress | undefined => {
+    if (!ar || transpose || !rangeInside(ar, clip.source)) return undefined
+    const r = shiftRange(ar, dr, dc)
+    return r.end.row < MAX_ROWS && r.end.col < MAX_COLS ? r : undefined
+  }
   wb.transact(opts?.label ?? 'Paste', () => {
     for (let tr = 0; tr < tilesR; tr++) {
       for (let tc = 0; tc < tilesC; tc++) {
@@ -925,7 +1101,7 @@ export function pasteRange(
             const col = dest.start.col + tc * w + j
             if (row >= MAX_ROWS || col >= MAX_COLS) continue
             const srcAddr = { row: clip.source.start.row + (transpose ? j : i), col: clip.source.start.col + (transpose ? i : j) }
-            const existing = sheet.getCell(row, col)
+            const existing = sheet.cells.peek(cellKey(row, col))
             let formula = src?.formula
             if (formula !== undefined && engine) formula = engine.translateFormula(formula, srcAddr, { row, col })
             let data: CellData | undefined
@@ -934,20 +1110,28 @@ export function pasteRange(
               case 'noBorders': {
                 let styleId = src?.styleId
                 if (mode === 'noBorders' && styleId) styleId = wb.styles.intern({ ...wb.styles.get(styleId), border: undefined })
+                if (src) styleId = wb.ownStyleId(sheet, row, col, styleId ?? 0) || undefined
                 data = src ? { value: formula !== undefined ? null : src.value, formula, styleId } : undefined
+                const ar = pastedArray(src?.arrayRange, row - srcAddr.row, col - srcAddr.col)
+                if (data && ar) data.arrayRange = ar
                 break
               }
               case 'values':
                 data = { value: src?.value ?? null, styleId: existing?.styleId }
                 break
-              case 'formulas':
+              case 'formulas': {
                 data = { value: formula !== undefined ? null : (src?.value ?? null), formula, styleId: existing?.styleId }
+                const ar = pastedArray(src?.arrayRange, row - srcAddr.row, col - srcAddr.col)
+                if (ar) data.arrayRange = ar
                 break
-              case 'formats':
-                data = existing ? { ...toCellData(existing), styleId: src?.styleId } : src?.styleId ? { value: null, styleId: src.styleId } : undefined
+              }
+              case 'formats': {
+                const own = src ? wb.ownStyleId(sheet, row, col, src.styleId ?? 0) || undefined : undefined
+                data = existing ? { ...toCellData(existing), styleId: own } : own ? { value: null, styleId: own } : undefined
                 break
+              }
               case 'valuesAndFormats':
-                data = src ? { value: src.value, styleId: src.styleId } : undefined
+                data = src ? { value: src.value, styleId: wb.ownStyleId(sheet, row, col, src.styleId ?? 0) || undefined } : undefined
                 break
             }
             if (data && !data.styleId) delete data.styleId
@@ -1037,6 +1221,11 @@ function collectKeyed(sheet: Sheet, range: RangeAddress): KeyedNote[] {
   return [...out.values()]
 }
 
+const shiftRange = (r: RangeAddress, dRow: number, dCol: number): RangeAddress => ({
+  start: { row: r.start.row + dRow, col: r.start.col + dCol },
+  end: { row: r.end.row + dRow, col: r.end.col + dCol }
+})
+
 /** Cut + paste: moves cells and rewrites references that pointed at them. */
 export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress, toSheetId: string, toTopLeft: CellAddress, opts?: CmdOpts): void {
   const clip = snapshotRange(wb, fromSheetId, from)
@@ -1046,6 +1235,9 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   const size = rangeSize(from)
   const dest = { start: toTopLeft, end: { row: toTopLeft.row + size.rows - 1, col: toTopLeft.col + size.cols - 1 } }
   if (dest.start.row < 0 || dest.start.col < 0 || dest.end.row >= MAX_ROWS || dest.end.col >= MAX_COLS) throw new Error('The destination is outside the sheet.')
+  // Like Excel: a legacy array moves only whole, and nothing may overwrite part of one.
+  assertWholeArrays(wb.getSheet(fromSheetId)!, from)
+  assertWholeArrays(wb.getSheet(toSheetId)!, dest, fromSheetId === toSheetId ? from : undefined)
   const notes = collectKeyed(wb.getSheet(fromSheetId)!, from)
   wb.transact(opts?.label ?? 'Move cells', () => {
     const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []
@@ -1070,9 +1262,11 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     clip.cells.forEach((row, i) =>
       row.forEach((c, j) => {
         const formula = c?.formula !== undefined && sourceName !== undefined ? qualifyRefs(c.formula, sourceName) : c?.formula
-        const data: CellData | undefined = c ? { value: formula !== undefined ? null : c.value, formula, styleId: c.styleId } : undefined
+        const styleId = c ? wb.ownStyleId(toSheet, dest.start.row + i, dest.start.col + j, c.styleId ?? 0) || undefined : undefined
+        const data: CellData | undefined = c ? { value: formula !== undefined ? null : c.value, formula, styleId } : undefined
         if (data && data.formula === undefined) delete data.formula
         if (data && !data.styleId) delete data.styleId
+        if (data && c?.arrayRange) data.arrayRange = shiftRange(c.arrayRange, dRow, dCol)
         wb.setCell(toSheetId, dest.start.row + i, dest.start.col + j, data)
       })
     )
@@ -1091,72 +1285,106 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
 // Sort
 // ---------------------------------------------------------------------------
 
-function compareValues(a: CellValue, b: CellValue): number {
-  // Excel ascending order: numbers < text < logicals < errors; blanks always last.
-  const rank = (v: CellValue) => (typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3)
-  const ra = rank(a), rb = rank(b)
-  if (ra !== rb) return ra - rb
-  if (typeof a === 'number' && typeof b === 'number') return a - b
-  if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: false })
-  if (typeof a === 'boolean' && typeof b === 'boolean') return Number(a) - Number(b)
-  return 0
-}
 
 const isBlank = (v: CellValue) => v === null || v === ''
 
-/** Sort the rows of `range` by the given keys (absolute column indices). Stable. */
+/**
+ * Like Excel, a sort may not split or move a legacy (CSE) array: one only partly inside the sorted
+ * block `body` is refused, and so is one inside it whose rows the sort would move (`perm[i]`: the
+ * body row landing at body row i). Checked before anything changes.
+ */
+export function assertSortKeepsArrays(sheet: Sheet, body: RangeAddress, perm: ArrayLike<number>): void {
+  const top = body.start.row
+  for (const ar of sheet.arrayRanges()) {
+    if (!rangesIntersect(ar, body)) continue
+    let moves = !rangeInside(ar, body)
+    for (let r = ar.start.row; !moves && r <= ar.end.row; r++) moves = perm[r - top] !== r - top
+    if (moves) throw new Error("You can't change part of an array.")
+  }
+}
+
+/** Same order as `a.localeCompare(b, undefined, { sensitivity: 'base', numeric: false })`, much faster. */
+let sortCollator: Intl.Collator | null = null
+
+/**
+ * Sort the rows of `range` by the given keys (absolute column indices). Stable.
+ * Sorts an index array over typed key columns, then permutes the block's cells in one undoable op
+ * (Workbook.permuteRows): data moves, while references elsewhere keep pointing at positions.
+ */
 export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, keys: SortKey[], hasHeader = false, opts?: CmdOpts): void {
   const sheet = wb.getSheet(sheetId)!
   const body: RangeAddress = hasHeader ? { start: { row: range.start.row + 1, col: range.start.col }, end: range.end } : range
   if (body.end.row <= body.start.row) return
-  const rows: { src: number; cells: (Cell | undefined)[] }[] = []
-  for (let r = body.start.row; r <= body.end.row; r++) {
-    const cells: (Cell | undefined)[] = []
-    for (let c = body.start.col; c <= body.end.col; c++) cells.push(sheet.getCell(r, c))
-    rows.push({ src: r, cells })
+  const top = body.start.row
+  const n = body.end.row - top + 1
+  // Per key: rank (0 number, 1 text, 2 logical, 3 error, 4 blank) and the comparable value.
+  const cols = keys.map((k) => {
+    const rank = new Uint8Array(n)
+    const num = new Float64Array(n)
+    const str: string[] = new Array(n)
+    const inBody = k.col >= body.start.col && k.col <= body.end.col
+    for (let i = 0; i < n; i++) {
+      const v = inBody ? sheet.getValue(top + i, k.col) : null
+      if (isBlank(v)) rank[i] = 4
+      else if (typeof v === 'number') num[i] = v
+      else if (typeof v === 'string') (rank[i] = 1), (str[i] = v)
+      else if (typeof v === 'boolean') (rank[i] = 2), (num[i] = Number(v))
+      else rank[i] = 3
+    }
+    return { rank, num, str, desc: !!k.descending }
+  })
+  // Text keys: rank the distinct strings once with the collator; rows then compare integers.
+  const collate = (sortCollator ??= new Intl.Collator(undefined, { sensitivity: 'base', numeric: false })).compare
+  for (const k of cols) {
+    const distinct = new Map<string, number>()
+    for (let i = 0; i < n; i++) if (k.rank[i] === 1 && !distinct.has(k.str[i])) distinct.set(k.str[i], 0)
+    if (!distinct.size) continue
+    const uniq = [...distinct.keys()].sort(collate)
+    let r = 0
+    for (let u = 0; u < uniq.length; u++) {
+      if (u > 0 && collate(uniq[u - 1], uniq[u]) !== 0) r = u
+      distinct.set(uniq[u], r)
+    }
+    for (let i = 0; i < n; i++) if (k.rank[i] === 1) k.num[i] = distinct.get(k.str[i])!
   }
-  const sorted = rows
-    .map((r, i) => ({ r, i }))
-    .sort((x, y) => {
-      for (const k of keys) {
-        const va = x.r.cells[k.col - body.start.col]?.value ?? null
-        const vb = y.r.cells[k.col - body.start.col]?.value ?? null
-        const ba = isBlank(va), bb = isBlank(vb)
-        if (ba || bb) {
-          if (ba && bb) continue
-          return ba ? 1 : -1
-        }
-        const cmp = compareValues(va, vb)
-        if (cmp !== 0) return k.descending ? -cmp : cmp
+  const order: number[] = new Array(n)
+  for (let i = 0; i < n; i++) order[i] = i
+  order.sort((x, y) => {
+    for (const k of cols) {
+      const ra = k.rank[x], rb = k.rank[y]
+      if (ra === 4 || rb === 4) {
+        if (ra === rb) continue
+        return ra === 4 ? 1 : -1
       }
-      return x.i - y.i
-    })
-    .map((x) => x.r)
+      let cmp = ra - rb
+      if (cmp === 0) {
+        if (ra <= 2) cmp = k.num[x] - k.num[y]
+      }
+      if (cmp !== 0) return k.desc ? -cmp : cmp
+    }
+    return x - y
+  })
+  const perm = Int32Array.from(order)
+  assertSortKeepsArrays(sheet, body, perm)
   const engine = wb.engine
   const notes = collectKeyed(sheet, body)
-  const destOf = new Map(sorted.map((row, i) => [row.src, body.start.row + i]))
+  const destOf = new Map<number, number>()
+  for (let i = 0; i < n; i++) destOf.set(top + perm[i], top + i)
   wb.transact(opts?.label ?? 'Sort', () => {
     // Comments and hyperlinks move with their rows.
     if (notes.length) {
       clearRange(wb, sheetId, body, 'comments')
       clearRange(wb, sheetId, body, 'hyperlinks')
-      for (const n of notes) {
-        const row = destOf.get(n.row)!
-        if (n.comment) wb.setComment(sheetId, row, n.col, n.comment)
-        if (n.link) wb.setHyperlink(sheetId, row, n.col, n.link)
+      for (const nt of notes) {
+        const row = destOf.get(nt.row)!
+        if (nt.comment) wb.setComment(sheetId, row, nt.col, nt.comment)
+        if (nt.link) wb.setHyperlink(sheetId, row, nt.col, nt.link)
       }
     }
-    sorted.forEach((row, i) => {
-      const destRow = body.start.row + i
-      row.cells.forEach((cell, j) => {
-        const col = body.start.col + j
-        let data: CellData | undefined = cell ? toCellData(cell) : undefined
-        if (data?.formula !== undefined && engine && row.src !== destRow) {
-          data.formula = engine.translateFormula(data.formula, { row: row.src, col }, { row: destRow, col })
-        }
-        wb.setCell(sheetId, destRow, col, data)
-      })
-    })
+    // the engine may render moved formula-group members from their template (no re-tokenizing)
+    const own = engine?.sortTranslator?.(sheetId, top, body.start.col, body.end.col, perm)
+    wb.permuteRows(sheetId, top, body.start.col, body.end.col, perm,
+      own ?? (engine ? (f, from, to, col) => engine.translateFormula(f, { row: from, col }, { row: to, col }) : undefined))
   }, o(opts))
 }
 

@@ -6,7 +6,6 @@ import type { Ctx } from '../evaluator'
 import { colLetters } from '../tokenizer'
 import { quoteSheetName } from '../../model/address'
 import { define } from './registry'
-import { lookupKey } from '../values'
 import { pivotAt } from '../../commands/pivot'
 import { pivotLookup } from '../../pivot/compute'
 import {
@@ -69,9 +68,8 @@ function toArray(vec: Vec): Scalar[] {
 function findExact(vec: Vec, target: Scalar, wild: boolean, ctx: Ctx, reverse = false): number {
   // fast path: cached hash index over the referenced row/column
   const host = ctx.host
-  if (!reverse && vec.area && host.exactIndex && target !== null && vec.scan >= 16 && !(wild && typeof target === 'string' && /[*?~]/.test(target))) {
-    const k = lookupKey(target)
-    return k === null ? -1 : (host.exactIndex(vec.area).get(k) ?? -1)
+  if (vec.area && host.exactMatch && target !== null && vec.scan >= 16 && !(wild && typeof target === 'string' && /[*?~]/.test(target))) {
+    return host.exactMatch(vec.area, target, reverse)
   }
   const m = exactMatcher(target, wild)
   const n = vec.scan
@@ -95,7 +93,7 @@ function xfind(vec: Vec, target: Scalar, matchMode: number, searchMode: number, 
   if (![0, -1, 1, 2].includes(matchMode)) throw ERR.VALUE
   if (![1, -1, 2, -2].includes(searchMode)) throw ERR.VALUE
   if (searchMode === 2 || searchMode === -2) {
-    const arr = toArray(vec)
+    const arr = vec.area && ctx.host.lookupValues && vec.scan >= 16 ? ctx.host.lookupValues(vec.area, vec.scan) : toArray(vec)
     const desc = searchMode === -2
     // binary search for exact / next
     let lo = 0

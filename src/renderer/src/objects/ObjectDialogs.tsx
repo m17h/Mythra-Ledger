@@ -8,14 +8,21 @@ import { formatRange, parseSheetRange, type RangeAddress } from '@core/model/add
 import type { ChartDef, ChartType, SparklineType } from '@core/model/types'
 import { chartFromRange, recommendType, seriesByColumns, DEFAULT_CHART_H, DEFAULT_CHART_W } from '@core/charts/fromRange'
 import { PALETTES } from '@core/charts/palette'
-import { updateChart } from '@core/commands/objects'
-import { addSparklines } from '@core/commands/sparklines'
-import { Modal, Field } from '../dialogs/Modal'
+import { objectsCmd } from '../host/cmd'
+const { updateChart } = objectsCmd
+import { sparklinesCmd } from '../host/cmd'
+const { addSparklines } = sparklinesCmd
+import { Modal, Field, closeDialog } from '../dialogs/Modal'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { dataRegion } from '../commands/actions'
-import { ChartView } from './ChartView'
-import { CHART_TYPE_LABELS, chartRangeText, chartWithRange, insertChart } from './objectActions'
+import { chartDataRange } from '@core/charts/fromRange'
+import { hostFor } from '../host/current'
+import { docQuery } from '../host/route'
+import { useDocValue, useHydrated } from '../host/useDocValue'
+import { ChartView } from './LazyChartView'
+import { CHART_TYPE_LABELS, chartDef, chartRangeText, chartWithRange, insertChart } from './objectActions'
+import { after, type Maybe } from '../host/route'
 
 type Variant = { label: string; stacked: ChartDef['stacked'] }
 const STACKS: Variant[] = [
@@ -57,12 +64,32 @@ function Preview({ chart, sheetId, w, h, className }: { chart: ChartDef; sheetId
 
 const dummyAnchor = { from: { row: 0, col: 0 }, to: { row: 1, col: 1 } }
 
-export function ChartDialog(props: { sheetId: string; chartId?: string; page?: 'type' | 'design' | 'data' }): React.JSX.Element {
+type ChartDialogProps = { sheetId: string; chartId?: string; page?: 'type' | 'design' | 'data' }
+
+/**
+ * DocumentHost gate: the chart's data block (or the selection's data region) is hydrated into the
+ * replica first, since series layout and previews read it synchronously while the dialog renders.
+ */
+export function ChartDialog(props: ChartDialogProps): React.JSX.Element {
+  const wb = useDoc((s) => s.workbook)
+  const host = hostFor(wb)
+  const sheet = wb.getSheet(props.sheetId) ?? wb.sheets[0]
+  const existing = props.chartId ? sheet.props.charts.find((c) => c.id === props.chartId) : undefined
+  const { value: region, pending } = useDocValue<RangeAddress | null | undefined>(() => (host && !existing ? docQuery<RangeAddress | null>('dataRegion') : undefined), [], undefined)
+  const block = existing ? chartDataRange(existing) : region ? { sheet: undefined, range: region } : null
+  const blockSheet = block?.sheet ? wb.getSheetByName(block.sheet)?.id : sheet.id
+  const ranges = block ? [{ start: block.range.start, end: { row: Math.min(block.range.end.row, block.range.start.row + 1023), col: block.range.end.col } }] : []
+  const ready = useHydrated(wb, blockSheet, ranges, block ? formatRange(block.range) : '')
+  if (host && (pending || !ready)) return <Modal title="Chart"><p>Loading…</p></Modal>
+  return <ChartDialogBody {...props} initialRange={host && !existing ? region ?? null : undefined} />
+}
+
+function ChartDialogBody(props: ChartDialogProps & { initialRange?: RangeAddress | null }): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   const sheet = wb.getSheet(props.sheetId) ?? wb.sheets[0]
   const existing = props.chartId ? sheet.props.charts.find((c) => c.id === props.chartId) : undefined
   const editing = !!existing
-  const [range] = useState<RangeAddress | null>(() => (editing ? null : dataRegion()))
+  const [range] = useState<RangeAddress | null>(() => (editing ? null : props.initialRange !== undefined ? props.initialRange : dataRegion()))
   const recommended = useMemo<ChartType>(() => (range ? recommendType(wb, sheet, range) : 'column'), [wb, sheet, range])
   const [page, setPage] = useState<'type' | 'design' | 'data'>(editing ? props.page ?? 'type' : 'type')
   const [pick, setPick] = useState<ChartType | 'recommended'>(existing ? existing.type : 'recommended')
@@ -86,7 +113,24 @@ export function ChartDialog(props: { sheetId: string; chartId?: string; page?: '
   /** `override`: a draft computed in this same event (state updates are not visible yet). */
   const ok = (override?: ChartDef) => {
     if (!editing) {
-      insertChart({ type: effType, stacked: stackable(effType) ? stacked : 'none', range })
+      // DocumentHost: "Recommended" is decided on the host from the whole block (the replica only
+      // holds a sample of it for the previews).
+      insertChart({ type: pick === 'recommended' && hostFor(wb) ? undefined : effType, stacked: stackable(effType) ? stacked : 'none', range })
+      return
+    }
+    if (!override && page === 'type' && hostFor(wb)) {
+      // Series rebuilt from the whole block on the host, never the previews' sample.
+      const t = typed(effType, stacked)
+      const block = existing ? parseSheetRange(chartRangeText(existing).replace(/^=/, '')) : null
+      const src = block ? (block.sheet ? wb.getSheetByName(block.sheet) : sheet) : undefined
+      const rebuild = !!(block && src && (effType === 'scatter' || effType === 'bubble' || effType === 'combo' || draft.type === 'scatter' || draft.type === 'bubble'))
+      const commit = (next: ChartDef) => {
+        const { id: _id, anchor: _a, z: _z, ...patch } = next
+        void _id; void _a; void _z
+        if (useDoc.getState().workbook === wb) updateChart(wb, props.sheetId, existing!.id, patch, { label: 'Format chart' })
+      }
+      if (rebuild) void after(chartDef(wb, src!, block!.range, effType, { byColumns: byCols }), (def) => commit({ ...t, series: def.series }))
+      else commit(t)
       return
     }
     const next = override ?? (page === 'type' ? typed(effType, stacked) : draft)
@@ -98,8 +142,7 @@ export function ChartDialog(props: { sheetId: string; chartId?: string; page?: '
   }
 
   /** Validate the typed range and rebuild the draft's series; returns the new draft (or null). */
-  const applyRange = (cols = byCols): ChartDef | null => {
-    const next = chartWithRange(wb, sheet.id, draft, rangeText, cols)
+  const applyRange = (cols = byCols): Maybe<ChartDef | null> => after(chartWithRange(wb, sheet.id, draft, rangeText, cols), (next) => {
     if (typeof next === 'string') {
       setError(next)
       return null
@@ -107,7 +150,7 @@ export function ChartDialog(props: { sheetId: string; chartId?: string; page?: '
     setError(null)
     setDraft(next)
     return next
-  }
+  })
 
   const typePage = (
     <div className="chart-dialog">
@@ -201,6 +244,11 @@ export function ChartDialog(props: { sheetId: string; chartId?: string; page?: '
       if (page === 'data' && rangeText) {
         // Enter in the range field: commit exactly what was validated now, not the previous draft.
         const next = applyRange()
+        if (next instanceof Promise) {
+          // DocumentHost: the range is laid out on the host; close once it's applied.
+          void next.then((n) => { if (n) { ok(n); closeDialog() } })
+          return false
+        }
         if (!next) return false
         ok(next)
         return true

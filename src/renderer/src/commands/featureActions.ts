@@ -2,7 +2,7 @@
  * Commands for Page Layout, Review, printing, page breaks and app options. Registered next to
  * the core UI commands (actions.ts) so the ribbon, QAT, keyboard and native menus share them.
  */
-import * as printCmd from '@core/commands/print'
+import { printCmd as printCmd } from '../host/cmd'
 import { MARGIN_PRESETS } from '@core/print/paper'
 import type { PrintSettings } from '@core/model/types'
 import { cellKey } from '@core/model/address'
@@ -10,7 +10,7 @@ import { register, run } from './registry'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { isWholeCols, isWholeRows } from '../grid/selection'
-import { startSpelling } from '../dialogs/SpellingDialog'
+import { startSpelling } from '../spell/startSpelling'
 
 function ctx() {
   const doc = useDoc.getState()

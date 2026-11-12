@@ -261,3 +261,39 @@ function shiftRef(info: RefInfo, dr: number, dc: number): RefInfo | null {
   }
   return { ...info, r1, r2, c1, c2, ar1, ar2, ac1, ac2 }
 }
+
+/**
+ * adjustFormulaText for a sequence of structural changes, tokenizing the formula once (carrying
+ * formula text across many band edits). Same result as applying adjustFormulaText change by change.
+ */
+export function adjustFormulaSteps(formula: string, formulaSheetId: string, changes: StructuralChange[], wb: Workbook): string {
+  if (changes.length === 1) return adjustFormulaText(formula, formulaSheetId, changes[0], wb)
+  const shape = scanShape(formula)
+  if (shape && isVerifiedShape(shape)) {
+    for (const c of changes) formula = adjustFormulaText(formula, formulaSheetId, c, wb)
+    return formula
+  }
+  const tokens = tokenize(formula)
+  let changed = false
+  const parts: string[] = []
+  const sheetIdOf = (info: { sheet?: string }): string | undefined =>
+    info.sheet === undefined ? formulaSheetId : wb.getSheetByName(info.sheet)?.id
+  for (const t of tokens) {
+    let text = t.text
+    if (t.type === 'ref' && t.ref && t.ref.kind !== 'error') {
+      let info: RefInfo | undefined = t.ref
+      for (const c of changes) {
+        if (!info || info.kind === 'error') break
+        const next = adjustRef(info, c, formulaSheetId, sheetIdOf, wb)
+        if (next === null) continue
+        text = next
+        info = tokenize(next).find((x) => x.type === 'ref')?.ref
+      }
+    } else if (t.type === 'name' && t.sheet !== undefined) {
+      for (const c of changes) text = adjustQualifiedName(t, c) ?? text
+    }
+    if (text !== t.text) changed = true
+    parts.push(text)
+  }
+  return changed ? parts.join('') : formula
+}

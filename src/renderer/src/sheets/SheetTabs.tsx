@@ -1,9 +1,10 @@
 /**
  * Sheet tab bar: switch, add, rename (double-click), drag to reorder, context menu, scroll arrows.
  */
+import { sheetTabDisplay } from '../state/selectors'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { run } from '../commands/registry'
@@ -14,7 +15,7 @@ import { focusGrid } from '../grid/controller'
 export function SheetTabs(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   const activeId = useDoc((s) => s.activeSheetId)
-  useDoc((s) => s.version)
+  useDoc(sheetTabDisplay)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [dragId, setDragId] = useState<string | null>(null)

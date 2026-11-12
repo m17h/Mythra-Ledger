@@ -18,7 +18,8 @@ export function Exit({ children, exitMs = MOTION.fast }: { children: ReactElemen
   const last = useRef<ReactElement | null>(null)
   if (children) last.current = children
   const { mounted } = usePresence(!!children, exitMs)
-  if (!mounted || !last.current) return null
+  if (!mounted) { last.current = null; return null }
+  if (!last.current) return null
   if (children) return children
   return cloneElement(last.current as ReactElement<Record<string, unknown>>, { 'data-state': 'closing', inert: true })
 }
@@ -36,7 +37,13 @@ export function usePresentList<T>(items: readonly T[], key: (item: T) => string,
     prev.current = items
     const now = new Set(items.map(key))
     const gone = before.map((item, index) => ({ item, index })).filter(({ item }) => !now.has(key(item)))
-    if (!gone.length || prefersReducedMotion()) {
+    if (prefersReducedMotion()) {
+      for (const timer of timers.current) clearTimeout(timer)
+      timers.current.clear()
+      setLeaving(m => m.size ? new Map() : m)
+      return
+    }
+    if (!gone.length) {
       // Anything that came back while leaving is live again.
       setLeaving((m) => ([...m.keys()].some((k) => now.has(k)) ? new Map([...m].filter(([k]) => !now.has(k))) : m))
       return
@@ -46,12 +53,16 @@ export function usePresentList<T>(items: readonly T[], key: (item: T) => string,
       for (const g of gone) next.set(key(g.item), g)
       return next
     })
-    const ids = gone.map((g) => key(g.item))
     // Not cleared when `items` changes again: each removal finishes on its own schedule.
-    timers.current.add(setTimeout(() => setLeaving((m) => new Map([...m].filter(([k]) => !ids.includes(k)))), exitMs))
+    const timer = setTimeout(() => {
+      timers.current.delete(timer)
+      // An older removal must not retire the same key after it reappeared and left again.
+      setLeaving(m => new Map([...m].filter(([, entry]) => !gone.includes(entry))))
+    }, exitMs)
+    timers.current.add(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items])
-  useEffect(() => () => { for (const t of timers.current) clearTimeout(t) }, [])
+  useEffect(() => () => { for (const t of timers.current) clearTimeout(t); timers.current.clear() }, [])
   if (!leaving.size) return items.map((item) => ({ item, closing: false }))
   const out = items.map((item) => ({ item, closing: false }))
   for (const { item, index } of [...leaving.values()].sort((a, b) => a.index - b.index)) {

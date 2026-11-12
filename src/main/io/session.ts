@@ -1,18 +1,26 @@
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent } from 'electron'
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
-import { readFile, writeFile, rename, unlink, mkdir, stat, access } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { basename, extname, isAbsolute, join, resolve } from 'node:path'
+import { readFile, mkdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { atomicWrite } from './atomicFile'
+import { buildZip, type PackagePart } from './zipWriter'
+import { validPackageParts } from './packageValidation'
+import { approvePortSave, connectWindowPort, dropDocument, hostSave, IoHostError, onPortSaved, registerIoHostLifecycle } from './ioHost/client'
+import { validRendererSave } from './ioHost/protocol'
+import { contentHash, openedFiles } from './openedFiles'
+import { noticeForBytes, noticeForParts } from './longStrings'
 import type { DirtyQuery, DirtyResponse, DocumentState } from '../../preload/app'
 import type { AppCommand } from '../../shared/appCommands'
 import { ipcOwner as owner } from '../security'
 import { markApprovedClose } from '../recovery'
 import { registerImageIpc } from './images'
+import { isQuitPending } from '../quitState'
 
 interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
 const sessions = new Map<number, Session>()
 const queries = new Map<string, { windowId: number; resolve: (value: DirtyResponse | null) => void }>()
 const discardChecks = new Map<number, Promise<boolean>>()
+const discardApprovals = new Map<number, number>()
 let recentFiles: string[] = []
 let onRecentChange = () => {}
 let recentWrite = Promise.resolve()
@@ -27,29 +35,9 @@ function checkedPath(path: unknown, workbookOnly = false): string {
   if (workbookOnly ? extname(path).toLowerCase() !== '.xlsx' : !supportedFile(path)) throw new Error('Unsupported file type')
   return resolve(path)
 }
-async function atomicWrite(path: string, data: Uint8Array | string): Promise<void> {
-  const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
-  try {
-    const existing = await stat(path).catch(error => { if (error.code === 'ENOENT') return null; throw error })
-    // POSIX rename can replace a read-only file if its directory is writable.
-    // Honor the destination's permissions instead, and preserve them on replacement.
-    if (existing) {
-      if (process.platform !== 'win32' && (existing.mode & 0o222) === 0) throw Object.assign(new Error('Read-only file'), { code: 'EACCES' })
-      await access(path, constants.W_OK)
-    }
-    await writeFile(temp, data, { flag: 'wx', mode: existing?.mode })
-    await rename(temp, path)
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    const detail = code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
-      ? 'The file or folder is read-only, permission was denied, or another application has locked the file. Close it in Excel or choose Save As to save elsewhere.'
-      : code === 'EBUSY' ? 'The file is in use. Close it in Excel or another application and try again.'
-      : code === 'ENOSPC' ? 'There is not enough free disk space.'
-      : error instanceof Error ? error.message : String(error)
-    throw new Error(`Could not save "${path}". ${detail}`, { cause: error })
-  }
-  finally { await unlink(temp).catch(() => {}) }
-}
+export { atomicWrite }
+/** Validate an OOXML package sent over IPC (names are zip entry names, data are bytes). */
+export const validPackage = (parts: unknown): PackagePart[] => validPackageParts(parts)
 export async function loadRecentFiles(changed: () => void): Promise<void> {
   onRecentChange = changed
   try { const data: unknown = JSON.parse(await readFile(recentPath(), 'utf8')); if (Array.isArray(data)) recentFiles = data.filter((p): p is string => typeof p === 'string' && isAbsolute(p) && supportedFile(p)).slice(0, 12) } catch { /* first launch */ }
@@ -68,6 +56,7 @@ async function addRecent(path: string) {
   await recentWrite
 }
 export function openInWindow(win: BrowserWindow, path: string): void {
+  if (isQuitPending()) return
   if (!supportedFile(path)) return
   const state = sessions.get(win.id)
   if (!state) return
@@ -77,6 +66,7 @@ export function openInWindow(win: BrowserWindow, path: string): void {
   else state.pending.push(path)
 }
 export function commandInWindow(win: BrowserWindow, command: AppCommand): void {
+  if (isQuitPending()) return
   const state = sessions.get(win.id)
   if (!state) return
   if (state.ready) win.webContents.send('app:command', command)
@@ -93,6 +83,7 @@ export function attachSession(win: BrowserWindow): void {
     void confirmDiscard(win).then(ok => { if (ok && !win.isDestroyed()) { state.bypassClose = true; markApprovedClose(win.id); win.close() } }).catch(error => console.error('Could not close document:', error)).finally(() => { state.checking = false })
   })
   win.on('closed', () => {
+    discardApprovals.delete(win.id)
     sessions.delete(win.id)
     for (const [id, query] of queries) if (query.windowId === win.id) { queries.delete(id); query.resolve(null) }
   })
@@ -118,19 +109,34 @@ export async function confirmDiscard(win: BrowserWindow): Promise<boolean> {
 async function checkDiscard(win: BrowserWindow): Promise<boolean> {
   const state = sessions.get(win.id)
   if (!state) return true
-  if (!state.ready && !state.dirty) return true
+  if (!state.ready && !state.dirty) { discardApprovals.set(win.id, -1); return true }
   const answer = await askRenderer(win, 'query')
   if (win.isDestroyed()) return true
   if (!answer) {
     await dialog.showMessageBox(win, { type: 'warning', message: 'Cellar could not check for unsaved changes.', detail: 'Please wait for the document to respond, then try again.', buttons: ['Keep Open'] })
     return false
   }
-  if (!answer.dirty) return true
+  const approve = (revision: number | undefined) => {
+    if (Number.isSafeInteger(revision) && revision! >= 0) discardApprovals.set(win.id, revision!)
+    else discardApprovals.delete(win.id)
+    return true
+  }
+  if (!answer.dirty) return approve(answer.revision)
   const { response } = await dialog.showMessageBox(win, { type: 'warning', message: `Save changes to ${state.path ? basename(state.path) : 'Untitled'}?`, detail: 'Your changes will be lost if you do not save them.', buttons: ['Save', "Don’t Save", 'Cancel'], defaultId: 0, cancelId: 2, noLink: true })
   if (response === 2) return false
-  if (response === 1) return true
+  if (response === 1) return approve(answer.revision)
   const result = await askRenderer(win, 'save')
-  return result?.saved === true && result.dirty === false
+  return result?.saved === true && result.dirty === false ? approve(result.revision) : false
+}
+/** A missing reply/revision is not a reusable quit approval (older bridges can still close one window). */
+export async function validateDiscardApproval(win: BrowserWindow): Promise<boolean> {
+  const state = sessions.get(win.id)
+  if (!state || win.isDestroyed()) return true
+  if (!state.ready && !state.dirty) return discardApprovals.get(win.id) === -1
+  const reply = await askRenderer(win, 'query')
+  if (!reply || !Number.isSafeInteger(reply.revision) || reply.revision! < 0) throw new Error('Document did not provide a quit revision')
+  return !!reply && reply.revision !== undefined && reply.revision === discardApprovals.get(win.id) &&
+    (state.revision === undefined || state.revision === reply.revision)
 }
 export function bypassAllClose(): void { for (const [id, state] of sessions) { state.bypassClose = true; markApprovedClose(id) } }
 
@@ -145,6 +151,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     const win = owner(event), state = sessions.get(win.id)
     if (!state || !value || typeof value.dirty !== 'boolean') return
     state.path = typeof value.path === 'string' ? value.path : null; state.dirty = value.dirty
+    state.revision = Number.isSafeInteger(value.revision) && value.revision! >= 0 ? value.revision : undefined
     const title = state.path ? basename(state.path) : (typeof value.title === 'string' ? value.title.slice(0, 200) : 'Untitled')
     win.setTitle(`${state.dirty ? '● ' : ''}${title} — Cellar`)
     if (process.platform === 'darwin') { win.setDocumentEdited(state.dirty); win.setRepresentedFilename(state.path ?? '') }
@@ -158,11 +165,11 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
   })
   listen('app:dirty-response', (event, id: string, response: DirtyResponse) => {
     const win = owner(event), pending = queries.get(id)
-    if (pending?.windowId === win.id && response && typeof response.dirty === 'boolean') { queries.delete(id); pending.resolve({ dirty: response.dirty, saved: response.saved === true }) }
+    if (pending?.windowId === win.id && response && typeof response.dirty === 'boolean') { queries.delete(id); pending.resolve({ dirty: response.dirty, saved: response.saved === true, revision: response.revision }) }
   })
   listen('app:close', event => owner(event).close())
   ipcMain.handle('app:confirm-replace', event => confirmDiscard(owner(event)))
-  ipcMain.handle('app:new-window', event => { owner(event); createWindow() })
+  ipcMain.handle('app:new-window', event => { owner(event); if (!isQuitPending()) createWindow() })
   ipcMain.handle('app:show-error', async (event, message: string) => { await dialog.showMessageBox(owner(event), { type: 'error', message: 'File operation failed', detail: String(message).slice(0, 2000) }) })
   ipcMain.handle('app:print', async event => {
     const win = owner(event)
@@ -174,7 +181,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
   })
   ipcMain.handle('files:read', async (event, path: string) => {
     owner(event); path = checkedPath(path)
-    const bytes = new Uint8Array(await readFile(path)); await addRecent(path); return bytes
+    const bytes = new Uint8Array(await readFile(path)); openedFiles.record(owner(event).id, path, contentHash(bytes)); await addRecent(path); return bytes
   })
   const saveDialog = async (win: BrowserWindow, suggested?: string, csv = false) => {
     const result = await dialog.showSaveDialog(win, { defaultPath: suggested || join(app.getPath('documents'), csv ? 'Untitled.csv' : 'Untitled.xlsx'), filters: [{ name: csv ? 'CSV (UTF-8)' : 'Excel Workbook', extensions: [csv ? 'csv' : 'xlsx'] }], properties: ['showOverwriteConfirmation', 'createDirectory'] })
@@ -188,8 +195,68 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     const target = path ?? await saveDialog(win)
     if (!target) return null
     const valid = checkedPath(target, true)
-    await atomicWrite(valid, bytes); await addRecent(valid); return valid
+    const notice = await noticeForBytes(bytes)
+    await atomicWrite(valid, bytes); openedFiles.record(win.id, valid, contentHash(bytes))
+    if (notice) win.webContents.send('io:save-notice', notice)
+    await addRecent(valid); return valid
   })
+  // Uncompressed package parts from the renderer: zipped here with parallel native deflate
+  // (JSZip's in-renderer DEFLATE took ~5 s for a 200k-row sheet).
+  ipcMain.handle('files:save-package', async (event, parts: unknown, path?: unknown) => {
+    const win = owner(event)
+    const valid = validPackage(parts)
+    const target = typeof path === 'string' ? path : await saveDialog(win)
+    if (!target) return null
+    const file = checkedPath(target, true)
+    const zip = await buildZip(valid)
+    const notice = await noticeForParts(valid)
+    await atomicWrite(file, zip.chunks); openedFiles.record(win.id, file, contentHash(zip.chunks))
+    if (notice) win.webContents.send('io:save-notice', notice)
+    await addRecent(file); return file
+  })
+  // Background save: the renderer sends a snapshot (skeleton parts + encoded cell blocks); the
+  // io-host utility process writes it. Main validates everything and approves the destination.
+  registerIoHostLifecycle()
+  ipcMain.handle('files:save-host', async (event, request: unknown, path?: unknown) => {
+    const win = owner(event)
+    const valid = validRendererSave(request)
+    const target = typeof path === 'string' ? path : await saveDialog(win)
+    if (!target) return null
+    const file = checkedPath(target, true)
+    try {
+      const result = await hostSave({ ...valid, path: file, namespace: `window:${win.id}` })
+      if (result.sha256) openedFiles.record(win.id, file, result.sha256)
+      else openedFiles.forget(win.id) // older io-host: use a snapshot, never a guessed file base
+      if (result.notice) win.webContents.send('io:save-notice', result.notice)
+      await addRecent(file)
+      return { path: file, result }
+    } catch (error) {
+      // Typed failures the renderer recovers from (resend everything / classic fallback).
+      if (error instanceof IoHostError) return { path: null, error: { code: error.code, message: error.message } }
+      throw error
+    }
+  })
+  // Direct renderer <-> io-host channel: main brokers the port and approves each destination;
+  // the encoded blocks then travel without passing through main's JavaScript.
+  onPortSaved((path, windowId, sha256, notice) => {
+    if (windowId !== undefined) {
+      if (sha256) openedFiles.record(windowId, path, sha256)
+      else openedFiles.forget(windowId)
+      const win = BrowserWindow.fromId?.(windowId)
+      if (notice && win && !win.isDestroyed()) win.webContents.send('io:save-notice', notice)
+    }
+    void addRecent(path)
+  })
+  ipcMain.handle('files:io-port', async event => connectWindowPort(owner(event)))
+  ipcMain.handle('files:approve-host-save', async (event, path?: unknown) => {
+    const win = owner(event)
+    const target = typeof path === 'string' ? path : await saveDialog(win)
+    if (!target) return null
+    const file = checkedPath(target, true)
+    const token = await approvePortSave(win.id, file)
+    return token ? { token, path: file } : null
+  })
+  ipcMain.handle('files:drop-save-cache', (event, docId: unknown) => { const win = owner(event); if (typeof docId === 'string' && /^[A-Za-z0-9]{1,64}$/.test(docId)) dropDocument(`window:${win.id}:${docId}`) })
   ipcMain.handle('files:export-csv', async (event, text: string, suggested?: string) => {
     const target = await saveDialog(owner(event), suggested, true)
     if (!target) return null

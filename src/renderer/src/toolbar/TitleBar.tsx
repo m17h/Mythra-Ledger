@@ -2,6 +2,7 @@
  * Title bar (matches Quill): customizable Quick Access Toolbar, document name, Claude toggle.
  * Sits above the ribbon's tab row in the app's accent colour.
  */
+import { useShallow } from 'zustand/react/shallow'
 import { useRef, type ComponentType } from 'react'
 import { ArrowDownAZ, ArrowDownZA, ChevronDown, FileDown, FilePlus, Filter, FolderOpen, Printer, Redo2, Save, Search, SpellCheck2, Undo2 } from 'lucide-react'
 import { useDoc } from '../state/doc'
@@ -65,9 +66,9 @@ export function TitleBar(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   const filePath = useDoc((s) => s.filePath)
   const dirty = useDoc((s) => s.dirty)
-  useDoc((s) => s.version)
-  useDoc((s) => s.selection)
   const qat = useSettings((s) => s.qat)
+  useDoc(useShallow((s) => [s.workbook.canUndo, s.workbook.canRedo, s.workbook.undoLabel, s.workbook.redoLabel, ...qat.map(id => id.startsWith('file.') || isEnabled(id))]))
+  useUi(useShallow(() => qat.map(id => id.startsWith('file.') || isEnabled(id))))
   const showClaude = useUi((s) => s.showClaude)
   const more = useRef<HTMLButtonElement>(null)
   const name = filePath ? documentName(filePath) : recoveredName(wb) ?? 'Book1'

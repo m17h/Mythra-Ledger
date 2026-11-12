@@ -10,13 +10,13 @@
  *  - formulaReferences(formula)  just the reference tokens (for range highlighting)
  */
 import type { Workbook } from '../model/workbook'
-import { FormulaEngine, type EngineOptions } from './engine'
+import { FormulaEngine, type BuildProgress, type EngineOptions } from './engine'
 import { allFunctions } from './functions/registry'
 import { tokenize, type Token } from './tokenizer'
 import './functions'
 
-export { FormulaEngine } from './engine'
-export type { EngineOptions, CellRef, PrecedentRef } from './engine'
+export { FormulaEngine, setFormulaGroups, GROUPS_DEFAULT } from './engine'
+export type { EngineOptions, CellRef, PrecedentRef, BuildProgress } from './engine'
 export { tokenize, formatRefInfo, colLetters } from './tokenizer'
 export type { Token, TokenType, RefInfo } from './tokenizer'
 export { parseFormula, tryParse, FormulaSyntaxError, normalizeFunctionName } from './parser'
@@ -25,9 +25,12 @@ export { adjustFormulaText, translateFormulaText } from './adjust'
 export { numberToText, parseNumber } from './values'
 export { functionArgs, argAt, type ArgInfo } from './functionDocs'
 
+export { setLoadHint, takeLoadHint, addLoadFormulaGroupHint, type LoadHint } from './loadhints'
+
 export function createEngine(wb: Workbook, options?: EngineOptions): FormulaEngine {
   const engine = new FormulaEngine(wb, options)
   wb.engine = engine
+  // the first rebuild consumes the importer's load and group hints (see loadhints.ts)
   engine.rebuild()
   return engine
 }

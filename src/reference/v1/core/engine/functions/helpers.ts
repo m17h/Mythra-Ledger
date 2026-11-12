@@ -1,0 +1,537 @@
+/**
+ * Helpers shared by function implementations. Coercion helpers THROW error
+ * values (caught by the dispatcher), which keeps function bodies short.
+ */
+import type { ErrorValue } from '../../model/types'
+import type { Ctx } from '../evaluator'
+import {
+  ERR,
+  isErr,
+  LambdaValue,
+  Matrix,
+  MISSING,
+  RefValue,
+  compareText,
+  lookupEquals,
+  numEq,
+  parseNumber,
+  toBool,
+  toNumber,
+  toText,
+  wildcardRegex,
+  type Area,
+  type Scalar,
+  type Value
+} from '../values'
+
+export { ERR, isErr, Matrix, RefValue, LambdaValue, MISSING }
+export type { Scalar, Value, Area }
+
+// ---------------------------------------------------------------------------
+// Scalar coercion (throwing)
+// ---------------------------------------------------------------------------
+
+export function num(v: Scalar | undefined): number {
+  if (typeof v === 'number') return v
+  if (v === undefined) return 0
+  const n = toNumber(v)
+  if (isErr(n)) throw n
+  return n
+}
+
+/** Number with default when the argument was omitted entirely (undefined). Blank (null) -> 0. */
+export function numOr(v: Scalar | undefined, def: number): number {
+  return v === undefined ? def : num(v)
+}
+
+export function int(v: Scalar | undefined): number {
+  return Math.trunc(num(v))
+}
+
+export function intOr(v: Scalar | undefined, def: number): number {
+  return v === undefined ? def : Math.trunc(num(v))
+}
+
+export function str(v: Scalar | undefined): string {
+  if (typeof v === 'string') return v
+  if (v === undefined) return ''
+  const s = toText(v)
+  if (isErr(s)) throw s
+  return s
+}
+
+export function bool(v: Scalar | undefined): boolean {
+  if (typeof v === 'boolean') return v
+  if (v === undefined) return false
+  const b = toBool(v)
+  if (isErr(b)) throw b
+  return b
+}
+
+export function boolOr(v: Scalar | undefined, def: boolean): boolean {
+  return v === undefined ? def : bool(v)
+}
+
+/** Throw #NUM! for non-finite results. */
+export function check(n: number): number {
+  if (!isFinite(n) || isNaN(n)) throw ERR.NUM
+  return n
+}
+
+export function throwIfErr(v: Scalar): void {
+  if (isErr(v)) throw v
+}
+
+// ---------------------------------------------------------------------------
+// Aggregation
+// ---------------------------------------------------------------------------
+
+export interface CollectOpts {
+  /** A-variants (AVERAGEA, ...): text in refs counts as 0, logicals as 1/0. */
+  aMode?: boolean
+  /** Skip errors instead of propagating (AGGREGATE options). */
+  ignoreErrors?: boolean
+  /** Skip rows for which this returns true (hidden / filtered rows for SUBTOTAL & AGGREGATE). */
+  skipRow?: (sheetId: string, row: number) => boolean
+  /** Skip cells whose formula is SUBTOTAL/AGGREGATE (SUBTOTAL/AGGREGATE). */
+  skipSubtotals?: boolean
+}
+
+/**
+ * Collect numbers following Excel's SUM/AVERAGE rules:
+ *  - direct scalar args: numbers, logicals (1/0), numeric text are used; other text -> #VALUE!
+ *  - reference/array contents: only numbers (others ignored, unless aMode)
+ *  - errors propagate (thrown) unless ignoreErrors
+ */
+export function collectNumbers(args: Value[], ctx: Ctx, opts: CollectOpts = {}): number[] {
+  const out: number[] = []
+  for (const a of args) {
+    if (a === undefined) continue
+    if (a instanceof RefValue && (opts.skipRow || opts.skipSubtotals)) {
+      for (const area of a.areas) {
+        const cl = ctx.clip(area)
+        for (let r = cl.r1; r <= cl.r2; r++) {
+          if (opts.skipRow && opts.skipRow(area.sheetId, r)) continue
+          for (let c = cl.c1; c <= cl.c2; c++) {
+            if (opts.skipSubtotals) {
+              const f = ctx.host.getFormula(area.sheetId, r, c)
+              if (f && /^\s*(_xlfn\.)?(SUBTOTAL|AGGREGATE)\s*\(/i.test(f)) continue
+            }
+            const v = ctx.host.readCell(area.sheetId, r, c)
+            pushRefValue(v, out, opts)
+          }
+        }
+      }
+      continue
+    }
+    ctx.forEach(a, (v, fromRef) => {
+      if (fromRef) pushRefValue(v, out, opts)
+      else {
+        if (v === null) {
+          out.push(0)
+          return
+        }
+        if (isErr(v)) {
+          if (opts.ignoreErrors) return
+          throw v
+        }
+        if (typeof v === 'number') out.push(v)
+        else if (typeof v === 'boolean') out.push(v ? 1 : 0)
+        else {
+          const n = parseNumber(v)
+          if (n === null) throw ERR.VALUE
+          out.push(n)
+        }
+      }
+    })
+  }
+  return out
+}
+
+function pushRefValue(v: Scalar, out: number[], opts: CollectOpts): void {
+  if (typeof v === 'number') out.push(v)
+  else if (isErr(v)) {
+    if (!opts.ignoreErrors) throw v
+  } else if (opts.aMode) {
+    if (typeof v === 'boolean') out.push(v ? 1 : 0)
+    else if (typeof v === 'string') out.push(0)
+  }
+}
+
+/** Numbers from a single array-ish argument (refs/arrays: numbers only; errors propagate). */
+export function arrayNumbers(v: Value, ctx: Ctx): number[] {
+  const out: number[] = []
+  ctx.forEach(v, (x, fromRef) => {
+    if (isErr(x)) throw x
+    if (typeof x === 'number') out.push(x)
+    else if (!fromRef) {
+      if (typeof x === 'boolean') out.push(x ? 1 : 0)
+      else if (typeof x === 'string') {
+        const n = parseNumber(x)
+        if (n === null) throw ERR.VALUE
+        out.push(n)
+      }
+    }
+  })
+  return out
+}
+
+/** Flatten any value into scalars in row-major order, INCLUDING blanks (for arrays/ranges). */
+export function flatten(v: Value, ctx: Ctx): Scalar[] {
+  if (v instanceof RefValue) {
+    const out: Scalar[] = []
+    // A single area is returned as is; several are appended with a loop (spreading a whole
+    // column's worth of arguments overflows the stack).
+    if (v.areas.length === 1) return ctx.areaMatrix(v.areas[0]).data
+    for (const a of v.areas) for (const x of ctx.areaMatrix(a).data) out.push(x)
+    return out
+  }
+  if (v instanceof Matrix) return v.data
+  if (v instanceof LambdaValue) throw ERR.CALC
+  return [v === MISSING ? null : (v as Scalar)]
+}
+
+/** Paired numeric data (CORREL, SLOPE, ...): positions where both are numbers. */
+export function pairedNumbers(a: Value, b: Value, ctx: Ctx): [number[], number[]] {
+  const ma = ctx.matrix(a)
+  const mb = ctx.matrix(b)
+  if (ma.data.length !== mb.data.length) throw ERR.NA
+  const xs: number[] = []
+  const ys: number[] = []
+  for (let i = 0; i < ma.data.length; i++) {
+    const x = ma.data[i]
+    const y = mb.data[i]
+    if (isErr(x)) throw x
+    if (isErr(y)) throw y
+    if (typeof x === 'number' && typeof y === 'number') {
+      xs.push(x)
+      ys.push(y)
+    }
+  }
+  return [xs, ys]
+}
+
+// ---------------------------------------------------------------------------
+// Criteria (COUNTIF, SUMIFS, DSUM, ...)
+// ---------------------------------------------------------------------------
+
+export type Predicate = (v: Scalar) => boolean
+
+const critCache = new Map<string, Predicate>()
+
+/** Compile an Excel criteria value ("&gt;5", "a*", 3, "&lt;&gt;", TRUE ...) into a predicate. */
+export function compileCriteria(crit: Scalar): Predicate {
+  if (isErr(crit)) {
+    const code = crit.code
+    return (v) => isErr(v) && v.code === code
+  }
+  if (typeof crit === 'number') {
+    return (v) => (typeof v === 'number' ? numEq(v, crit) : typeof v === 'string' ? numericTextEq(v, crit) : false)
+  }
+  if (typeof crit === 'boolean') return (v) => v === crit
+  if (crit === null) return (v) => v === ''
+  const cached = critCache.get(crit)
+  if (cached) return cached
+  const p = buildTextCriteria(crit)
+  if (critCache.size > 2000) critCache.clear()
+  critCache.set(crit, p)
+  return p
+}
+
+function numericTextEq(v: string, n: number): boolean {
+  const x = parseNumber(v)
+  return x !== null && numEq(x, n)
+}
+
+function buildTextCriteria(crit: string): Predicate {
+  let op = '='
+  let rest = crit
+  const m = /^(<=|>=|<>|<|>|=)/.exec(crit)
+  if (m) {
+    op = m[1]
+    rest = crit.slice(m[1].length)
+  }
+  if (rest === '') {
+    if (op === '=') return (v) => v === null || v === ''
+    // Excel quirk: "=" matches blanks AND formulas returning "", while "<>" excludes only truly
+    // empty cells (a formula returning "" is "not empty"), so the two are not complements.
+    if (op === '<>') return (v) => v !== null
+    return () => false
+  }
+  const n = parseNumber(rest)
+  if (n !== null) {
+    switch (op) {
+      case '=':
+        return (v) => (typeof v === 'number' ? numEq(v, n) : typeof v === 'string' ? numericTextEq(v, n) : false)
+      case '<>':
+        return (v) => !(typeof v === 'number' ? numEq(v, n) : typeof v === 'string' ? numericTextEq(v, n) : false)
+      case '<':
+        return (v) => typeof v === 'number' && v < n && !numEq(v, n)
+      case '>':
+        return (v) => typeof v === 'number' && v > n && !numEq(v, n)
+      case '<=':
+        return (v) => typeof v === 'number' && (v < n || numEq(v, n))
+      case '>=':
+        return (v) => typeof v === 'number' && (v > n || numEq(v, n))
+    }
+  }
+  const up = rest.toUpperCase()
+  if (up === 'TRUE' || up === 'FALSE') {
+    const b = up === 'TRUE'
+    switch (op) {
+      case '=':
+        return (v) => v === b
+      case '<>':
+        return (v) => v !== b
+      default: {
+        const cmp = (v: Scalar) => (typeof v === 'boolean' ? (v === b ? 0 : v ? 1 : -1) : NaN)
+        return relational(op, cmp)
+      }
+    }
+  }
+  if (up.startsWith('#')) {
+    const code = up
+    if (op === '=') return (v) => isErr(v) && v.code === code
+    if (op === '<>') return (v) => !(isErr(v) && v.code === code)
+  }
+  const re = wildcardRegex(rest)
+  switch (op) {
+    case '=':
+      if (re) return (v) => typeof v === 'string' && re.test(v)
+      return (v) => typeof v === 'string' && v.length === rest.length && v.toLowerCase() === rest.toLowerCase()
+    case '<>':
+      if (re) return (v) => !(typeof v === 'string' && re.test(v))
+      return (v) => !(typeof v === 'string' && v.toLowerCase() === rest.toLowerCase())
+    default:
+      return relational(op, (v) => (typeof v === 'string' ? compareText(v, rest) : NaN))
+  }
+}
+
+function relational(op: string, cmp: (v: Scalar) => number): Predicate {
+  switch (op) {
+    case '<':
+      return (v) => cmp(v) < 0
+    case '>':
+      return (v) => cmp(v) > 0
+    case '<=':
+      return (v) => cmp(v) <= 0
+    case '>=':
+      return (v) => cmp(v) >= 0
+  }
+  return () => false
+}
+
+// ---------------------------------------------------------------------------
+// Lookup helpers
+// ---------------------------------------------------------------------------
+
+/** Exact-match test used by MATCH(…,0)/VLOOKUP(…,FALSE)/XLOOKUP: wildcards allowed for text when `wild`. */
+export function exactMatcher(target: Scalar, wild: boolean): (v: Scalar) => boolean {
+  if (typeof target === 'string' && wild) {
+    const re = wildcardRegex(target)
+    if (re) return (v) => typeof v === 'string' && re.test(v)
+  }
+  if (target === null) return (v) => v === null || v === ''
+  return (v) => lookupEquals(v, target)
+}
+
+/** Ordering for approximate lookups: compare only same-type values; returns NaN when types differ. */
+export function lookupCompare(a: Scalar, b: Scalar): number {
+  if (typeof a === 'number' && typeof b === 'number') return numEq(a, b) ? 0 : a < b ? -1 : 1
+  if (typeof a === 'string' && typeof b === 'string') return compareText(a, b)
+  if (typeof a === 'boolean' && typeof b === 'boolean') return a === b ? 0 : a ? 1 : -1
+  return NaN
+}
+
+/**
+ * Excel-style binary search for approximate match in ascending data:
+ * the largest index whose value <= target (same type). -1 if none.
+ */
+export function approxSearchAsc(values: Scalar[] | { length: number; get(i: number): Scalar }, target: Scalar): number {
+  const at = Array.isArray(values) ? (i: number) => values[i] : (i: number) => values.get(i)
+  let lo = 0
+  let hi = values.length - 1
+  let best = -1
+  while (lo <= hi) {
+    let mid = (lo + hi) >> 1
+    // skip values of a different type (Excel ignores them while bisecting)
+    let probe = mid
+    while (probe <= hi && isNaN(lookupCompare(at(probe), target))) probe++
+    if (probe > hi) {
+      hi = mid - 1
+      continue
+    }
+    mid = probe
+    const c = lookupCompare(at(mid), target)
+    if (c <= 0) {
+      best = mid
+      lo = mid + 1
+    } else hi = mid - 1
+  }
+  return best
+}
+
+/** Descending approximate search (MATCH type -1): smallest value >= target. */
+export function approxSearchDesc(values: Scalar[] | { length: number; get(i: number): Scalar }, target: Scalar): number {
+  const at = Array.isArray(values) ? (i: number) => values[i] : (i: number) => values.get(i)
+  let lo = 0
+  let hi = values.length - 1
+  let best = -1
+  while (lo <= hi) {
+    let mid = (lo + hi) >> 1
+    let probe = mid
+    while (probe <= hi && isNaN(lookupCompare(at(probe), target))) probe++
+    if (probe > hi) {
+      hi = mid - 1
+      continue
+    }
+    mid = probe
+    const c = lookupCompare(at(mid), target)
+    if (c >= 0) {
+      best = mid
+      lo = mid + 1
+    } else hi = mid - 1
+  }
+  return best
+}
+
+// ---------------------------------------------------------------------------
+// Misc
+// ---------------------------------------------------------------------------
+
+/** Dimensions of a value as Excel sees them (references use their full size). */
+export function dims(v: Value, ctx: Ctx): { rows: number; cols: number } {
+  if (v instanceof RefValue) {
+    const a = v.areas[0]
+    return { rows: a.r2 - a.r1 + 1, cols: a.c2 - a.c1 + 1 }
+  }
+  if (v instanceof Matrix) return { rows: v.rows, cols: v.cols }
+  void ctx
+  return { rows: 1, cols: 1 }
+}
+
+export function asError(v: unknown): ErrorValue | null {
+  return isErr(v) ? v : null
+}
+
+/** Sum with Kahan compensation (keeps long sums stable). */
+export function ksum(xs: number[]): number {
+  let s = 0
+  let c = 0
+  for (const x of xs) {
+    const y = x - c
+    const t = s + y
+    c = t - s - y
+    s = t
+  }
+  return s
+}
+
+export function mean(xs: number[]): number {
+  if (!xs.length) throw ERR.DIV0
+  return ksum(xs) / xs.length
+}
+
+/** Sum of squared deviations. */
+export function devsq(xs: number[]): number {
+  const m = ksum(xs) / xs.length
+  let s = 0
+  for (const x of xs) s += (x - m) * (x - m)
+  return s
+}
+
+export function variance(xs: number[], sample: boolean): number {
+  const n = xs.length
+  if (n === 0 || (sample && n < 2)) throw ERR.DIV0
+  return devsq(xs) / (sample ? n - 1 : n)
+}
+
+/** Lambda argument helper: ensure value is a LambdaValue. */
+export function lambdaArg(v: Value): LambdaValue {
+  if (v instanceof LambdaValue) return v
+  if (isErr(v)) throw v
+  throw ERR.VALUE
+}
+
+/** Treat an argument value as a scalar (multi-cell refs -> #VALUE!). */
+export function scalarOf(v: Value, ctx: Ctx): Scalar {
+  const s = ctx.scalar(v)
+  return s
+}
+
+// ---------------------------------------------------------------------------
+// Grids & multi-criteria scans (SUMIFS, COUNTIFS, ...)
+// ---------------------------------------------------------------------------
+
+/** Positional view of a range or array. `scanRows/Cols` bound the non-blank part of references. */
+export interface Grid {
+  /** Backing area when the grid is a reference (enables engine lookup caches). */
+  area?: Area
+  rows: number
+  cols: number
+  scanRows: number
+  scanCols: number
+  get(r: number, c: number): Scalar
+}
+
+export function toGrid(v: Value, ctx: Ctx): Grid {
+  if (v instanceof RefValue) {
+    const a = v.single
+    if (!a) throw ERR.VALUE
+    const b = ctx.host.bounds(a.sheetId)
+    const rows = a.r2 - a.r1 + 1
+    const cols = a.c2 - a.c1 + 1
+    return {
+      area: a,
+      rows,
+      cols,
+      scanRows: Math.max(0, Math.min(rows, b.maxRow - a.r1 + 1)),
+      scanCols: Math.max(0, Math.min(cols, b.maxCol - a.c1 + 1)),
+      get: (r, c) => ctx.host.readCell(a.sheetId, a.r1 + r, a.c1 + c)
+    }
+  }
+  const m = ctx.matrix(v)
+  return { rows: m.rows, cols: m.cols, scanRows: m.rows, scanCols: m.cols, get: (r, c) => m.get(r, c) }
+}
+
+/** A grid of the same size as `like`, anchored at the top-left of `v` (SUMIF's sum_range resizing). */
+export function resizedGrid(v: Value, like: Grid, ctx: Ctx): Grid {
+  if (v instanceof RefValue) {
+    const a = v.areas[0]
+    const area = { sheetId: a.sheetId, r1: a.r1, c1: a.c1, r2: a.r1 + like.rows - 1, c2: a.c1 + like.cols - 1 }
+    return toGrid(new RefValue([area]), ctx)
+  }
+  const g = toGrid(v, ctx)
+  if (g.rows !== like.rows || g.cols !== like.cols) throw ERR.VALUE
+  return g
+}
+
+/**
+ * Visit every position where all (grid, predicate) pairs match. Positions
+ * beyond every grid's used area are blank everywhere: they are not visited,
+ * but counted in the returned number when all predicates accept blanks.
+ */
+export function scanCriteria(pairs: [Grid, Predicate][], visit: (r: number, c: number) => void): number {
+  const g0 = pairs[0][0]
+  for (const [g] of pairs) if (g.rows !== g0.rows || g.cols !== g0.cols) throw ERR.VALUE
+  let sr = 0
+  let sc = 0
+  for (const [g] of pairs) {
+    sr = Math.max(sr, g.scanRows)
+    sc = Math.max(sc, g.scanCols)
+  }
+  for (let r = 0; r < sr; r++) {
+    for (let c = 0; c < sc; c++) {
+      let ok = true
+      for (const [g, p] of pairs) {
+        if (!p(g.get(r, c))) {
+          ok = false
+          break
+        }
+      }
+      if (ok) visit(r, c)
+    }
+  }
+  const blanksOk = pairs.every(([, p]) => p(null))
+  return blanksOk ? g0.rows * g0.cols - sr * sc : 0
+}

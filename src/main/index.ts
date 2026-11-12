@@ -1,14 +1,23 @@
-﻿import { app, BrowserWindow } from 'electron'
+﻿import { app, BrowserWindow, protocol } from 'electron'
 import { join, resolve } from 'node:path'
 import { registerClaudeIpc } from './claude'
 import { attachSession, loadRecentFiles, openInWindow, registerFileIpc, supportedFile } from './io/session'
 import { installMenu } from './menu'
 import { registerQuitHandler } from './quit'
+import { isQuitPending } from './quitState'
 import { initialBounds, rememberBounds } from './windows/bounds'
 import { loadTheme, registerThemeIpc, windowBackground } from './theme'
 import { registerRecoveryIpc, trackRecoveryWindow } from './recovery'
 import { registerPrintIpc } from './print'
 import { attachSpellMenu, registerSpellIpc } from './spell'
+import { createRendererHandler } from './rendererProtocol'
+import { isMigratingStorage, migrateLegacyStorage, registerStorageMigrationIpc } from './storageMigration'
+import { RENDERER_URL } from '../shared/rendererPolicy'
+
+// Must precede app.ready. Do not bypass CSP or web security.
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: {
+  standard: true, secure: true, supportFetchAPI: true, corsEnabled: true
+} }])
 
 const earlyFiles: string[] = []
 let windowsReady = false
@@ -25,11 +34,13 @@ function createWindow(): BrowserWindow {
   win.on('ready-to-show', () => win.show())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => { if (url !== win.webContents.getURL()) event.preventDefault() })
-  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  const base = (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) || RENDERER_URL
+  // Experimental DocumentHost (docs/PERFORMANCE_PLAN.md): CELLAR_DOCHOST=1 runs documents in a worker.
+  void win.loadURL(process.env.CELLAR_DOCHOST === '1' ? base + (base.includes('?') ? '&' : '?') + 'dochost=1' : base)
   return win
 }
 function openFiles(paths: string[]): void {
+  if (isQuitPending()) return
   for (const path of paths) {
     if (!windowsReady) earlyFiles.push(path)
     // Each OS-opened document needs its own window, not a chain of replacements.
@@ -47,6 +58,9 @@ else {
   app.on('open-file', (event, path) => { event.preventDefault(); if (supportedFile(path)) openFiles([path]) })
   registerQuitHandler()
   void app.whenReady().then(async () => {
+    protocol.handle('app', createRendererHandler(join(import.meta.dirname, '../renderer')))
+    registerStorageMigrationIpc()
+    await migrateLegacyStorage()
     registerClaudeIpc()
     registerFileIpc(createWindow)
     loadTheme(); registerThemeIpc(); registerRecoveryIpc(createWindow); registerPrintIpc(); registerSpellIpc()
@@ -56,7 +70,7 @@ else {
     windowsReady = true
     const paths = [...new Set([...argvFiles(process.argv), ...earlyFiles.splice(0)])]
     paths.forEach((path, index) => openInWindow(index === 0 ? win : createWindow(), path))
-    app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow() })
+    app.on('activate', () => { if (!isQuitPending() && !BrowserWindow.getAllWindows().length) createWindow() })
   })
-  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+  app.on('window-all-closed', () => { if (isMigratingStorage()) return; if (process.platform !== 'darwin') app.quit() })
 }

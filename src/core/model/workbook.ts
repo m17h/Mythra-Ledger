@@ -1,5 +1,7 @@
-import { cellKey, MAX_COLS, type CellAddress } from './address'
-import { Sheet } from './sheet'
+import { cellKey, MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from './address'
+import { Sheet, lineDataBytes, SLOT_KINDS, type FormulaProvider, type LineData } from './sheet'
+import { IdSpaceError } from './order'
+import { BlockKeySet } from './blockKeys'
 import { StyleTable } from './styles'
 import type {
   Cell,
@@ -12,6 +14,9 @@ import type {
   StructuralChange,
   WorkbookProps
 } from './types'
+
+// Slot kinds as module constants (hot loops in permuteRows; imported bindings can be slower).
+const { T_EMPTY, T_OBJ, T_NUM, T_STR, T_TRUE, T_FALSE, T_NULL } = SLOT_KINDS
 
 // ---------------------------------------------------------------------------
 // Change notification
@@ -61,6 +66,30 @@ export interface WorkbookEngine {
   recalculate(full?: boolean): void
   /** Rewrite references inside `formula` (living on sheet `formulaSheetId`) for a structural change. */
   adjustFormula(formula: string, formulaSheetId: string, change: StructuralChange): string
+  /**
+   * Optional takeover of formula-cell reference adjustment for a structural change. Return true
+   * when the engine keeps formula references itself (id-based operands), so commands skip
+   * rewriting every formula cell's text (CF, validation, charts, names are still adjusted as text).
+   */
+  adjustCellFormulas?(change: StructuralChange): boolean
+  /**
+   * Optional: every formula cell (any sheet) whose parsed references intersect `range` on
+   * `sheetId`, as logical keys per sheet; null when unknown. Lets cut/paste re-point only the
+   * dependents of the moved and overwritten blocks instead of re-tokenizing every formula.
+   */
+  formulaCellsReferencing?(sheetId: string, range: RangeAddress): { sheetId: string; keys: number[] }[] | null
+  /**
+   * Optional importer hint: the formula cells of `range` (one column, from `anchor` down) are
+   * `anchorFormula` filled down (xlsx shared formulas). The engine may build them as one formula
+   * group at its next rebuild; member cells may hold the anchor's text as a placeholder.
+   */
+  addFormulaGroupHint?(sheetId: string, anchor: CellAddress, range: RangeAddress, anchorFormula: string): void
+  /**
+   * Optional: before a sort permutes rows [top, top + perm.length) x [c1, c2] (see permuteRows), a
+   * faster translate function for the moved formulas (the engine renders formula-group members from
+   * their template instead of re-tokenizing); null: use translateFormula.
+   */
+  sortTranslator?(sheetId: string, top: number, c1: number, c2: number, perm: Int32Array): ((formula: string, fromRow: number, toRow: number, col: number) => string) | null
   /** Formula text when a formula at `from` is copied/filled to `to` (relative refs shift). */
   translateFormula(formula: string, from: CellAddress, to: CellAddress): string
   /** Evaluate an ad-hoc formula (no "=") in the context of a cell. Used for CF, validation, Claude tools. */
@@ -78,7 +107,12 @@ interface Op {
   redo(): void
   /** Mark affected things on a changeset (applies to both directions). */
   mark(cs: ChangeSet): void
+  /** Approximate memory the op keeps for undo/redo, in bytes (default OP_BYTES). Called after its first redo. */
+  bytes?(): number
 }
+
+/** Assumed size of an op that does not report one (closures + a small snapshot). */
+const OP_BYTES = 96
 
 interface HistoryEntry {
   label: string
@@ -90,6 +124,14 @@ interface HistoryEntry {
   dropped?: number
   /** Only set by loadWithoutRollback: ops may be dropped past HISTORYLESS_OP_CAP. */
   bounded?: boolean
+  /** Approximate memory held by the entry (sum of its ops' bytes). */
+  bytes?: number
+}
+
+const entryBytes = (e: HistoryEntry): number => {
+  let n = 64
+  for (const op of e.ops) n += op.bytes ? op.bytes() : OP_BYTES
+  return n
 }
 
 /** Thrown by Workbook.loadWithoutRollback when a load failed past the point where it can be undone. */
@@ -136,6 +178,26 @@ export class Workbook {
   /** Identity of the state at the bottom of the undo stack. */
   private baseToken: object = {}
   maxHistory = 500
+  /**
+   * Undo + redo history is bounded by memory too: past this many (approximate) bytes the oldest
+   * undo steps are dropped (the most recent step is always kept).
+   */
+  maxHistoryBytes = 128 * 2 ** 20
+  private historyBytes = 0
+
+  /** Approximate memory held by the undo and redo stacks, in bytes. */
+  get historySize(): number {
+    return this.historyBytes
+  }
+
+  private trimHistory(): void {
+    while (this.undoStack.length > this.maxHistory || (this.undoStack.length > 1 && this.historyBytes > this.maxHistoryBytes)) {
+      const dropped = this.undoStack.shift()!
+      this.historyBytes -= dropped.bytes ?? 0
+      // The oldest reachable state is now the one right after the dropped entry.
+      this.baseToken = dropped.token
+    }
+  }
   /** Ops retained (for rollback on error) inside one loadWithoutRollback transaction. */
   static HISTORYLESS_OP_CAP = 100_000
 
@@ -153,7 +215,46 @@ export class Workbook {
     return () => this.listeners.delete(listener)
   }
 
+  private mutationHooks = new Set<() => void>()
+
+  /**
+   * Run `fn` immediately before the next document mutation starts: an outermost transact()
+   * (every recorded op), undo(), redo(), and the engine's own value writes (rebuild, recalculate,
+   * an async rebuild slice). The document is still unchanged when it runs. A save snapshot uses it
+   * to freeze what it has not encoded yet (snapshot isolation). Hooks stay registered until the
+   * returned function is called.
+   */
+  onBeforeMutation(fn: () => void): () => void {
+    this.mutationHooks.add(fn)
+    return () => this.mutationHooks.delete(fn)
+  }
+
+  /** Called by every mutation entry point (and the engine) before anything changes. */
+  beforeMutation(): void {
+    if (this.mutationHooks.size) for (const fn of [...this.mutationHooks]) fn()
+  }
+
+  /** Engine-owned formula text, or null (formula text lives in the cells). */
+  private formulaProvider: FormulaProvider | null = null
+
+  /**
+   * Let the engine own formula text: every read of a formula cell from the store (getCell, get,
+   * peek, iteration, cellsInRange, snapshots, snapshotBlock) compares the cell's stamp with
+   * provider.revision(sheet) and, when it moved, re-reads provider.text(sheet, key) and caches it.
+   * Bulk readers use textMany. With null, formula text is exactly what was written (the default).
+   */
+  setFormulaProvider(p: FormulaProvider | null): void {
+    this.formulaProvider = p
+    for (const sheet of this.sheets) this.attachProvider(sheet)
+  }
+
+  private attachProvider(sheet: Sheet): void {
+    sheet.cells.setProvider(this.formulaProvider, sheet)
+  }
+
   private emit(cs: ChangeSet): void {
+    // Sheets added without insertSheet (importers push directly) pick the provider up here.
+    if (this.formulaProvider) for (const sheet of this.sheets) if (sheet.cells.formulaProvider !== this.formulaProvider) this.attachProvider(sheet)
     try {
       this.engine?.onChange(cs)
     } catch (err) {
@@ -198,6 +299,7 @@ export class Workbook {
         this.current.depth--
       }
     }
+    this.beforeMutation()
     const entry: HistoryEntry = { label, origin, ops: [], token: {} }
     const cs = emptyChangeSet(origin, label)
     this.current = { entry, cs, depth: 1 }
@@ -219,10 +321,19 @@ export class Workbook {
     this.current = null
     if (entry.ops.length || entry.dropped) {
       if (!this.suspendHistory) {
-        this.undoStack.push(entry)
-        // The oldest reachable state is now the one right after the dropped entry.
-        if (this.undoStack.length > this.maxHistory) this.baseToken = this.undoStack.shift()!.token
+        for (const e of this.redoStack) this.historyBytes -= e.bytes ?? 0
         this.redoStack = []
+        entry.bytes = entryBytes(entry)
+        this.historyBytes += entry.bytes
+        const into = this.mergeInto
+        if (into !== null && this.undoStack[this.undoStack.length - 1] === into) {
+          // transactInto: join the step BEFORE trimming, so a small history never drops the edit
+          // this continuation belongs to.
+          for (const op of entry.ops) into.ops.push(op)
+          into.token = entry.token
+          into.bytes = (into.bytes ?? 0) + entry.bytes
+        } else this.undoStack.push(entry)
+        this.trimHistory()
       } else {
         this.invalidateHistoryTokens()
       }
@@ -240,15 +351,15 @@ export class Workbook {
   transactInto<T>(token: object, label: string, fn: () => T, origin: ChangeOrigin = 'system'): T {
     const top = this.undoStack[this.undoStack.length - 1]
     if (this.current || this.suspendHistory || !top || top.token !== token || this.redoStack.length) return this.transact(label, fn, origin)
-    const result = this.transact(label, fn, origin)
-    const last = this.undoStack[this.undoStack.length - 1]
-    if (last !== top && this.undoStack[this.undoStack.length - 2] === top) {
-      this.undoStack.pop()
-      for (const op of last.ops) top.ops.push(op)
-      top.token = last.token
+    this.mergeInto = top
+    try {
+      return this.transact(label, fn, origin)
+    } finally {
+      this.mergeInto = null
     }
-    return result
   }
+  /** The undo entry the running transactInto continues (merged at commit, before trimming). */
+  private mergeInto: HistoryEntry | null = null
 
   /**
    * Run mutations without recording history (view state, temporary probes). Still emits changes.
@@ -311,6 +422,8 @@ export class Workbook {
   }
 
   undo(): boolean {
+    if (!this.undoStack.length) return false
+    this.beforeMutation()
     const entry = this.undoStack.pop()
     if (!entry) return false
     const cs = emptyChangeSet('undo', entry.label)
@@ -324,6 +437,8 @@ export class Workbook {
   }
 
   redo(): boolean {
+    if (!this.redoStack.length) return false
+    this.beforeMutation()
     const entry = this.redoStack.pop()
     if (!entry) return false
     const cs = emptyChangeSet('redo', entry.label)
@@ -354,11 +469,31 @@ export class Workbook {
     for (const e of this.redoStack) e.token = {}
   }
 
+  /**
+   * Renumber every sheet's row / column ids densely (after a long session of structural edits the
+   * id space and the id -> position tables grow). Needs an empty history, since undo entries hold
+   * ids: call after load or clearHistory. Emits a sheet-list change so the engine rebuilds.
+   * Returns the number of sheets compacted.
+   */
+  compactIds(): number {
+    if (this.canUndo || this.canRedo || this.current) throw new Error('compactIds needs an empty undo history')
+    let n = 0
+    for (const sheet of this.sheets) if (sheet.compactIds()) n++
+    if (n) {
+      const cs = emptyChangeSet('system', 'Compact ids')
+      cs.sheetList = true
+      for (const sheet of this.sheets) cs.layout.add(sheet.id), cs.sheetProps.add(sheet.id)
+      this.emit(cs)
+    }
+    return n
+  }
+
   clearHistory(): void {
     // The state itself is unchanged, so a save point taken before clearing stays valid.
     this.baseToken = this.historyToken
     this.undoStack = []
     this.redoStack = []
+    this.historyBytes = 0
   }
 
   // ----- cell mutations -----------------------------------------------------
@@ -366,15 +501,17 @@ export class Workbook {
   /** Set (or clear with `undefined`) a cell's user data. */
   setCell(sheetId: string, row: number, col: number, data: CellData | undefined): void {
     const sheet = this.sheetOrThrow(sheetId)
+    checkCell(row, col)
     const key = cellKey(row, col)
-    const prev = sheet.cells.get(key)
+    // peek: comparing (or a no-op write) never turns a typed cell into an object
+    const prev = sheet.cells.peek(key)
     const before: CellData | undefined = prev ? toCellData(prev) : undefined
     const after = data && !isEmptyData(data) ? { ...data } : undefined
     if (sameData(before, after)) return
     const write = (d: CellData | undefined) => {
       if (!d) sheet.cells.delete(key)
       else {
-        const existing = sheet.cells.get(key)
+        const existing = sheet.cells.peek(key)
         const cell: Cell = { value: d.value }
         if (d.formula !== undefined) cell.formula = d.formula
         if (d.arrayRange) cell.arrayRange = d.arrayRange
@@ -387,7 +524,8 @@ export class Workbook {
     this.record({
       redo: () => write(after),
       undo: () => write(before),
-      mark: (cs) => markCell(cs, sheetId, key)
+      mark: (cs) => markCell(cs, sheetId, key),
+      bytes: () => OP_BYTES + cellDataBytes(before) + cellDataBytes(after)
     })
   }
 
@@ -409,52 +547,360 @@ export class Workbook {
     const write = (fs: string[]) => {
       for (let i = 0; i < keys.length; i++) {
         const cell = now ? now[i] : sheet.cells.get(keys[i])
-        if (cell && cell.formula !== undefined) cell.formula = fs[i]
+        if (cell && cell.formula !== undefined) {
+          cell.formula = fs[i]
+          // The text is the cell's data as saved: the band's revision must move (incremental save).
+          sheet.cells.noteWrite(keys[i])
+        }
       }
       now = undefined
     }
-    this.record({ redo: () => write(formulas), undo: () => write(before), mark: (cs) => cs.layout.add(sheetId) })
+    let bytes = 64 + keys.length * 24
+    for (let i = 0; i < keys.length; i++) bytes += (formulas[i].length + (before[i]?.length ?? 0)) * 2
+    this.record({ redo: () => write(formulas), undo: () => write(before), mark: (cs) => cs.layout.add(sheetId), bytes: () => bytes })
+  }
+
+  /**
+   * Reorder whole rows of a block: within columns [c1, c2], the cell at logical row
+   * `top + perm[i]` moves to row `top + i`. The result, its undo and redo are exactly what calling
+   * `setCell(toCellData(moved cell))` at every destination of the block would give — moved
+   * formulas get `translate(formula, fromRow, toRow, col)`, engine-spilled cells become empty or
+   * style-only, positions whose data does not change are never written — but it is ONE undo op.
+   * Plain value cells move as the same objects, so the op keeps the permutation, change flags and
+   * only the cells it had to build (formulas, spills) instead of per-cell snapshots.
+   */
+  permuteRows(
+    sheetId: string,
+    top: number,
+    c1: number,
+    c2: number,
+    perm: Int32Array,
+    translate?: (formula: string, fromRow: number, toRow: number, col: number) => string
+  ): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    const n = perm.length
+    if (!n || c2 < c1) return
+    if (!(Number.isInteger(top) && top >= 0 && top + n <= MAX_ROWS && Number.isInteger(c1) && c1 >= 0 && Number.isInteger(c2) && c2 < MAX_COLS))
+      throw new RangeError('permuteRows: block out of range')
+    const inv = new Int32Array(n).fill(-1)
+    for (let i = 0; i < n; i++) {
+      const q = perm[i]
+      if (!(q >= 0 && q < n) || inv[q] !== -1) throw new RangeError('permuteRows: not a permutation')
+      inv[q] = i
+    }
+    const cells = sheet.cells
+    // (the current table at each use: compactStrings replaces it, and undo / redo run later)
+    const strings = { get list() { return cells.strings.list }, id: (s: string) => cells.strings.id(s) }
+    const rids = sheet.rows.slice(top, top + n)
+    const cids = sheet.cols.slice(c1, c2 + 1)
+    const bottom = top + n - 1
+    // Scratch for one column's raw slots, reused across columns and by every redo / undo.
+    // (Released between redo / undo so the history entry does not keep them.)
+    let tg = new Uint8Array(n)
+    let nm = new Float64Array(n)
+    let st = new Int32Array(n)
+    let ob = new Array<Cell | undefined>(n)
+    const scratch = (on: boolean) => {
+      tg = new Uint8Array(on ? n : 0)
+      nm = new Float64Array(on ? n : 0)
+      st = new Int32Array(on ? n : 0)
+      ob = new Array<Cell | undefined>(on ? n : 0)
+    }
+    /** Per original position: its slot may move as itself (non-empty plain value, or formula object). */
+    const mv = new Uint8Array(n)
+    /** Positions the typed fast compare could not decide. */
+    const slow = new Int32Array(n)
+    const va: Cell = { value: null }
+    const vb: Cell = { value: null }
+    /** A Cell view of scratch slot p (typed slots fill `into`, which only ever holds a value and style). */
+    const view = (p: number, into: Cell): Cell | undefined => {
+      const t = tg[p]
+      if (t === T_EMPTY) return undefined
+      if (t === T_OBJ) return ob[p]
+      into.value = typedValue(t, nm[p], strings.list)
+      into.styleId = st[p] || undefined
+      return into
+    }
+    // CSE array rectangles crossing the block: the engine overwrites any value cell inside one in
+    // place, so no value moves as itself from or into them (only chunks holding objects are walked).
+    let rects: number[] | null = null
+    cells.forEachObject((c) => {
+      const ar = c.arrayRange
+      if (!ar) return
+      const ra = Math.max(top, Math.min(ar.start.row, ar.end.row))
+      const rb = Math.min(bottom, Math.max(ar.start.row, ar.end.row))
+      const ca = Math.max(c1, Math.min(ar.start.col, ar.end.col))
+      const cb = Math.min(c2, Math.max(ar.start.col, ar.end.col))
+      if (ra <= rb && ca <= cb) (rects ??= []).push(ra - top, ca, rb - top, cb)
+    })
+    /** Per position of the current column: inside a CSE array rectangle (null: none crosses it). */
+    let inArray: Uint8Array | null = null
+    const cols: PermCol[] = []
+    const flagCols: Uint8Array[] = []
+    let count = 0
+    for (let j = 0; j < cids.length; j++) {
+      cells.readRaw(cids[j], rids, tg, nm, st, ob)
+      const col = c1 + j
+      inArray = null
+      if (rects !== null) {
+        const rs: number[] = rects
+        for (let x = 0; x < rs.length; x += 4) {
+          if (col < rs[x + 1] || col > rs[x + 3]) continue
+          inArray ??= new Uint8Array(n)
+          inArray.fill(1, rs[x], rs[x + 2] + 1)
+        }
+      }
+      const flags = new Uint8Array(n)
+      // The redo / undo sources share the flags array (bits 2..5), so history holds one byte per slot.
+      const how = flags
+      const pc: PermCol = { flags, how, changed: 0, fNew: null, fOld: null, next: null, nextObj: null, orig: null, origObj: null }
+      markMovable(tg, nm, st, ob, strings.list, mv, n)
+      const nSlow = compareTyped(perm, tg, nm, st, mv, flags, n, slow)
+      for (let x = 0; x < nSlow; x++) {
+        const i = slow[x]
+        const q = perm[i]
+        const s = view(q, va)
+        const dest = q === i ? s : view(i, vb)
+        let f = s?.formula
+        if (f !== undefined && translate && q !== i) f = translate(f, top + q, top + i, col)
+        if ((s === dest && isPlainCell(s) && !isEmptyCell(s)) || sameMovedData(dest, s, f)) continue
+        flags[i] = CHANGED
+        // Only changed positions keep their text (a same-row formula usually translates to itself).
+        if (f !== s?.formula) (pc.fNew ??= new Array<string | undefined>(n))[i] = f
+      }
+      for (let i = 0; i < n; i++) {
+        if (!(flags[i] & CHANGED)) continue
+        count++
+        pc.changed++
+        const q = perm[i]
+        // A slot moves as itself when its own position is rewritten too (so it never sits twice),
+        // and only where the engine cannot rewrite it in place (see markMovable).
+        const m = mv[q]
+        if (flags[q] & CHANGED && (m === MV_ANY || (m === MV_PLAIN && plainSlot(tg, ob, i) && (inArray === null || !(inArray[i] | inArray[q]))))) {
+          flags[i] |= REUSED
+          how[i] |= R_MOVE
+          continue
+        }
+        const t = tg[q]
+        if (t === T_EMPTY) how[i] |= R_EMPTY
+        else if (t !== T_OBJ) {
+          if (typedEmpty(t, nm[q], st[q], strings.list)) how[i] |= R_EMPTY
+          else {
+            how[i] |= R_TYPED
+            saveTyped((pc.next ??= newSaved(n)), i, t, nm[q], st[q], strings.list)
+          }
+        } else {
+          const s = ob[q]!
+          const f = pc.fNew?.[i] ?? s.formula
+          const c = rebuildCell(movedData(s, f), view(i, vb))
+          if (c === undefined) how[i] |= R_EMPTY
+          else {
+            how[i] |= R_OBJ
+            ;(pc.nextObj ??= new Map()).set(i, c)
+          }
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        if (!(flags[i] & CHANGED)) continue
+        // Undo finds an original that moved as itself where it went; anything else is kept.
+        if (flags[inv[i]] & REUSED) {
+          how[i] |= U_MOVE
+          if (tg[i] === T_OBJ && ob[i]!.formula !== undefined) (pc.fOld ??= new Array<string | undefined>(n))[i] = ob[i]!.formula
+          continue
+        }
+        const t = tg[i]
+        if (t === T_EMPTY) how[i] |= U_EMPTY
+        else if (t === T_OBJ) {
+          how[i] |= U_OBJ
+          ;(pc.origObj ??= new Map()).set(i, ob[i])
+        } else {
+          how[i] |= U_TYPED
+          saveTyped((pc.orig ??= newSaved(n)), i, t, nm[i], st[i], strings.list)
+        }
+      }
+      cols.push(pc)
+      flagCols.push(flags)
+    }
+    ob.fill(undefined)
+    // Nothing changes (already sorted, blanks only, equal rows): like setCell, record nothing.
+    if (!count) return
+    /** Rewrite one column: redo takes position i's data from perm[i], undo from inv[i] (or what was kept). */
+    const apply = (j: number, undo: boolean) => {
+      const pc = cols[j]
+      // A column the permutation does not change is never read or written again.
+      if (!pc.changed) return
+      const { flags, how } = pc
+      const cid = cids[j]
+      cells.readRaw(cid, rids, tg, nm, st, ob)
+      const moveKind = undo ? U_MOVE : R_MOVE
+      const mask = undo ? U_MASK : R_MASK
+      // Formula objects moving as themselves get their new text and (setCell semantics) a cached
+      // value only where the same formula already was. Decided before any object is touched.
+      const fixes: [Cell, string, CellValue][] = []
+      for (let i = 0; i < n; i++) {
+        if (!(flags[i] & CHANGED) || (how[i] & mask) !== moveKind) continue
+        const p = undo ? inv[i] : perm[i]
+        if (tg[p] !== T_OBJ) continue
+        const o = ob[p]!
+        if (o.formula === undefined) continue
+        const text = (undo ? pc.fOld?.[i] : pc.fNew?.[i]) ?? o.formula
+        const here = tg[i] === T_OBJ ? ob[i] : undefined
+        fixes.push([o, text, here !== undefined && here.formula === text ? here.value : null])
+      }
+      // What those objects held before the fixes: an undo that restores a kept original over one of
+      // them compares against the data that was there (setCell's undo sees the cell redo left).
+      let before: Map<Cell, Cell> | null = null
+      for (const [o, text, v] of fixes) {
+        if (undo) (before ??= new Map()).set(o, { value: o.value, formula: o.formula })
+        o.formula = text
+        o.value = v
+      }
+      let lost = false
+      for (let i = 0; i < n; i++) {
+        if (!(flags[i] & CHANGED)) continue
+        const rid = rids[i]
+        const k = how[i] & mask
+        if (k === moveKind) {
+          const p = undo ? inv[i] : perm[i]
+          if (cells.writeRaw(rid, cid, tg[p], nm[p], st[p], ob[p])) lost = true
+        } else if (k === (undo ? U_EMPTY : R_EMPTY)) {
+          if (cells.writeRaw(rid, cid, T_EMPTY, 0, 0, undefined)) lost = true
+        } else if (k === (undo ? U_TYPED : R_TYPED)) {
+          const sv = undo ? pc.orig! : pc.next!
+          const t = sv.tags[i]
+          cells.writeRaw(rid, cid, t, t === T_STR ? strings.id(sv.strs[i]!) : sv.nums[i], sv.styles[i], undefined)
+        } else if (!undo) cells.writeRaw(rid, cid, T_OBJ, 0, 0, pc.nextObj!.get(i))
+        else {
+          // The original object (off the sheet since redo), written back as setCell's undo would.
+          const o = pc.origObj!.get(i)!
+          const cur = view(i, vb)
+          const here = (cur !== undefined && before?.get(cur)) || cur
+          let c: Cell | undefined = o
+          if (o.formula !== undefined && o.spillParent === undefined) o.value = here?.formula !== undefined && here.formula === o.formula ? here.value : null
+          else if (!isPlainCell(o)) c = rebuildCell(toCellData(o), here)
+          if (cells.writeRaw(rid, cid, c === undefined ? T_EMPTY : T_OBJ, 0, 0, c)) lost = true
+        }
+      }
+      cells.blockWritten(cid, top, bottom, lost)
+      ob.fill(undefined)
+    }
+    let undone = false
+    let held = -1
+    this.record({
+      redo: () => {
+        undone = false
+        if (tg.length !== n) scratch(true)
+        for (let j = 0; j < cids.length; j++) apply(j, false)
+        scratch(false)
+      },
+      undo: () => {
+        undone = true
+        if (tg.length !== n) scratch(true)
+        for (let j = 0; j < cids.length; j++) apply(j, true)
+        scratch(false)
+      },
+      bytes: () => {
+        if (held >= 0) return held
+        // perm, inv, row ids; per column flags + how; kept slots, objects and formula texts.
+        let b = 256 + n * 12
+        for (const c of cols) {
+          b += n
+          if (c.next) b += 21 * n
+          if (c.orig) b += 21 * n
+          b += ((c.nextObj?.size ?? 0) + (c.origObj?.size ?? 0)) * 96
+          for (const a of [c.fNew, c.fOld, c.next?.strs, c.orig?.strs]) {
+            if (!a) continue
+            b += 8 * n
+            for (const s of a) if (s !== undefined) b += 16 + 2 * s.length
+          }
+        }
+        return (held = b)
+      },
+      mark: (cs) => {
+        // In the order per-cell setCell ops would have marked them: row by row, reversed by undo.
+        if (!cs.cells.get(sheetId) && count > 4096) {
+          cs.cells.set(sheetId, new BlockKeySet(top, c1, n, flagCols, CHANGED, count, undone))
+          return
+        }
+        const m = flagCols.length
+        if (undone) {
+          for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) if (flagCols[j][i] & CHANGED) markCell(cs, sheetId, cellKey(top + i, c1 + j))
+        } else {
+          for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) if (flagCols[j][i] & CHANGED) markCell(cs, sheetId, cellKey(top + i, c1 + j))
+        }
+      }
+    })
+  }
+
+  /**
+   * Bulk-load cells into a sheet of a FRESH workbook (file import): no undo closures, no change
+   * events (callers rebuild the engine afterwards, as after any import). Refuses once the workbook
+   * has history, since the writes could not be undone.
+   */
+  bulkLoadCells(sheetId: string, keys: ArrayLike<number>, cells: Cell[]): void {
+    if (this.canUndo || this.canRedo) throw new Error('bulkLoadCells is only for fresh workbooks (file import)')
+    this.sheetOrThrow(sheetId).loadCells(keys, cells)
   }
 
   /** Convenience: change only the style id of a cell, keeping its content. */
   setCellStyleId(sheetId: string, row: number, col: number, styleId: number): void {
-    const cell = this.sheetOrThrow(sheetId).getCell(row, col)
+    const sheet = this.sheetOrThrow(sheetId)
+    checkCell(row, col)
+    const cell = sheet.cells.peek(cellKey(row, col))
     const data: CellData = cell ? toCellData(cell) : { value: null }
-    data.styleId = styleId || undefined
+    data.styleId = this.ownStyleId(sheet, row, col, styleId) || undefined
     this.setCell(sheetId, row, col, data)
+  }
+
+  /**
+   * The style id to store ON a cell whose formatting should be `styleId`. Default formatting (0)
+   * inside a formatted row or column must override that line style (Excel: format B5 back to
+   * Normal in a bold column B, B5 stays not bold), so it becomes the explicit-default id there.
+   */
+  ownStyleId(sheet: Sheet, row: number, col: number, styleId: number): number {
+    if (styleId) return styleId
+    return sheet.rowStyles.get(row) || sheet.colStyles.get(col) ? this.styles.explicitDefault() : 0
   }
 
   // ----- layout mutations ---------------------------------------------------
 
   setRowHeight(sheetId: string, row: number, height: number | undefined): void {
+    checkLine('row', row)
     this.setMapEntry(sheetId, (s) => s.rowHeights, row, height, 'layout')
   }
 
   setColWidth(sheetId: string, col: number, width: number | undefined): void {
+    checkLine('col', col)
     this.setMapEntry(sheetId, (s) => s.colWidths, col, width, 'layout')
   }
 
   setRowStyle(sheetId: string, row: number, styleId: number | undefined): void {
+    checkLine('row', row)
     this.setMapEntry(sheetId, (s) => s.rowStyles, row, styleId || undefined, 'layout')
   }
 
   setColStyle(sheetId: string, col: number, styleId: number | undefined): void {
+    checkLine('col', col)
     this.setMapEntry(sheetId, (s) => s.colStyles, col, styleId || undefined, 'layout')
   }
 
   setRowHidden(sheetId: string, row: number, hidden: boolean): void {
+    checkLine('row', row)
     this.setSetEntry(sheetId, (s) => s.hiddenRows, row, hidden)
   }
 
   setColHidden(sheetId: string, col: number, hidden: boolean): void {
+    checkLine('col', col)
     this.setSetEntry(sheetId, (s) => s.hiddenCols, col, hidden)
   }
 
   setComment(sheetId: string, row: number, col: number, comment: Comment | undefined): void {
+    checkCell(row, col)
     this.setMapEntry(sheetId, (s) => s.comments, cellKey(row, col), comment, 'cell')
   }
 
   setHyperlink(sheetId: string, row: number, col: number, link: Hyperlink | undefined): void {
+    checkCell(row, col)
     this.setMapEntry(sheetId, (s) => s.hyperlinks, cellKey(row, col), link, 'cell')
   }
 
@@ -472,7 +918,8 @@ export class Workbook {
     this.record({
       redo: () => write(value),
       undo: () => write(before),
-      mark: (cs) => (kind === 'layout' ? cs.layout.add(sheetId) : markCell(cs, sheetId, key))
+      mark: (cs) => (kind === 'layout' ? cs.layout.add(sheetId) : markCell(cs, sheetId, key)),
+      bytes: () => OP_BYTES + approxBytes(before) + approxBytes(value)
     })
   }
 
@@ -496,12 +943,14 @@ export class Workbook {
       undo: () => {
         sheet.props = { ...sheet.props, [key]: before }
       },
-      mark: (cs) => cs.sheetProps.add(sheetId)
+      mark: (cs) => cs.sheetProps.add(sheetId),
+      bytes: () => OP_BYTES + approxBytes(before) + approxBytes(value)
     })
   }
 
   /** Low-level add. Prefer commands.addSheet (handles unique naming). */
   insertSheet(sheet: Sheet, index = this.sheets.length): void {
+    this.attachProvider(sheet)
     this.record({
       redo: () => this.sheets.splice(index, 0, sheet),
       undo: () => {
@@ -528,7 +977,9 @@ export class Workbook {
       mark: (cs) => {
         cs.sheetList = true
         cs.sheetProps.add(sheetId)
-      }
+      },
+      // While deleted, the whole sheet lives only in the history.
+      bytes: () => OP_BYTES + sheetBytes(sheet)
     })
   }
 
@@ -547,52 +998,107 @@ export class Workbook {
 
   setNames(names: DefinedName[]): void {
     const before = this.names
-    this.record({ redo: () => (this.names = names), undo: () => (this.names = before), mark: (cs) => (cs.names = true) })
+    this.record({ redo: () => (this.names = names), undo: () => (this.names = before), mark: (cs) => (cs.names = true), bytes: () => OP_BYTES + approxBytes(before) + approxBytes(names) })
   }
 
   setWorkbookProps(props: WorkbookProps): void {
     const before = this.props
-    this.record({ redo: () => (this.props = props), undo: () => (this.props = before), mark: (cs) => (cs.names = true) })
+    this.record({ redo: () => (this.props = props), undo: () => (this.props = before), mark: (cs) => (cs.names = true), bytes: () => OP_BYTES + approxBytes(before) + approxBytes(props) })
   }
 
   // ----- structural primitives ---------------------------------------------
 
   /**
-   * Insert `count` empty rows/cols at index `at`, shifting everything at/after
-   * `at` (cells, sizes, hidden flags, row/col styles, comments, links).
+   * Insert `count` empty rows/cols at index `at`, shifting everything at/after `at` (cells, sizes,
+   * hidden flags, row/col styles, comments, links). An order edit on permanent line ids: no stored
+   * data moves, and undo only replays the id edit (bytes per inserted line, not snapshots).
    * Does NOT rewrite formulas, merges, CF etc. — `commands.insertRows` does that.
    */
-  insertBand(sheetId: string, axis: 'row' | 'col', at: number, count: number): void {
+  insertBand(sheetId: string, axis: 'row' | 'col', at: number, count: number): StructuralChange | undefined {
     const sheet = this.sheetOrThrow(sheetId)
+    const order = sheet.order(axis)
+    checkBand(axis, at, count, order.length)
+    count = Math.min(count, order.length - at)
+    if (count <= 0) return undefined
+    this.checkIds(sheet, axis, count)
     const change: StructuralChange =
       axis === 'row' ? { kind: 'insertRows', sheetId, at, count } : { kind: 'insertCols', sheetId, at, count }
-    this.record({
-      redo: () => shiftBand(sheet, axis, at, count),
-      undo: () => {
-        removeBand(sheet, axis, at, count)
-        shiftBand(sheet, axis, at + count, -count)
-      },
-      mark: (cs) => markStructural(cs, sheetId, change)
-    })
-  }
-
-  /** Delete rows/cols [at, at+count), capturing their contents for undo. */
-  deleteBand(sheetId: string, axis: 'row' | 'col', at: number, count: number): void {
-    const sheet = this.sheetOrThrow(sheetId)
-    const change: StructuralChange =
-      axis === 'row' ? { kind: 'deleteRows', sheetId, at, count } : { kind: 'deleteCols', sheetId, at, count }
-    let captured: BandSnapshot | null = null
+    let ids: Int32Array | null = null
+    let dropped: Int32Array | null = null
+    let droppedData: LineData | null = null
     this.record({
       redo: () => {
-        captured = removeBand(sheet, axis, at, count)
-        shiftBand(sheet, axis, at + count, -count)
+        if (!ids) change.ids = ids = order.allocate(count)
+        const r = sheet.insertLines(axis, at, ids)
+        dropped = r.dropped
+        droppedData = r.droppedData
+        ;(change as { dropped?: Int32Array }).dropped = dropped ?? new Int32Array(0)
       },
       undo: () => {
-        shiftBand(sheet, axis, at, count)
-        if (captured) restoreBand(sheet, captured)
+        sheet.removeLines(axis, at, count, dropped!, droppedData!)
       },
+      bytes: () => 128 + count * 8 + (droppedData ? lineDataBytes(droppedData) : 0),
       mark: (cs) => markStructural(cs, sheetId, change)
     })
+    return change
+  }
+
+  /**
+   * Delete rows/cols [at, at+count). Their ids leave the order; their data is taken out and held by
+   * the undo entry (released when the entry is dropped), and comes back unchanged on undo.
+   */
+  deleteBand(sheetId: string, axis: 'row' | 'col', at: number, count: number): StructuralChange | undefined {
+    const sheet = this.sheetOrThrow(sheetId)
+    const order = sheet.order(axis)
+    checkBand(axis, at, count, order.length)
+    count = Math.min(count, order.length - at)
+    if (count <= 0) return undefined
+    this.checkIds(sheet, axis, count)
+    const change: StructuralChange =
+      axis === 'row' ? { kind: 'deleteRows', sheetId, at, count } : { kind: 'deleteCols', sheetId, at, count }
+    let tail: Int32Array | null = null
+    let removed: Int32Array | null = null
+    let removedData: LineData | null = null
+    this.record({
+      redo: () => {
+        if (!tail) tail = order.allocate(count)
+        const r = sheet.removeLines(axis, at, count, tail)
+        change.ids = removed = r.removed
+        removedData = r.removedData
+      },
+      undo: () => {
+        sheet.insertLines(axis, at, removed!, removedData!)
+      },
+      bytes: () => 128 + count * 8 + (removedData ? lineDataBytes(removedData) : 0),
+      mark: (cs) => markStructural(cs, sheetId, change)
+    })
+    return change
+  }
+
+  /**
+   * Make sure `count` fresh ids can be issued on `axis` of a sheet (an insert or delete of `count`
+   * lines issues that many). Column ids must stay below the physical-key radix (PHYS_COLS) and row
+   * ids below 2^31. When the id space is exhausted and nothing holds old ids (empty undo history,
+   * no open transaction), the ids are compacted first (compactIds: the engine rebuilds). Otherwise
+   * throws an IdSpaceError, before anything changes. Commands call this before their transaction.
+   */
+  reserveIds(sheetId: string, axis: 'row' | 'col', count: number): void {
+    const sheet = this.sheetOrThrow(sheetId)
+    if (sheet.order(axis).canAllocate(count)) return
+    if (!this.current && !this.canUndo && !this.canRedo) {
+      this.compactIds()
+      if (sheet.order(axis).canAllocate(count)) return
+    }
+    this.checkIds(sheet, axis, count)
+  }
+
+  /** Throw (before mutating) when `count` more ids cannot be issued on the sheet's `axis`. */
+  private checkIds(sheet: Sheet, axis: 'row' | 'col', count: number): void {
+    if (sheet.order(axis).canAllocate(count)) return
+    throw new IdSpaceError(
+      `Sheet "${sheet.name}" has used up its internal ${axis === 'row' ? 'row' : 'column'} identifiers after many insert and delete operations. ` +
+        'Save, close and reopen the workbook to continue (reopening resets them).'
+    )
   }
 
   /** Record a structural change marker with no data effect (e.g. rename/move notifications for the engine). */
@@ -614,8 +1120,15 @@ export function toCellData(cell: Cell): CellData {
   return d
 }
 
+/**
+ * A value that is no data at all (a cell holding only it, with no formula or style, is removed).
+ * Only null: an empty-text cell ('') exists, like Excel's (ISBLANK is FALSE, COUNTA counts it).
+ * Callers that mean "clear" pass null (parseInput('') gives null).
+ */
+const isEmptyValue = (v: CellValue): boolean => v === null
+
 function isEmptyData(d: CellData): boolean {
-  return (d.value === null || d.value === '') && d.formula === undefined && !d.styleId && !d.arrayRange
+  return isEmptyValue(d.value) && d.formula === undefined && !d.styleId && !d.arrayRange
 }
 
 function sameData(a: CellData | undefined, b: CellData | undefined): boolean {
@@ -640,117 +1153,251 @@ function markStructural(cs: ChangeSet, sheetId: string, change: StructuralChange
   cs.sheetProps.add(sheetId)
 }
 
-interface BandSnapshot {
-  axis: 'row' | 'col'
-  cells: [number, Cell][]
-  sizes: [number, number][]
-  hidden: number[]
-  styles: [number, number][]
-  comments: [number, Comment][]
-  links: [number, Hyperlink][]
+// ----- permuteRows helpers (allocation-free versions of toCellData / sameData / setCell's write) ----
+
+const isPlainCell = (c: Cell | undefined): c is Cell => c !== undefined && c.formula === undefined && c.spillParent === undefined
+
+/** toCellData(c) would be empty data. */
+function isEmptyCell(c: Cell): boolean {
+  const v = c.formula !== undefined || c.spillParent !== undefined ? null : c.value
+  return isEmptyValue(v) && c.formula === undefined && !c.styleId && !c.arrayRange
 }
 
-function axisMaps(sheet: Sheet, axis: 'row' | 'col') {
-  return axis === 'row'
-    ? { sizes: sheet.rowHeights, hidden: sheet.hiddenRows, styles: sheet.rowStyles }
-    : { sizes: sheet.colWidths, hidden: sheet.hiddenCols, styles: sheet.colStyles }
-}
+const simpleValue = (v: unknown) => v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
+/** JSON.stringify(a) === JSON.stringify(b), cheaply for plain values. */
+const sameJson = (a: unknown, b: unknown) => (simpleValue(a) && simpleValue(b) ? a === b : JSON.stringify(a) === JSON.stringify(b))
 
-function coord(key: number, axis: 'row' | 'col'): number {
-  const row = Math.floor(key / MAX_COLS)
-  return axis === 'row' ? row : key - row * MAX_COLS
-}
-
-function shiftKeyed<V>(map: Map<number, V>, axis: 'row' | 'col', from: number, delta: number): void {
-  const rows = axis === 'row'
-  const step = rows ? delta * MAX_COLS : delta
-  let moving = 0
-  for (const k of map.keys()) {
-    const r = Math.floor(k / MAX_COLS)
-    if ((rows ? r : k - r * MAX_COLS) >= from) moving++
+/**
+ * sameData(dest ? toCellData(dest) : undefined, after) where `after` is toCellData(s) with formula
+ * `f`, dropped when empty: what setCell compares when the moved cell is written over `dest`.
+ */
+function sameMovedData(dest: Cell | undefined, s: Cell | undefined, f: string | undefined): boolean {
+  let empty = s === undefined
+  let sv: CellValue = null
+  if (s !== undefined) {
+    sv = s.formula !== undefined || s.spillParent !== undefined ? null : s.value
+    empty = isEmptyValue(sv) && f === undefined && !s.styleId && !s.arrayRange
   }
-  if (!moving) return
-  if (moving * 2 > map.size) {
-    // Most entries move (e.g. a row inserted near the top of a big sheet): clearing and refilling is
-    // about twice as fast as millions of deletes, which leave the hash table full of holes.
-    const keys = new Float64Array(map.size)
-    const vals: V[] = new Array(map.size)
-    let i = 0
-    for (const [k, v] of map) {
-      const r = Math.floor(k / MAX_COLS)
-      keys[i] = (rows ? r : k - r * MAX_COLS) >= from ? k + step : k
-      vals[i++] = v
+  if (empty || dest === undefined) return empty && dest === undefined
+  const dv = dest.formula !== undefined || dest.spillParent !== undefined ? null : dest.value
+  return (
+    dest.formula === f &&
+    (dest.styleId ?? 0) === (s!.styleId ?? 0) &&
+    sameJson(dv, sv) &&
+    (dest.arrayRange === s!.arrayRange || JSON.stringify(dest.arrayRange) === JSON.stringify(s!.arrayRange))
+  )
+}
+
+/** toCellData(s) with formula `f`; undefined when that data is empty. */
+function movedData(s: Cell, f: string | undefined): CellData | undefined {
+  const d = toCellData(s)
+  if (f !== undefined) d.formula = f
+  return isEmptyData(d) ? undefined : d
+}
+
+/** Workbook.setCell's write(): a fresh cell from data, keeping a cached value of an unchanged formula. */
+function rebuildCell(d: CellData | undefined, existing: Cell | undefined): Cell | undefined {
+  if (!d) return undefined
+  const cell: Cell = { value: d.value }
+  if (d.formula !== undefined) cell.formula = d.formula
+  if (d.arrayRange) cell.arrayRange = d.arrayRange
+  if (d.styleId) cell.styleId = d.styleId
+  if (existing?.formula && existing.formula === d.formula && d.formula !== undefined) cell.value = existing.value
+  return cell
+}
+
+/** Validate a band edit's position and count before anything is touched (at === length is an empty edit). */
+function checkBand(axis: 'row' | 'col', at: number, count: number, length: number): void {
+  if (!Number.isInteger(at) || at < 0 || at > length) throw new RangeError(`Invalid ${axis} index ${at}`)
+  if (!Number.isInteger(count) || count < 0) throw new RangeError(`Invalid ${axis} count ${count}`)
+}
+
+/** A cell address must be integral and on the sheet: cellKey(0, MAX_COLS) would alias A2. */
+function checkCell(row: number, col: number): void {
+  if (!(Number.isInteger(row) && row >= 0 && row < MAX_ROWS && Number.isInteger(col) && col >= 0 && col < MAX_COLS))
+    throw new RangeError(`Invalid cell address (row ${row}, column ${col})`)
+}
+
+function checkLine(axis: 'row' | 'col', i: number): void {
+  if (!(Number.isInteger(i) && i >= 0 && i < (axis === 'row' ? MAX_ROWS : MAX_COLS))) throw new RangeError(`Invalid ${axis} index ${i}`)
+}
+
+// ----- history byte estimators (conservative: shared structure may be counted twice) ----------
+
+/** Approximate memory of a JSON-like value: strings at 2 bytes per char, plus per-object overhead. */
+export function approxBytes(v: unknown, depth = 0): number {
+  if (v === null || v === undefined || typeof v === 'boolean' || typeof v === 'number') return 8
+  if (typeof v === 'string') return 16 + 2 * v.length
+  if (typeof v !== 'object' || depth > 12) return 16
+  if (ArrayBuffer.isView(v)) return 32 + (v as ArrayBufferView).byteLength
+  if (Array.isArray(v)) {
+    let n = 16 + 8 * v.length
+    for (const x of v) n += approxBytes(x, depth + 1)
+    return n
+  }
+  let n = 32
+  for (const k in v as Record<string, unknown>) n += 16 + 2 * k.length + approxBytes((v as Record<string, unknown>)[k], depth + 1)
+  return n
+}
+
+/** Approximate memory of one cell's user data (setCell keeps before and after). */
+function cellDataBytes(d: CellData | undefined): number {
+  if (!d) return 0
+  let n = 48
+  const v = d.value
+  n += typeof v === 'string' ? 16 + 2 * v.length : typeof v === 'object' && v !== null ? 48 : 8
+  if (d.formula !== undefined) n += 16 + 2 * d.formula.length
+  if (d.arrayRange) n += 64
+  return n
+}
+
+/** Approximate memory held by a sheet: cells (and their text), line data, notes and props. */
+function sheetBytes(sheet: Sheet): number {
+  let n = 4096 + sheet.cells.size * 48
+  // Typed text lives once in the string table; object cells carry their own.
+  for (const s of sheet.cells.strings.list) n += 16 + 2 * s.length
+  sheet.cells.forEachObject((c) => {
+    n += 64
+    if (c.formula !== undefined) n += 2 * c.formula.length
+    if (typeof c.value === 'string') n += 2 * c.value.length
+  })
+  n += (sheet.rowHeights.size + sheet.colWidths.size + sheet.rowStyles.size + sheet.colStyles.size + sheet.hiddenRows.size + sheet.hiddenCols.size) * 32
+  for (const c of sheet.comments.values()) n += 64 + approxBytes(c)
+  for (const l of sheet.hyperlinks.values()) n += 64 + approxBytes(l)
+  return n + approxBytes(sheet.props)
+}
+
+// ----- permuteRows state ---------------------------------------------------------------------
+
+const CHANGED = 1
+/** The slot moving into this position moves as itself (its own old position is rewritten too). */
+const REUSED = 2
+// Bits 2..3 / 4..5 of a CHANGED position's flags: where redo / undo take its data from.
+const R_MOVE = 0 << 2
+const R_EMPTY = 1 << 2
+const R_TYPED = 2 << 2
+/** Redo writes a kept object (nextObj). */
+const R_OBJ = 3 << 2
+const R_MASK = 3 << 2
+const U_MOVE = 0 << 4
+const U_EMPTY = 1 << 4
+const U_TYPED = 2 << 4
+const U_OBJ = 3 << 4
+const U_MASK = 3 << 4
+// markMovable kinds.
+const MV_ANY = 1
+const MV_PLAIN = 2
+const MV_KEEP = 3
+
+/** Typed slot data kept by a permutation (text by value: string ids may be renumbered meanwhile). */
+interface SavedSlots {
+  tags: Uint8Array
+  nums: Float64Array
+  styles: Int32Array
+  strs: (string | undefined)[]
+}
+
+interface PermCol {
+  flags: Uint8Array
+  /** Same array as flags (redo / undo source bits). */
+  how: Uint8Array
+  /** Number of CHANGED positions. */
+  changed: number
+  /** Translated text of the formula moving into position i. */
+  fNew: (string | undefined)[] | null
+  /** Original text of the formula object that was at position i (when it moved as itself). */
+  fOld: (string | undefined)[] | null
+  next: SavedSlots | null
+  nextObj: Map<number, Cell> | null
+  orig: SavedSlots | null
+  origObj: Map<number, Cell | undefined> | null
+}
+
+const newSaved = (n: number): SavedSlots => ({ tags: new Uint8Array(n), nums: new Float64Array(n), styles: new Int32Array(n), strs: [] })
+
+function saveTyped(sv: SavedSlots, i: number, t: number, num: number, style: number, list: string[]): void {
+  sv.tags[i] = t
+  sv.styles[i] = style
+  if (t === T_STR) sv.strs[i] = list[num]
+  else sv.nums[i] = num
+}
+
+function typedValue(t: number, num: number, list: string[]): CellValue {
+  switch (t) {
+    case T_NUM:
+      return num
+    case T_STR:
+      return list[num]
+    case T_TRUE:
+      return true
+    case T_FALSE:
+      return false
+    default:
+      return null
+  }
+}
+
+/** A typed slot whose data setCell would treat as empty (no value, no style). */
+const typedEmpty = (t: number, num: number, style: number, list: string[]): boolean =>
+  style === 0 && (t === T_NULL || (t === T_STR && isEmptyValue(list[num])))
+
+/**
+ * How slot p may move as itself (mv[p]; 0 also means "its data is empty"):
+ * - MV_ANY: a (non-spill) formula object. The engine only ever rewrites its cached value, which
+ *   the permutation sets itself on every apply.
+ * - MV_PLAIN: a value that blocks spills (not null, not ''). It moves only into a position holding
+ *   no formula, spill or array cell, and only when neither position lies in a CSE array rectangle
+ *   (the engine overwrites values there in place, even ones it has not reached yet).
+ * - MV_KEEP: non-empty data the engine may overwrite in place wherever it lands (a style-only or
+ *   '' cell under a later spill, an arrayRange without a formula): always kept as data.
+ * A slot moving as itself is not copied into history, so the engine must not change it in place
+ * before the slot moves back (undo) or forward again (redo).
+ */
+function markMovable(tg: Uint8Array, nm: Float64Array, st: Int32Array, ob: (Cell | undefined)[], list: string[], mv: Uint8Array, n: number): void {
+  for (let p = 0; p < n; p++) {
+    const t = tg[p]
+    if (t === T_EMPTY) mv[p] = 0
+    else if (t === T_OBJ) {
+      const o = ob[p]!
+      if (o.spillParent !== undefined) mv[p] = 0
+      else if (o.formula !== undefined) mv[p] = MV_ANY
+      else if (isEmptyCell(o)) mv[p] = 0
+      else mv[p] = o.arrayRange === undefined && o.value !== null && o.value !== '' ? MV_PLAIN : MV_KEEP
+    } else if (typedEmpty(t, nm[p], st[p], list)) mv[p] = 0
+    else mv[p] = t === T_NULL || (t === T_STR && list[nm[p]] === '') ? MV_KEEP : MV_PLAIN
+  }
+}
+
+/** Slot p holds no formula, spill or array cell (so no CSE array covers its position). */
+const plainSlot = (tg: Uint8Array, ob: (Cell | undefined)[], p: number): boolean => {
+  if (tg[p] !== T_OBJ) return true
+  const o = ob[p]!
+  return o.formula === undefined && o.spillParent === undefined && o.arrayRange === undefined
+}
+
+/**
+ * Change flags of a column where source and destination are both typed with finite numbers (the
+ * common case of a sort): equal raw slots are equal data. Other positions go to `slow` (returns
+ * their count) for the general comparison.
+ */
+function compareTyped(perm: Int32Array, tg: Uint8Array, nm: Float64Array, st: Int32Array, mv: Uint8Array, flags: Uint8Array, n: number, slow: Int32Array): number {
+  let k = 0
+  for (let i = 0; i < n; i++) {
+    const q = perm[i]
+    const ts = tg[q]
+    const td = tg[i]
+    if (ts < T_NUM || td < T_NUM) {
+      slow[k++] = i
+      continue
     }
-    map.clear()
-    for (let j = 0; j < i; j++) map.set(keys[j], vals[j])
-    return
-  }
-  const keys = new Float64Array(moving)
-  const vals: V[] = new Array(moving)
-  let i = 0
-  for (const [k, v] of map) {
-    const r = Math.floor(k / MAX_COLS)
-    if ((rows ? r : k - r * MAX_COLS) >= from) {
-      keys[i] = k
-      vals[i++] = v
+    const a = nm[q]
+    const b = nm[i]
+    if ((ts === T_NUM && a - a !== 0) || (td === T_NUM && b - b !== 0)) {
+      slow[k++] = i
+      continue
     }
+    const same = q === i || (ts === td && st[q] === st[i] && ((ts !== T_NUM && ts !== T_STR) || a === b))
+    if (!same || mv[q] === 0) flags[i] = CHANGED
   }
-  for (let j = 0; j < i; j++) map.delete(keys[j])
-  for (let j = 0; j < i; j++) map.set(keys[j] + step, vals[j])
-}
-
-function shiftIndexMap<V>(map: Map<number, V>, from: number, delta: number): void {
-  const moving: [number, V][] = []
-  for (const [k, v] of map) if (k >= from) moving.push([k, v])
-  for (const [k] of moving) map.delete(k)
-  for (const [k, v] of moving) map.set(k + delta, v)
-}
-
-function shiftIndexSet(set: Set<number>, from: number, delta: number): void {
-  const moving = [...set].filter((k) => k >= from)
-  for (const k of moving) set.delete(k)
-  for (const k of moving) set.add(k + delta)
-}
-
-/** Shift everything at index >= from by delta along axis. */
-function shiftBand(sheet: Sheet, axis: 'row' | 'col', from: number, delta: number): void {
-  shiftKeyed(sheet.cells, axis, from, delta)
-  shiftKeyed(sheet.comments, axis, from, delta)
-  shiftKeyed(sheet.hyperlinks, axis, from, delta)
-  const m = axisMaps(sheet, axis)
-  shiftIndexMap(m.sizes, from, delta)
-  shiftIndexMap(m.styles, from, delta)
-  shiftIndexSet(m.hidden, from, delta)
-}
-
-function removeBand(sheet: Sheet, axis: 'row' | 'col', at: number, count: number): BandSnapshot {
-  const inBand = (i: number) => i >= at && i < at + count
-  const take = <V>(map: Map<number, V>, keyed: boolean): [number, V][] => {
-    const out: [number, V][] = []
-    for (const [k, v] of map) if (inBand(keyed ? coord(k, axis) : k)) out.push([k, v])
-    for (const [k] of out) map.delete(k)
-    return out
-  }
-  const m = axisMaps(sheet, axis)
-  const hidden = [...m.hidden].filter(inBand)
-  for (const h of hidden) m.hidden.delete(h)
-  return {
-    axis,
-    cells: take(sheet.cells, true),
-    comments: take(sheet.comments, true),
-    links: take(sheet.hyperlinks, true),
-    sizes: take(m.sizes, false),
-    styles: take(m.styles, false),
-    hidden
-  }
-}
-
-function restoreBand(sheet: Sheet, snap: BandSnapshot): void {
-  const m = axisMaps(sheet, snap.axis)
-  for (const [k, v] of snap.cells) sheet.cells.set(k, v)
-  for (const [k, v] of snap.comments) sheet.comments.set(k, v)
-  for (const [k, v] of snap.links) sheet.hyperlinks.set(k, v)
-  for (const [k, v] of snap.sizes) m.sizes.set(k, v)
-  for (const [k, v] of snap.styles) m.styles.set(k, v)
-  for (const h of snap.hidden) m.hidden.add(h)
+  return k
 }

@@ -137,8 +137,8 @@ describe('dependency plans', () => {
     let k = 0
     for (const f of [...formulas(2000), 'ROW(A5)+ROWS(A1:B9)', 'NOW()+A1', 'SUBTOTAL(9,A1:A5)', 'IFERROR(#REF!,A2)', 'OFFSET(A1,1,1)']) {
       const row = 2000 + k++
-      const fast: FNode = eng.createNode(ss, row * 16384 + 40, row, 40, { value: null, formula: f })
-      const slow = new FNode(ss, row * 16384 + 41, row, 41, f)
+      const fast: FNode = eng.createNode(ss, row, 40, { value: null, formula: f })
+      const slow = new FNode(ss, row, 41, f)
       try {
         slow.ast = parseFormula(f)
       } catch (e) {
@@ -146,7 +146,8 @@ describe('dependency plans', () => {
       }
       if (slow.ast) eng.collectDeps(slow, slow.ast, ss.id, 0)
       expect(deps(fast), f).toEqual(deps(slow))
-      expect(fast.ast && strip(fast.ast), f).toEqual(slow.ast && strip(slow.ast))
+      const fa = eng.freshAst(fast)
+      expect(fa && strip(fa), f).toEqual(slow.ast && strip(slow.ast))
       eng.removeNode(fast)
       eng.removeNode(slow)
       checked++

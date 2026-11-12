@@ -1,6 +1,8 @@
 /**
  * Ribbon-style toolbar: Home / Insert / Formulas / Data / View.
  */
+import { useShallow } from 'zustand/react/shallow'
+import { ribbonFormat, selectedSheet } from '../state/selectors'
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
@@ -161,16 +163,10 @@ function currencyMenu(): MenuItem[] {
 }
 
 function HomeTab(): React.JSX.Element {
-  const wb = useDoc((s) => s.workbook)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  const sel = useDoc((s) => s.selection)
-  useDoc((s) => s.version)
-  const painter = useUi((s) => s.painter)
-  const sheet = wb.getSheet(sheetId)!
-  const st = wb.styles.get(sheet.styleIdAt(sel.active.row, sel.active.col))
+  const { style: st, merged, fontName, fontSize } = useDoc(useShallow(ribbonFormat))
+  const painter = useUi((s) => !!s.painter)
   const f = st.font ?? {}
   const al = st.alignment ?? {}
-  const merged = !!sheet.mergeAt(sel.active.row, sel.active.col)
   const preset = presetFor(st.numberFormat)
   return (
     <>
@@ -192,8 +188,8 @@ function HomeTab(): React.JSX.Element {
       <RGroup label="Font" icon={Bold} priority={-1}>
         <RStack>
           <RRow>
-            <RCombo label="Font" width={118} value={f.name ?? wb.props.defaultFont.name} options={FONTS} fontPreview onCommit={(v) => run('format.fontName', v)} />
-            <RCombo label="Font Size" width={52} value={String(f.size ?? wb.props.defaultFont.size)} options={SIZES} onCommit={(v) => run('format.fontSize', v)} />
+            <RCombo label="Font" width={118} value={f.name ?? fontName} options={FONTS} fontPreview onCommit={(v) => run('format.fontName', v)} />
+            <RCombo label="Font Size" width={52} value={String(f.size ?? fontSize)} options={SIZES} onCommit={(v) => run('format.fontSize', v)} />
             <RButton label="Increase Font Size" command="format.fontGrow"><span className="rb-text-icon">A<sup>▲</sup></span></RButton>
             <RButton label="Decrease Font Size" command="format.fontShrink"><span className="rb-text-icon small">A<sup>▼</sup></span></RButton>
           </RRow>
@@ -300,8 +296,7 @@ function InsertTab(): React.JSX.Element {
 }
 
 function FormulasTab(): React.JSX.Element {
-  const wb = useDoc((s) => s.workbook)
-  useDoc((s) => s.version)
+  const calcMode = useDoc((s) => s.workbook.props.calcMode)
   const showFormulas = useUi((s) => s.showFormulas)
   return (
     <>
@@ -317,7 +312,7 @@ function FormulasTab(): React.JSX.Element {
         <RButton icon={Eye} label="Show Formulas" command="formulas.showFormulas" active={showFormulas} large />
       </RGroup>
       <RGroup label="Calculation" icon={Calculator} compact>
-        <RDropdown icon={Calculator} label={`Calculation: ${wb.props.calcMode === 'manual' ? 'Manual' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: wb.props.calcMode !== 'manual' }), m('Manual', 'formulas.calcMode', 'manual', { checked: wb.props.calcMode === 'manual' })]} />
+        <RDropdown icon={Calculator} label={`Calculation: ${calcMode === 'manual' ? 'Manual' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: calcMode !== 'manual' }), m('Manual', 'formulas.calcMode', 'manual', { checked: calcMode === 'manual' })]} />
         <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" large />
       </RGroup>
     </>
@@ -325,10 +320,7 @@ function FormulasTab(): React.JSX.Element {
 }
 
 function DataTab(): React.JSX.Element {
-  const wb = useDoc((s) => s.workbook)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  useDoc((s) => s.version)
-  const af = !!wb.getSheet(sheetId)?.props.autoFilter
+  const af = useDoc((s) => !!selectedSheet(s).props.autoFilter)
   return (
     <>
       <QueriesGroup />
@@ -356,13 +348,13 @@ function DataTab(): React.JSX.Element {
 }
 
 function ViewTab(): React.JSX.Element {
-  const wb = useDoc((s) => s.workbook)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  useDoc((s) => s.version)
+  const sheet = useDoc(useShallow((s) => {
+    const p = selectedSheet(s).props
+    return { showGridlines: p.showGridlines, showHeaders: p.showHeaders }
+  }))
   const showFormulaBar = useUi((s) => s.showFormulaBar)
   const showClaude = useUi((s) => s.showClaude)
   const showPageBreaks = useUi((s) => s.showPageBreaks)
-  const sheet = wb.getSheet(sheetId)!
   const check = (label: string, on: boolean, command: string) => (
     <label className="rb-check">
       <input type="checkbox" checked={on} onChange={() => { run(command); focusGrid() }} /> {label}
@@ -372,8 +364,8 @@ function ViewTab(): React.JSX.Element {
     <>
       <RGroup label="Show" icon={Eye}>
         <RStack>
-          {check('Gridlines', sheet.props.showGridlines, 'view.toggleGridlines')}
-          {check('Headings', sheet.props.showHeaders, 'view.toggleHeaders')}
+          {check('Gridlines', sheet.showGridlines, 'view.toggleGridlines')}
+          {check('Headings', sheet.showHeaders, 'view.toggleHeaders')}
           {check('Formula Bar', showFormulaBar, 'view.toggleFormulaBar')}
         </RStack>
       </RGroup>

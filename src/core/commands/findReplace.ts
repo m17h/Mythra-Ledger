@@ -6,6 +6,7 @@ import type { Cell } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
 import { editText, setCellInput, type CmdOpts } from './index'
+import { assertCellEditable } from './arrays'
 
 export interface FindOptions {
   within: 'sheet' | 'workbook'
@@ -123,7 +124,8 @@ export function replaceOne(wb: Workbook, m: FindMatch, query: string, replacemen
   const next = replaceInText(source, query, replacement, opts.matchCase, opts.entireCell)
   if (next === null) return false
   // Text that looked like a number/date stays text after replacing (keeps its apostrophe prefix).
-  setCellInput(wb, m.sheetId, m.row, m.col, forcedText ? "'" + next : next, { label: 'Replace', ...cmdOpts })
+  // Replacing everything with nothing empties the cell ("'" alone would be an empty-text cell).
+  setCellInput(wb, m.sheetId, m.row, m.col, forcedText && next !== '' ? "'" + next : next, { label: 'Replace', ...cmdOpts })
   return true
 }
 
@@ -131,6 +133,11 @@ export function replaceOne(wb: Workbook, m: FindMatch, query: string, replacemen
 export function replaceAll(wb: Workbook, query: string, replacement: string, opts: FindOptions, cmdOpts?: CmdOpts): number {
   // Replace always operates on formulas/constants (Excel: Look in = Formulas for replace).
   const matches = findAll(wb, query, { ...opts, lookIn: 'formulas' })
+  // part of a legacy array is refused (Excel), before anything changes
+  for (const m of matches) {
+    const sheet = wb.getSheet(m.sheetId)
+    if (sheet) assertCellEditable(sheet, m.row, m.col)
+  }
   let n = 0
   wb.transact(
     cmdOpts?.label ?? 'Replace All',

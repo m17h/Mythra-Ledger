@@ -226,7 +226,7 @@ export class CfEvaluator {
     if (!this.formats.length) return null
     let res: CfResult | null = null
     const stack: CellStyle[] = []
-    const cell = this.sheet.getCell(row, col)
+    const cell = this.sheet.cells.peek(row * MAX_COLS + col)
     const v = cell?.value ?? null
     const at = { row, col }
     for (const cf of this.formats) {

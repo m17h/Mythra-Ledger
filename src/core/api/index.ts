@@ -239,7 +239,8 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
           const next = text.replace(re, () => a.replacement)
           if (a.in === 'formulas') { validateFormula(wb, next); cmd.setRangeInputs(wb, s.id, pos, [[{ formula: next }]], opts) }
           // Text that only looked like a number/date (e.g. '007) stays text after the replacement.
-          else cmd.setCellInput(wb, s.id, pos.row, pos.col, typeof cell.value === 'string' && cmd.editText(cell).startsWith("'") ? "'" + next : next, opts)
+          // (Replaced down to nothing, the cell is cleared: "'" alone would be an empty-text cell.)
+          else cmd.setCellInput(wb, s.id, pos.row, pos.col, next !== '' && typeof cell.value === 'string' && cmd.editText(cell).startsWith("'") ? "'" + next : next, opts)
         }
         else if (total >= a.offset && hits.length < a.limit) hits.push({ address: formatAddress(pos), value: cell.value, formula: cell.formula })
         total++

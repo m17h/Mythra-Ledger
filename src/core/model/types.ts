@@ -423,10 +423,15 @@ export interface WorkbookProps {
 // ---------------------------------------------------------------------------
 
 export type StructuralChange =
-  | { kind: 'insertRows'; sheetId: string; at: number; count: number }
-  | { kind: 'deleteRows'; sheetId: string; at: number; count: number }
-  | { kind: 'insertCols'; sheetId: string; at: number; count: number }
-  | { kind: 'deleteCols'; sheetId: string; at: number; count: number }
+  /**
+   * Band edits. `ids` (set once the edit has been applied) are the permanent row / column ids of the
+   * inserted lines (insert*) or of the removed lines (delete*), in logical order — see Sheet.rows.
+   */
+  /** `dropped`: ids pushed off the end of the sheet by this insert, in logical order (empty if none). */
+  | { kind: 'insertRows'; sheetId: string; at: number; count: number; ids?: Int32Array; dropped?: Int32Array }
+  | { kind: 'deleteRows'; sheetId: string; at: number; count: number; ids?: Int32Array }
+  | { kind: 'insertCols'; sheetId: string; at: number; count: number; ids?: Int32Array; dropped?: Int32Array }
+  | { kind: 'deleteCols'; sheetId: string; at: number; count: number; ids?: Int32Array }
   /** Cells in `from` moved by (dRow, dCol) — cut/paste or drag-move. */
   | { kind: 'moveRange'; sheetId: string; from: RangeAddress; toSheetId: string; dRow: number; dCol: number }
   | { kind: 'renameSheet'; sheetId: string; oldName: string; newName: string }

@@ -2,8 +2,9 @@
  * Cell editing session: begin / commit / cancel, plus formula point mode.
  */
 import { normalizeRange, type CellAddress } from '@core/model/address'
-import * as cmd from '@core/commands'
-import { fillSelectionInput } from '@core/commands/fill'
+import { cmd } from '../host/cmd'
+import { fillCmd } from '../host/cmd'
+const { fillSelectionInput } = fillCmd
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi, type EditState } from '../state/ui'
 import { canInsertRef, refText } from '../formula/tokens'
@@ -11,6 +12,8 @@ import { focusGrid, revealCell } from '../grid/controller'
 import { moveAfterCommit, hiddenOf } from '../commands/nav'
 import { checkValidation } from '../grid/validation'
 import { expandForMerges, stepAddr } from '../grid/selection'
+import { blockIfLoading } from '../files/loadingState'
+import { hostFor } from '../host/session'
 
 export function isCellLocked(sheetId: string, row: number, col: number): boolean {
   const wb = useDoc.getState().workbook
@@ -24,6 +27,8 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
   const doc = useDoc.getState()
   const ui = useUi.getState()
   if (ui.editing) return true
+  // Read-only while a workbook is still opening: hint instead of starting an edit.
+  if (blockIfLoading()) return false
   const sheet = activeSheet()
   let { row, col } = doc.selection.active
   const m = sheet.mergeAt(row, col)
@@ -107,7 +112,11 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
       return false
     }
   }
-  const failed = checkValidation(wb, sheet, e.row, e.col, text)
+  // DocumentHost: validation formulas/lists are evaluated against the authoritative workbook.
+  const host = hostFor(wb)
+  const failed = host
+    ? (sheet.props.dataValidations.length ? await host.query<ReturnType<typeof checkValidation>>('checkValidation', { row: e.row, col: e.col, text }, { sheetId: e.sheetId, selection: doc.selection }) : null)
+    : checkValidation(wb, sheet, e.row, e.col, text)
   if (failed) {
     const title = failed.errorTitle || 'Cellar'
     const msg = failed.errorMessage || 'This value doesn\'t match the data validation restrictions defined for this cell.'

@@ -9,7 +9,8 @@
  */
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
-import { buildJob, jobPage, pageSizes, rangeCount, renderPage, type JobPage, type PrintJob, type PrintJobOptions } from './printRender'
+import { buildJob, jobPage, pageRanges, pageSizes, rangeCount, renderPage, type JobPage, type PrintJob, type PrintJobOptions } from './printRender'
+import { isPromise, withRanges } from '../host/route'
 import { recoveredName } from '../recovery/autorecover'
 import { paperOf } from '@core/print/paper'
 import '../styles/features.css'
@@ -72,7 +73,9 @@ export async function buildPages(job: PrintJob, from: number, to: number, onProg
     const p = jobPage(job, i)
     if (!p) break
     pages.push(p)
-    html.push(renderPage(p, rc))
+    // DocumentHost: the page's cells are hydrated into the replica just for this render.
+    const page = withRanges(rc.wb, p.sheet.id, pageRanges(p), () => renderPage(p, rc))
+    html.push(isPromise(page) ? await page : page)
     if (pages.length % 20 === 0) {
       onProgress?.(pages.length, count)
       await new Promise((r) => setTimeout(r, 0))

@@ -3,14 +3,18 @@
  * the in-app clipboard (which preserves formulas, styles and merges).
  */
 import { MAX_COLS, MAX_ROWS, type RangeAddress } from '@core/model/address'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
+import type * as cmdTypes from '@core/commands'
 import type { CellStyle } from '@core/model/types'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
-import { formatted } from '../grid/render'
 import { clipToUsed, isWholeCols, isWholeRows } from '../grid/selection'
-import { parseHTMLTable, parseTSV, styleToCss, toHTML, toTSV, type HtmlCell } from './format'
+import { parseHTMLTable, parseTSV } from './format'
 import { selectRange } from '../commands/nav'
+import { blockIfLoading } from '../files/loadingState'
+import { hostFor } from '../host/current'
+import { copyPayload, pasteClipOp, type PasteClipArg } from '../host/docOps'
+import { after, isPromise, type Maybe } from '../host/route'
 
 const normalize = (s: string) => s.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
 
@@ -33,39 +37,14 @@ function copySource(): RangeAddress | null {
 
 /** Build TSV + HTML payloads for a range. */
 export function buildClipboardPayload(range: RangeAddress): { text: string; html: string } {
-  const wb = useDoc.getState().workbook
-  const sheet = activeSheet()
-  const grid: string[][] = []
-  const html: HtmlCell[][] = []
-  const covered = new Set<string>()
-  for (let r = range.start.row; r <= range.end.row; r++) {
-    if (sheet.hiddenRows.has(r)) continue
-    const row: string[] = []
-    const hrow: HtmlCell[] = []
-    for (let c = range.start.col; c <= range.end.col; c++) {
-      if (sheet.hiddenCols.has(c)) continue
-      const cell = sheet.getCell(r, c)
-      const st = wb.styles.get(sheet.styleIdAt(r, c))
-      const text = cell ? formatted(cell, st.numberFormat).text : ''
-      row.push(text)
-      const m = sheet.mergeAt(r, c)
-      const hc: HtmlCell = { text, css: styleToCss(st) || undefined }
-      if (m && m.start.row === r && m.start.col === c) {
-        hc.colspan = Math.min(m.end.col, range.end.col) - c + 1
-        hc.rowspan = Math.min(m.end.row, range.end.row) - r + 1
-        for (let i = r; i <= r + hc.rowspan - 1; i++) for (let j = c; j <= c + hc.colspan - 1; j++) if (i !== r || j !== c) covered.add(`${i},${j}`)
-      }
-      if (covered.has(`${r},${c}`)) hc.covered = true
-      hrow.push(hc)
-    }
-    grid.push(row)
-    html.push(hrow)
-  }
-  return { text: toTSV(grid), html: toHTML(html) }
+  return copyPayload(useDoc.getState().workbook, activeSheet(), range)
 }
+
 
 /** Copy (or cut) the selection. If `event` is given, data is written into it (native copy event). */
 export async function copySelection(cut: boolean, event?: ClipboardEvent): Promise<void> {
+  // Cut removes cells: while loading it copies only (and says why).
+  if (cut && blockIfLoading()) cut = false
   const range = copySource()
   if (!range) return
   const cells = (range.end.row - range.start.row + 1) * (range.end.col - range.start.col + 1)
@@ -74,8 +53,23 @@ export async function copySelection(cut: boolean, event?: ClipboardEvent): Promi
     return
   }
   const doc = useDoc.getState()
-  const data = cmd.snapshotRange(doc.workbook, doc.activeSheetId, range)
-  const { text, html } = buildClipboardPayload(range)
+  const host = hostFor(doc.workbook)
+  if (host && event?.clipboardData) {
+    // The payload is built on the host (asynchronously): write it with the async clipboard API.
+    event.preventDefault()
+    event = undefined
+  }
+  let data: cmdTypes.ClipboardData
+  let text: string, html: string
+  if (host) {
+    // DocumentHost: the snapshot stays on the host; the UI keeps a reference (and the payload).
+    const r = await host.query<{ text: string; html: string; ref: cmdTypes.ClipboardData }>('copy', { range }, { sheetId: doc.activeSheetId, selection: doc.selection })
+    ;({ text, html } = r)
+    data = r.ref
+  } else {
+    data = cmd.snapshotRange(doc.workbook, doc.activeSheetId, range)
+    ;({ text, html } = buildClipboardPayload(range))
+  }
   useUi.getState().set({ clip: { data, cut, sheetId: doc.activeSheetId, range, text } })
   if (event?.clipboardData) {
     event.clipboardData.setData('text/plain', text)
@@ -98,7 +92,7 @@ export async function copySelection(cut: boolean, event?: ClipboardEvent): Promi
 }
 
 export interface PasteOptions {
-  mode?: cmd.PasteMode
+  mode?: cmdTypes.PasteMode
   transpose?: boolean
   skipBlanks?: boolean
 }
@@ -126,6 +120,7 @@ async function readSystemClipboard(): Promise<{ text: string; html: string }> {
 
 /** Paste into the selection. Pass a native paste event when available. */
 export async function pasteClipboard(opts: PasteOptions = {}, event?: ClipboardEvent): Promise<void> {
+  if (blockIfLoading()) { event?.preventDefault(); return }
   let text = ''
   let html = ''
   if (event?.clipboardData) {
@@ -141,6 +136,7 @@ export async function pasteClipboard(opts: PasteOptions = {}, event?: ClipboardE
 }
 
 export function pasteInternal(opts: PasteOptions = {}): void {
+  if (blockIfLoading()) return
   const ui = useUi.getState()
   const clip = ui.clip
   if (!clip) return
@@ -160,37 +156,20 @@ export function pasteInternal(opts: PasteOptions = {}): void {
     selectRange({ start: dest.start, end: { row: dest.start.row + rows, col: dest.start.col + cols } }, dest.start)
     return
   }
-  const mode = opts.mode ?? 'all'
-  let result: RangeAddress
-  if (opts.skipBlanks) {
-    const h = clip.data.cells.length
-    const w = clip.data.cells[0]?.length ?? 0
-    result = { start: dest.start, end: opts.transpose ? { row: dest.start.row + w - 1, col: dest.start.col + h - 1 } : { row: dest.start.row + h - 1, col: dest.start.col + w - 1 } }
-    wb.transact('Paste Special', () => {
-      clip.data.cells.forEach((row, i) =>
-        row.forEach((c, j) => {
-          if (!c || (c.value === null && c.formula === undefined)) return
-          const ti = opts.transpose ? j : i
-          const tj = opts.transpose ? i : j
-          const one: cmd.ClipboardData = {
-            sourceSheetId: clip.data.sourceSheetId,
-            source: { start: { row: clip.data.source.start.row + i, col: clip.data.source.start.col + j }, end: { row: clip.data.source.start.row + i, col: clip.data.source.start.col + j } },
-            cells: [[c]],
-            merges: [],
-            notes: clip.data.notes?.filter((n) => n.row === i && n.col === j).map((n) => ({ ...n, row: 0, col: 0 }))
-          }
-          const at = { row: dest.start.row + ti, col: dest.start.col + tj }
-          if (at.row < MAX_ROWS && at.col < MAX_COLS) cmd.pasteRange(wb, sheetId, { start: at, end: at }, one, mode)
-        })
-      )
-    })
-  } else {
-    result = cmd.pasteRange(wb, sheetId, dest, clip.data, mode, !!opts.transpose, { label: mode === 'all' ? 'Paste' : 'Paste Special' })
-  }
-  selectRange(result, result.start)
+  const arg: PasteClipArg = { data: clip.data, dest, mode: opts.mode, transpose: opts.transpose, skipBlanks: opts.skipBlanks }
+  const host = hostFor(wb)
+  const done: Maybe<unknown> = host
+    ? host.op('pasteClip', arg).then((r) => r.value)
+    : pasteClipOp({ wb, sheetId }, arg).value
+  after(done, (r) => {
+    const result = r as RangeAddress | undefined
+    if (result) selectRange(result, result.start)
+  })
+  if (isPromise(done)) done.catch((e: unknown) => void useUi.getState().showMessage('Cellar', e instanceof Error ? e.message : String(e)))
 }
 
 export function pasteExternal(text: string, html: string, opts: PasteOptions = {}): void {
+  if (blockIfLoading()) return
   const doc = useDoc.getState()
   const wb = doc.workbook
   const sheetId = doc.activeSheetId
@@ -222,7 +201,7 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
     return
   }
   wb.transact('Paste', () => {
-    const inputs: cmd.CellInput[][] = grid.map((row) => row.map((t) => (opts.skipBlanks && t === '' ? (undefined as unknown as cmd.CellInput) : t)))
+    const inputs: cmdTypes.CellInput[][] = grid.map((row) => row.map((t) => (opts.skipBlanks && t === '' ? (undefined as unknown as cmdTypes.CellInput) : t)))
     if (opts.skipBlanks) {
       inputs.forEach((row, i) => row.forEach((v, j) => {
         if (v !== undefined) cmd.setCellInput(wb, sheetId, dest.row + i, dest.col + j, String(v))

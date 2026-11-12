@@ -84,7 +84,7 @@ export function cellRect(vp: Viewport, row: number, col: number): Rect {
   return { x: colX(vp, col), y: rowY(vp, row), w: vp.geom.cols.size(col), h: vp.geom.rows.size(row) }
 }
 
-/** Screen rect for a range (spanning frozen boundary is fine; it's just geometry). */
+/** Endpoint geometry. For ranges crossing a frozen boundary, paint with paneRangeRect instead. */
 export function rangeRect(vp: Viewport, r: RangeAddress): Rect {
   const x1 = colX(vp, r.start.col)
   const y1 = rowY(vp, r.start.row)
@@ -211,6 +211,47 @@ export interface Pane {
   frozenCols: boolean
 }
 
+/** Project both ends into ONE pane's coordinate system; widths never subtract a scroll offset. */
+export function paneRangeRect(vp: Viewport, range: RangeAddress, pane: Pane): Rect {
+  const g = vp.geom
+  return {
+    x: g.headerW + g.cols.offset(range.start.col) - (pane.frozenCols ? 0 : vp.scrollX),
+    y: g.headerH + g.rows.offset(range.start.row) - (pane.frozenRows ? 0 : vp.scrollY),
+    w: g.cols.offset(range.end.col + 1) - g.cols.offset(range.start.col),
+    h: g.rows.offset(range.end.row + 1) - g.rows.offset(range.start.row)
+  }
+}
+export function cellInPane(vp: Viewport, pane: Pane, row: number, col: number): boolean {
+  return (row < vp.geom.frozenRows) === pane.frozenRows && (col < vp.geom.frozenCols) === pane.frozenCols
+}
+export function visibleRangeBounds(vp: Viewport, range: RangeAddress): Rect | null {
+  let result: Rect | null = null
+  for (const pane of panes(vp)) {
+    if (!clipRangeToPane(range, pane, vp.geom)) continue
+    const r = paneRangeRect(vp, range, pane), c = pane.clip
+    const x = Math.max(r.x, c.x), y = Math.max(r.y, c.y)
+    const right = Math.min(r.x + r.w, c.x + c.w), bottom = Math.min(r.y + r.h, c.y + c.h)
+    if (right <= x || bottom <= y) continue
+    if (!result) result = { x, y, w: right - x, h: bottom - y }
+    else {
+      const rr = Math.max(result.x + result.w, right), bb = Math.max(result.y + result.h, bottom)
+      result.x = Math.min(result.x, x); result.y = Math.min(result.y, y)
+      result.w = rr - result.x; result.h = bb - result.y
+    }
+  }
+  return result
+}
+export function onRangeBorder(vp: Viewport, range: RangeAddress, x: number, y: number, slop = 3): boolean {
+  return panes(vp).some(pane => {
+    const c = pane.clip
+    if (x < c.x || y < c.y || x > c.x + c.w || y > c.y + c.h) return false
+    const r = paneRangeRect(vp, range, pane)
+    if (x < r.x - slop || y < r.y - slop || x > r.x + r.w + slop || y > r.y + r.h + slop) return false
+    return Math.abs(x - r.x) <= slop || Math.abs(x - (r.x + r.w - 1)) <= slop ||
+      Math.abs(y - r.y) <= slop || Math.abs(y - (r.y + r.h - 1)) <= slop
+  })
+}
+
 /** The (up to four) panes that make up the cell area. Empty spans are omitted. */
 export function panes(vp: Viewport): Pane[] {
   const g = vp.geom
@@ -221,14 +262,17 @@ export function panes(vp: Viewport): Pane[] {
   const y0 = g.headerH
   const mainW = Math.max(0, vp.width - x0 - f.w)
   const mainH = Math.max(0, vp.height - y0 - f.h)
-  const frRows = { first: 0, last: g.frozenRows - 1 }
-  const frCols = { first: 0, last: g.frozenCols - 1 }
+  // Frozen counts can extend far beyond the screen; never enumerate offscreen cells.
+  const frozenH = Math.min(f.h, Math.max(0, vp.height - y0))
+  const frozenW = Math.min(f.w, Math.max(0, vp.width - x0))
+  const frRows = { first: g.rows.nextVisible(0), last: Math.min(g.frozenRows - 1, g.rows.indexAt(Math.max(0, frozenH - 0.01))) }
+  const frCols = { first: g.cols.nextVisible(0), last: Math.min(g.frozenCols - 1, g.cols.indexAt(Math.max(0, frozenW - 0.01))) }
   if (g.frozenRows > 0 && g.frozenCols > 0 && f.w > 0 && f.h > 0)
-    out.push({ rows: frRows, cols: frCols, clip: { x: x0, y: y0, w: f.w, h: f.h }, frozenRows: true, frozenCols: true })
+    out.push({ rows: frRows, cols: frCols, clip: { x: x0, y: y0, w: frozenW, h: frozenH }, frozenRows: true, frozenCols: true })
   if (g.frozenRows > 0 && f.h > 0 && mainW > 0)
-    out.push({ rows: frRows, cols: span.cols, clip: { x: x0 + f.w, y: y0, w: mainW, h: f.h }, frozenRows: true, frozenCols: false })
+    out.push({ rows: frRows, cols: span.cols, clip: { x: x0 + f.w, y: y0, w: mainW, h: frozenH }, frozenRows: true, frozenCols: false })
   if (g.frozenCols > 0 && f.w > 0 && mainH > 0)
-    out.push({ rows: span.rows, cols: frCols, clip: { x: x0, y: y0 + f.h, w: f.w, h: mainH }, frozenRows: false, frozenCols: true })
+    out.push({ rows: span.rows, cols: frCols, clip: { x: x0, y: y0 + f.h, w: frozenW, h: mainH }, frozenRows: false, frozenCols: true })
   if (mainW > 0 && mainH > 0)
     out.push({ rows: span.rows, cols: span.cols, clip: { x: x0 + f.w, y: y0 + f.h, w: mainW, h: mainH }, frozenRows: false, frozenCols: false })
   return out

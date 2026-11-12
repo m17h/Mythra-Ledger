@@ -1,0 +1,33 @@
+build (setCell x 4M, no history)              3770.22 ms 
+model heap after build                           0.00 ms 340 MB
+random getCell x 1M                             87.27 ms 
+viewport 50x20 getCell x 1000 frames           194.40 ms 
+column scan (getValue col 3, all rows)          61.23 ms 
+iterate sheet.cells (all)                      102.81 ms 
+usedRange()                                      0.10 ms 
+model insertRows(100, 1)                      1811.76 ms undo bytes ~0.5 MB
+model undo insert                             1481.83 ms 
+model redo insert                             1279.67 ms 
+model undo insert (2)                         1816.98 ms 
+model deleteRows(100, 1)                      1321.14 ms undo bytes ~-1.9 MB
+model undo delete                             1263.16 ms 
+model insertCols(2, 1)                        1641.01 ms 
+model undo insertCols                         1818.71 ms 
+model deleteRows(0, 1000)                     1307.31 ms 
+model undo deleteRows(0,1000)                 1258.59 ms 
+model sanity                                     0.00 ms T199999+Q200000
+createEngine (rebuild)                        2605.79 ms 
+engine insertRows(100, 1)                     4063.86 ms undo bytes ~35.1 MB
+engine undo insert                            3567.59 ms 
+engine redo insert                            3145.63 ms 
+engine undo insert (2)                        4282.65 ms 
+engine deleteRows(100, 1)                     5697.19 ms undo bytes ~-0.1 MB
+engine undo delete                            3581.47 ms 
+engine insertCols(2, 1)                       4352.13 ms 
+engine undo insertCols                        3992.05 ms 
+engine deleteRows(0, 1000)                    4066.57 ms 
+engine undo deleteRows(0,1000)                3839.11 ms 
+engine heap delta                                0.00 ms 1179 MB total
+sort 200k by col 3 (desc)                     8262.10 ms 
+undo sort                                     5878.06 ms 
+(acc 895991640)

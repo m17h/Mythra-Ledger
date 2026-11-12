@@ -5,24 +5,33 @@
  * the visual unmount is delayed so the last dialog can animate out. Modal/MessageDialog read the
  * phase from DialogClosingContext.
  */
-import { Fragment } from 'react'
+import { Fragment, lazy, Suspense } from 'react'
 import { useUi, type DialogState } from '../state/ui'
 import { MOTION, usePresentValue } from '../motion/presence'
-import { DialogClosingContext } from './Modal'
-import { FormatCellsDialog } from './FormatCellsDialog'
-import { FindDialog } from './FindDialog'
-import { ConditionalDialog } from './ConditionalDialog'
-import { ValidationDialog } from './ValidationDialog'
-import { PageSetupDialog } from './PageSetupDialog'
-import { SpellingDialog } from './SpellingDialog'
-import {
-  CommentDialog, GoToDialog, HyperlinkDialog, InsertCellsDialog, MessageDialog, NamesDialog,
-  PasteSpecialDialog, SizeDialog, SortDialog, UnhideSheetDialog
-} from './MiscDialogs'
-import { ChartDialog, SparklineDialog } from '../objects/ObjectDialogs'
-import { FunctionArgsDialog, InsertFunctionDialog } from '../analysis/FunctionDialogs'
-import { GoalSeekDialog } from '../analysis/GoalSeekDialog'
-import { PivotCreateDialog, PivotValueFieldDialog } from '../analysis/PivotDialogs'
+import { DialogClosingContext, Modal } from './Modal'
+const FormatCellsDialog = lazy(() => import('./FormatCellsDialog').then(m => ({ default: m.FormatCellsDialog })))
+const FindDialog = lazy(() => import('./FindDialog').then(m => ({ default: m.FindDialog })))
+const ConditionalDialog = lazy(() => import('./ConditionalDialog').then(m => ({ default: m.ConditionalDialog })))
+const ValidationDialog = lazy(() => import('./ValidationDialog').then(m => ({ default: m.ValidationDialog })))
+const PageSetupDialog = lazy(() => import('./PageSetupDialog').then(m => ({ default: m.PageSetupDialog })))
+const SpellingDialog = lazy(() => import('./SpellingDialog').then(m => ({ default: m.SpellingDialog })))
+const CommentDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.CommentDialog })))
+const GoToDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.GoToDialog })))
+const HyperlinkDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.HyperlinkDialog })))
+const InsertCellsDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.InsertCellsDialog })))
+const MessageDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.MessageDialog })))
+const NamesDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.NamesDialog })))
+const PasteSpecialDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.PasteSpecialDialog })))
+const SizeDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.SizeDialog })))
+const SortDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.SortDialog })))
+const UnhideSheetDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.UnhideSheetDialog })))
+const ChartDialog = lazy(() => import('../objects/ObjectDialogs').then(m => ({ default: m.ChartDialog })))
+const SparklineDialog = lazy(() => import('../objects/ObjectDialogs').then(m => ({ default: m.SparklineDialog })))
+const FunctionArgsDialog = lazy(() => import('../analysis/FunctionDialogs').then(m => ({ default: m.FunctionArgsDialog })))
+const InsertFunctionDialog = lazy(() => import('../analysis/FunctionDialogs').then(m => ({ default: m.InsertFunctionDialog })))
+const GoalSeekDialog = lazy(() => import('../analysis/GoalSeekDialog').then(m => ({ default: m.GoalSeekDialog })))
+const PivotCreateDialog = lazy(() => import('../analysis/PivotDialogs').then(m => ({ default: m.PivotCreateDialog })))
+const PivotValueFieldDialog = lazy(() => import('../analysis/PivotDialogs').then(m => ({ default: m.PivotValueFieldDialog })))
 
 function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
   switch (d.type) {
@@ -67,7 +76,7 @@ export function Dialogs(): React.JSX.Element | null {
   return (
     <DialogClosingContext.Provider value={shown.closing}>
       <Fragment key={id}>
-        <DialogBody d={shown.value} />
+        <Suspense fallback={<Modal title="Loading dialog…"><p role="status">Loading…</p></Modal>}><DialogBody d={shown.value} /></Suspense>
       </Fragment>
     </DialogClosingContext.Provider>
   )

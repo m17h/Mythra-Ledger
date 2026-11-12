@@ -11,7 +11,7 @@ import { mergeStyle } from '@core/model/styles'
 import type { Selection } from '../state/doc'
 import type { CfEvaluator, CfResult } from './cf'
 import { drawSparklines } from './sparklines'
-import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, type Pane, type Rect, type Viewport } from './layout'
+import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, paneRangeRect, visibleRangeBounds, rangeRect, type Pane, type Rect, type Viewport } from './layout'
 
 export interface Theme {
   bg: string
@@ -65,9 +65,10 @@ export interface RenderParams {
   showFormulas: boolean
   /** App preference (File › Options); the sheet's own View › Gridlines switch must also be on. */
   showGridlines?: boolean
+  /** Interactive grid paints headers with selection chrome; print/test callers retain them. */
+  headers?: boolean
   editingCell: CellAddress | null
   cf: CfEvaluator
-  flash?: Map<number, number>
   now: number
   filterButtons: FilterButtons | null
   /** View › Page Break Preview: first row/column of each new printed page (dashed lines). */
@@ -92,6 +93,24 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
 }
 
 const fmtCache = new WeakMap<Cell, { v: CellValue; f: string | undefined; r: FormattedValue }>()
+export const VIEWPORT_FORMAT_LIMIT = 4096
+const viewportFormats = new WeakMap<Sheet, Map<number, { revision: number; value: CellValue; format: string | undefined; result: FormattedValue }>>()
+/** Typed cells are snapshots, not stable object identities. Keep only a bounded viewport LRU. */
+export function viewportFormatted(sheet: Sheet, row: number, col: number, cell: Cell, format: string | undefined): FormattedValue {
+  let cache = viewportFormats.get(sheet)
+  if (!cache) viewportFormats.set(sheet, (cache = new Map()))
+  const key = cellKey(row, col), revision = sheet.blockRevision(row >>> 12)
+  const hit = cache.get(key)
+  cache.delete(key)
+  if (hit && hit.revision === revision && hit.value === cell.value && hit.format === format) {
+    cache.set(key, hit)
+    return hit.result
+  }
+  const result = formatted(cell, format)
+  cache.set(key, { revision, value: cell.value, format, result })
+  if (cache.size > VIEWPORT_FORMAT_LIMIT) cache.delete(cache.keys().next().value!)
+  return result
+}
 export function formatted(cell: Cell, fmt: string | undefined): FormattedValue {
   const hit = fmtCache.get(cell)
   if (hit && hit.v === cell.value && hit.f === fmt) return hit.r
@@ -163,7 +182,7 @@ export function effectiveStyle(wb: Workbook, sheet: Sheet, row: number, col: num
 }
 
 function isEmptyCell(cell: Cell | undefined): boolean {
-  return !cell || (cell.formula === undefined && (cell.value === null || cell.value === ''))
+  return !cell || ((cell.value === null || cell.value === '') && cell.formula === undefined)
 }
 
 function lineWidthFor(style: BorderEdge['style'], zoom: number): number {
@@ -291,18 +310,15 @@ export function drawGrid(ctx: CanvasRenderingContext2D, p: RenderParams): { anim
   const g = vp.geom
   ctx.fillStyle = theme.bg
   ctx.fillRect(0, 0, vp.width, vp.height)
-  let animating = false
-  for (const pane of panes(vp)) {
-    if (drawPane(ctx, p, pane)) animating = true
-  }
+  for (const pane of panes(vp)) drawPane(ctx, p, pane)
   // frozen pane separator lines
   const f = frozenSize(g)
   ctx.fillStyle = theme.frozenLine
   if (g.frozenRows > 0) ctx.fillRect(g.headerW, g.headerH + f.h - 1, vp.width - g.headerW, 1)
   if (g.frozenCols > 0) ctx.fillRect(g.headerW + f.w - 1, g.headerH, 1, vp.height - g.headerH)
   if (p.pageBreaks) drawPageBreaks(ctx, p)
-  if (g.headerH > 0 || g.headerW > 0) drawHeaders(ctx, p)
-  return { animating }
+  if (p.headers !== false && (g.headerH > 0 || g.headerW > 0)) drawHeaders(ctx, p)
+  return { animating: false }
 }
 
 /** Dashed page-break lines (manual breaks a little darker and longer-dashed), like Excel. */
@@ -326,14 +342,14 @@ function drawPageBreaks(ctx: CanvasRenderingContext2D, p: RenderParams): void {
   ctx.restore()
 }
 
-function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): boolean {
+function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): void {
   const { wb, sheet, vp, theme, cf } = p
   const g = vp.geom
   const zoom = g.zoom
   const clip = pane.clip
   const { first: r0, last: r1 } = pane.rows
   const { first: c0, last: c1 } = pane.cols
-  if (r1 < r0 || c1 < c0) return false
+  if (r1 < r0 || c1 < c0) return
   ctx.save()
   ctx.beginPath()
   ctx.rect(clip.x, clip.y, clip.w, clip.h)
@@ -350,17 +366,15 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
     if (!rangesIntersect(m, window)) continue
     const info = { range: m }
     merges.push(info)
-    const area = (m.end.row - m.start.row + 1) * (m.end.col - m.start.col + 1)
-    if (area <= 20000)
-      for (let r = m.start.row; r <= m.end.row; r++) for (let c = m.start.col; c <= m.end.col; c++) mergedCell.set(cellKey(r, c), info)
+    for (let r = g.rows.nextVisible(Math.max(r0, m.start.row)); r <= Math.min(r1, m.end.row); r = g.rows.nextVisible(r + 1)) for (let c = g.cols.nextVisible(Math.max(c0 - 24, m.start.col)); c <= Math.min(c1 + 24, m.end.col); c = g.cols.nextVisible(c + 1)) mergedCell.set(cellKey(r, c), info)
   }
   const inMerge = (r: number, c: number) => mergedCell.get(cellKey(r, c))
 
   // Visible rows/cols lists (skip hidden)
   const rows: number[] = []
-  for (let r = r0; r <= r1; r++) if (g.rows.size(r) > 0) rows.push(r)
+  for (let r = g.rows.nextVisible(r0); r <= r1; r = g.rows.nextVisible(r + 1)) rows.push(r)
   const cols: number[] = []
-  for (let c = c0; c <= c1; c++) if (g.cols.size(c) > 0) cols.push(c)
+  for (let c = g.cols.nextVisible(c0); c <= c1; c = g.cols.nextVisible(c + 1)) cols.push(c)
   const xs = new Map<number, number>()
   for (const c of cols) xs.set(c, colX(vp, c))
   const ys = new Map<number, number>()
@@ -423,7 +437,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
 
   // 3. merged block backgrounds
   for (const m of merges) {
-    const rr = mergeRect(vp, m.range)
+    const rr = mergeRect(vp, m.range, pane)
     const res = cfFor(m.range.start.row, m.range.start.col)
     const st = effectiveStyle(wb, sheet, m.range.start.row, m.range.start.col, res)
     ctx.fillStyle = res?.fill ?? st.fill?.color ?? theme.bg
@@ -432,22 +446,6 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
 
   // 3b. in-cell sparklines (behind text, like Excel)
   if (sheet.props.sparklines?.length) drawSparklines(ctx, wb, sheet, rows, cols, ys, xs, (r) => g.rows.size(r), (c) => g.cols.size(c), zoom, theme.text)
-
-  // 4. Claude flash highlight
-  let animating = false
-  if (p.flash && p.flash.size) {
-    for (const [key, t] of p.flash) {
-      const age = p.now - t
-      if (age > 2200) continue
-      const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
-      if (r < r0 || r > r1 || c < c0 || c > c1) continue
-      animating = true
-      const alpha = 0.38 * (1 - age / 2200)
-      ctx.fillStyle = hexAlpha(theme.claude, alpha)
-      const rc = cellRect(vp, r, c)
-      ctx.fillRect(rc.x, rc.y, rc.w - 1, rc.h - 1)
-    }
-  }
 
   // 5. text (with overflow scan margin)
   const OVF = 24
@@ -462,7 +460,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
     const h = g.rows.size(r)
     for (let ci = 0; ci < textCols.length; ci++) {
       const c = textCols[ci]
-      const cell = sheet.getCell(r, c)
+      const cell = sheet.cells.peek(cellKey(r, c))
       if (!cell || isEmptyCell(cell)) continue
       if (inMerge(r, c)) continue
       const visible = c >= c0 && c <= c1
@@ -477,12 +475,12 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
   }
   for (const m of merges) {
     const a = m.range.start
-    const cell = sheet.getCell(a.row, a.col)
+    const cell = sheet.cells.peek(cellKey(a.row, a.col))
     if (!cell || isEmptyCell(cell)) continue
     if (p.editingCell && p.editingCell.row === a.row && p.editingCell.col === a.col) continue
     const res = cfFor(a.row, a.col)
     const st = effectiveStyle(wb, sheet, a.row, a.col, res)
-    drawCellText(ctx, p, a.row, a.col, cell, st, res, mergeRect(vp, m.range), true, [], 0, inMerge, true)
+    drawCellText(ctx, p, a.row, a.col, cell, st, res, mergeRect(vp, m.range, pane), true, [], 0, inMerge, true)
   }
 
   // 6. borders (one extra row/col each side so neighbours' edges show)
@@ -517,7 +515,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
     const st = wb.styles.get(sheet.styleIdAt(m.range.start.row, m.range.start.col))
     const b = st.border
     if (!b) continue
-    const rr = mergeRect(vp, m.range)
+    const rr = mergeRect(vp, m.range, pane)
     if (b.top) strokeEdge(ctx, b.top, rr.x - 1, rr.y - 1, rr.x + rr.w, rr.y - 1, zoom)
     if (b.left) strokeEdge(ctx, b.left, rr.x - 1, rr.y - 1, rr.x - 1, rr.y + rr.h, zoom)
   }
@@ -529,7 +527,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
       const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
       if (r < r0 || r > r1 || c < c0 || c > c1) continue
       const m = sheet.mergeAt(r, c)
-      const rc = m ? mergeRect(vp, m) : cellRect(vp, r, c)
+      const rc = m ? mergeRect(vp, m, pane) : cellRect(vp, r, c)
       const s = Math.max(4, Math.round(6 * zoom))
       ctx.beginPath()
       ctx.moveTo(rc.x + rc.w - 1 - s, rc.y)
@@ -547,21 +545,10 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): b
     }
   }
   ctx.restore()
-  return animating
 }
 
-function hexAlpha(hex: string, a: number): string {
-  const h = hex.replace('#', '')
-  const n = parseInt(h.length === 3 ? h.split('').map((x) => x + x).join('') : h, 16)
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a.toFixed(3)})`
-}
-
-export function mergeRect(vp: Viewport, m: RangeAddress): Rect {
-  const x1 = colX(vp, m.start.col)
-  const y1 = rowY(vp, m.start.row)
-  const x2 = colX(vp, m.end.col) + vp.geom.cols.size(m.end.col)
-  const y2 = rowY(vp, m.end.row) + vp.geom.rows.size(m.end.row)
-  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }
+export function mergeRect(vp: Viewport, m: RangeAddress, pane?: Pane): Rect {
+  return pane ? paneRangeRect(vp, m, pane) : visibleRangeBounds(vp, m) ?? rangeRect(vp, m)
 }
 
 function drawFilterButton(ctx: CanvasRenderingContext2D, r: Rect, filtered: boolean, theme: Theme): void {
@@ -636,7 +623,7 @@ function drawCellText(
   let fv: FormattedValue
   if (p.showFormulas && cell.formula !== undefined) fv = { text: '=' + cell.formula, align: 'left' }
   else if (p.showFormulas && typeof cell.value === 'number') fv = { text: String(cell.value), align: 'right' }
-  else fv = formatted(cell, fmt)
+  else fv = viewportFormatted(sheet, row, col, cell, fmt)
   let text = fv.text
   if (res?.hideValue) text = ''
   const pad = Math.max(2, Math.round(3 * zoom))
@@ -771,14 +758,14 @@ function drawCellText(
     let j = ci + 1
     while (needR > right - (rc.x + rc.w) && j < textCols.length) {
       const cc = textCols[j]
-      if (!isEmptyCell(sheet.getCell(row, cc)) || inMerge(row, cc) || sheet.mergeAt(row, cc)) break
+      if (!isEmptyCell(sheet.cells.peek(cellKey(row, cc))) || inMerge(row, cc) || sheet.mergeAt(row, cc)) break
       right = colX(vp, cc) + g.cols.size(cc)
       j++
     }
     let k = ci - 1
     while (needL > rc.x - left && k >= 0) {
       const cc = textCols[k]
-      if (!isEmptyCell(sheet.getCell(row, cc)) || inMerge(row, cc) || sheet.mergeAt(row, cc)) break
+      if (!isEmptyCell(sheet.cells.peek(cellKey(row, cc))) || inMerge(row, cc) || sheet.mergeAt(row, cc)) break
       left = colX(vp, cc)
       k--
     }
@@ -845,7 +832,7 @@ function colLabel(c: number): string {
   return s
 }
 
-function drawHeaders(ctx: CanvasRenderingContext2D, p: RenderParams): void {
+export function drawHeaders(ctx: CanvasRenderingContext2D, p: Pick<RenderParams, 'vp' | 'theme' | 'selection'>): void {
   const { vp, theme, selection } = p
   const g = vp.geom
   const zoom = g.zoom
@@ -874,7 +861,7 @@ function drawHeaders(ctx: CanvasRenderingContext2D, p: RenderParams): void {
       ctx.beginPath()
       ctx.rect(seg.x, 0, seg.w, g.headerH)
       ctx.clip()
-      for (let c = seg.first; c <= seg.last; c++) {
+      for (let c = g.cols.nextVisible(seg.first); c <= seg.last; c = g.cols.nextVisible(c + 1)) {
         const w = g.cols.size(c)
         if (w <= 0) continue
         const x = colX(vp, c)
@@ -912,7 +899,7 @@ function drawHeaders(ctx: CanvasRenderingContext2D, p: RenderParams): void {
       ctx.beginPath()
       ctx.rect(0, seg.y, g.headerW, seg.h)
       ctx.clip()
-      for (let r = seg.first; r <= seg.last; r++) {
+      for (let r = g.rows.nextVisible(seg.first); r <= seg.last; r = g.rows.nextVisible(r + 1)) {
         const h = g.rows.size(r)
         if (h <= 0) continue
         const y = rowY(vp, r)

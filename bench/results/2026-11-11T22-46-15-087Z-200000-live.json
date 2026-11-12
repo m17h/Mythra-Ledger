@@ -1,0 +1,282 @@
+{
+  "timestamp": "2026-11-11T22:46:15.087Z",
+  "core": "live",
+  "rows": 200000,
+  "cols": 20,
+  "commit": "0037c39",
+  "dirty": true,
+  "node": "v22.18.0",
+  "platform": "win32 x64",
+  "cpu": "Intel(R) Core(TM) i9-14900KF",
+  "memGB": 64,
+  "targets": {
+    "insert row top": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row top: undo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row top: redo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row middle": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row middle: undo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row middle: redo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row top": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row top: undo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row top: redo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row middle": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row middle: undo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row middle: redo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "edit feeding the chain": {
+      "limit": 15,
+      "unit": "ms",
+      "metric": "engineMs",
+      "plan": "Edit feeding a 200k chain ≤ 15 ms engine time"
+    },
+    "full recalc": {
+      "limit": 50,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Full recalc ≤ 50 ms"
+    },
+    "sort all rows": {
+      "limit": 300,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Sort 200k × 20 ≤ 300 ms"
+    },
+    "xlsx import + engine": {
+      "limit": 4000,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Open fully loaded ≤ 4 s"
+    },
+    "xlsx export": {
+      "limit": 2000,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Save in background ≤ 2 s"
+    },
+    "memory model+engine": {
+      "limit": 200,
+      "unit": "MB",
+      "metric": "heapMB",
+      "plan": "Memory (model + engine) ≤ 200 MB"
+    }
+  },
+  "results": [
+    {
+      "scenario": "perf",
+      "op": "build model",
+      "ms": 2582.6679,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "engine rebuild (createEngine)",
+      "ms": 2852.0619,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "memory model",
+      "heapMB": 115.3702621459961,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "memory model+engine",
+      "heapMB": 876.6265182495117,
+      "target": "≤ 200 MB",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx export",
+      "ms": 1839.3726000000006,
+      "peakHeapMB": 111.25003051757812,
+      "note": "io-host save, lean writer, XML pool; UI snapshot 1 ms + renderer async 684 ms + io-host 1087 ms; 19.5 MB",
+      "target": "≤ 2000 ms",
+      "status": "✅"
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx import (parse)",
+      "ms": 2654.187100000001,
+      "peakHeapMB": 1172.346694946289,
+      "note": "importXlsxFast, inline scan; first screen 43 ms; round trip checked",
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx import + engine",
+      "ms": 5083.2467,
+      "note": "fast path; engine 2412 ms",
+      "target": "≤ 4000 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx export (classic)",
+      "ms": 6960.552300000001,
+      "peakHeapMB": 161.05389404296875,
+      "note": "exportXlsx; 19.5 MB file",
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx import (parse, classic)",
+      "ms": 52831.6032,
+      "peakHeapMB": 4598.230178833008,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx import + engine (classic)",
+      "ms": 57294.38740000001,
+      "note": "importXlsx; engine 4463 ms",
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "build model",
+      "ms": 2456.607600000003,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "engine rebuild (createEngine)",
+      "ms": 5831.4562000000005,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "memory model",
+      "heapMB": 160.2042007446289,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "memory model+engine",
+      "heapMB": 1253.3818817138672,
+      "target": "≤ 200 MB",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx export",
+      "ms": 1789.7558999999892,
+      "peakHeapMB": 101.45769500732422,
+      "note": "io-host save, lean writer, XML pool; UI snapshot 1 ms + renderer async 710 ms + io-host 1039 ms; 19.8 MB",
+      "target": "≤ 2000 ms",
+      "status": "✅"
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx import (parse)",
+      "ms": 3012.390499999994,
+      "peakHeapMB": 1576.8748931884766,
+      "note": "importXlsxFast, inline scan; first screen 44 ms; round trip checked",
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx import + engine",
+      "ms": 7255.415500000003,
+      "note": "fast path; engine 4243 ms",
+      "target": "≤ 4000 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx export (classic)",
+      "ms": 7423.366499999989,
+      "peakHeapMB": 161.95287322998047,
+      "note": "exportXlsx; 19.8 MB file",
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx import (parse, classic)",
+      "ms": 51637.27070000001,
+      "peakHeapMB": 2742.5264053344727,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx import + engine (classic)",
+      "ms": 60356.0965,
+      "note": "importXlsx; engine 8719 ms",
+      "target": "—",
+      "status": ""
+    }
+  ]
+}

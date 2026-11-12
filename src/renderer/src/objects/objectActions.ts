@@ -5,11 +5,19 @@
  */
 import type { RangeAddress } from '@core/model/address'
 import type { ChartDef, ChartType, ImageDef, SparklineGroup, SparklineType } from '@core/model/types'
+import type { Workbook } from '@core/model/workbook'
+import type { Sheet } from '@core/model/sheet'
+import type { SeriesLayout } from '@core/charts/fromRange'
 import { anchorAt, anchorRect, rectToAnchor } from '@core/charts/anchor'
 import { DEFAULT_CHART_H, DEFAULT_CHART_W, chartDataRange, chartFromRange, seriesByColumns } from '@core/charts/fromRange'
 import { parseSheetRange } from '@core/model/address'
-import * as objects from '@core/commands/objects'
-import { clearSparklines, groupsInRanges, updateSparklineGroups } from '@core/commands/sparklines'
+import { objectsCmd as objects } from '../host/cmd'
+import { newId } from '@core/model/workbook'
+import { after, docQuery, type Maybe } from '../host/route'
+import { hostFor } from '../host/current'
+import type * as objectTypes from '@core/commands/objects'
+import { sparklinesCmd } from '../host/cmd'
+const { clearSparklines, groupsInRanges, updateSparklineGroups } = sparklinesCmd
 import { imageSize, imageSizeProblem, targetImageSize } from '@core/io/imageInfo'
 import { getCommand, register, type CommandDef } from '../commands/registry'
 import { useDoc } from '../state/doc'
@@ -60,17 +68,33 @@ export interface InsertChartOptions {
   extra?: Partial<ChartDef>
 }
 
+/**
+ * Series layout (and, without a type, the recommended type) for a block, from the WHOLE document:
+ * on the DocumentHost when it runs (the replica holds only some tiles), else locally.
+ */
+export function chartDef(wb: Workbook, src: Sheet, range: RangeAddress, type?: ChartType, opts?: Partial<SeriesLayout>): Maybe<ReturnType<typeof chartFromRange>> {
+  if (!hostFor(wb)) return chartFromRange(wb, src, range, type, opts)
+  return docQuery<ReturnType<typeof chartFromRange>>('chartFromRange', { sheetId: src.id, range, type, opts })
+}
+
 /** Insert a chart from the selection (or its current region). Returns the chart id. */
 export function insertChart(opts: InsertChartOptions = {}): string {
   const { wb, sheetId, sheet } = doc()
-  const range = opts.range !== undefined ? opts.range : dataRegion()
-  const at = chartPlacement(range)
-  const anchor = anchorFor(at.row, at.col, DEFAULT_CHART_W, DEFAULT_CHART_H)
-  const def = range ? chartFromRange(wb, sheet, range, opts.type) : { type: opts.type ?? 'column', series: [] }
-  const id = objects.addChart(wb, sheetId, { ...def, ...(opts.stacked && opts.stacked !== 'none' ? { stacked: opts.stacked } : {}), ...opts.extra, anchor })
-  selectAndShow(sheetId, id, 'chart', 'chartDesign')
-  revealCell(anchor.to)
-  revealCell(anchor.from)
+  // The id is chosen here so it is known before the (possibly asynchronous) insert lands.
+  const id = newId('chart')
+  const place = (range: RangeAddress | null, def: ReturnType<typeof chartFromRange> | { type: ChartType; series: [] }) => {
+    if (doc().wb !== wb) return // the document was replaced meanwhile
+    const at = chartPlacement(range)
+    const anchor = anchorFor(at.row, at.col, DEFAULT_CHART_W, DEFAULT_CHART_H)
+    objects.addChart(wb, sheetId, { ...def, ...(opts.stacked && opts.stacked !== 'none' ? { stacked: opts.stacked } : {}), ...opts.extra, anchor, id })
+    selectAndShow(sheetId, id, 'chart', 'chartDesign')
+    revealCell(anchor.to)
+    revealCell(anchor.from)
+  }
+  const range$ = opts.range !== undefined ? opts.range : hostFor(wb) ? docQuery<RangeAddress | null>('dataRegion') : dataRegion()
+  void after(range$, (range) => range
+    ? after(chartDef(wb, sheet, range, opts.type), (def) => place(range, def))
+    : place(range, { type: opts.type ?? 'column', series: [] }))
   return id
 }
 
@@ -157,7 +181,8 @@ export async function insertPicture(): Promise<void> {
   w = Math.round(w * k)
   h = Math.round(h * k)
   const { wb, sheetId, sel } = doc()
-  const id = objects.addImage(wb, sheetId, { src, name: file.name, anchor: anchorFor(sel.active.row, sel.active.col, w, h) })
+  const id = newId('image')
+  objects.addImage(wb, sheetId, { src, name: file.name, anchor: anchorFor(sel.active.row, sel.active.col, w, h), id })
   selectAndShow(sheetId, id, 'image', 'pictureFormat')
 }
 
@@ -185,24 +210,29 @@ export function updateSelectedChart(patch: Partial<ChartDef>, label: string): vo
  * A chart with its series rebuilt from a data-range reference (Select Data / Switch Row/Column).
  * Returns the error text when the range is unusable. Pure apart from reading the workbook.
  */
-export function chartWithRange(wb: ReturnType<typeof doc>['wb'], hostSheetId: string, chart: ChartDef, rangeText: string, byColumns?: boolean): ChartDef | string {
+export function chartWithRange(wb: ReturnType<typeof doc>['wb'], hostSheetId: string, chart: ChartDef, rangeText: string, byColumns?: boolean): Maybe<ChartDef | string> {
   const p = parseSheetRange(rangeText.replace(/^=/, '').trim())
   if (!p) return 'The reference is not valid.'
   const src = p.sheet ? wb.getSheetByName(p.sheet) : wb.getSheet(hostSheetId)
   if (!src) return `Sheet "${p.sheet}" does not exist.`
-  const def = chartFromRange(wb, src, p.range, chart.type, byColumns === undefined ? {} : { byColumns })
+  return after(chartDef(wb, src, p.range, chart.type, byColumns === undefined ? {} : { byColumns }), (def) => withSeries(chart, def))
+}
+
+function withSeries(chart: ChartDef, def: ReturnType<typeof chartFromRange>): ChartDef | string {
   if (!def.series.length) return 'That range has no data to plot.'
   // Keep per-series colours/types the user chose where the count matches.
   const series = def.series.map((s, i) => ({ ...s, ...(chart.series[i]?.color ? { color: chart.series[i].color } : {}), ...(chart.type === 'combo' && chart.series[i]?.chartType ? { chartType: chart.series[i].chartType } : {}) }))
   return { ...chart, series }
 }
 
-export function setChartData(sheetId: string, chart: ChartDef, rangeText: string, byColumns?: boolean): string | null {
+export function setChartData(sheetId: string, chart: ChartDef, rangeText: string, byColumns?: boolean): Maybe<string | null> {
   const { wb } = doc()
-  const next = chartWithRange(wb, sheetId, chart, rangeText, byColumns)
-  if (typeof next === 'string') return next
-  objects.updateChart(wb, sheetId, chart.id, { series: next.series }, { label: 'Select data' })
-  return null
+  return after(chartWithRange(wb, sheetId, chart, rangeText, byColumns), (next) => {
+    if (typeof next === 'string') return next
+    if (doc().wb !== wb) return null
+    objects.updateChart(wb, sheetId, chart.id, { series: next.series }, { label: 'Select data' })
+    return null
+  })
 }
 
 export function chartRangeText(chart: ChartDef): string {
@@ -263,11 +293,16 @@ function applyType(sheetId: string, chart: ChartDef, type: ChartType, stacked?: 
   const isXY = type === 'scatter' || type === 'bubble'
   const range = chartDataRange(chart)
   // Scatter/bubble read their data differently (X column); rebuild series from the same block.
+  const src = range ? (range.sheet ? wb.getSheetByName(range.sheet) : wb.getSheet(sheetId)) : undefined
+  const commit = () => { if (doc().wb === wb) objects.updateChart(wb, sheetId, chart.id, patch, { label: 'Change chart type' }) }
   if ((wasXY !== isXY || type === 'combo' || type === 'bubble') && range) {
-    const src = range.sheet ? wb.getSheetByName(range.sheet) : wb.getSheet(sheetId)
-    if (src) patch.series = chartFromRange(wb, src, range.range, type, { byColumns: seriesByColumns(chart) }).series
-  } else if (type !== 'combo') patch.series = chart.series.map((s) => ({ ...s, chartType: undefined }))
-  objects.updateChart(wb, sheetId, chart.id, patch, { label: 'Change chart type' })
+    if (!src) return commit()
+    // Series rebuilt from the whole block (on the host when it runs), never a hydrated sample.
+    void after(chartDef(wb, src, range.range, type, { byColumns: seriesByColumns(chart) }), (def) => { patch.series = def.series; commit() })
+    return
+  }
+  if (type !== 'combo') patch.series = chart.series.map((s) => ({ ...s, chartType: undefined }))
+  commit()
 }
 
 export function changeSelectedChartType(type: ChartType, stacked?: ChartDef['stacked']): void {
@@ -277,7 +312,7 @@ export function changeSelectedChartType(type: ChartType, stacked?: ChartDef['sta
 /** Right-click menu for a chart / picture. */
 export function objectMenu(sheetId: string, id: string, kind: 'chart' | 'image'): MenuItem[] {
   const { wb } = doc()
-  const ord = (label: string, action: objects.ZOrderAction): MenuItem => ({ label, action: () => objects.reorderObject(wb, sheetId, id, action) })
+  const ord = (label: string, action: objectTypes.ZOrderAction): MenuItem => ({ label, action: () => objects.reorderObject(wb, sheetId, id, action) })
   const items: MenuItem[] = [
     { label: 'Cut', shortcut: 'Mod+X', action: () => copyObject(sheetId, id, true) },
     { label: 'Copy', shortcut: 'Mod+C', action: () => copyObject(sheetId, id, false) },
@@ -318,9 +353,14 @@ function duplicate(sheetId: string, id: string): void {
   const src = objects.findObject(doc().wb, sheetId, id)
   if (!src) return
   const anchor = shiftedAnchor(src.obj.anchor, 16, 16)
-  const nid = objects.duplicateObject(doc().wb, sheetId, id, anchor)
-  const found = nid && objects.findObject(doc().wb, sheetId, nid)
-  if (nid && found) useObjects.getState().select({ sheetId, id: nid, kind: found.kind })
+  // A copy with an id chosen here (duplicateObject's own id would only be known on the host).
+  const copy = JSON.parse(JSON.stringify(src.obj)) as ChartDef | ImageDef
+  copy.anchor = anchor
+  delete copy.z
+  const nid = newId(src.kind)
+  if (src.kind === 'chart') objects.addChart(doc().wb, sheetId, { ...(copy as ChartDef), id: nid }, { label: 'Duplicate chart' })
+  else objects.addImage(doc().wb, sheetId, { ...(copy as ImageDef), id: nid }, { label: 'Duplicate picture' })
+  useObjects.getState().select({ sheetId, id: nid, kind: src.kind })
 }
 
 /** Anchor moved by (dx, dy) screen px (falls back to whole cells when no grid is mounted). */
@@ -368,9 +408,9 @@ export function pasteObject(): boolean {
   const { wb, sheetId, sel } = doc()
   const anchor = !clip.cut && clip.sheetId === sheetId ? shiftedAnchor(clip.obj.anchor, 16 * (clip.pastes + 1), 16 * (clip.pastes + 1)) : anchorAtCell(clip.obj.anchor, sel.active.row, sel.active.col)
   const copy = JSON.parse(JSON.stringify(clip.obj))
-  const id = clip.kind === 'chart'
-    ? objects.addChart(wb, sheetId, { ...(copy as ChartDef), id: undefined, z: undefined, anchor }, { label: 'Paste' })
-    : objects.addImage(wb, sheetId, { ...(copy as ImageDef), id: undefined, z: undefined, anchor }, { label: 'Paste' })
+  const id = newId(clip.kind)
+  if (clip.kind === 'chart') objects.addChart(wb, sheetId, { ...(copy as ChartDef), id, z: undefined, anchor }, { label: 'Paste' })
+  else objects.addImage(wb, sheetId, { ...(copy as ImageDef), id, z: undefined, anchor }, { label: 'Paste' })
   useObjects.setState({ clipboard: { ...clip, pastes: clip.pastes + 1 } })
   useObjects.getState().select({ sheetId, id, kind: clip.kind })
   return true
@@ -517,8 +557,7 @@ export function registerObjectActions(): void {
       run: () =>
         withChart((sid, c) => {
           const text = chartRangeText(c)
-          const err = text ? setChartData(sid, c, text, !seriesByColumns(c)) : 'This chart has no single data range.'
-          if (err) msg(err)
+          void after(text ? setChartData(sid, c, text, !seriesByColumns(c)) : 'This chart has no single data range.', (err) => { if (err) msg(err) })
         })
     },
     { id: 'chart.title', label: 'Chart Title', enabled: hasChart, run: (arg) => updateSelectedChart({ title: arg === 'none' ? '' : typeof arg === 'string' && arg !== 'above' ? arg : undefined }, 'Chart title') },
@@ -536,7 +575,7 @@ export function registerObjectActions(): void {
     // objects
     { id: 'object.delete', label: 'Delete', enabled: hasObject, run: () => { const s = sel(); if (s) objects.deleteObjects(doc().wb, s.sheetId, [s.id]); focusGrid() } },
     { id: 'object.duplicate', label: 'Duplicate', enabled: hasObject, run: () => { const s = sel(); if (s) duplicate(s.sheetId, s.id) } },
-    { id: 'object.order', label: 'Arrange', enabled: hasObject, run: (arg) => { const s = sel(); if (s) objects.reorderObject(doc().wb, s.sheetId, s.id, arg as objects.ZOrderAction) } },
+    { id: 'object.order', label: 'Arrange', enabled: hasObject, run: (arg) => { const s = sel(); if (s) objects.reorderObject(doc().wb, s.sheetId, s.id, arg as objectTypes.ZOrderAction) } },
     { id: 'picture.resetSize', label: 'Reset Picture Size', enabled: () => sel()?.kind === 'image', run: () => { const s = sel(); if (s) void resetPictureSize(s.sheetId, s.id) } },
     // sparklines
     { id: 'sparkline.type', label: 'Sparkline Type', enabled: hasSpark, run: (arg) => sparkPatch({ type: arg as SparklineType }, 'Change sparkline type') },

@@ -5,10 +5,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, FileDown, FilePlus, FileSpreadsheet, FileText, FolderOpen, Info, Printer, Save, SaveAll, Settings, X } from 'lucide-react'
 import { useDoc } from '../state/doc'
+import { useDocValue } from '../host/useDocValue'
+import { docQuery } from '../host/route'
+import { hostFor } from '../host/current'
+import { docStats } from '../host/docOps'
 import { useUi, type BackstagePage } from '../state/ui'
 import { useSettings } from '../state/settings'
 import { focusGrid } from '../grid/controller'
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
+import { useClosingSurface } from '../motion/surface'
 import { documentName } from '../toolbar/TitleBar'
 import { TEMPLATES } from './templates'
 import { PrintPage } from './PrintPage'
@@ -29,19 +34,7 @@ function InfoPage(): React.JSX.Element {
   useDoc((s) => s.version)
   const [title, setTitle] = useState(wb.props.title ?? '')
   const [author, setAuthor] = useState(wb.props.author ?? '')
-  const stats = useMemo(() => {
-    let cells = 0, formulas = 0, comments = 0
-    for (const s of wb.sheets) {
-      comments += s.comments.size
-      const used = s.usedRange()
-      if (!used) continue
-      for (const [, c] of s.cellsInRange(used)) {
-        if (c.value !== null || c.formula !== undefined) cells++
-        if (c.formula !== undefined) formulas++
-      }
-    }
-    return { cells, formulas, comments, hidden: wb.sheets.filter((s) => s.props.hidden).length }
-  }, [wb, useDoc.getState().version]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { value: stats } = useDocValue(() => (hostFor(wb) ? docQuery<ReturnType<typeof docStats>>('docStats') : docStats(wb)), [wb, useDoc.getState().version], { cells: 0, formulas: 0, comments: 0, hidden: 0 })
   const save = () => {
     if (title !== (wb.props.title ?? '') || author !== (wb.props.author ?? '')) wb.setWorkbookProps({ ...wb.props, title: title || undefined, author: author || undefined })
   }
@@ -209,6 +202,10 @@ function OptionsPage(): React.JSX.Element {
           <span className="bs-inline">every <input type="number" aria-label="AutoRecover minutes" min={1} max={120} value={settings.autoRecoverMinutes} disabled={!settings.autoRecover} onChange={(e) => settings.update({ autoRecoverMinutes: clampMinutes(e.target.value) })} /> minutes</span>
         </label>
       </section>
+      <section className="bs-card bs-options">
+        <h3>Advanced</h3>
+        <Toggle label="Run document in background thread (experimental)" hint="Keeps the workbook, calculation and undo history in a background thread so typing and scrolling never wait for big operations. Takes effect in new windows. AutoRecover and some commands are not available yet in this mode." checked={settings.docHost} onChange={(v) => settings.update({ docHost: v })} />
+      </section>
     </div>
   )
 }
@@ -221,6 +218,7 @@ const NAV: [BackstagePage | 'save' | 'saveAs' | 'close', string, typeof Info][] 
 export function Backstage(): React.JSX.Element | null {
   const current = useUi((s) => s.backstage)
   const { value: page, closing } = usePresentValue(current, MOTION.base)
+  const surface = useClosingSurface<HTMLDivElement>(!!current, closing, focusGrid)
   const filePath = useDoc((s) => s.filePath)
   useEffect(() => {
     if (!current) return
@@ -233,7 +231,7 @@ export function Backstage(): React.JSX.Element | null {
   }, [current])
   if (!page) return null
   return (
-    <div className="backstage" data-state={motionState(closing)} role="dialog" aria-modal="true" aria-label={`File — ${documentName(filePath)}`}>
+    <div {...surface} className="backstage" data-state={motionState(closing)} role="dialog" aria-modal="true" aria-label={`File — ${documentName(filePath)}`}>
       <nav className="bs-nav">
         <button type="button" className="bs-back" aria-label="Back to workbook" title="Back (Esc)" onClick={closeBackstage}><ArrowLeft size={18} /></button>
         {NAV.map(([id, label, I]) => (

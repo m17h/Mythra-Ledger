@@ -181,7 +181,8 @@ function render(wb: Workbook, sheetId: string, def: PivotDef, force: boolean): P
   for (const [addr] of [...sheet.cellsInRange(area)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
   for (let r = 0; r < res.rows; r++) {
     for (let c = 0; c < res.cols; c++) {
-      const v = res.cells[r][c]
+      // A blank label is no cell (an empty-text cell would be data).
+      const v = res.cells[r][c] === '' ? null : res.cells[r][c]
       const styleId = styleFor(wb, res.info[r][c])
       if (v === null && !styleId) continue
       wb.setCell(sheetId, def.location.row + r, def.location.col + c, styleId ? { value: v, styleId } : { value: v })

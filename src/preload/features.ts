@@ -15,13 +15,29 @@ export const printApi = {
 
 export const recoveryApi = {
   save: (bytes: Uint8Array, meta: { path: string | null; title: string }): Promise<{ savedAt: number }> => ipcRenderer.invoke('recovery:save', bytes, meta),
+  /** Incremental recovery snapshot through the io-host. */
+  saveHost: (request: unknown, meta: { path: string | null; title: string }): Promise<{ savedAt?: number; error?: { code: string; message: string } | null }> => ipcRenderer.invoke('recovery:save-host', request, meta),
+  /**
+   * Approve ONE AutoRecover snapshot written by the io-host from a direct port (the producer sends
+   * { type: 'save', id, token, request } on that port). null: no io-host, use saveHost.
+   */
+  approveSnapshot: (meta: { path: string | null; title: string }): Promise<{ token: string } | null> => ipcRenderer.invoke('recovery:approve-snapshot', meta),
+  /** Resolves when main has committed that snapshot (await before sending more journal batches). */
+  snapshotDone: (token: string): Promise<{ savedAt: number } | { error: { code: string; message: string } }> => ipcRenderer.invoke('recovery:snapshot-done', token),
+  /** Append a journal batch; `fileBase` starts a journal on the saved file at that path. */
+  journal: (text: string, meta: { path: string | null; title: string }, fileBase?: string): Promise<{ savedAt: number }> => ipcRenderer.invoke('recovery:journal', text, meta, fileBase),
   clear: (): Promise<void> => ipcRenderer.invoke('recovery:clear'),
   pending: (): Promise<{ entries: RecoveryEntry[]; open: string | null }> => ipcRenderer.invoke('recovery:pending'),
-  read: (id: string): Promise<{ info: RecoveryEntry; bytes: Uint8Array }> => ipcRenderer.invoke('recovery:read', id),
+  read: (id: string): Promise<{ info: RecoveryEntry; bytes: Uint8Array; journal?: string }> => ipcRenderer.invoke('recovery:read', id),
   /** This window takes over a recovered entry (its AutoRecover saves now update that entry). */
   adopt: (id: string): Promise<void> => ipcRenderer.invoke('recovery:adopt', id),
   discard: (id: string): Promise<void> => ipcRenderer.invoke('recovery:discard', id),
-  openInNewWindow: (id: string): Promise<void> => ipcRenderer.invoke('recovery:open-in-new-window', id)
+  openInNewWindow: (id: string): Promise<void> => ipcRenderer.invoke('recovery:open-in-new-window', id),
+  /**
+   * The window's DocumentHost worker failed (or hangs): main keeps this window's AutoRecover copy and
+   * offers to recover it (reload) — or, for a hang, to keep waiting.
+   */
+  hostFailed: (info: { reason: string; hung: boolean }): Promise<{ action: 'wait' | 'recover' | 'closed' | 'gone' } | null> => ipcRenderer.invoke('recovery:host-failed', info)
 }
 
 /** True when the window's own spellchecker answers webFrame queries (macOS, Linux; not Windows' native checker). */

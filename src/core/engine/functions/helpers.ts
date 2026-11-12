@@ -4,6 +4,7 @@
  */
 import type { ErrorValue } from '../../model/types'
 import type { Ctx } from '../evaluator'
+import type { CritKey } from '../rangecache'
 import {
   ERR,
   isErr,
@@ -215,21 +216,31 @@ export function pairedNumbers(a: Value, b: Value, ctx: Ctx): [number[], number[]
 // Criteria (COUNTIF, SUMIFS, DSUM, ...)
 // ---------------------------------------------------------------------------
 
-export type Predicate = (v: Scalar) => boolean
+/**
+ * A compiled criterion. `idx` is set for equality criteria an engine index can answer (the
+ * candidates it returns are a superset of the matches and are verified with the predicate).
+ */
+export type Predicate = ((v: Scalar) => boolean) & { idx?: CritKey }
 
 const critCache = new Map<string, Predicate>()
+
+function indexed(p: (v: Scalar) => boolean, idx: CritKey): Predicate {
+  const q = p as Predicate
+  q.idx = idx
+  return q
+}
 
 /** Compile an Excel criteria value ("&gt;5", "a*", 3, "&lt;&gt;", TRUE ...) into a predicate. */
 export function compileCriteria(crit: Scalar): Predicate {
   if (isErr(crit)) {
     const code = crit.code
-    return (v) => isErr(v) && v.code === code
+    return indexed((v) => isErr(v) && v.code === code, { kind: 'key', k: 'e' + code })
   }
   if (typeof crit === 'number') {
-    return (v) => (typeof v === 'number' ? numEq(v, crit) : typeof v === 'string' ? numericTextEq(v, crit) : false)
+    return indexed((v) => (typeof v === 'number' ? numEq(v, crit) : typeof v === 'string' ? numericTextEq(v, crit) : false), { kind: 'num', n: crit })
   }
-  if (typeof crit === 'boolean') return (v) => v === crit
-  if (crit === null) return (v) => v === ''
+  if (typeof crit === 'boolean') return indexed((v) => v === crit, { kind: 'key', k: crit ? 'b1' : 'b0' })
+  if (crit === null) return indexed((v) => v === '', { kind: 'text', s: '' })
   const cached = critCache.get(crit)
   if (cached) return cached
   const p = buildTextCriteria(crit)
@@ -262,7 +273,7 @@ function buildTextCriteria(crit: string): Predicate {
   if (n !== null) {
     switch (op) {
       case '=':
-        return (v) => (typeof v === 'number' ? numEq(v, n) : typeof v === 'string' ? numericTextEq(v, n) : false)
+        return indexed((v) => (typeof v === 'number' ? numEq(v, n) : typeof v === 'string' ? numericTextEq(v, n) : false), { kind: 'num', n })
       case '<>':
         return (v) => !(typeof v === 'number' ? numEq(v, n) : typeof v === 'string' ? numericTextEq(v, n) : false)
       case '<':
@@ -280,7 +291,7 @@ function buildTextCriteria(crit: string): Predicate {
     const b = up === 'TRUE'
     switch (op) {
       case '=':
-        return (v) => v === b
+        return indexed((v) => v === b, { kind: 'key', k: b ? 'b1' : 'b0' })
       case '<>':
         return (v) => v !== b
       default: {
@@ -291,14 +302,17 @@ function buildTextCriteria(crit: string): Predicate {
   }
   if (up.startsWith('#')) {
     const code = up
-    if (op === '=') return (v) => isErr(v) && v.code === code
+    if (op === '=') return indexed((v) => isErr(v) && v.code === code, { kind: 'key', k: 'e' + code })
     if (op === '<>') return (v) => !(isErr(v) && v.code === code)
   }
   const re = wildcardRegex(rest)
   switch (op) {
     case '=':
       if (re) return (v) => typeof v === 'string' && re.test(v)
-      return (v) => typeof v === 'string' && v.length === rest.length && v.toLowerCase() === rest.toLowerCase()
+      return indexed((v) => typeof v === 'string' && v.length === rest.length && v.toLowerCase() === rest.toLowerCase(), {
+        kind: 'text',
+        s: rest.toLowerCase()
+      })
     case '<>':
       if (re) return (v) => !(typeof v === 'string' && re.test(v))
       return (v) => !(typeof v === 'string' && v.toLowerCase() === rest.toLowerCase())
@@ -478,20 +492,80 @@ export function toGrid(v: Value, ctx: Ctx): Grid {
   if (v instanceof RefValue) {
     const a = v.single
     if (!a) throw ERR.VALUE
-    const b = ctx.host.bounds(a.sheetId)
+    const host = ctx.host
+    const b = host.bounds(a.sheetId)
     const rows = a.r2 - a.r1 + 1
     const cols = a.c2 - a.c1 + 1
+    const sr = Math.max(0, Math.min(rows, b.maxRow - a.r1 + 1))
+    const sc = Math.max(0, Math.min(cols, b.maxCol - a.c1 + 1))
+    // large scans read a cached snapshot when the engine offers one (the same values)
+    let snap: Scalar[] | null | undefined = host.gridValues && sr * sc >= 64 ? undefined : null
     return {
       area: a,
       rows,
       cols,
-      scanRows: Math.max(0, Math.min(rows, b.maxRow - a.r1 + 1)),
-      scanCols: Math.max(0, Math.min(cols, b.maxCol - a.c1 + 1)),
-      get: (r, c) => ctx.host.readCell(a.sheetId, a.r1 + r, a.c1 + c)
+      scanRows: sr,
+      scanCols: sc,
+      get: (r, c) => {
+        if (snap !== null && r < sr && c < sc) {
+          if (snap === undefined) snap = host.gridValues!(a, sr, sc)
+          if (snap !== null) return snap[r * sc + c]
+        }
+        return host.readCell(a.sheetId, a.r1 + r, a.c1 + c)
+      }
     }
   }
   const m = ctx.matrix(v)
   return { rows: m.rows, cols: m.cols, scanRows: m.rows, scanCols: m.cols, get: (r, c) => m.get(r, c) }
+}
+
+/**
+ * Memo key of a criteria aggregate (SUMIF, COUNTIFS, AVERAGEIF, MAXIFS, ...): the function name
+ * and its criteria values as a typed, length-prefixed tuple, so no two different argument lists
+ * share a key whatever their text contains ("x|sy" + "z" vs "x" + "y|sz").
+ */
+export function criteriaMemoKey(name: string, crits: readonly Scalar[]): string {
+  let k = name + '#' + crits.length
+  for (const v of crits) {
+    let tag: string
+    let body: string
+    switch (typeof v) {
+      case 'number':
+        tag = 'n'
+        body = Object.is(v, -0) ? '-0' : String(v)
+        break
+      case 'string':
+        tag = 's'
+        body = v
+        break
+      case 'boolean':
+        tag = 'b'
+        body = v ? '1' : '0'
+        break
+      default:
+        tag = v === null ? 'z' : 'e'
+        body = v === null ? '' : (v as ErrorValue).code
+    }
+    k += '|' + tag + body.length + ':' + body
+  }
+  return k
+}
+
+/**
+ * A criteria aggregate (SUMIF, COUNTIFS, ...) over reference grids, memoised by the engine until
+ * any of the ranges changes (each distinct criteria value is computed once per edit).
+ */
+export function memoGrids(ctx: Ctx, grids: Grid[], key: string, compute: () => number): number {
+  const host = ctx.host
+  if (!host.memoResult) return compute()
+  const areas: Area[] = []
+  for (const g of grids) {
+    if (!g.area) return compute()
+    areas.push(g.area)
+  }
+  const r = host.memoResult(areas, key, compute)
+  if (isErr(r)) throw r
+  return r
 }
 
 /** A grid of the same size as `like`, anchored at the top-left of `v` (SUMIF's sum_range resizing). */
@@ -511,7 +585,7 @@ export function resizedGrid(v: Value, like: Grid, ctx: Ctx): Grid {
  * beyond every grid's used area are blank everywhere: they are not visited,
  * but counted in the returned number when all predicates accept blanks.
  */
-export function scanCriteria(pairs: [Grid, Predicate][], visit: (r: number, c: number) => void): number {
+export function scanCriteria(pairs: [Grid, Predicate][], visit: (r: number, c: number) => void, ctx?: Ctx): number {
   const g0 = pairs[0][0]
   for (const [g] of pairs) if (g.rows !== g0.rows || g.cols !== g0.cols) throw ERR.VALUE
   let sr = 0
@@ -520,16 +594,41 @@ export function scanCriteria(pairs: [Grid, Predicate][], visit: (r: number, c: n
     sr = Math.max(sr, g.scanRows)
     sc = Math.max(sc, g.scanCols)
   }
-  for (let r = 0; r < sr; r++) {
-    for (let c = 0; c < sc; c++) {
+  const p0 = pairs[0][1]
+  const host = ctx?.host
+  if (p0.idx && g0.area && host?.criteriaCandidates && g0.scanRows * g0.scanCols >= 32) {
+    // Indexed: only the positions whose first-criteria value can match (same row-major order;
+    // cells beyond g0's used area are blank, which an equality criterion never matches).
+    const cand = host.criteriaCandidates(g0.area, g0.scanRows, g0.scanCols, p0.idx)
+    const width = g0.cols
+    const n = pairs.length
+    for (let i = 0; i < cand.length; i++) {
+      const pos = cand[i]
+      const r = Math.floor(pos / width)
+      const c = pos - r * width
+      if (!p0(g0.get(r, c))) continue
       let ok = true
-      for (const [g, p] of pairs) {
+      for (let j = 1; j < n; j++) {
+        const [g, p] = pairs[j]
         if (!p(g.get(r, c))) {
           ok = false
           break
         }
       }
       if (ok) visit(r, c)
+    }
+  } else {
+    for (let r = 0; r < sr; r++) {
+      for (let c = 0; c < sc; c++) {
+        let ok = true
+        for (const [g, p] of pairs) {
+          if (!p(g.get(r, c))) {
+            ok = false
+            break
+          }
+        }
+        if (ok) visit(r, c)
+      }
     }
   }
   const blanksOk = pairs.every(([, p]) => p(null))

@@ -4,7 +4,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatAddress } from '@core/model/address'
-import { setRangeInputs } from '@core/commands'
+import { cmd as hostableCmd } from '../host/cmd'
+const { setRangeInputs } = hostableCmd
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { useSettings } from '../state/settings'
@@ -12,6 +13,8 @@ import { Modal, closeDialog } from './Modal'
 import { selectCell } from '../commands/nav'
 import { isCellLocked } from '../editing/session'
 import { SpellSession, sessionIgnored, spellCells, type Issue } from '../spell/spelling'
+import { hostFor } from '../host/current'
+import { docQuery } from '../host/route'
 import '../styles/features.css'
 
 interface SpellBridge {
@@ -29,10 +32,7 @@ function languageName(tag: string): string {
 }
 
 /** F7: run the check; shows the dialog only when something is misspelled. */
-export function startSpelling(): void {
-  if (!bridge()) { void useUi.getState().showMessage('Spelling', 'Spelling needs the Cellar desktop app.'); return }
-  useUi.getState().openDialog({ type: 'spelling' })
-}
+export { startSpelling } from '../spell/startSpelling'
 
 export function SpellingDialog(): React.JSX.Element | null {
   const wb = useDoc((s) => s.workbook)
@@ -42,6 +42,9 @@ export function SpellingDialog(): React.JSX.Element | null {
   const sheet = wb.getSheet(sheetId) ?? wb.sheets[0]
   const [engine] = useState(() => api.engine())
   const [busy, setBusy] = useState(true)
+  // DocumentHost: the replica holds only visible tiles, so the sheet's text cells (and whether
+  // each is locked) come from the host; Change writes keep this snapshot current.
+  const hosted = useRef<{ texts: Map<string, string>; locked: Map<string, boolean> } | null>(hostFor(wb) ? { texts: new Map(), locked: new Map() } : null)
   const session = useMemo(() => {
     // The built-in dictionary loads on first use (in the main process), not at startup.
     const checker = { check: async (words: string[]) => (await api.check(words)).misspelled }
@@ -49,7 +52,21 @@ export function SpellingDialog(): React.JSX.Element | null {
     const r = sel.ranges[sel.ranges.length - 1]
     const multi = sel.ranges.length > 1 || r.start.row !== r.end.row || r.start.col !== r.end.col
     // Locked cells on a protected sheet can't be changed by typing, so Spelling skips them too.
-    return new SpellSession(sheet, spellCells(sheet, sel.active, multi ? r : null), checker, { ignoreUppercase: settings.spellIgnoreUppercase, ignoreNumbers: settings.spellIgnoreNumbers, ignoreInternet: settings.spellIgnoreInternet }, sessionIgnored, { isLocked: (a) => isCellLocked(sheet.id, a.row, a.col) })
+    const h = hosted.current
+    const k = (a: { row: number; col: number }) => `${a.row},${a.col}`
+    return new SpellSession(sheet, h ? [] : spellCells(sheet, sel.active, multi ? r : null), checker, { ignoreUppercase: settings.spellIgnoreUppercase, ignoreNumbers: settings.spellIgnoreNumbers, ignoreInternet: settings.spellIgnoreInternet }, sessionIgnored,
+      h ? { isLocked: (a) => h.locked.get(k(a)) ?? false, textAt: (a) => h.texts.get(k(a)) ?? null } : { isLocked: (a) => isCellLocked(sheet.id, a.row, a.col) })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const ready = useMemo(() => {
+    const h = hosted.current
+    if (!h) return null
+    const sel = useDoc.getState().selection
+    const r = sel.ranges[sel.ranges.length - 1]
+    const multi = sel.ranges.length > 1 || r.start.row !== r.end.row || r.start.col !== r.end.col
+    return Promise.resolve(docQuery<{ cells: { row: number; col: number }[]; texts: string[]; locked: boolean[] }>('spellCells', { from: sel.active, within: multi ? r : null })).then((d) => {
+      d.cells.forEach((a, i) => { h.texts.set(`${a.row},${a.col}`, d.texts[i]); h.locked.set(`${a.row},${a.col}`, d.locked[i]) })
+      session.setCells(d.cells)
+    })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // Closing the dialog stops a long scan.
   useEffect(() => () => session.cancel(), [session])
@@ -71,14 +88,16 @@ export function SpellingDialog(): React.JSX.Element | null {
 
   const write = (a: { row: number; col: number }, text: string) => {
     // Protection may have been turned on while the dialog was open.
-    if (isCellLocked(sheet.id, a.row, a.col)) return false
+    const h = hosted.current
+    if (h ? h.locked.get(`${a.row},${a.col}`) : isCellLocked(sheet.id, a.row, a.col)) return false
     setRangeInputs(wb, sheet.id, a, [[{ value: text }]], { label: 'Spelling' })
+    h?.texts.set(`${a.row},${a.col}`, text)
     return true
   }
   const advance = async () => {
     setBusy(true)
     let next: Issue | null = null
-    try { next = await session.next(write) } catch (e) {
+    try { if (ready) await ready; next = await session.next(write) } catch (e) {
       closeDialog()
       void useUi.getState().showMessage('Spelling', `The spelling dictionary could not be loaded. ${e instanceof Error ? e.message : ''}`)
       return

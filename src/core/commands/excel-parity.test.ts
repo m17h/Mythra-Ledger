@@ -392,3 +392,33 @@ describe('conditional formats survive deletion of their top-left row', () => {
     expect(s.props.conditionalFormats[0].rules[0]).toMatchObject({ formula: 'B2=""' })
   })
 })
+
+describe('whole-line formatting patches the format each existing cell displays (seed 102665)', () => {
+  it('a spill cell inheriting a bold row stays bold when its column is filled, through undo / redo', () => {
+    const t = book()
+    const s = t.wb.getSheet(t.sheetId)!
+    const shown = (a: string) => {
+      const r = R(a).start
+      return t.wb.styles.get(s.styleIdAt(r.row, r.col))
+    }
+    cmd.formatRange(t.wb, t.sheetId, R('A6:XFD6'), { font: { bold: true } }) // whole row 6
+    t.set('B6', '=SEQUENCE(1,3)') // C6, D6: spill cells, no format of their own
+    cmd.formatRange(t.wb, t.sheetId, R('C1:C1048576'), { fill: { color: '#C6EFCE' } }) // whole column C
+    expect(shown('C6')).toEqual({ font: { bold: true }, fill: { color: '#C6EFCE' } })
+    expect(shown('D6')).toEqual({ font: { bold: true } })
+    expect(shown('C7')).toEqual({ fill: { color: '#C6EFCE' } })
+    t.wb.undo()
+    expect(shown('C6')).toEqual({ font: { bold: true } })
+    t.wb.redo()
+    expect(shown('C6')).toEqual({ font: { bold: true }, fill: { color: '#C6EFCE' } })
+  })
+
+  it('formatting a row keeps the column format an existing cell inherits', () => {
+    const t = book({ C6: 'x' })
+    const s = t.wb.getSheet(t.sheetId)!
+    cmd.formatRange(t.wb, t.sheetId, R('C1:C1048576'), { fill: { color: '#C6EFCE' } })
+    t.wb.setCell(t.sheetId, 6, 2, { value: 'y' }) // C7: a raw write, no format of its own
+    cmd.formatRange(t.wb, t.sheetId, R('A7:XFD7'), { font: { bold: true } })
+    expect(t.wb.styles.get(s.styleIdAt(6, 2))).toEqual({ fill: { color: '#C6EFCE' }, font: { bold: true } })
+  })
+})

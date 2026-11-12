@@ -24,13 +24,15 @@ export interface Settings {
   spellIgnoreUppercase: boolean
   spellIgnoreNumbers: boolean
   spellIgnoreInternet: boolean
+  /** Experimental: run the document (workbook, engine, undo) in a background thread. Applies to new windows. */
+  docHost: boolean
 }
 
 const KEY = 'cellar.settings'
 export const DEFAULT_QAT = ['file.new', 'file.open', 'file.save', 'edit.undo', 'edit.redo']
 export const DEFAULTS: Settings = {
   showGridlines: true, reduceMotion: false, theme: 'light', qat: DEFAULT_QAT, autoRecover: true, autoRecoverMinutes: 2,
-  spellIgnoreUppercase: true, spellIgnoreNumbers: true, spellIgnoreInternet: true
+  spellIgnoreUppercase: true, spellIgnoreNumbers: true, spellIgnoreInternet: true, docHost: false
 }
 
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d)
@@ -52,7 +54,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = glo
       autoRecoverMinutes: raw.autoRecoverMinutes === undefined ? DEFAULTS.autoRecoverMinutes : clampMinutes(raw.autoRecoverMinutes),
       spellIgnoreUppercase: bool(raw.spellIgnoreUppercase, DEFAULTS.spellIgnoreUppercase),
       spellIgnoreNumbers: bool(raw.spellIgnoreNumbers, DEFAULTS.spellIgnoreNumbers),
-      spellIgnoreInternet: bool(raw.spellIgnoreInternet, DEFAULTS.spellIgnoreInternet)
+      spellIgnoreInternet: bool(raw.spellIgnoreInternet, DEFAULTS.spellIgnoreInternet),
+      docHost: bool(raw.docHost, DEFAULTS.docHost)
     }
   } catch {
     return { ...DEFAULTS }

@@ -19,6 +19,7 @@ import type { Sheet } from '../model/sheet'
 import type { Cell, CellValue } from '../model/types'
 import { isError } from '../model/types'
 import { escapeXml } from './ooxml'
+import { encodeXString } from './strings'
 
 /** Sheets with more stored cells than this use the streaming writer. */
 export const LARGE_SHEET_CELLS = 50_000
@@ -220,7 +221,7 @@ export async function writeSheetData(snap: CellSnapshot, opts: SheetDataOptions)
   let maxC = -1
   const openRow = (r1: number) => {
     const nr = opts.nativeRows.get(r1)
-    rowSignature.push(`${r1}:${nr?.outlineLevel ?? ''}:${nr?.collapsed ?? ''}`)
+    if (nr?.outlineLevel !== undefined || nr?.collapsed !== undefined) rowSignature.push(`${r1}:${nr?.outlineLevel ?? ''}:${nr?.collapsed ?? ''}`)
     buf += `<row r="${r1}"${nr?.attrs ?? ''}>`
   }
   buf += '<sheetData>'
@@ -255,11 +256,11 @@ export async function writeSheetData(snap: CellSnapshot, opts: SheetDataOptions)
         if (dyn) hasDynamic = true
         const f = text(opts.formulaToFile(c.formula))
         const fTag = c.arrayRange ? `<f t="array" ref="${formatRange(c.arrayRange)}">` : dyn ? `<f t="array" ref="${escapeXml(ranges[ref] ?? ref)}" aca="1">` : '<f>'
-        buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${dyn ? ' cm="1"' : ''}>${fTag}${f}</f>${v === null ? '' : `<v>${t === 'str' ? text(v) : v}</v>`}</c>`
+        buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${dyn ? ' cm="1"' : ''}>${fTag}${f}</f>${v === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(v)) : v}</v>`}</c>`
       } else {
         const { t, v } = valueXml(c.value, false)
         if (v === null) buf += `<c r="${ref}"${s}/>`
-        else if (t === 'inlineStr') buf += `<c r="${ref}"${s} t="inlineStr"><is><t${/^\s|\s$/.test(v) ? ' xml:space="preserve"' : ''}>${text(v)}</t></is></c>`
+        else if (t === 'inlineStr') buf += `<c r="${ref}"${s} t="inlineStr"><is><t${/^\s|\s$/.test(v) ? ' xml:space="preserve"' : ''}>${escapeXml(encodeXString(v))}</t></is></c>`
         else buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}><v>${v}</v></c>`
       }
     }
@@ -284,6 +285,43 @@ export function nativeRowsFrom(sheetDataXml: string): Map<number, NativeRow> {
     out.set(Number(r[1]), { attrs: rest, outlineLevel: /\boutlineLevel="([^"]*)"/.exec(attrs)?.[1], collapsed: /\bcollapsed="([^"]*)"/.exec(attrs)?.[1] })
   }
   return out
+}
+
+/** `${r}:${outlineLevel}:${collapsed}` of the rows carrying outline attributes (sidecar signature). */
+export function outlineRowSignature(nativeRows: Map<number, NativeRow>): string[] {
+  return [...nativeRows].sort((a, b) => a[0] - b[0]).filter(([, nr]) => nr.outlineLevel !== undefined || nr.collapsed !== undefined).map(([r, nr]) => `${r}:${nr.outlineLevel ?? ''}:${nr.collapsed ?? ''}`)
+}
+
+/**
+ * Add empty `<c r="…"/>` elements (0-based [row, col]) to a worksheet's <sheetData>, in order.
+ * ExcelJS never writes a cell with no value and no style id, but an empty cell at the default style
+ * inside a formatted row/column must exist: it overrides the line style.
+ */
+export function injectEmptyCells(xml: string, cells: [number, number][]): string {
+  if (!cells.length) return xml
+  const byRow = new Map<number, number[]>()
+  for (const [r, c] of cells) { const l = byRow.get(r + 1); if (l) l.push(c); else byRow.set(r + 1, [c]) }
+  const sd = /<sheetData\b[^>]*\/>|<sheetData\b[^>]*>([\s\S]*?)<\/sheetData>/.exec(xml)
+  if (!sd) return xml
+  const rows: { r: number; xml: string }[] = []
+  for (const m of (sd[1] ?? '').matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    const r = Number(/\br="(\d+)"/.exec(m[1])?.[1])
+    const add = byRow.get(r)
+    if (!add) { rows.push({ r, xml: m[0] }); continue }
+    byRow.delete(r)
+    const items: { c: number; xml: string }[] = [...(m[2] ?? '').matchAll(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g)].map(c => {
+      const ref = /\br="([A-Z]+)\d+"/.exec(c[0])?.[1] ?? 'A'
+      let n = 0
+      for (const ch of ref) n = n * 26 + ch.charCodeAt(0) - 64
+      return { c: n - 1, xml: c[0] }
+    })
+    for (const c of add) items.push({ c, xml: `<c r="${colToLetters(c)}${r}"/>` })
+    items.sort((a, b) => a.c - b.c)
+    rows.push({ r, xml: `<row${m[1]}>${items.map(i => i.xml).join('')}</row>` })
+  }
+  for (const [r, cs] of byRow) rows.push({ r, xml: `<row r="${r}">${cs.sort((a, b) => a - b).map(c => `<c r="${colToLetters(c)}${r}"/>`).join('')}</row>` })
+  rows.sort((a, b) => a.r - b.r)
+  return xml.slice(0, sd.index) + `<sheetData>${rows.map(r => r.xml).join('')}</sheetData>` + xml.slice(sd.index + sd[0].length)
 }
 
 /** Concatenate chunks into one buffer (JSZip input), releasing the chunk list as it goes. */

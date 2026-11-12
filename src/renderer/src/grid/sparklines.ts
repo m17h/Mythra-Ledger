@@ -15,6 +15,17 @@ interface Entry {
 
 const indexCache = new WeakMap<SparklineGroup[], Map<number, Entry>>()
 
+/** Precomputed sparkline data (the DocumentHost computes it per tile against the whole sheet). */
+export interface SparkSource {
+  values(sheetId: string, row: number, col: number): (number | null)[] | null
+  groupRange(sheetId: string, row: number, col: number): SparkRange | null
+}
+let sourceFor: ((wb: Workbook) => SparkSource | null) | null = null
+/** Install the resolver for precomputed sparkline data (host/client.ts). */
+export function setSparkSourceResolver(fn: ((wb: Workbook) => SparkSource | null) | null): void {
+  sourceFor = fn
+}
+
 /** cellKey -> sparkline, cached per (immutable) sparklines array. */
 export function sparklineIndex(sheet: Sheet): Map<number, Entry> | null {
   const groups = sheet.props.sparklines
@@ -48,6 +59,7 @@ export function drawSparklines(
 ): void {
   const index = sparklineIndex(sheet)
   if (!index) return
+  const ext = sourceFor?.(wb) ?? null
   const groupRanges = new Map<SparklineGroup, SparkRange | null>()
   const groupRange = (g: SparklineGroup) => {
     if (g.minAxis !== 'group' && g.maxAxis !== 'group') return null
@@ -82,8 +94,8 @@ export function drawSparklines(
     const w = colSize(c) - 1
     const h = rowSize(r) - 1
     if (w < 4 || h < 4) continue
-    const values = groupSparkValues(wb, sheet.id, group, i)
-    const bounds = sparkBounds(group, valueRange(values), groupRange(group))
+    const values = ext ? ext.values(sheet.id, r, c) ?? [] : groupSparkValues(wb, sheet.id, group, i)
+    const bounds = sparkBounds(group, valueRange(values), ext ? ext.groupRange(sheet.id, r, c) : groupRange(group))
     const pad = Math.max(2, Math.round(2 * zoom))
     const geo = sparkGeometry(group, values, bounds, w, h, pad)
     ctx.save()

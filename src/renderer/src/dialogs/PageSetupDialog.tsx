@@ -5,7 +5,8 @@
 import { useMemo, useState } from 'react'
 import { colToLetters, formatRange, lettersToCol, parseRange } from '@core/model/address'
 import type { PrintSettings } from '@core/model/types'
-import { replacePrintSettings } from '@core/commands/print'
+import { printCmd } from '../host/cmd'
+const { replacePrintSettings } = printCmd
 import { DEFAULT_MARGINS, PAPERS, marginsOf, pageSizeInches, paperOf, type Margins } from '@core/print/paper'
 import { HF_PRESETS, formatHeaderFooter, headerFooterLabel, joinSections, sectionText, splitSections, type Section } from '@core/print/headerFooter'
 import { useDoc } from '../state/doc'

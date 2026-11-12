@@ -1,8 +1,7 @@
 /**
  * Application layout: ribbon, formula bar, grid + sheet tabs, Claude dock, status bar.
  */
-import { useEffect, useRef, useState } from 'react'
-import { ClaudePanel } from '@renderer/claude/ClaudePanel'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useFileCommands } from '@renderer/files/useFileCommands'
 import { APP_COMMANDS, type AppCommand } from '../../shared/appCommands'
 import { Ribbon } from './toolbar/Ribbon'
@@ -29,6 +28,9 @@ import { handleShortcut } from './commands/keyboard'
 import { commitEdit } from './editing/session'
 import { installFlashTracking } from './state/flash'
 import { focusGrid } from './grid/controller'
+import { installQuitGate } from './lifecycle/quitGate'
+import { useClosingSurface } from './motion/surface'
+const ClaudePanel = lazy(() => import('./claude/ClaudePanel').then(m => ({ default: m.ClaudePanel })))
 
 registerActions()
 registerObjectActions()
@@ -97,6 +99,7 @@ function ClaudeDock({ open }: { open: boolean }): React.JSX.Element {
   const drag = useRef<{ x: number; w: number } | null>(null)
   // Slides in from the right; stays visible while it slides out, then hides (still mounted).
   const { mounted, closing } = usePresence(open, MOTION.base)
+  const surface = useClosingSurface<HTMLElement>(open, closing, focusGrid)
   return (
     <>
       <div
@@ -122,14 +125,18 @@ function ClaudeDock({ open }: { open: boolean }): React.JSX.Element {
         }}
         onDoubleClick={() => useUi.getState().set({ showClaude: false })}
       />
-      <aside className="claude-dock" hidden={!mounted} data-motion="slide-right" data-state={motionState(closing)} style={{ width, ...(mounted ? {} : { display: 'none' }) }} aria-label="Claude">
-        <ClaudePanel />
+      <aside {...surface} className="claude-dock" hidden={!mounted} data-motion="slide-right" data-state={motionState(closing)} style={{ width, ...(mounted ? {} : { display: 'none' }) }} aria-label="Claude">
+        <Suspense fallback={<div role="status" className="panel-loading">Loading Claude…</div>}><ClaudePanel /></Suspense>
       </aside>
     </>
   )
 }
 
 export function App(): React.JSX.Element {
+  useEffect(() => installQuitGate(() => {
+    const ui = useUi.getState()
+    return !!ui.editing && ui.dialog?.type === 'message'
+  }), [])
   const showClaude = useUi((s) => s.showClaude)
   const showFormulaBar = useUi((s) => s.showFormulaBar)
   const [claudeMounted, setClaudeMounted] = useState(showClaude)

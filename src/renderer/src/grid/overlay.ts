@@ -4,7 +4,7 @@
  */
 import type { RangeAddress } from '@core/model/address'
 import type { Selection } from '../state/doc'
-import { clipRangeToPane, panes, rangeRect, type Rect, type Viewport } from './layout'
+import { clipRangeToPane, panes, rangeRect, paneRangeRect, cellInPane, type Rect, type Viewport } from './layout'
 import type { Theme } from './render'
 
 export interface OverlayParams {
@@ -40,6 +40,8 @@ export function fillHandleRect(vp: Viewport, sel: Selection): Rect | null {
   const y = rr.y + rr.h - 1 - s / 2
   const g = vp.geom
   if (x < g.headerW || y < g.headerH || x > vp.width || y > vp.height) return null
+  const centerX = x + s / 2, centerY = y + s / 2
+  if (!panes(vp).some(p => cellInPane(vp, p, r.end.row, r.end.col) && centerX >= p.clip.x && centerY >= p.clip.y && centerX <= p.clip.x + p.clip.w && centerY <= p.clip.y + p.clip.h)) return null
   return { x, y, w: s, h: s }
 }
 
@@ -54,9 +56,11 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, p: OverlayParams): vo
     ctx.clip()
     const part = (r: RangeAddress) => {
       const c = clipRangeToPane(r, pane, g)
-      return c ? rangeRect(vp, c) : null
+      if (!c) return null
+      const rect = paneRangeRect(vp, c, pane)
+      return rect.w > 0 && rect.h > 0 ? rect : null
     }
-    const full = (r: RangeAddress) => rangeRect(vp, r)
+    const full = (r: RangeAddress) => paneRangeRect(vp, r, pane)
 
     // spill outline
     if (p.spill && part(p.spill)) {
@@ -97,7 +101,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, p: OverlayParams): vo
           ctx.lineWidth = 1
           ctx.strokeRect(ar.x - 0.5, ar.y - 0.5, ar.w, ar.h)
         }
-        if (p.showFillHandle && selection.ranges.length === 1) {
+        if (p.showFillHandle && selection.ranges.length === 1 && cellInPane(vp, pane, last.end.row, last.end.col)) {
           const fh = fillHandleRect(vp, selection)
           if (fh) {
             ctx.fillStyle = '#ffffff'

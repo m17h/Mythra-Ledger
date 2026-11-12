@@ -71,7 +71,44 @@ function strictEnd(s: string, end: number): boolean {
 }
 
 /** Shape of `formula` (no leading "="), or null when it uses anything outside the fast subset. */
-export function scanShape(formula: string): Shape | null {
+/**
+ * Sheet prefix (`Name!` or `'Quoted name'!`) at i: the sheet name and the index after the '!'.
+ * Null when there is none (or a 3D `A:B!` form).
+ */
+function sheetPrefixAt(s: string, i: number): { name: string; end: number } | null {
+  const n = s.length
+  if (s.charCodeAt(i) === 39) {
+    let j = i + 1
+    let name = ''
+    for (;;) {
+      if (j >= n) return null
+      const c = s.charCodeAt(j)
+      if (c === 39) {
+        if (s.charCodeAt(j + 1) === 39) {
+          name += "'"
+          j += 2
+          continue
+        }
+        break
+      }
+      name += s[j]
+      j++
+    }
+    if (s.charCodeAt(j + 1) !== 33 || !name) return null
+    return { name, end: j + 2 }
+  }
+  if (!isNameStart(s.charCodeAt(i))) return null
+  let k = i + 1
+  while (k < n && isWordChar(s.charCodeAt(k))) k++
+  if (s.charCodeAt(k) !== 33) return null
+  return { name: s.slice(i, k), end: k + 1 }
+}
+
+/**
+ * Shape of `formula` (no leading "="), or null when it uses anything outside the fast subset. With
+ * `sheets`, references may carry a sheet prefix (RefInfo.sheet): only formula groups use those.
+ */
+export function scanShape(formula: string, sheets = false): Shape | null {
   const s = formula
   const n = s.length
   let key = ''
@@ -146,6 +183,42 @@ export function scanShape(formula: string): Shape | null {
       i = j
       prev = 'other'
       continue
+    }
+    // sheet-qualified references (groups only)
+    if (sheets && (c === 39 || isNameStart(c))) {
+      const sp = sheetPrefixAt(s, i)
+      if (sp) {
+        const a = cellAt(s, sp.end)
+        if (!a) return null
+        let b: Cell | null = null
+        if (s.charCodeAt(a.end) === 58) {
+          b = s.charCodeAt(a.end + 1) === 46 ? null : cellAt(s, a.end + 1)
+          if (!b) return null
+        }
+        const e = b ? b.end : a.end
+        if (!strictEnd(s, e)) return null
+        if (b) {
+          const swapR = b.row < a.row
+          const swapC = b.col < a.col
+          refs.push({
+            kind: 'range',
+            sheet: sp.name,
+            r1: swapR ? b.row : a.row,
+            r2: swapR ? a.row : b.row,
+            c1: swapC ? b.col : a.col,
+            c2: swapC ? a.col : b.col,
+            ar1: swapR ? b.absRow : a.absRow,
+            ar2: swapR ? a.absRow : b.absRow,
+            ac1: swapC ? b.absCol : a.absCol,
+            ac2: swapC ? a.absCol : b.absCol
+          })
+        } else refs.push({ kind: 'cell', sheet: sp.name, r1: a.row, r2: a.row, c1: a.col, c2: a.col, ar1: a.absRow, ar2: a.absRow, ac1: a.absCol, ac2: a.absCol })
+        key += s.slice(lit, i) + (b ? '\u0002' : '\u0001')
+        spans.push(i, e)
+        i = lit = e
+        prev = 'ref'
+        continue
+      }
     }
     // references and identifiers
     if (c === 36 || isNameStart(c)) {
@@ -240,6 +313,16 @@ const templates = new Map<string, Node | null>()
 
 function sameRef(a: RefInfo, b: RefInfo): boolean {
   return (
+    a.sheet === b.sheet &&
+    a.sheet2 === undefined &&
+    b.sheet2 === undefined &&
+    a.trim === b.trim &&
+    sameRefPlain(a, b)
+  )
+}
+
+function sameRefPlain(a: RefInfo, b: RefInfo): boolean {
+  return (
     a.kind === b.kind &&
     a.r1 === b.r1 &&
     a.r2 === b.r2 &&
@@ -249,8 +332,6 @@ function sameRef(a: RefInfo, b: RefInfo): boolean {
     a.ar2 === b.ar2 &&
     a.ac1 === b.ac1 &&
     a.ac2 === b.ac2 &&
-    a.sheet === undefined &&
-    a.sheet2 === undefined &&
     a.trim === undefined
   )
 }

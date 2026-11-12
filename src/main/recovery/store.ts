@@ -1,164 +1,264 @@
 /**
- * AutoRecover store (main process, plain Node; no Electron import so it is unit-testable).
- *
- * Each open, dirty workbook has one entry in `<userData>/AutoRecover`:
- *   <id>.xlsx  the recovery copy (never the user's real file)
- *   <id>.json  metadata, written last: an entry without metadata is incomplete and ignored
- * Entries are removed when the workbook is saved cleanly or its window closes normally, so anything
- * still present at the next launch was left behind by a crash or a forced quit.
+ * Recovery generations: <id>.json atomically selects <id>.g-<uuid>.xlsx/.journal.
+ * Never destroy the previous base/journal until the new manifest is durable.
+ * Legacy entries remain readable and migrate by copying before manifest replacement.
  */
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { rmSync } from 'node:fs'
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { syncDir, writeAndSync } from '../io/atomicFile'
+import { JOURNAL_MAX_BATCH_CHARS } from '../../core/io/journal'
 
 export interface RecoveryInfo {
   id: string
-  /** App launch that wrote the entry. */
   sessionId: string
-  /** The workbook's real location when it had one (only ever used as a Save As suggestion). */
   path: string | null
   title: string
-  /** ms since epoch of the last recovery save. */
   savedAt: number
   size: number
+  base?: 'snapshot' | 'file'
+  baseHash?: string
+  generation?: string
 }
-
+type Info = Omit<RecoveryInfo, 'size' | 'base' | 'baseHash' | 'generation'>
 export const MAX_RECOVERY_BYTES = 512 * 1024 * 1024
-/** Leftover temp files / half-written copies older than this belong to no live write. */
 export const STALE_MS = 10 * 60_000
 const ID = /^[A-Za-z0-9-]{1,120}$/
-
-export function validRecoveryId(id: unknown): id is string {
-  return typeof id === 'string' && ID.test(id)
-}
-
+const GEN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+export const validRecoveryId = (id: unknown): id is string => typeof id === 'string' && ID.test(id)
+export type RecoveryBoundary = 'base-written' | 'base-renamed' | 'directory-synced' | 'journal-written' | 'manifest-written' | 'manifest-renamed' | 'manifest-synced' | 'old-generation-removed'
+export interface RecoveryHooks { checkpoint?(step: RecoveryBoundary): void | Promise<void> }
 function parse(json: string, id: string): RecoveryInfo | null {
   try {
     const v = JSON.parse(json) as Partial<RecoveryInfo>
-    if (v.id !== id || typeof v.sessionId !== 'string' || typeof v.savedAt !== 'number' || typeof v.title !== 'string') return null
-    return { id, sessionId: v.sessionId, path: typeof v.path === 'string' ? v.path : null, title: v.title.slice(0, 260), savedAt: v.savedAt, size: typeof v.size === 'number' ? v.size : 0 }
-  } catch {
-    return null
-  }
+    if (v.id !== id || typeof v.sessionId !== 'string' || !Number.isFinite(v.savedAt) || typeof v.title !== 'string') return null
+    if (v.generation !== undefined && (typeof v.generation !== 'string' || !GEN.test(v.generation))) return null
+    if (v.base === 'file' && (typeof v.path !== 'string' || typeof v.baseHash !== 'string' || !/^[0-9a-f]{64}$/.test(v.baseHash))) return null
+    return { id, sessionId: v.sessionId, path: typeof v.path === 'string' ? v.path : null, title: v.title.slice(0, 260), savedAt: v.savedAt!, size: typeof v.size === 'number' ? v.size : 0,
+      ...(v.generation ? { generation: v.generation } : {}), ...(v.base === 'file' ? { base: 'file', baseHash: v.baseHash } : {}) }
+  } catch { return null }
 }
-
 export class RecoveryStore {
   private queues = new Map<string, Promise<unknown>>()
-  /** Temp files being written right now (never cleaned by list()). */
   private activeTemps = new Set<string>()
-  /** Entries whose window closed for good: no save may (re)create them. */
   private closed = new Set<string>()
-  constructor(readonly dir: string, private now: () => number = Date.now) {}
-
-  private file(id: string, ext: 'xlsx' | 'json'): string {
-    if (!validRecoveryId(id)) throw new Error('Invalid recovery id')
-    return join(this.dir, `${id}.${ext}`)
+  private poisoned = new Set<string>()
+  constructor(readonly dir: string, private now: () => number = Date.now, private hooks: RecoveryHooks = {}) {}
+  private checkpoint(step: RecoveryBoundary): Promise<void> { return Promise.resolve(this.hooks.checkpoint?.(step)) }
+  private file(id: string, ext: 'xlsx' | 'json' | 'journal', generation?: string): string {
+    if (!validRecoveryId(id) || (generation !== undefined && !GEN.test(generation))) throw new Error('Invalid recovery id')
+    return join(this.dir, `${id}${generation && ext !== 'json' ? `.g-${generation}` : ''}.${ext}`)
   }
-
-  /** Serialise work per entry so a slow save can never land after a later clear. */
+  private base(info: RecoveryInfo): string { return this.file(info.id, 'xlsx', info.generation) }
+  private journal(info: RecoveryInfo): string { return this.file(info.id, 'journal', info.generation) }
+  private metadata(id: string): Promise<RecoveryInfo | null> {
+    return readFile(this.file(id, 'json'), 'utf8').then(t => parse(t, id)).catch(e => { if (e.code === 'ENOENT') return null; throw e })
+  }
+  private checkOpen(id: string): void { if (this.closed.has(id)) throw new Error('This recovery entry was closed') }
   private queue<T>(id: string, work: () => Promise<T>): Promise<T> {
-    const prev = this.queues.get(id) ?? Promise.resolve()
-    const next = prev.catch(() => {}).then(work)
+    if (!validRecoveryId(id)) return Promise.reject(new Error('Invalid recovery id'))
+    const next = (this.queues.get(id) ?? Promise.resolve()).catch(() => {}).then(work)
     this.queues.set(id, next)
     void next.finally(() => { if (this.queues.get(id) === next) this.queues.delete(id) }).catch(() => {})
     return next
   }
-
-  private async atomic(path: string, data: Uint8Array | string): Promise<void> {
-    const temp = `${path}.${randomUUID()}.tmp`
+  /** Never delete generation files on publication failure: rename may already have landed. */
+  private async publish(info: RecoveryInfo): Promise<void> {
+    const target = this.file(info.id, 'json'), temp = `${target}.${randomUUID()}.tmp`
     this.activeTemps.add(temp)
     try {
-      await writeFile(temp, data)
-      await rename(temp, path)
+      await writeAndSync(temp, JSON.stringify(info))
+      await this.checkpoint('manifest-written')
+      this.checkOpen(info.id)
+      await rename(temp, target)
+      await this.checkpoint('manifest-renamed')
+      await syncDir(this.dir)
+      await this.checkpoint('manifest-synced')
+      this.poisoned.delete(info.id)
     } finally {
       await rm(temp, { force: true }).catch(() => {})
       this.activeTemps.delete(temp)
+      if (this.closed.has(info.id)) this.removeFiles(info.id)
     }
   }
-
+  private async collectPrevious(previous: RecoveryInfo | null, current: RecoveryInfo): Promise<void> {
+    if (!previous || previous.generation === current.generation) return
+    await rm(this.base(previous), { force: true }).catch(() => {})
+    await rm(this.journal(previous), { force: true }).catch(() => {})
+    await this.checkpoint('old-generation-removed')
+  }
   save(info: Omit<RecoveryInfo, 'size'>, bytes: Uint8Array): Promise<RecoveryInfo> {
-    return this.queue(info.id, async () => {
-      if (this.closed.has(info.id)) throw new Error('This recovery entry was closed')
+    return this.saveSnapshot(info, async path => {
       if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error('Expected workbook bytes')
       if (bytes.length > MAX_RECOVERY_BYTES) throw new Error('Workbook too large for AutoRecover')
-      await mkdir(this.dir, { recursive: true })
-      const full: RecoveryInfo = { ...info, title: String(info.title).slice(0, 260), size: bytes.length }
-      await this.atomic(this.file(info.id, 'xlsx'), bytes)
-      if (this.closed.has(info.id)) { this.removeFiles(info.id); throw new Error('This recovery entry was closed') }
-      await this.atomic(this.file(info.id, 'json'), JSON.stringify(full))
-      // Closed while writing (window closed normally): don't leave a "recoverable" copy behind.
-      if (this.closed.has(info.id)) { this.removeFiles(info.id); throw new Error('This recovery entry was closed') }
-      return full
+      await writeAndSync(path, bytes)
+      await this.checkpoint('base-written')
     })
   }
-
+  saveSnapshot(info: Info, write: (path: string) => Promise<void>): Promise<RecoveryInfo> {
+    return this.queue(info.id, async () => {
+      this.checkOpen(info.id)
+      const staging = await this.reserveSnapshot(info.id)
+      try { await write(staging); return await this.commitStaged(info, staging) }
+      finally { await this.discardSnapshot(staging) }
+    })
+  }
+  async reserveSnapshot(id: string): Promise<string> {
+    this.file(id, 'xlsx'); this.checkOpen(id)
+    await mkdir(this.dir, { recursive: true })
+    this.checkOpen(id)
+    const path = join(this.dir, `${id}.snap-${randomUUID()}.tmp`)
+    this.activeTemps.add(path)
+    return path
+  }
+  commitSnapshot(info: Info, staging: string): Promise<RecoveryInfo> { return this.queue(info.id, () => this.commitStaged(info, staging)) }
+  async discardSnapshot(staging: string): Promise<void> {
+    if (!this.isStaging(staging)) return
+    await rm(staging, { force: true }).catch(() => {})
+    this.activeTemps.delete(staging)
+  }
+  private isStaging(path: string): boolean { return this.activeTemps.has(path) && /\.snap-[0-9a-f-]{36}\.tmp$/.test(path) }
+  private async commitStaged(info: Info, staging: string): Promise<RecoveryInfo> {
+    if (this.closed.has(info.id)) { this.removeFiles(info.id); this.checkOpen(info.id) }
+    if (!this.isStaging(staging) || !staging.startsWith(join(this.dir, `${info.id}.snap-`))) throw new Error('Unknown snapshot staging file')
+    try {
+      this.checkOpen(info.id)
+      const size = (await stat(staging)).size
+      if (!size || size > MAX_RECOVERY_BYTES) throw new Error('Workbook empty or too large for AutoRecover')
+      const previous = await this.metadata(info.id)
+      const full: RecoveryInfo = { id: info.id, sessionId: info.sessionId, path: info.path, title: String(info.title).slice(0, 260), savedAt: info.savedAt, size, generation: randomUUID() }
+      const fh = await open(staging, 'r+')
+      try { await fh.sync() } finally { await fh.close() }
+      await rename(staging, this.base(full))
+      await this.checkpoint('base-renamed')
+      await syncDir(this.dir)
+      await this.checkpoint('directory-synced')
+      await this.publish(full)
+      await this.collectPrevious(previous, full)
+      return full
+    } finally {
+      await rm(staging, { force: true }).catch(() => {})
+      this.activeTemps.delete(staging)
+      if (this.closed.has(info.id)) this.removeFiles(info.id)
+    }
+  }
+  private async migrate(info: RecoveryInfo): Promise<RecoveryInfo> {
+    if (info.generation) return info
+    const full = { ...info, generation: randomUUID() }
+    const copySynced = async (source: string, target: string) => {
+      await copyFile(source, target)
+      const fh = await open(target, 'r+')
+      try { await fh.sync() } finally { await fh.close() }
+    }
+    if (info.base !== 'file') { await copySynced(this.base(info), this.base(full)); await this.checkpoint('base-written') }
+    try { await copySynced(this.journal(info), this.journal(full)) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
+    await this.checkpoint('journal-written')
+    await syncDir(this.dir)
+    await this.checkpoint('directory-synced')
+    await this.publish(full)
+    await this.collectPrevious(info, full)
+    return full
+  }
+  appendJournal(info: Info, text: string, start?: { fileBase: string; expectedHash?: string }): Promise<void> {
+    return this.queue(info.id, async () => {
+      try {
+      this.checkOpen(info.id)
+      if (typeof text !== 'string' || text.length > JOURNAL_MAX_BATCH_CHARS) throw new Error(`Invalid journal batch (${typeof text === 'string' ? `${text.length} chars, limit ${JOURNAL_MAX_BATCH_CHARS}` : typeof text})`)
+      await mkdir(this.dir, { recursive: true })
+      if (start) {
+        const hash = createHash('sha256').update(await readFile(start.fileBase)).digest('hex')
+        if (start.expectedHash !== undefined && hash !== start.expectedHash) throw new Error('The file changed since it was opened; AutoRecover needs a snapshot')
+        const previous = await this.metadata(info.id)
+        const full: RecoveryInfo = { ...info, title: String(info.title).slice(0, 260), path: start.fileBase, size: 0, base: 'file', baseHash: hash, generation: randomUUID() }
+        await writeAndSync(this.journal(full), text)
+        await this.checkpoint('journal-written')
+        await syncDir(this.dir)
+        await this.checkpoint('directory-synced')
+        await this.publish(full)
+        await this.collectPrevious(previous, full)
+      } else {
+        if (this.poisoned.has(info.id)) throw new Error('AutoRecover journal append failed; a snapshot is required')
+        const previous = await this.metadata(info.id)
+        if (!previous) throw new Error('AutoRecover journal has no base')
+        const meta = await this.migrate(previous)
+        const path = this.journal(meta), existed = await stat(path).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e })
+        const fh = await open(path, 'a')
+        try { await fh.appendFile(text, 'utf8'); await fh.sync() }
+        finally { await fh.close() }
+        if (!existed) await syncDir(this.dir)
+      }
+      if (this.closed.has(info.id)) this.removeFiles(info.id)
+      } catch (error) {
+        // This includes close/directory-sync/publication errors, not only appendFile errors.
+        // A rejected batch may already be on disk; no caller may continue that generation.
+        this.poisoned.add(info.id)
+        throw error
+      }
+    })
+  }
+  readWithJournal(id: string): Promise<{ info: RecoveryInfo; bytes: Uint8Array; journal: string }> {
+    return this.queue(id, async () => {
+    const info = await this.metadata(id)
+    if (!info) throw new Error('This recovered file is damaged.')
+    const bytes = new Uint8Array(await readFile(info.base === 'file' ? info.path! : this.base(info)))
+    if (info.base === 'file' && createHash('sha256').update(bytes).digest('hex') !== info.baseHash) throw new Error(`"${info.path}" changed after these unsaved edits were made, so they cannot be replayed onto it.`)
+    const journal = await readFile(this.journal(info), 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e })
+    return { info, bytes, journal }
+    })
+  }
+  async read(id: string): Promise<{ info: RecoveryInfo; bytes: Uint8Array }> {
+    const { info, bytes } = await this.readWithJournal(id)
+    return { info, bytes }
+  }
+  private owned(name: string, id: string): boolean {
+    return name === `${id}.json` || name === `${id}.xlsx` || name === `${id}.journal` || name.startsWith(`${id}.g-`) || name.startsWith(`${id}.snap-`) || name.startsWith(`${id}.json.`)
+  }
   private removeFiles(id: string): void {
-    try { rmSync(this.file(id, 'json'), { force: true }); rmSync(this.file(id, 'xlsx'), { force: true }) } catch { /* best effort */ }
+    this.file(id, 'json')
+    try {
+      rmSync(this.file(id, 'json'), { force: true })
+      for (const name of readdirSync(this.dir)) if (this.owned(name, id)) rmSync(join(this.dir, name), { force: true })
+    } catch { /* best effort on close; in-flight writers check closed again */ }
+    for (const path of this.activeTemps) if (path.startsWith(join(this.dir, `${id}.snap-`))) this.activeTemps.delete(path)
   }
-
-  /**
-   * The entry's window closed normally: delete it now (synchronously, in case the app exits next),
-   * refuse any later save, and make an in-flight save delete what it wrote. Await `drain()` before
-   * exiting to let such a save finish its cleanup.
-   */
-  close(id: string): void {
-    this.closed.add(id)
-    this.removeFiles(id)
-  }
-
-  /** Resolves when every queued save/remove has finished. */
-  async drain(): Promise<void> {
-    while (this.queues.size) await Promise.allSettled([...this.queues.values()])
-  }
-
-  get busy(): boolean { return this.queues.size > 0 }
-
+  close(id: string): void { this.closed.add(id); this.removeFiles(id) }
+  removeSync(id: string): void { this.close(id) }
   remove(id: string): Promise<void> {
     return this.queue(id, async () => {
-      // Metadata first: a half-removed entry is then invisible rather than "recoverable" but empty.
       await rm(this.file(id, 'json'), { force: true })
-      await rm(this.file(id, 'xlsx'), { force: true })
+      for (const name of await readdir(this.dir).catch(() => [] as string[])) if (this.owned(name, id)) await rm(join(this.dir, name), { force: true })
+      for (const path of this.activeTemps) if (path.startsWith(join(this.dir, `${id}.snap-`))) this.activeTemps.delete(path)
+      this.poisoned.delete(id)
+      await syncDir(this.dir)
     })
   }
-
-  /** @deprecated use close(); kept for callers that only need the synchronous delete. */
-  removeSync(id: string): void { this.close(id) }
-
-  async read(id: string): Promise<{ info: RecoveryInfo; bytes: Uint8Array }> {
-    const info = parse(await readFile(this.file(id, 'json'), 'utf8'), id)
-    if (!info) throw new Error('This recovered file is damaged.')
-    return { info, bytes: new Uint8Array(await readFile(this.file(id, 'xlsx'))) }
-  }
-
-  /** Complete entries, newest first. Leftover temp files and orphaned copies are cleaned up. */
+  async drain(): Promise<void> { while (this.queues.size) await Promise.allSettled([...this.queues.values()]) }
+  get busy(): boolean { return this.queues.size > 0 }
   async list(): Promise<RecoveryInfo[]> {
     let names: string[]
     try { names = await readdir(this.dir) } catch { return [] }
-    const out: RecoveryInfo[] = []
-    const ids = new Set<string>()
-    // Only leftovers nobody is writing: not one of our in-flight temps, and old enough that no other
-    // writer (another window's save, another app instance) can still be using it.
-    const stale = async (name: string) => {
-      const path = join(this.dir, name)
-      if (this.activeTemps.has(path)) return false
-      try { return this.now() - (await stat(path)).mtimeMs > STALE_MS } catch { return false }
-    }
+    const out: RecoveryInfo[] = [], live = new Set<string>()
+    const stale = async (name: string) => !this.activeTemps.has(join(this.dir, name)) && this.now() - (await stat(join(this.dir, name))).mtimeMs > STALE_MS
     for (const name of names) {
-      if (name.endsWith('.tmp')) { if (await stale(name)) await rm(join(this.dir, name), { force: true }).catch(() => {}); continue }
-      const m = /^(.+)\.json$/.exec(name)
-      if (!m || !validRecoveryId(m[1])) continue
-      ids.add(m[1])
-      if (this.queues.has(m[1])) await this.queues.get(m[1])!.catch(() => {})
+      const match = /^(.+)\.json$/.exec(name)
+      if (!match || !validRecoveryId(match[1])) continue
+      const id = match[1]
+      if (this.queues.has(id)) await this.queues.get(id)!.catch(() => {})
       try {
-        const info = parse(await readFile(join(this.dir, name), 'utf8'), m[1])
-        const size = (await stat(this.file(m[1], 'xlsx'))).size
-        if (info && size > 0) out.push({ ...info, size })
-      } catch { /* incomplete entry */ }
+        const info = await this.metadata(id)
+        if (!info) continue
+        live.add(this.base(info)); live.add(this.journal(info))
+        const size = (await stat(info.base === 'file' ? this.journal(info) : this.base(info))).size
+        if (size > 0) out.push({ ...info, size })
+      } catch { /* incomplete or unavailable entry */ }
     }
     for (const name of names) {
-      const m = /^(.+)\.xlsx$/.exec(name)
-      if (m && validRecoveryId(m[1]) && !ids.has(m[1]) && !this.queues.has(m[1]) && await stale(name)) await rm(join(this.dir, name), { force: true }).catch(() => {})
+      const gen = /^(.+)\.g-[0-9a-f-]{36}\.(xlsx|journal)$/.exec(name)
+      const legacy = /^(.+)\.(xlsx|journal)$/.exec(name)
+      const id = gen?.[1] ?? legacy?.[1]
+      if (!name.endsWith('.tmp') && (!id || !validRecoveryId(id) || live.has(join(this.dir, name)) || this.queues.has(id))) continue
+      try { if (await stale(name)) await rm(join(this.dir, name), { force: true }) } catch { /* best effort GC */ }
     }
     return out.sort((a, b) => b.savedAt - a.savedAt)
   }

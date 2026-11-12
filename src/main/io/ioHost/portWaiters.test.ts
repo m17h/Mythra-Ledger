@@ -1,0 +1,25 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { PortSaveWaiters } from './portWaiters'
+afterEach(() => vi.useRealTimers())
+it('replaces unused approval expiry with a running watchdog, retaining snapshot classification', async () => {
+  vi.useFakeTimers()
+  const timeout = vi.fn(), waiters = new PortSaveWaiters(timeout)
+  const done = waiters.register('token', 'snapshot', 120000, 600000)
+  waiters.settle({ phase: 'start', token: 'token' })
+  await vi.advanceTimersByTimeAsync(130000)
+  expect(waiters.size).toBe(1)
+  expect(timeout).not.toHaveBeenCalled()
+  expect(waiters.settle({ phase: 'end', token: 'token', ok: true, path: '/staging.tmp' })).toBe('snapshot')
+  await expect(done).resolves.toBe('/staging.tmp')
+})
+it('does not release a live writer on watchdog expiry; process exit settles it', async () => {
+  vi.useFakeTimers()
+  const timeout = vi.fn(), waiters = new PortSaveWaiters(timeout)
+  const done = waiters.register('token', 'snapshot', 10, 100)
+  waiters.settle({ phase: 'start', token: 'token' })
+  await vi.advanceTimersByTimeAsync(101)
+  expect(timeout).toHaveBeenCalledWith('token')
+  expect(waiters.size).toBe(1)
+  waiters.failAll('writer terminated')
+  await expect(done).rejects.toMatchObject({ code: 'crashed' })
+})

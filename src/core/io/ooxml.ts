@@ -16,8 +16,8 @@ function relativePath(base: string, target: string): string {
   for (const part of target.split('/')) { if (part === '..') parts.pop(); else if (part && part !== '.') parts.push(part) }
   return parts.join('/')
 }
-export async function openXml(data: Uint8Array) {
-  const zip = await JSZip.loadAsync(data)
+export async function openXml(data: Uint8Array, checkCRC32 = false) {
+  const zip = await JSZip.loadAsync(data, { checkCRC32 })
   const workbook = await zip.file('xl/workbook.xml')!.async('string')
   const rels = await zip.file('xl/_rels/workbook.xml.rels')!.async('string')
   const relationships = Object.fromEntries(elements(rels, 'Relationship').map(r => [r.attrs.Id, relativePath('xl/workbook.xml', r.attrs.Target)]))

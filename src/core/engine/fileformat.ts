@@ -77,8 +77,30 @@ function lambdaParams(node: FormulaNode, out: Set<string>): void {
   }
 }
 
+/** Characters the tokenizer accepts inside a function name (tokenizer.ts WORD_CHAR). */
+const WORD_CHAR = /[A-Za-z0-9_.\\? -￿]/
+/**
+ * Cheap, conservative pre-check (IO hot path: 800k formulas per save): false only when
+ * `toFileFormula` would return its input unchanged. A function token always ends right before a
+ * "(", so every possible function name is a suffix of the word run in front of some "(";
+ * trim-range refs need ".:" / ":."; LET/LAMBDA parameters need LET/LAMBDA (both future functions).
+ */
+export function needsFilePrefix(formula: string): boolean {
+  if (formula.includes('.:') || formula.includes(':.')) return true
+  for (let p = formula.indexOf('('); p >= 0; p = formula.indexOf('(', p + 1)) {
+    let j = p
+    while (j > 0 && WORD_CHAR.test(formula[j - 1])) j--
+    if (p - j > 40) return true
+    if (j === p) continue
+    const upper = formula.slice(j, p).toUpperCase()
+    for (let k = 0; k < upper.length; k++) if (FUTURE_FUNCTIONS.has(k ? upper.slice(k) : upper)) return true
+  }
+  return false
+}
+
 /** Cellar formula (no leading "=") -> OOXML formula text with `_xlfn.` / `_xlpm.` prefixes. */
 export function toFileFormula(formula: string): string {
+  if (!needsFilePrefix(formula)) return formula
   const toks = tokenize(formula)
   const params = new Set<string>()
   if (toks.some((t) => t.type === 'function' && /^(?:_xlfn\.)?(LET|LAMBDA)$/i.test(t.text))) {
@@ -109,6 +131,8 @@ export function toFileFormula(formula: string): string {
 
 /** OOXML formula text -> Cellar formula (drops `_xlfn.`, `_xlws.` and `_xlpm.` prefixes). */
 export function fromFileFormula(formula: string): string {
+  // Every rewrite below removes an `_xlfn.` / `_xlws.` / `_xlpm.` prefix (TRO is `_xlfn._TRO_…`).
+  if (!/_xl/i.test(formula)) return formula
   let out = ''
   const toks = tokenize(formula)
   for (let i = 0; i < toks.length; i++) {

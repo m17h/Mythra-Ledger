@@ -7,7 +7,9 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown, Filter, GripVertical, Search, X } from 'lucide-react'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
+import { after, docCall, isPromise } from '../host/route'
+import { useDocValue } from '../host/useDocValue'
 import { valueFieldName } from '@core/pivot/compute'
 import type { PivotAxisField, PivotDef, PivotFilterField, PivotValueField } from '@core/pivot/types'
 import { useDoc } from '../state/doc'
@@ -56,15 +58,17 @@ function PaneBody({ sheetId, pivot }: { sheetId: string; pivot: PivotDef }): Rea
   const [q, setQ] = useState('')
   const [over, setOver] = useState<Area | null>(null)
   const [filterFor, setFilterFor] = useState<{ area: Area; index: number } | null>(null)
-  const preview = useMemo(() => {
+  const { value: preview } = useDocValue(() => {
     try {
-      return cmd.previewPivot(wb, pivot)
+      const r = docCall(wb, 'cmd', 'previewPivot', cmd.previewPivot, [pivot], true)
+      return isPromise(r) ? r.catch(() => null) : r
     } catch {
       return null
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wb, pivot, version])
+  }, [wb, pivot, version], null as ReturnType<typeof cmd.previewPivot> | null)
   const headers = preview?.source.headers ?? []
+  /** Suggested aggregation for a field (it scans the source column). */
+  const suggest = (field: string) => after(docCall(wb, 'cmd', 'suggestValueField', cmd.suggestValueField, [pivot, field], true), (s) => s.agg)
   const used = (f: string) => {
     const k = f.toLowerCase()
     return [...pivot.rows, ...pivot.cols, ...pivot.filters, ...pivot.values].some((x) => x.field.toLowerCase() === k)
@@ -80,9 +84,10 @@ function PaneBody({ sheetId, pivot }: { sheetId: string; pivot: PivotDef }): Rea
       apply({ rows: pivot.rows.filter(not), cols: pivot.cols.filter(not), filters: pivot.filters.filter(not), values: pivot.values.filter(not) }, 'Remove Field')
       return
     }
-    const agg = cmd.suggestValueField(wb, pivot, field).agg
-    const numeric = agg === 'sum'
-    apply(numeric ? placeField(pivot, field, 'values', pivot.values.length, null, 0, 'sum') : placeField(pivot, field, 'rows', pivot.rows.length, null, 0), 'Add Field')
+    void after(suggest(field), (agg) => {
+      const numeric = agg === 'sum'
+      apply(numeric ? placeField(pivot, field, 'values', pivot.values.length, null, 0, 'sum') : placeField(pivot, field, 'rows', pivot.rows.length, null, 0), 'Add Field')
+    })
   }
   const drop = (to: Area, at: number, e: React.DragEvent) => {
     e.preventDefault()
@@ -94,8 +99,7 @@ function PaneBody({ sheetId, pivot }: { sheetId: string; pivot: PivotDef }): Rea
       return
     }
     if (d.from === to && (d.index === at || d.index + 1 === at)) return
-    const agg = to === 'values' && d.from !== 'values' ? cmd.suggestValueField(wb, pivot, d.field).agg : undefined
-    apply(placeField(pivot, d.field, to, at, d.from, d.index, agg), 'Move Field')
+    void after(to === 'values' && d.from !== 'values' ? suggest(d.field) : undefined, (agg) => apply(placeField(pivot, d.field, to, at, d.from, d.index, agg), 'Move Field'))
   }
   const startDrag = (e: React.DragEvent, data: DragData) => {
     e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(data))
@@ -104,7 +108,7 @@ function PaneBody({ sheetId, pivot }: { sheetId: string; pivot: PivotDef }): Rea
   const chipMenu = (area: Area, index: number, e: React.MouseEvent) => {
     const item = pivot[area][index] as { field: string }
     const n = (pivot[area] as unknown[]).length
-    const move = (to: Area, at: number) => () => apply(placeField(pivot, item.field, to, at, area, index, to === 'values' ? cmd.suggestValueField(wb, pivot, item.field).agg : undefined), 'Move Field')
+    const move = (to: Area, at: number) => () => void after(to === 'values' ? suggest(item.field) : undefined, (agg) => apply(placeField(pivot, item.field, to, at, area, index, agg), 'Move Field'))
     const items: MenuItem[] = [
       { label: 'Move Up', disabled: index === 0, action: move(area, index - 1) },
       { label: 'Move Down', disabled: index >= n - 1, action: move(area, index + 2) },

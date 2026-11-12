@@ -17,6 +17,8 @@ import { paperOf } from '@core/print/paper'
 import { mergeStyle } from '@core/model/styles'
 import { formatted, fontFamily } from '../grid/render'
 import { CfEvaluator } from '../grid/cf'
+import { hostFor } from '../host/current'
+import { tileCfEvaluator } from '../host/tileCf'
 
 export interface PrintJobOptions {
   what: 'active' | 'workbook' | 'selection'
@@ -314,9 +316,21 @@ function cfFor(wb: Workbook, sheet: Sheet, version: number | undefined): CfEvalu
   const hit = cfCache.get(sheet)
   // Results depend on cell values (top 10, averages, …): reuse only within one document version.
   if (version !== undefined && hit && hit.rules === sheet.props.conditionalFormats && hit.version === version) return hit.cf
-  const cf = new CfEvaluator(wb, sheet)
+  // DocumentHost: conditional formats are evaluated there, against the whole sheet (per tile).
+  const host = hostFor(wb)
+  const cf = host ? tileCfEvaluator(host, sheet) : new CfEvaluator(wb, sheet)
   if (version !== undefined) cfCache.set(sheet, { rules: sheet.props.conditionalFormats, version, cf })
   return cf
+}
+
+/** The cell blocks a printed page reads (body plus repeated title rows / columns). */
+export function pageRanges(jp: JobPage): RangeAddress[] {
+  const { page } = jp
+  const colSegs: [number, number][] = [...(page.titleCols ? [page.titleCols] : []), page.cols]
+  const rowSegs: [number, number][] = [...(page.titleRows ? [page.titleRows] : []), page.rows]
+  const out: RangeAddress[] = []
+  for (const rs of rowSegs) for (const cs of colSegs) out.push({ start: { row: rs[0], col: cs[0] }, end: { row: rs[1], col: cs[1] } })
+  return out
 }
 
 /** Header/footer left/right inset when "Align with page margins" is off (Excel's default margin). */

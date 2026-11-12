@@ -1,0 +1,433 @@
+import type { CellAddress, RangeAddress } from './address'
+import type { PivotDef } from '../pivot/types'
+
+// ---------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------
+
+export type ErrorCode =
+  | '#NULL!'
+  | '#DIV/0!'
+  | '#VALUE!'
+  | '#REF!'
+  | '#NAME?'
+  | '#NUM!'
+  | '#N/A'
+  | '#SPILL!'
+  | '#CALC!'
+  | '#GETTING_DATA'
+  /** Connected-service errors (STOCKHISTORY, IMAGE, COPILOT, ...). */
+  | '#CONNECT!'
+  | '#BLOCKED!'
+  | '#BUSY!'
+
+export interface ErrorValue {
+  type: 'error'
+  code: ErrorCode
+  message?: string
+}
+
+/**
+ * A scalar cell value. Dates/times are stored as Excel serial numbers (1900 date
+ * system, including the Lotus 1900-02-29 bug) and displayed via number formats.
+ */
+export type CellValue = number | string | boolean | null | ErrorValue
+
+export function isError(v: unknown): v is ErrorValue {
+  return typeof v === 'object' && v !== null && (v as ErrorValue).type === 'error'
+}
+
+export function makeError(code: ErrorCode, message?: string): ErrorValue {
+  return message ? { type: 'error', code, message } : { type: 'error', code }
+}
+
+// ---------------------------------------------------------------------------
+// Cells
+// ---------------------------------------------------------------------------
+
+export interface Cell {
+  /** Literal value, or the last computed result when `formula` is set. */
+  value: CellValue
+  /** Formula text WITHOUT the leading "=", e.g. "SUM(A1:A3)". */
+  formula?: string
+  /** Formula is a legacy array (CSE) formula covering `arrayRange`. */
+  arrayRange?: RangeAddress
+  /** Set by the engine on cells that display part of a dynamic-array spill. */
+  spillParent?: CellAddress
+  /** Interned style id; 0 / undefined = default style. */
+  styleId?: number
+}
+
+/** Snapshot of a cell's user-owned state (what undo/redo restores). */
+export interface CellData {
+  value: CellValue
+  formula?: string
+  arrayRange?: RangeAddress
+  styleId?: number
+}
+
+// ---------------------------------------------------------------------------
+// Styles
+// ---------------------------------------------------------------------------
+
+export type BorderStyle =
+  | 'thin'
+  | 'medium'
+  | 'thick'
+  | 'dashed'
+  | 'dotted'
+  | 'double'
+  | 'hair'
+  | 'mediumDashed'
+  | 'dashDot'
+  | 'mediumDashDot'
+  | 'dashDotDot'
+  | 'mediumDashDotDot'
+  | 'slantDashDot'
+
+export interface BorderEdge {
+  style: BorderStyle
+  /** CSS-style hex "#RRGGBB" */
+  color?: string
+}
+
+export interface FontStyle {
+  name?: string
+  size?: number
+  bold?: boolean
+  italic?: boolean
+  underline?: 'single' | 'double' | 'singleAccounting' | 'doubleAccounting'
+  strike?: boolean
+  color?: string
+  vertAlign?: 'superscript' | 'subscript'
+}
+
+export interface FillStyle {
+  /** Solid background color "#RRGGBB". (Patterns/gradients may be added later.) */
+  color?: string
+  pattern?: string
+  patternColor?: string
+}
+
+export interface AlignmentStyle {
+  horizontal?: 'general' | 'left' | 'center' | 'right' | 'fill' | 'justify' | 'centerContinuous' | 'distributed'
+  vertical?: 'top' | 'middle' | 'bottom' | 'justify' | 'distributed'
+  wrapText?: boolean
+  shrinkToFit?: boolean
+  indent?: number
+  /** degrees, -90..90, or 255 for vertical text */
+  textRotation?: number
+}
+
+export interface CellStyle {
+  font?: FontStyle
+  fill?: FillStyle
+  border?: { top?: BorderEdge; right?: BorderEdge; bottom?: BorderEdge; left?: BorderEdge; diagonal?: BorderEdge }
+  alignment?: AlignmentStyle
+  /** Excel number format code, e.g. "0.00", "#,##0", "m/d/yyyy", "0%". Default "General". */
+  numberFormat?: string
+  protection?: { locked?: boolean; hidden?: boolean }
+}
+
+// ---------------------------------------------------------------------------
+// Sheet-level features
+// ---------------------------------------------------------------------------
+
+export interface FreezePanes {
+  /** Number of frozen rows at the top / cols at the left. */
+  rows: number
+  cols: number
+}
+
+export type ConditionalFormatRule =
+  | {
+      type: 'cellIs'
+      operator: 'greaterThan' | 'lessThan' | 'between' | 'notBetween' | 'equal' | 'notEqual' | 'greaterThanOrEqual' | 'lessThanOrEqual'
+      /** Formulas/values without leading "=" */
+      values: string[]
+      style: CellStyle
+    }
+  | { type: 'expression'; formula: string; style: CellStyle }
+  | { type: 'containsText'; operator: 'contains' | 'notContains' | 'beginsWith' | 'endsWith'; text: string; style: CellStyle }
+  | { type: 'top10'; rank: number; percent?: boolean; bottom?: boolean; style: CellStyle }
+  | { type: 'aboveAverage'; below?: boolean; style: CellStyle }
+  | { type: 'duplicateValues'; unique?: boolean; style: CellStyle }
+  | { type: 'blanks'; not?: boolean; style: CellStyle }
+  | { type: 'colorScale'; colors: string[]; /** 'min' | 'max' | 'percentile:50' | 'num:10' */ stops: string[] }
+  | { type: 'dataBar'; color: string; gradient?: boolean }
+  | { type: 'iconSet'; iconSet: string; reverse?: boolean; showValue?: boolean }
+
+export interface ConditionalFormat {
+  id: string
+  ranges: RangeAddress[]
+  rules: ConditionalFormatRule[]
+  /** Lower number = higher priority. */
+  priority: number
+  stopIfTrue?: boolean
+}
+
+export interface DataValidation {
+  id: string
+  ranges: RangeAddress[]
+  type: 'any' | 'whole' | 'decimal' | 'list' | 'date' | 'time' | 'textLength' | 'custom'
+  operator?: 'between' | 'notBetween' | 'equal' | 'notEqual' | 'greaterThan' | 'lessThan' | 'greaterThanOrEqual' | 'lessThanOrEqual'
+  /** Formulas / literal values. For 'list' a single entry like "Yes,No" or a range formula "$A$1:$A$5". */
+  formulas: string[]
+  allowBlank?: boolean
+  showDropdown?: boolean
+  errorTitle?: string
+  errorMessage?: string
+  errorStyle?: 'stop' | 'warning' | 'information'
+  promptTitle?: string
+  prompt?: string
+}
+
+export interface Comment {
+  author?: string
+  text: string
+  /** Threaded replies (modern comments). */
+  replies?: { author?: string; text: string; date?: string }[]
+}
+
+export interface Hyperlink {
+  /** External URL or internal reference like "#Sheet2!A1" */
+  target: string
+  tooltip?: string
+}
+
+export interface SortKey {
+  /** Column index (absolute, 0-based) to sort by. */
+  col: number
+  descending?: boolean
+}
+
+export interface AutoFilter {
+  range: RangeAddress
+  /** Per absolute column index. */
+  columns: Record<number, { values?: CellValue[]; custom?: { operator: string; value: string }[]; top10?: { top: boolean; percent: boolean; value: number } }>
+  sort?: SortKey[]
+}
+
+export interface TableDef {
+  id: string
+  /** Workbook-unique table name, e.g. "Table1" */
+  name: string
+  range: RangeAddress
+  columns: { name: string; totalsFunction?: string; totalsFormula?: string; calculatedFormula?: string }[]
+  headerRow: boolean
+  totalsRow: boolean
+  styleName?: string
+  showBandedRows?: boolean
+  showBandedColumns?: boolean
+  showFirstColumn?: boolean
+  showLastColumn?: boolean
+}
+
+export type ChartType =
+  | 'column'
+  | 'bar'
+  | 'line'
+  | 'area'
+  | 'pie'
+  | 'doughnut'
+  | 'scatter'
+  | 'bubble'
+  | 'radar'
+  | 'stock'
+  | 'combo'
+
+export interface ChartSeries {
+  name?: string
+  /** Formula references without "=", e.g. "Sheet1!$B$2:$B$10" */
+  values: string
+  categories?: string
+  /** For scatter/bubble */
+  xValues?: string
+  sizes?: string
+  color?: string
+  chartType?: ChartType
+  secondaryAxis?: boolean
+}
+
+export interface ChartDef {
+  id: string
+  type: ChartType
+  title?: string
+  series: ChartSeries[]
+  /** Anchor in cell coordinates (top-left & bottom-right cell plus pixel offsets). */
+  anchor: { from: CellAddress & { dx?: number; dy?: number }; to: CellAddress & { dx?: number; dy?: number } }
+  stacked?: 'none' | 'stacked' | 'percent'
+  legend?: 'right' | 'left' | 'top' | 'bottom' | 'none'
+  xAxisTitle?: string
+  yAxisTitle?: string
+  style?: Record<string, unknown>
+  /** Stacking order among the sheet's charts and pictures (higher = in front). */
+  z?: number
+  /** Show value labels on points/bars/slices. */
+  dataLabels?: boolean
+  /** Major gridlines on the value axis (default on). */
+  gridlines?: boolean
+  /** Colour palette id (see core/charts/palette.ts); default Office colourful. */
+  palette?: string
+}
+
+export interface ImageDef {
+  id: string
+  /** data URL */
+  src: string
+  anchor: ChartDef['anchor']
+  name?: string
+  /** Stacking order among the sheet's charts and pictures (higher = in front). */
+  z?: number
+  /** Accessible description (alt text). */
+  alt?: string
+}
+
+export type SparklineType = 'line' | 'column' | 'winLoss'
+
+/** Excel sparkline group (x14:sparklineGroup): sparklines sharing type and formatting. */
+export interface SparklineGroup {
+  id: string
+  type: SparklineType
+  /** One sparkline per location cell; `source` is a reference without "=", e.g. "Sheet1!A2:L2". */
+  sparklines: { location: CellAddress; source: string }[]
+  color?: string
+  negativeColor?: string
+  markerColor?: string
+  highColor?: string
+  lowColor?: string
+  firstColor?: string
+  lastColor?: string
+  markers?: boolean
+  highPoint?: boolean
+  lowPoint?: boolean
+  firstPoint?: boolean
+  lastPoint?: boolean
+  negativePoints?: boolean
+  /** Horizontal axis line at zero. */
+  showAxis?: boolean
+  /** Line weight in points (default 0.75). */
+  lineWeight?: number
+  /** Vertical axis scaling: per sparkline, shared by the group, or a custom value. */
+  minAxis?: 'individual' | 'group' | number
+  maxAxis?: 'individual' | 'group' | number
+  displayEmptyCellsAs?: 'gap' | 'zero' | 'span'
+  rightToLeft?: boolean
+}
+
+export interface SheetProtection {
+  enabled: boolean
+  passwordHash?: string
+  allowFormatCells?: boolean
+  allowInsertRows?: boolean
+  allowDeleteRows?: boolean
+  allowSort?: boolean
+  allowAutoFilter?: boolean
+  allowSelectLockedCells?: boolean
+}
+
+export interface PrintSettings {
+  orientation?: 'portrait' | 'landscape'
+  paperSize?: string
+  fitToWidth?: number
+  fitToHeight?: number
+  scale?: number
+  margins?: { top: number; bottom: number; left: number; right: number; header: number; footer: number }
+  printArea?: RangeAddress
+  /** Further areas of a multi-area print range (each prints on its own pages, after `printArea`). */
+  extraPrintAreas?: RangeAddress[]
+  printTitlesRows?: [number, number]
+  printTitlesCols?: [number, number]
+  header?: string
+  footer?: string
+  gridlines?: boolean
+  /** Print row numbers and column letters (Excel "Headings"). */
+  headings?: boolean
+  centerHorizontally?: boolean
+  centerVertically?: boolean
+  /** Number of the first page (&P); undefined = 1 / automatic. */
+  firstPageNumber?: number
+  pageOrder?: 'downThenOver' | 'overThenDown'
+  blackAndWhite?: boolean
+  /** Manual page breaks: 0-based index of the first row / column of each new page. */
+  rowBreaks?: number[]
+  colBreaks?: number[]
+  differentFirst?: boolean
+  differentOddEven?: boolean
+  firstHeader?: string
+  firstFooter?: string
+  evenHeader?: string
+  evenFooter?: string
+  /** Header/footer "Align with page margins" (Excel default true; stored only when false). */
+  hfAlignWithMargins?: boolean
+  /** Header/footer "Scale with document" (Excel default true; stored only when false). */
+  hfScaleWithDoc?: boolean
+}
+
+export interface RowColGroup {
+  start: number
+  end: number
+  level: number
+  collapsed?: boolean
+}
+
+/** All per-sheet settings that are NOT cell contents. Every field is undoable via setSheetProp. */
+export interface SheetProps {
+  name: string
+  tabColor?: string
+  hidden?: boolean
+  showGridlines: boolean
+  showHeaders: boolean
+  zoom: number
+  rightToLeft?: boolean
+  freeze?: FreezePanes
+  defaultRowHeight: number
+  defaultColWidth: number
+  merges: RangeAddress[]
+  conditionalFormats: ConditionalFormat[]
+  dataValidations: DataValidation[]
+  autoFilter?: AutoFilter
+  tables: TableDef[]
+  charts: ChartDef[]
+  images: ImageDef[]
+  /** In-cell sparklines (Insert › Sparklines). Absent = none. */
+  sparklines?: SparklineGroup[]
+  protection?: SheetProtection
+  print?: PrintSettings
+  rowGroups: RowColGroup[]
+  colGroups: RowColGroup[]
+  /** PivotTables whose report lives on this sheet (Insert › PivotTable). Absent = none. */
+  pivots?: PivotDef[]
+}
+
+export interface DefinedName {
+  name: string
+  /** Formula text without "=", e.g. "Sheet1!$A$1:$A$10" or "0.07" */
+  formula: string
+  /** Sheet id when scoped to a sheet; undefined = workbook scope. */
+  scopeSheetId?: string
+  comment?: string
+}
+
+export interface WorkbookProps {
+  title?: string
+  author?: string
+  calcMode: 'automatic' | 'manual'
+  iterativeCalc?: { enabled: boolean; maxIterations: number; maxChange: number }
+  /** Default font for the workbook. */
+  defaultFont: { name: string; size: number }
+}
+
+// ---------------------------------------------------------------------------
+// Structural changes (used for formula reference adjustment)
+// ---------------------------------------------------------------------------
+
+export type StructuralChange =
+  | { kind: 'insertRows'; sheetId: string; at: number; count: number }
+  | { kind: 'deleteRows'; sheetId: string; at: number; count: number }
+  | { kind: 'insertCols'; sheetId: string; at: number; count: number }
+  | { kind: 'deleteCols'; sheetId: string; at: number; count: number }
+  /** Cells in `from` moved by (dRow, dCol) — cut/paste or drag-move. */
+  | { kind: 'moveRange'; sheetId: string; from: RangeAddress; toSheetId: string; dRow: number; dCol: number }
+  | { kind: 'renameSheet'; sheetId: string; oldName: string; newName: string }
+  | { kind: 'deleteSheet'; sheetId: string; name: string }

@@ -18,21 +18,22 @@ vi.mock('electron', () => ({
   dialog: { showMessageBox: mock.message, showSaveDialog: mock.save, showOpenDialog: mock.open },
   ipcMain: { handle: (channel: string, fn: (...args: any[]) => any) => mock.handlers.set(channel, fn), on: (channel: string, fn: (...args: any[]) => any) => mock.listeners.set(channel, fn) }
 }))
-import { attachSession, commandInWindow, confirmDiscard, getRecentFiles, openInWindow, registerFileIpc, loadRecentFiles } from './session'
+import { attachSession, commandInWindow, confirmDiscard, validateDiscardApproval, getRecentFiles, openInWindow, registerFileIpc, loadRecentFiles } from './session'
 
 let nextId = 1
 class FakeWindow extends EventEmitter {
   id = nextId++
   dirty = false
+  revision = 0
   saved = true
   destroyed = false
   title = ''
   sent: [string, any][] = []
   webContents = {
-    mainFrame: { url: new URL('../../renderer/index.html', import.meta.url).href }, isDestroyed: () => false,
+    mainFrame: { url: 'app://cellar/index.html' }, isDestroyed: () => false,
     send: (channel: string, data: any) => {
       this.sent.push([channel, data])
-      if (channel === 'app:dirty-query') queueMicrotask(() => mock.listeners.get('app:dirty-response')!(this.event(), data.id, { dirty: data.action === 'save' ? !this.saved : this.dirty, saved: data.action === 'save' && this.saved }))
+      if (channel === 'app:dirty-query') queueMicrotask(() => mock.listeners.get('app:dirty-response')!(this.event(), data.id, { dirty: data.action === 'save' ? !this.saved : this.dirty, saved: data.action === 'save' && this.saved, revision: this.revision }))
     }
   }
   constructor() { super(); mock.windows.set(this.webContents, this); attachSession(this as any) }
@@ -52,6 +53,15 @@ beforeEach(() => { mock.message.mockReset().mockResolvedValue({ response: 2 }); 
 afterAll(async () => { await rm(root, { recursive: true, force: true }) })
 
 describe('main process file/lifecycle IPC', () => {
+  it('binds discard consent to the renderer revision, including dirty Don’t Save consent', async () => {
+    const win = new FakeWindow(); win.ready(); win.dirty = true
+    mock.message.mockResolvedValue({ response: 1 })
+    expect(await confirmDiscard(win as any)).toBe(true)
+    expect(await validateDiscardApproval(win as any)).toBe(true)
+    win.revision++
+    expect(await validateDiscardApproval(win as any)).toBe(false)
+    win.close()
+  })
   it('buffers OS opens until the hook is ready', () => {
     const win = new FakeWindow(), path = join(root, 'Open.xlsx')
     openInWindow(win as any, path)

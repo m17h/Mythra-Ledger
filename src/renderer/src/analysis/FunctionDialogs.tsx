@@ -7,10 +7,14 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { argAt, functionArgs, listFunctions, type FunctionInfo } from '@core/engine'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
 import type { CellValue } from '@core/model/types'
 export { previewText } from './logic'
 import { useDoc } from '../state/doc'
+import { useDocValue } from '../host/useDocValue'
+import { docQuery } from '../host/route'
+import { hostFor } from '../host/current'
+import { evaluateText } from '../host/docOps'
 import { useUi } from '../state/ui'
 import { Field, Modal, closeDialog } from '../dialogs/Modal'
 import { beginEdit } from '../editing/session'
@@ -175,18 +179,22 @@ export function InsertFunctionDialog({ initial }: { initial?: string }): React.J
   )
 }
 
-function evaluate(text: string): { ok: boolean; value?: CellValue | CellValue[][] } {
-  const doc = useDoc.getState()
-  const engine = doc.workbook.engine
-  const t = text.trim()
-  if (!engine || !t) return { ok: false }
-  if (engine.validate(t)) return { ok: false }
-  try {
+type Evaluation = { ok: boolean; value?: CellValue | CellValue[][] }
+
+/** Evaluate preview texts (locally, or on the DocumentHost) and look results up by text. */
+function useEvaluations(texts: string[]): (text: string) => Evaluation {
+  const key = JSON.stringify(texts)
+  const { value } = useDocValue<Evaluation[]>(() => {
+    const doc = useDoc.getState()
     const e = useUi.getState().editing
     const at = e ? { row: e.row, col: e.col } : doc.selection.active
-    return { ok: true, value: engine.evaluate(t, e?.sheetId ?? doc.activeSheetId, at) }
-  } catch {
-    return { ok: false }
+    const sheetId = e?.sheetId ?? doc.activeSheetId
+    if (!hostFor(doc.workbook)) return texts.map((t) => evaluateText(doc.workbook, t, sheetId, at))
+    return docQuery<Evaluation[]>('evaluateMany', { texts, sheetId, at })
+  }, [key, useDoc.getState().version], [])
+  return (text: string) => {
+    const i = texts.indexOf(text)
+    return (i >= 0 ? value[i] : undefined) ?? { ok: false }
   }
 }
 
@@ -206,6 +214,7 @@ export function FunctionArgsDialog({ name, args: initialArgs, replace }: { name:
     while (end > 0 && !vs[end - 1]?.trim()) end--
     return `${name}(${vs.slice(0, end).map((v) => v.trim()).join(',')})`
   }
+  const evaluate = useEvaluations([callText(), ...values.slice(0, rowCount).filter((v) => v.trim())])
   const result = evaluate(callText())
   const current = argAt(argInfos, focus)
   const set = (i: number, v: string) => setValues((xs) => {

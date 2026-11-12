@@ -37,3 +37,11 @@ export function subscribeViewport(l: () => void): () => void {
 export function viewportTick(): number {
   return vpTick
 }
+
+/** Axes carry geometry revisions; equal viewports need no DOM-overlay notification. */
+export function sameViewport(a: Viewport, b: Viewport): boolean {
+  const x = a.geom, y = b.geom
+  return a.width === b.width && a.height === b.height && a.scrollX === b.scrollX && a.scrollY === b.scrollY &&
+    x.rows.equals(y.rows) && x.cols.equals(y.cols) && x.zoom === y.zoom && x.headerW === y.headerW && x.headerH === y.headerH &&
+    x.frozenRows === y.frozenRows && x.frozenCols === y.frozenCols
+}

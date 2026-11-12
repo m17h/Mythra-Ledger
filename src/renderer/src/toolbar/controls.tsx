@@ -1,10 +1,11 @@
 /**
  * Ribbon building blocks: buttons, split buttons, dropdowns, colour pickers, comboboxes.
  */
+import { useCommandEnabled } from './commandState'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
-import { getCommand, isEnabled, run } from '../commands/registry'
+import { getCommand, run } from '../commands/registry'
 import { openMenu } from '../menus/menus'
 import { shortcutLabel, type MenuItem } from '../state/ui'
 import { focusGrid } from '../grid/controller'
@@ -104,7 +105,8 @@ export function RButton(props: {
   children?: React.ReactNode
 }): React.JSX.Element {
   const { icon: I, label, command, arg, onClick, active, large, showLabel, title } = props
-  const disabled = props.disabled ?? (command ? !isEnabled(command) : false)
+  const enabled = useCommandEnabled(command)
+  const disabled = props.disabled ?? !enabled
   return (
     <button
       className={`rb-btn ${large ? 'rb-large' : ''} ${active ? 'active' : ''}`}
@@ -154,10 +156,12 @@ export function RDropdown(props: { icon?: Icon; label: string; items: () => Menu
 export function RSplit(props: { icon: Icon; label: string; command?: string; arg?: unknown; onClick?: () => void; items: () => MenuItem[]; large?: boolean; showLabel?: boolean; indicator?: string; active?: boolean }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const I = props.icon
+  const enabled = useCommandEnabled(props.command)
   return (
     <div className={`rb-split ${props.large ? 'rb-large' : ''} ${props.active ? 'active' : ''}`} ref={ref}>
       <button
         className="rb-split-main"
+        disabled={!enabled}
         aria-label={props.label}
         title={tip(props.label, props.command)}
         onMouseDown={(e) => e.preventDefault()}

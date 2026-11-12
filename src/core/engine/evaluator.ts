@@ -29,6 +29,7 @@ import {
   type Value
 } from './values'
 import { getFunction, kindAt, type FnDef } from './functions/registry'
+import type { CritKey } from './rangecache'
 
 // ---------------------------------------------------------------------------
 // Host interface (implemented by FormulaEngine)
@@ -48,6 +49,11 @@ export interface EngineHost {
   sheetIdsBetween(a: string, b: string): string[] | undefined
   /** Max used row/col on a sheet (inclusive, -1 when empty). */
   bounds(sheetId: string): { maxRow: number; maxCol: number }
+  /**
+   * Materialised end of an open-ended area (reaching the last row and/or column): the last used
+   * row / column inside the area's own columns / rows (never before its start).
+   */
+  openEnd?(area: Area): { r2: number; c2: number }
   lookupName(name: string, sheetId: string): { ast: Node | null } | undefined
   findTable(name: string): TableHit | undefined
   tableAt(sheetId: string, row: number, col: number): TableHit | undefined
@@ -56,10 +62,25 @@ export interface EngineHost {
   getFormula(sheetId: string, row: number, col: number): string | undefined
   isRowHidden(sheetId: string, row: number): boolean
   /**
-   * Exact-match index for a single row/column area: lookup key -> first offset.
-   * Cached by the engine and invalidated when any cell in the area is written.
+   * Exact match in a single row/column area (cells up to the sheet's used bounds): the first (or
+   * last) offset whose value lookupEquals `target` (not null), or -1. Exactly a linear scan's
+   * answer; backed by an index cached by the engine until any cell in the area is written.
    */
-  exactIndex?(area: Area): Map<string, number>
+  exactMatch?(area: Area, target: Scalar, last: boolean): number
+  /** The first `len` values of a 1-D area (cached snapshot, same invalidation as exactIndex). */
+  lookupValues?(area: Area, len: number): Scalar[]
+  /**
+   * Positions (flat r * cols + c of the area's grid, ascending, within the first rows x cols)
+   * that may satisfy an equality criterion. A superset: callers verify with the predicate.
+   */
+  criteriaCandidates?(area: Area, rows: number, cols: number, key: CritKey): ArrayLike<number>
+  /**
+   * Row-major snapshot of the first rows x cols cells of an area, or null when reads must go
+   * through readCell (only offered while every cell read is known to be calculated already).
+   */
+  gridValues?(area: Area, rows: number, cols: number): Scalar[] | null
+  /** A result depending only on the contents of `areas` and `key`, cached until they change. */
+  memoResult?(areas: Area[], key: string, compute: () => number | ErrorValue): number | ErrorValue
   /** Current date-time serial (NOW). */
   now(): number
   random(): number
@@ -150,7 +171,16 @@ export class Ctx {
 
   /** Materialise an area as a Matrix (clipped to the used range for whole-column/row refs). */
   areaMatrix(area: Area): Matrix {
-    const a = this.clip(area)
+    const host0 = this.host
+    let a: Area
+    if (host0.openEnd) {
+      // Explicit ranges keep their size (as in Excel). Open-ended ones (A:A, 1:1, A2:A1048576)
+      // end at their last used cell: a function of their contents, so order-independent.
+      if (area.r2 === MAX_ROWS - 1 || area.c2 === MAX_COLS - 1) {
+        const e = host0.openEnd(area)
+        a = { sheetId: area.sheetId, r1: area.r1, c1: area.c1, r2: e.r2, c2: e.c2 }
+      } else a = area
+    } else a = this.clip(area)
     const rows = a.r2 - a.r1 + 1
     const cols = a.c2 - a.c1 + 1
     const data: Scalar[] = new Array(rows * cols)

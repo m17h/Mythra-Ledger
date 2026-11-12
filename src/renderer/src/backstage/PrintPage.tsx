@@ -5,13 +5,14 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileDown, Printer, Maximize2, Minimize2 } from 'lucide-react'
-import * as printCmd from '@core/commands/print'
+import { printCmd as printCmd } from '../host/cmd'
 import { MARGIN_PRESETS, PAPERS, marginPresetOf, paperOf } from '@core/print/paper'
 import { isFitToPage } from '@core/print/pagination'
 import type { PrintSettings } from '@core/model/types'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
-import { jobPage, rangeCount, renderPage, type PrintJobOptions } from '../print/printRender'
+import { jobPage, pageRanges, rangeCount, renderPage, type PrintJobOptions } from '../print/printRender'
+import { hydrationKey, useHydrated } from '../host/useDocValue'
 import { nextPrintOptions, rememberedPrintOptions } from '../print/printOptions'
 import { currentJob, exportPdf, printJob, renderContext } from '../print/printJob'
 import '../styles/features.css'
@@ -53,7 +54,10 @@ export function PrintPage(): React.JSX.Element {
   const inRange = { length: count }
   const index = Math.min(page, Math.max(0, count - 1))
   const current = useMemo(() => (count ? jobPage(job, first - 1 + index) : null), [job, first, index, count])
-  const html = useMemo(() => (current ? renderPage(current, renderContext(job.total)) : ''), [current, job.total, version]) // eslint-disable-line react-hooks/exhaustive-deps
+  // DocumentHost: the previewed page's cells are hydrated first (they may be far off screen).
+  const previewRanges = useMemo(() => (current ? pageRanges(current) : []), [current])
+  const hydrated = useHydrated(wb, current?.sheet.id, previewRanges, hydrationKey(wb, current?.sheet.id, previewRanges, version))
+  const html = useMemo(() => (current && hydrated ? renderPage(current, renderContext(job.total)) : ''), [current, job.total, version, hydrated]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => {
     const el = stage.current

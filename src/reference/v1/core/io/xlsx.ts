@@ -1,0 +1,708 @@
+// The self-contained browser distribution includes its own Buffer shim; never import
+// exceljs's Node entry here (it pulls fs/stream into the renderer).
+import ExcelJS from 'exceljs/dist/exceljs.min.js'
+import { Workbook, newId } from '../model/workbook'
+import { Sheet } from '../model/sheet'
+import { cellKey, keyToAddress, formatAddress, formatRange, parseRange, iterateRange, parseAddress } from '../model/address'
+import { jsDateToSerial } from '../model/dates'
+import { BUILTIN_FORMATS } from '../format'
+import { isError, type CellValue, type CellStyle, type ConditionalFormatRule, type RowColGroup, type SheetProps } from '../model/types'
+import { openXml, elements, escapeXml, unescapeXml, attributes } from './ooxml'
+import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
+import { mergeCharts, readSheetCharts, writeSheetCharts, type NativeChart } from './chartsXml'
+import { Cooperative, exportLimits, concatParts, nativeRowsFrom, snapshotCells, writeSheetData, type CellSnapshot } from './sheetWriter'
+import { fromFileFormula, toFileFormula } from '../engine/fileformat'
+import { sanitizePivotDef } from '../pivot/validate'
+import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceHeaderFooterFlags } from './printXml'
+
+// ExcelJS's public declarations omit loaded XML models (CF, images, protection,
+// tables). Keep the unavoidable untyped adapter boundary confined to this file.
+type Xml = any
+const nativeExtras = new WeakMap<Sheet, Xml>()
+const clone = <T>(v: T): T => v === undefined ? v : JSON.parse(JSON.stringify(v))
+export const charsToPixels = (n: number): number => Math.trunc(n * 7 + 5)
+export const pixelsToChars = (n: number): number => Math.max(0, (n - 5) / 7)
+const argb = (s: string) => ({ argb: `FF${s.replace('#', '').slice(-6).toUpperCase()}` })
+const themes = ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '0563C1', '954F72']
+const indexedColors = '000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCCC 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333'.split(' ')
+function color(c: Xml, palette = themes): string | undefined {
+  if (!c) return undefined
+  const hex = c.argb?.slice(-6) ?? palette[c.theme] ?? indexedColors[c.indexed] ?? (c.indexed === 64 || c.auto ? '000000' : undefined)
+  if (!hex) return undefined
+  if (!c.tint) return '#' + hex
+  return '#' + [0, 2, 4].map(i => {
+    const n = parseInt(hex.slice(i, i + 2), 16)
+    return Math.round(c.tint < 0 ? n * (1 + c.tint) : n + (255 - n) * c.tint).toString(16).padStart(2, '0')
+  }).join('')
+}
+
+export function fromExcelStyle(s: Xml, palette = themes): CellStyle {
+  if (!s) return {}
+  const out: CellStyle = {}
+  if (s.font) {
+    const { name, size, bold, italic, strike, vertAlign, underline } = s.font
+    out.font = { name, size, bold, italic, strike, vertAlign, underline: underline === true ? 'single' : underline || undefined, color: color(s.font.color, palette) }
+  }
+  if (s.fill?.type === 'pattern') out.fill = { color: color(s.fill.fgColor, palette), pattern: s.fill.pattern, patternColor: color(s.fill.bgColor, palette) }
+  if (s.border) {
+    out.border = {}
+    for (const k of ['top', 'right', 'bottom', 'left', 'diagonal'] as const) {
+      const edge = s.border[k]
+      if (edge?.style) out.border[k] = { style: edge.style, color: color(edge.color, palette) }
+    }
+  }
+  if (s.alignment) out.alignment = { ...s.alignment, textRotation: s.alignment.textRotation === 'vertical' ? 255 : s.alignment.textRotation }
+  if (s.numFmt) out.numberFormat = s.numFmt
+  if (s.protection) out.protection = clone(s.protection)
+  return out
+}
+
+export function toExcelStyle(s: CellStyle): Xml {
+  const out: Xml = {}
+  if (s.font) out.font = { ...s.font, color: s.font.color ? argb(s.font.color) : undefined }
+  if (s.fill) out.fill = { type: 'pattern', pattern: s.fill.pattern ?? 'solid', fgColor: s.fill.color ? argb(s.fill.color) : undefined, bgColor: s.fill.patternColor ? argb(s.fill.patternColor) : undefined }
+  if (s.border) {
+    out.border = {}
+    for (const [k, edge] of Object.entries(s.border)) if (edge) out.border[k] = { style: edge.style, color: edge.color ? argb(edge.color) : undefined, ...(k === 'diagonal' ? { up: true } : {}) }
+  }
+  if (s.alignment) out.alignment = { ...s.alignment, horizontal: s.alignment.horizontal === 'general' ? undefined : s.alignment.horizontal, textRotation: s.alignment.textRotation === 255 ? 'vertical' : s.alignment.textRotation }
+  if (s.numberFormat) out.numFmt = s.numberFormat
+  if (s.protection) out.protection = clone(s.protection)
+  return out
+}
+
+function scalar(v: Xml): CellValue {
+  if (v === null || v === undefined) return null
+  if (v instanceof Date) return jsDateToSerial(v)
+  if (typeof v !== 'object') return v
+  if (v.error) return { type: 'error', code: v.error }
+  if (v.richText) return v.richText.map((t: Xml) => t.text).join('')
+  if (v.hyperlink) return v.text ?? v.hyperlink
+  return scalar(v.result)
+}
+const excelValue = (v: CellValue): Xml => isError(v) ? { error: v.code } : v
+// Future functions (_xlfn./_xlws.) and LET/LAMBDA parameters (_xlpm.) are rewritten on tokens,
+// so strings and quoted sheet names are never touched. Without `_xlfn.` Excel shows #NAME? for
+// e.g. XLOOKUP/IFS/TEXTJOIN written by us.
+const modelFormula = (formula: string) => fromFileFormula(formula)
+const excelFormula = (formula: string) => toFileFormula(formula)
+/** Rule/validation formulas: like cell formulas, but keep an optional leading "=" and leave plain numbers alone. */
+const keepEq = (f: string, conv: (x: string) => string) => /^-?\d+(\.\d+)?$/.test(f.trim()) ? f : f.startsWith('=') ? '=' + conv(f.slice(1)) : conv(f)
+const ruleFormulaToFile = (f: string) => keepEq(f, toFileFormula)
+const ruleFormulaFromFile = (f: string) => keepEq(f, fromFileFormula)
+const ranges = (s: string) => s.split(/\s+/).map(parseRange).filter((r): r is NonNullable<typeof r> => !!r)
+const stopFromExcel = (s: Xml) => `${s.type}${s.value === undefined ? '' : ':' + s.value}`
+const stopToExcel = (s: string) => { const [type, value] = s.split(':'); return { type, ...(value === undefined ? {} : { value: Number(value) }) } }
+function ruleFromExcel(r: Xml, palette = themes): ConditionalFormatRule | undefined {
+  const style = fromExcelStyle(r.style, palette)
+  switch (r.type) {
+    case 'cellIs': return { type: 'cellIs', operator: r.operator, values: (r.formulae ?? []).map((v: unknown) => ruleFormulaFromFile(String(v))), style }
+    case 'expression': return { type: 'expression', formula: ruleFormulaFromFile(String(r.formulae?.[0] ?? '')), style }
+    case 'beginsWith': case 'endsWith': case 'notContainsText':
+      return { type: 'containsText', operator: r.type === 'notContainsText' ? 'notContains' : r.type, text: r.text ?? '', style }
+    case 'containsText':
+      if (r.operator === 'containsBlanks' || r.operator === 'notContainsBlanks') return { type: 'blanks', not: r.operator === 'notContainsBlanks', style }
+      return { type: 'containsText', operator: ({ containsText: 'contains', notContains: 'notContains', beginsWith: 'beginsWith', endsWith: 'endsWith' } as Xml)[r.operator] ?? 'contains', text: r.text ?? '', style }
+    case 'top10': return { type: 'top10', rank: r.rank ?? 10, percent: r.percent, bottom: r.bottom, style }
+    case 'aboveAverage': return { type: 'aboveAverage', below: r.aboveAverage === false, style }
+    case 'duplicateValues': case 'uniqueValues': return { type: 'duplicateValues', unique: r.type === 'uniqueValues', style }
+    case 'containsBlanks': case 'notContainsBlanks': return { type: 'blanks', not: r.type === 'notContainsBlanks', style }
+    case 'colorScale': return { type: 'colorScale', colors: (r.color ?? []).map((c: Xml) => color(c, palette) ?? '#FFFFFF'), stops: (r.cfvo ?? []).map(stopFromExcel) }
+    case 'dataBar': return { type: 'dataBar', color: color(r.color, palette) ?? '#638EC6', gradient: r.gradient }
+    case 'iconSet': return { type: 'iconSet', iconSet: r.iconSet ?? '3TrafficLights', reverse: r.reverse, showValue: r.showValue }
+    default: return undefined
+  }
+}
+function ruleToExcel(r: ConditionalFormatRule, ref = 'A1'): Xml {
+  const style = 'style' in r ? toExcelStyle(r.style) : undefined
+  switch (r.type) {
+    case 'cellIs': return { type: r.type, operator: r.operator, formulae: r.values.map(ruleFormulaToFile), style }
+    case 'expression': return { type: r.type, formulae: [ruleFormulaToFile(r.formula)], style }
+    case 'containsText': {
+      const text = `"${r.text.replace(/"/g, '""')}"`, cell = ref.split(':')[0]
+      const f = r.operator === 'beginsWith' ? `LEFT(${cell},LEN(${text}))=${text}` : r.operator === 'endsWith' ? `RIGHT(${cell},LEN(${text}))=${text}` : `${r.operator === 'notContains' ? '' : 'NOT('}ISERROR(SEARCH(${text},${cell}))${r.operator === 'notContains' ? '' : ')'}`
+      return { type: 'expression', formulae: [f], style }
+    }
+    case 'top10': return { ...r, style }
+    case 'aboveAverage': return { type: r.type, aboveAverage: !r.below, style }
+    case 'duplicateValues': return { type: 'expression', formulae: [`COUNTIF(${ref.replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')},${ref.split(':')[0]})${r.unique ? '=1' : '>1'}`], style }
+    case 'blanks': return { type: 'expression', formulae: [`LEN(TRIM(${ref.split(':')[0]}))${r.not ? '>0' : '=0'}`], style }
+    case 'colorScale': return { type: r.type, color: r.colors.map(argb), cfvo: r.stops.map(stopToExcel) }
+    case 'dataBar': return { type: r.type, color: argb(r.color), gradient: r.gradient, cfvo: [{ type: 'min' }, { type: 'max' }] }
+    case 'iconSet': {
+      const count = Number(r.iconSet[0]) || 3
+      return { ...r, cfvo: Array.from({ length: count }, (_, i) => ({ type: 'percent', value: i * 100 / count })) }
+    }
+  }
+}
+function addGroup(groups: RowColGroup[], index: number, level: number, collapsed: boolean) {
+  if (!level) return
+  const prev = groups.at(-1)
+  if (prev && prev.end === index - 1 && prev.level === level && prev.collapsed === collapsed) prev.end = index
+  else groups.push({ start: index, end: index, level, collapsed })
+}
+function bytesBase64(bytes: Uint8Array): string {
+  // No Node Buffer/global polyfill required in the renderer.
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0)
+    out += alphabet[n >>> 18] + alphabet[(n >>> 12) & 63] + (i + 1 < bytes.length ? alphabet[(n >>> 6) & 63] : '=') + (i + 2 < bytes.length ? alphabet[n & 63] : '=')
+  }
+  return out
+}
+
+// ExcelJS cannot write arbitrary/scoped names, threaded comments, charts,
+// filter predicates, or all model settings. A versioned veryHidden sidecar keeps
+// those Cellar-only fields round-trippable, without replacing native cell data.
+const META_MARKER = 'Cellar metadata v1'
+interface Metadata { props: Workbook['props']; names: Workbook['names']; sheets: Record<string, Xml> }
+function fingerprint(s: string): string {
+  let hash = 2166136261
+  for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619)
+  return (hash >>> 0).toString(16)
+}
+function signatures(xml: string, tableXml: string, styleXml: string, workbookXml: string): Record<string, string> {
+  const tags: Record<string, string> = { conditionalFormats: 'conditionalFormatting', dataValidations: 'dataValidations', autoFilter: 'autoFilter', protection: 'sheetProtection' }
+  const result = Object.fromEntries(Object.entries(tags).map(([key, tag]) => [key, fingerprint(elements(xml, tag).map(e => e.source).join('') + (key === 'conditionalFormats' ? styleXml : ''))]))
+  result.tables = fingerprint(tableXml)
+  result.rowGroups = fingerprint(elements(xml, 'row').map(e => [e.attrs.r, e.attrs.outlineLevel, e.attrs.collapsed].join(':')).join('|'))
+  result.colGroups = fingerprint(elements(xml, 'col').map(e => [e.attrs.min, e.attrs.max, e.attrs.outlineLevel, e.attrs.collapsed].join(':')).join('|'))
+  result.print = fingerprint(PRINT_XML_TAGS.flatMap(tag => elements(xml, tag).map(e => e.source)).join('') + elements(workbookXml, 'definedName').filter(n => n.attrs.name.startsWith('_xlnm.Print_')).map(n => n.source).join(''))
+  return result
+}
+function metadata(x: Xml): Metadata | undefined {
+  const sheet = x.worksheets.find((s: Xml) => s.state === 'veryHidden' && s.getCell('A1').value === META_MARKER)
+  if (!sheet) return undefined
+  let json = ''
+  for (let r = 2; r <= sheet.rowCount; r++) json += sheet.getCell(r, 1).text
+  try { const v = JSON.parse(json); return v && v.sheets && v.props && Array.isArray(v.names) ? v : undefined } catch { return undefined }
+}
+
+// Built-in number formats that ExcelJS's own table gets wrong (14 -> "mm-dd-yy",
+// 22 -> 'm/d/yy "h":mm') or lacks (5-8 currency, 37-44 accounting, 45-49 incl. [h]:mm:ss
+// and Text "@"). Excel stores these by id only, so declare them explicitly before ExcelJS
+// parses styles.xml; otherwise dates show as 01-05-24 and accounting cells become General.
+const PATCHED_BUILTIN_NUMFMTS = [5, 6, 7, 8, 14, 22, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]
+export function declareBuiltinNumFmts(styles: string): string {
+  const open = /<((?:[\w.-]+:)?)styleSheet\b[^>]*>/.exec(styles)
+  if (!open) return styles
+  const prefix = open[1]
+  const declared = new Set(elements(elements(styles, 'numFmts')[0]?.body ?? '', 'numFmt').map(n => Number(n.attrs.numFmtId)))
+  const used = new Set([...styles.matchAll(/<(?:[\w.-]+:)?xf\b[^>]*?\bnumFmtId="(\d+)"/g)].map(m => Number(m[1])))
+  const add = PATCHED_BUILTIN_NUMFMTS.filter(id => used.has(id) && !declared.has(id) && BUILTIN_FORMATS[id])
+  if (!add.length) return styles
+  const entries = add.map(id => `<${prefix}numFmt numFmtId="${id}" formatCode="${escapeXml(BUILTIN_FORMATS[id])}"/>`).join('')
+  const count = declared.size + add.length
+  const empty = new RegExp(`<${prefix}numFmts\\b[^>]*/>`)
+  if (empty.test(styles)) return styles.replace(empty, () => `<${prefix}numFmts count="${count}">${entries}</${prefix}numFmts>`)
+  const existing = new RegExp(`<${prefix}numFmts\\b[^>]*>`)
+  if (existing.test(styles)) return styles.replace(existing, () => `<${prefix}numFmts count="${count}">${entries}`)
+  return styles.replace(open[0], () => `${open[0]}<${prefix}numFmts count="${count}">${entries}</${prefix}numFmts>`)
+}
+
+export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbook> {
+  const x: Xml = new ExcelJS.Workbook()
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  const source = await openXml(bytes)
+  const stylesXml = await source.zip.file('xl/styles.xml')?.async('string') ?? ''
+  const patchedStyles = declareBuiltinNumFmts(stylesXml)
+  if (patchedStyles !== stylesXml) source.zip.file('xl/styles.xml', patchedStyles)
+  await x.xlsx.load(patchedStyles === stylesXml ? bytes : await source.zip.generateAsync({ type: 'uint8array', compression: 'STORE' }))
+  const tableXml = (await Promise.all(source.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
+  const defaultFontXml = elements(stylesXml, 'fonts')[0]?.body ?? ''
+  const defaultFont = elements(defaultFontXml, 'font')[0]?.body ?? ''
+  const themeXml = await source.zip.file('xl/theme/theme1.xml')?.async('string') ?? ''
+  const scheme = elements(themeXml, 'clrScheme')[0]?.body ?? ''
+  const palette = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'].map((tag, i) => {
+    const body = elements(scheme, tag)[0]?.body ?? ''
+    return elements(body, 'srgbClr')[0]?.attrs.val ?? elements(body, 'sysClr')[0]?.attrs.lastClr ?? themes[i]
+  })
+  const sheetXml = new Map(await Promise.all(source.sheets.filter(s => s.path).map(async s => [s.name, await source.zip.file(s.path)!.async('string')] as const)))
+  const calc = elements(source.workbook, 'calcPr')[0]?.attrs ?? {}
+  const meta = metadata(x)
+  // Native charts (DrawingML) per sheet name; merged with the sidecar's chart definitions below.
+  const nativeCharts = new Map<string, NativeChart[]>()
+  for (const s of source.sheets) if (s.path) { const list = await readSheetCharts(source.zip, s.path).catch(() => []); if (list.length) nativeCharts.set(s.name, list) }
+  // Cellar PivotTable definitions (sidecar), resolved once every sheet exists.
+  const pendingPivots: { sheet: Sheet; pivots: Xml[] }[] = []
+  const wb = new Workbook({ empty: true })
+  // ExcelJS hands the same style model object to cells sharing an xf: convert + intern it once.
+  const styleIds = new WeakMap<object, number>()
+  const styleIdFor = (style: Xml): number => {
+    if (!style || typeof style !== 'object') return wb.styles.intern(fromExcelStyle(style, palette))
+    let id = styleIds.get(style)
+    if (id === undefined) styleIds.set(style, (id = wb.styles.intern(fromExcelStyle(style, palette))))
+    return id
+  }
+  // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
+  wb.loadWithoutRollback(() => {
+    wb.setWorkbookProps({ ...wb.props, title: x.title || undefined, author: x.creator || undefined, defaultFont: { name: elements(defaultFont, 'name')[0]?.attrs.val ?? 'Calibri', size: Number(elements(defaultFont, 'sz')[0]?.attrs.val ?? 11) }, calcMode: calc.calcMode === 'manual' ? 'manual' : 'automatic', ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
+    for (const ws of x.worksheets as Xml[]) {
+      if (meta && ws.state === 'veryHidden' && ws.getCell('A1').value === META_MARKER) continue
+      const extra = meta?.sheets[ws.name]
+      const rawXml = sheetXml.get(ws.name) ?? ''
+      // Raw <c> elements matter only for a few cases (date caches, "" formula results, array and
+      // dynamic-array formulas). Index them lazily: regex-parsing every cell of a 4M-cell sheet up
+      // front (plus a RegExp per cell) cost seconds on large imports.
+      let rawIndex: Map<string, { a: string; body: string }> | null = null
+      const indexRaw = () => {
+        // One pass, no per-element attribute parsing: keep each <c>'s attribute text + body.
+        const m = new Map<string, { a: string; body: string }>()
+        for (const c of rawXml.matchAll(/<(?:[\w.-]+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?c\s*>)/g)) {
+          const a = c[1], i = a.indexOf('r="')
+          if (i >= 0 && (i === 0 || /\s/.test(a[i - 1]))) m.set(a.slice(i + 3, a.indexOf('"', i + 3)), { a, body: c[2] ?? '' })
+        }
+        return m
+      }
+      const rawCell = (address: string) => {
+        const hit = (rawIndex ??= indexRaw()).get(address)
+        return hit && { attrs: attributes(hit.a), body: hit.body }
+      }
+      const dynamicCells = rawXml.includes(' cm="') ? [...rawXml.matchAll(/<c\b(?=[^>]*\bcm=")([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map(m => ({ attrs: attributes(m[1]), body: m[2] ?? '' })) : []
+      const formulaLinks = new Map<string, { target: string; tooltip?: string }>()
+      // ExcelJS changes formula cells with hyperlink relationships into its
+      // HyperlinkValue type. Restore their formula model before shared-formula
+      // translation, retaining links independently (as the Cellar model does).
+      for (const row of ws._rows) if (row) for (const c of row._cells) if (c?.hyperlink && (c.model.formula || c.model.sharedFormula)) {
+        const model = c.model, value = c.value
+        formulaLinks.set(c.address, { target: c.hyperlink, tooltip: value.tooltip })
+        c.value = { ...(model.formula ? { formula: model.formula } : { sharedFormula: model.sharedFormula }), result: value.text, shareType: model.shareType, ref: model.ref }
+      }
+      const sheet = new Sheet(newId('sheet'), ws.name)
+      nativeExtras.set(sheet, { protection: clone(ws.sheetProtection), protectionAttributes: elements(rawXml, 'sheetProtection')[0]?.attrs, state: ws.state, dynamic: dynamicCells.map(c => c.attrs.r), dynamicRanges: Object.fromEntries(dynamicCells.map(c => [c.attrs.r, elements(c.body, 'f')[0]?.attrs.ref])), ...(extra?.native ?? {}) })
+      wb.insertSheet(sheet)
+      const view = ws.views?.[0] ?? {}, p = sheet.props
+      p.hidden = ws.state !== 'visible'; p.tabColor = color(ws.properties.tabColor, palette)
+      p.defaultColWidth = ws.properties.defaultColWidth ? charsToPixels(ws.properties.defaultColWidth) : 64
+      p.defaultRowHeight = (ws.properties.defaultRowHeight ?? 15) * 4 / 3
+      p.zoom = (view.zoomScale ?? 100) / 100
+      p.showGridlines = view.showGridLines !== false; p.showHeaders = view.showRowColHeaders !== false; p.rightToLeft = view.rightToLeft
+      if (view.state === 'frozen') p.freeze = { rows: view.ySplit ?? 0, cols: view.xSplit ?? 0 }
+      for (const c of ws.columns ?? []) {
+        const i = c.number - 1
+        if (c.width !== undefined) wb.setColWidth(sheet.id, i, charsToPixels(c.width))
+        if (c.hidden) wb.setColHidden(sheet.id, i, true)
+        const sid = wb.styles.intern(fromExcelStyle(c.style, palette)); if (sid) wb.setColStyle(sheet.id, i, sid)
+        addGroup(p.colGroups, i, c.outlineLevel, c.collapsed)
+      }
+      // Iterate only allocated sparse rows/cells, including null styled cells.
+      // eachRow skips empty rows with height/hidden/style; includeEmpty expands
+      // a million rows for a single XFD1048576 cell. Neither is appropriate here.
+      ws._rows.forEach((row: Xml) => {
+        if (!row) return
+        const n = row.number
+        if (row.height !== undefined) wb.setRowHeight(sheet.id, n - 1, row.height * 4 / 3)
+        if (row.hidden) wb.setRowHidden(sheet.id, n - 1, true)
+        const sid = wb.styles.intern(fromExcelStyle(row.style, palette)); if (sid) wb.setRowStyle(sheet.id, n - 1, sid)
+        addGroup(p.rowGroups, n - 1, row.outlineLevel, row.collapsed)
+        row._cells.forEach((c: Xml) => {
+          if (!c) return
+          const col = c.col
+          if (c.type === ExcelJS.ValueType.Merge) return
+          const v = c.value, formula = c.formula
+          let value = scalar(v)
+          // ExcelJS's JS Date conversion collapses serial 60 and misinterprets
+          // pre-March-1900 dates. Read numeric caches directly from OOXML.
+          const isDate = v instanceof Date || v?.result instanceof Date
+          const raw = isDate || (formula && value === null) || v?.shareType === 'array' ? rawCell(c.address) : undefined
+          const numeric = isDate && raw ? elements(raw.body, 'v')[0]?.body : undefined
+          if (isDate && numeric !== undefined) value = Number(numeric) + (x.properties.date1904 ? 1462 : 0)
+          // ExcelJS drops an empty string cache (<c t="str"><f>…</f><v></v></c>) of a formula
+          // returning "", which would otherwise read back as blank/0.
+          if (formula && value === null && raw?.attrs.t === 'str') value = ''
+          wb.setCell(sheet.id, n - 1, col - 1, { value, formula: formula ? modelFormula(formula) : undefined,
+            arrayRange: v?.shareType === 'array' && v.ref && !raw?.attrs.cm ? parseRange(v.ref) ?? undefined : undefined,
+            styleId: styleIdFor(c.style) || undefined })
+          if (c.note) wb.setComment(sheet.id, n - 1, col - 1, { text: typeof c.note === 'string' ? c.note : (c.note.texts ?? []).map((t: Xml) => t.text).join(''), author: c.note.author })
+          if (c.hyperlink) wb.setHyperlink(sheet.id, n - 1, col - 1, { target: c.hyperlink, tooltip: v?.tooltip })
+          else if (formulaLinks.has(c.address)) wb.setHyperlink(sheet.id, n - 1, col - 1, formulaLinks.get(c.address))
+        })
+      })
+      // Excel caches dynamic-array spill results as plain values. Mark them as
+      // engine-owned spill cells so the anchor formula re-spills instead of
+      // reporting #SPILL! against its own cached output.
+      for (const rc of dynamicCells) {
+        const address = rc.attrs.r
+        if (!rc.attrs.cm || !address) continue
+        const anchor = parseAddress(address)
+        const spill = parseRange(elements(rc.body, 'f')[0]?.attrs.ref ?? '')
+        if (!anchor || !spill) continue
+        for (const a of iterateRange(spill)) {
+          if (a.row === anchor.row && a.col === anchor.col) continue
+          const cell = sheet.getCell(a.row, a.col)
+          if (cell && cell.formula === undefined) cell.spillParent = anchor
+        }
+      }
+      for (const link of elements(rawXml, 'hyperlink')) {
+        const range = parseRange(link.attrs.ref)
+        if (!range) continue
+        const ref = formatAddress(range.start)
+        const target = link.attrs.location !== undefined ? '#' + link.attrs.location : formulaLinks.get(ref)?.target ?? ws.getCell(ref).hyperlink
+        if (target) for (const a of iterateRange(range)) wb.setHyperlink(sheet.id, a.row, a.col, { target, tooltip: link.attrs.tooltip })
+      }
+      p.merges = (ws.model.merges ?? []).map(parseRange).filter(Boolean)
+      p.conditionalFormats = (ws.conditionalFormattings ?? []).map((cf: Xml) => ({ id: newId('cf'), ranges: ranges(cf.ref), rules: cf.rules.map((r: Xml) => ruleFromExcel(r, palette)).filter(Boolean), priority: cf.rules[0]?.priority ?? 1, stopIfTrue: cf.rules[0]?.stopIfTrue }))
+      const rawCF = elements(rawXml, 'conditionalFormatting')
+      p.conditionalFormats.forEach((cf, i) => {
+        const rules = rawCF[i] ? elements(rawCF[i].body, 'cfRule') : []
+        cf.stopIfTrue = rules[0]?.attrs.stopIfTrue === '1'
+        if (!cf.rules.length) cf.rules = rules.map(r => ruleFromExcel(r.attrs, palette)).filter((r): r is ConditionalFormatRule => !!r)
+      })
+      p.dataValidations = elements(rawXml, 'dataValidation').map(v => {
+        const d = v.attrs
+        return { id: newId('dv'), ranges: ranges(d.sqref ?? ''), type: (!d.type || d.type === 'none' ? 'any' : d.type) as SheetProps['dataValidations'][number]['type'], operator: d.operator as SheetProps['dataValidations'][number]['operator'], formulas: ['formula1', 'formula2'].flatMap(tag => { const f = elements(v.body, tag)[0]; return f ? [d.type === 'list' ? ((s: string) => s.startsWith('=') ? ruleFormulaFromFile(s) : s)(listSourceFromFile(unescapeXml(f.body))) : ruleFormulaFromFile(unescapeXml(f.body))] : [] }), allowBlank: d.allowBlank === '1' || d.allowBlank === 'true', showDropdown: d.showDropDown === undefined ? undefined : d.showDropDown !== '1', errorTitle: d.errorTitle, errorMessage: d.error, errorStyle: d.errorStyle as SheetProps['dataValidations'][number]['errorStyle'], promptTitle: d.promptTitle, prompt: d.prompt }
+      })
+      if (ws.autoFilter) {
+        const ref = typeof ws.autoFilter === 'string' ? ws.autoFilter : `${typeof ws.autoFilter.from === 'string' ? ws.autoFilter.from : formatAddress({ row: ws.autoFilter.from.row - 1, col: ws.autoFilter.from.column - 1 })}:${typeof ws.autoFilter.to === 'string' ? ws.autoFilter.to : formatAddress({ row: ws.autoFilter.to.row - 1, col: ws.autoFilter.to.column - 1 })}`
+        const range = parseRange(ref); if (range) p.autoFilter = { range, columns: {} }
+      }
+      const rawFilter = elements(rawXml, 'autoFilter')[0]
+      if (p.autoFilter && rawFilter) {
+        for (const filter of elements(rawFilter.body, 'filterColumn')) {
+          const custom = elements(filter.body, 'customFilter'), top = elements(filter.body, 'top10')[0]?.attrs
+          p.autoFilter.columns[p.autoFilter.range.start.col + Number(filter.attrs.colId)] = {
+            ...(custom.length ? { custom: custom.map(c => ({ operator: c.attrs.operator ?? 'equal', value: c.attrs.val })) } : {}),
+            ...(top ? { top10: { top: top.top !== '0', percent: top.percent === '1', value: Number(top.val) } } : {}),
+            ...(elements(filter.body, 'filter').length ? { values: elements(filter.body, 'filter').map(c => c.attrs.val) } : {})
+          }
+        }
+        const sort = elements(rawFilter.body, 'sortCondition')
+        if (sort.length) p.autoFilter.sort = sort.flatMap(s => { const r = parseRange(s.attrs.ref); return r ? [{ col: r.start.col, descending: s.attrs.descending === '1' }] : [] })
+      }
+      p.tables = ws.getTables().map((table: Xml) => {
+        const t = table.table, style = t.style ?? {}
+        return { id: newId('table'), name: t.name, range: parseRange(t.tableRef ?? t.ref)!, columns: t.columns.map((c: Xml) => ({ name: c.name, totalsFunction: c.totalsRowFunction, totalsFormula: c.totalsRowFormula, calculatedFormula: c.calculatedColumnFormula })), headerRow: t.headerRow, totalsRow: t.totalsRow, styleName: style.theme, showBandedRows: style.showRowStripes, showBandedColumns: style.showColumnStripes, showFirstColumn: style.showFirstColumn, showLastColumn: style.showLastColumn }
+      }).filter((t: Xml) => t.range)
+      const prot = ws.sheetProtection
+      if (prot) p.protection = { enabled: !!prot.sheet, passwordHash: prot.hashValue ?? elements(rawXml, 'sheetProtection')[0]?.attrs.password, allowFormatCells: prot.formatCells, allowInsertRows: prot.insertRows, allowDeleteRows: prot.deleteRows, allowSort: prot.sort, allowAutoFilter: prot.autoFilter, allowSelectLockedCells: prot.selectLockedCells }
+      p.print = printFromSheet(ws.pageSetup, ws.headerFooter, rawXml, { xml: source.workbook, sheetIndex: source.sheets.findIndex(s => s.name === ws.name) })
+      for (const im of ws.getImages()) {
+        const image = x.getImage(im.imageId), a = im.range
+        if (!image || !a?.tl) continue
+        const from = { row: a.tl.nativeRow, col: a.tl.nativeCol, dx: a.tl.nativeColOff / 9525, dy: a.tl.nativeRowOff / 9525 }
+        const to = a.br ? { row: a.br.nativeRow, col: a.br.nativeCol, dx: a.br.nativeColOff / 9525, dy: a.br.nativeRowOff / 9525 } : { ...from, dx: (from.dx ?? 0) + (a.ext?.width ?? 64), dy: (from.dy ?? 0) + (a.ext?.height ?? 64) }
+        const src = image.base64 ?? `data:image/${image.extension};base64,${bytesBase64(new Uint8Array(image.buffer))}`
+        p.images.push({ id: newId('image'), src: src.startsWith('data:') ? src : `data:image/${image.extension};base64,${src}`, anchor: { from, to }, name: image.name })
+      }
+      // Cellar-only picture metadata (stacking order, name, alt text) rides in the sidecar, matched
+      // to the native drawing by its bytes: pictures replaced or added in Excel keep their own state,
+      // and native anchors stay authoritative.
+      if (Array.isArray(extra?.imageMeta) && p.images.length) {
+        const used = new Set<number>()
+        const hashes = p.images.map(im => fingerprint(im.src.slice(im.src.indexOf(',') + 1)))
+        extra.imageMeta.forEach((m: Xml, i: number) => {
+          const k = hashes[i] === m?.hash && !used.has(i) ? i : hashes.findIndex((h, j) => h === m?.hash && !used.has(j))
+          if (k < 0 || !m) return
+          used.add(k)
+          const im = p.images[k]
+          if (typeof m.z === 'number') im.z = m.z
+          if (typeof m.name === 'string') im.name = m.name
+          if (typeof m.alt === 'string') im.alt = m.alt
+
+        })
+      }
+      if (extra) {
+        // Sidecar contains only fields ExcelJS cannot faithfully express. Native
+        // cells/layout remain authoritative when edited by another application.
+        const actual = signatures(rawXml, tableXml, stylesXml, source.workbook)
+        const allowed = new Set(['charts', 'rowGroups', 'colGroups', 'dataValidations', 'tables', 'conditionalFormats', 'protection', 'autoFilter', 'print'])
+        for (const [k, v] of Object.entries(extra.props ?? {})) if (allowed.has(k) && (!extra.signatures?.[k] || extra.signatures[k] === actual[k])) (p as Xml)[k] = clone(v)
+        if (Array.isArray(extra.props?.pivots)) pendingPivots.push({ sheet, pivots: extra.props.pivots })
+        for (const [key, comment] of extra.comments ?? []) if (sheet.comments.get(key)?.text === comment.text) sheet.comments.set(key, comment)
+        for (const [key, link] of extra.links ?? []) if (sheet.hyperlinks.get(key)?.target === link.target) sheet.hyperlinks.set(key, link)
+      }
+      // Charts: native parts are authoritative for position (and content when edited in Excel).
+      const native = nativeCharts.get(ws.name) ?? []
+      if (native.length || p.charts.some(c => (c as Xml).nativeName)) p.charts = mergeCharts(native, p.charts as Xml[], () => newId('chart'))
+      // Sparklines: native x14 worksheet extension.
+      const sparks = sparklinesFromXml(rawXml, a => color({ argb: a.rgb, theme: a.theme === undefined ? undefined : Number(a.theme), tint: a.tint ? Number(a.tint) : undefined, indexed: a.indexed === undefined ? undefined : Number(a.indexed) }, palette))
+      if (sparks.length) p.sparklines = sparks
+      wb.setSheetProp(sheet.id, 'merges', [...p.merges])
+    }
+    // Pivot sources are saved by sheet name; map them back to the new sheet ids.
+    for (const { sheet, pivots } of pendingPivots) {
+      // Each saved definition is validated on its own; a malformed one is skipped, not fatal.
+      const list = pivots.flatMap((pv) => {
+        const def = sanitizePivotDef(pv, (name) => wb.getSheetByName(name)?.id)
+        if (!def) console.warn('Skipping an invalid PivotTable definition in the Cellar metadata of', sheet.name)
+        return def ? [def] : []
+      })
+      if (list.length) wb.setSheetProp(sheet.id, 'pivots', list)
+    }
+    if (!wb.sheets.length) wb.insertSheet(new Sheet(newId('sheet'), 'Sheet1'))
+    const nativeNames = elements(source.workbook, 'definedName').filter(n => !n.attrs.name.startsWith('_xlnm.')).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment }))
+    wb.setNames(nativeNames)
+  })
+  wb.clearHistory()
+  wb.engine?.rebuild()
+  return wb
+}
+
+export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
+  const x: Xml = new ExcelJS.Workbook()
+  // One ExcelJS style model per distinct style (ExcelJS itself shares them between cells).
+  const excelStyles = new Map<number, Xml>()
+  const excelStyle = (id: number): Xml => {
+    let st = excelStyles.get(id)
+    if (!st) excelStyles.set(id, (st = toExcelStyle(wb.styles.get(id))))
+    return st
+  }
+  x.creator = wb.props.author ?? 'Cellar'; x.title = wb.props.title ?? ''
+  x.calcProperties = { calcMode: wb.props.calcMode === 'automatic' ? 'auto' : 'manual', fullCalcOnLoad: wb.props.calcMode !== 'manual', ...(wb.props.iterativeCalc ? { iterate: wb.props.iterativeCalc.enabled, iterateCount: wb.props.iterativeCalc.maxIterations, iterateDelta: wb.props.iterativeCalc.maxChange } : {}) }
+  const bigSheets = new Map<Sheet, CellSnapshot>()
+  const imageZOf = new Map<Sheet, (number | undefined)[]>()
+  const chartCounter = { chart: 0, drawing: 100 }
+  const exportCo = new Cooperative()
+  const tableRefs = new Map<string, SheetProps['tables'][number]>()
+  const meta: Metadata = { props: clone(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
+  for (const sheet of wb.sheets) {
+    const p = sheet.props
+    const ws = x.addWorksheet(sheet.name, { state: p.hidden ? 'hidden' : 'visible', properties: { defaultRowHeight: p.defaultRowHeight * 3 / 4, defaultColWidth: pixelsToChars(p.defaultColWidth), tabColor: p.tabColor ? argb(p.tabColor) : undefined } })
+    ws.views = [{ state: p.freeze ? 'frozen' : 'normal', xSplit: p.freeze?.cols, ySplit: p.freeze?.rows, zoomScale: Math.round(p.zoom * 100), showGridLines: p.showGridlines, showRowColHeaders: p.showHeaders, rightToLeft: p.rightToLeft }]
+    for (const [i, width] of sheet.colWidths) ws.getColumn(i + 1).width = pixelsToChars(width)
+    for (const [i, height] of sheet.rowHeights) ws.getRow(i + 1).height = height * 3 / 4
+    for (const i of sheet.hiddenCols) ws.getColumn(i + 1).hidden = true
+    for (const i of sheet.hiddenRows) ws.getRow(i + 1).hidden = true
+    for (const [i, sid] of sheet.colStyles) ws.getColumn(i + 1).style = toExcelStyle(wb.styles.get(sid))
+    for (const [i, sid] of sheet.rowStyles) ws.getRow(i + 1).style = toExcelStyle(wb.styles.get(sid))
+    for (const group of p.rowGroups) for (let i = group.start; i <= group.end; i++) ws.getRow(i + 1).outlineLevel = group.level
+    for (const group of p.colGroups) for (let i = group.start; i <= group.end; i++) ws.getColumn(i + 1).outlineLevel = group.level
+    // ExcelJS otherwise omits empty rows containing only hidden/style/outline.
+    for (const row of ws._rows) if (row && !row.height && (row.hidden || row.outlineLevel || Object.keys(row.style).length)) row.height = p.defaultRowHeight * 3 / 4
+    // Large sheets: no ExcelJS cell objects (they need ~1 KB each and ran out of memory at 4M
+    // cells). Capture a consistent snapshot now; <sheetData> is streamed after writeBuffer.
+    const big = sheet.cells.size > exportLimits.largeSheetCells
+    if (big) bigSheets.set(sheet, snapshotCells(sheet))
+    if (!big) for (const [key, cell] of sheet.cells) {
+      const a = keyToAddress(key), c = ws.getCell(a.row + 1, a.col + 1)
+      c.value = cell.formula !== undefined ? { formula: excelFormula(cell.formula), result: excelValue(cell.value) ?? undefined, ...(cell.arrayRange ? { shareType: 'array', ref: formatRange(cell.arrayRange) } : {}) } : excelValue(cell.value)
+      c.style = excelStyle(sheet.styleIdAt(a.row, a.col))
+    }
+    for (const [key, note] of sheet.comments) {
+      const a = keyToAddress(key)
+      ws.getCell(a.row + 1, a.col + 1).note = { texts: [{ text: note.text }], author: note.author ?? 'Cellar' }
+    }
+    if (!big) for (const [key, link] of sheet.hyperlinks) {
+      const a = keyToAddress(key), c = ws.getCell(a.row + 1, a.col + 1)
+      if (!sheet.getCell(a.row, a.col)?.formula) c.value = { text: c.value === null ? link.target : String(scalar(c.value)), hyperlink: link.target, tooltip: link.tooltip }
+    }
+    for (const merge of p.merges) ws.mergeCells(formatRange(merge))
+    for (const cf of p.conditionalFormats) ws.addConditionalFormatting({ ref: cf.ranges.map(formatRange).join(' '), rules: cf.rules.map((r, i) => ({ ...ruleToExcel(r, formatRange(cf.ranges[0])), priority: cf.priority + i, stopIfTrue: cf.stopIfTrue })) })
+    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : ruleFormulaToFile(f)), allowBlank: dv.allowBlank, showErrorMessage: !!dv.errorMessage, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
+    if (p.autoFilter) ws.autoFilter = formatRange(p.autoFilter.range)
+    for (const t of p.tables) {
+      const start = t.range.start, end = t.range.end
+      const rows: Xml[] = []
+      if (big) {
+        rows.push(Array.from({ length: end.col - start.col + 1 }, () => null))
+        tableRefs.set(t.name, t)
+      } else for (let r = start.row + (t.headerRow ? 1 : 0); r <= end.row - (t.totalsRow ? 1 : 0); r++) rows.push(Array.from({ length: end.col - start.col + 1 }, (_, c) => ws.getCell(r + 1, start.col + c + 1).value))
+      ws.addTable({ name: t.name, ref: formatAddress(start), headerRow: t.headerRow, totalsRow: t.totalsRow, columns: t.columns.map(c => ({ name: c.name, totalsRowFunction: c.totalsFunction, totalsRowFormula: c.totalsFormula, calculatedColumnFormula: c.calculatedFormula })), rows, style: { theme: t.styleName ?? 'TableStyleMedium2', showRowStripes: t.showBandedRows, showColumnStripes: t.showBandedColumns, showFirstColumn: t.showFirstColumn, showLastColumn: t.showLastColumn } })
+    }
+    if (p.protection?.enabled) {
+      const q = p.protection
+      ws.sheetProtection = { ...(nativeExtras.get(sheet)?.protection ?? {}), sheet: true, formatCells: q.allowFormatCells, insertRows: q.allowInsertRows, deleteRows: q.allowDeleteRows, sort: q.allowSort, autoFilter: q.allowAutoFilter, selectLockedCells: q.allowSelectLockedCells }
+      // A hash alone lacks salt/algorithm. Do not invent a password; retain in sidecar.
+    }
+    if (p.print) {
+      const q = p.print
+      ws.pageSetup = excelPageSetup(q, ws.pageSetup)
+      ws.headerFooter = excelHeaderFooter(q)
+    }
+    const imageMeta: { hash: string; z?: number; name?: string; alt?: string }[] = []
+    for (const image of p.images) {
+      const match = /^data:image\/(png|jpeg|jpg|gif);base64,/.exec(image.src)
+      if (!match) continue
+      imageMeta.push({ hash: fingerprint(image.src.slice(image.src.indexOf(',') + 1)), z: image.z, name: image.name, alt: image.alt })
+      const id = x.addImage({ base64: image.src, extension: match[1] === 'jpg' ? 'jpeg' : match[1] })
+      const anchor = (a: typeof image.anchor.from) => ({ nativeCol: a.col, nativeRow: a.row, nativeColOff: Math.round((a.dx ?? 0) * 9525), nativeRowOff: Math.round((a.dy ?? 0) * 9525) })
+      ws.addImage(id, { tl: anchor(image.anchor.from), br: anchor(image.anchor.to), editAs: 'oneCell' })
+    }
+    const unsupported: Partial<SheetProps> = { charts: p.charts, rowGroups: p.rowGroups, colGroups: p.colGroups, dataValidations: p.dataValidations, tables: p.tables, conditionalFormats: p.conditionalFormats, protection: p.protection, print: p.print }
+    if (p.autoFilter) unsupported.autoFilter = p.autoFilter
+    // PivotTable reports are written as values; the definition rides in the sidecar (source by sheet name).
+    if (p.pivots?.length) (unsupported as Xml).pivots = p.pivots.map((pv) => ({ ...clone(pv), source: { ...clone(pv.source), sheetId: wb.getSheet(pv.source.sheetId)?.name ?? '' } }))
+    imageZOf.set(sheet, imageMeta.map(m => m.z))
+    meta.sheets[sheet.name] = { props: unsupported, comments: [...sheet.comments], links: [...sheet.hyperlinks], native: nativeExtras.get(sheet), ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
+  }
+  // Range names are native; formula/scoped names are retained in the sidecar.
+  for (const n of wb.names) if (!n.scopeSheetId && /!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?$/i.test(n.formula)) x.definedNames.add(n.formula, n.name)
+  let name = '_Cellar_Metadata', suffix = 1
+  while (x.getWorksheet(name)) name = `_Cellar_Metadata_${suffix++}`
+  const sidecar = x.addWorksheet(name, { state: 'veryHidden' })
+  sidecar.getCell('A1').value = META_MARKER
+  const json = JSON.stringify(meta)
+  for (let i = 0; i < json.length; i += 30000) sidecar.getCell(2 + Math.floor(i / 30000), 1).value = json.slice(i, i + 30000)
+  // Probe every interned style (a few dozen) rather than scanning 4M cells for the ones in use.
+  const probeStyles = bigSheets.size ? wb.styles.all().map((_, id) => id).filter(id => id) : []
+  probeStyles.forEach((id, i) => { const c = sidecar.getCell(i + 1, 2); c.value = 0; c.style = excelStyle(id) })
+  const output = await openXml(new Uint8Array(await x.xlsx.writeBuffer()))
+  // style id -> cellXfs index, read back from the probe cells
+  const xfOf = new Map<number, number>([[0, 0]])
+  if (probeStyles.length) {
+    const sidecarXml = await output.zip.file(output.sheets.find(s => s.name === name)!.path)!.async('string')
+    for (const m of sidecarXml.matchAll(/<c\b[^>]*\br="B(\d+)"[^>]*>/g)) {
+      const id = probeStyles[Number(m[1]) - 1]
+      if (id !== undefined) xfOf.set(id, Number(/\bs="(\d+)"/.exec(m[0])?.[1] ?? 0))
+    }
+  }
+  // Tables on streamed sheets were given a placeholder row: restore their real ranges.
+  for (const file of tableRefs.size ? output.zip.file(/^xl\/tables\/[^/]+\.xml$/) : []) {
+    const xml = await file.async('string')
+    const t = tableRefs.get(elements(xml, 'table')[0]?.attrs.name ?? '')
+    if (!t) continue
+    const ref = formatRange(t.range)
+    const filterRef = formatRange({ start: t.range.start, end: { row: t.range.end.row - (t.totalsRow ? 1 : 0), col: t.range.end.col } })
+    output.zip.file(file.name, xml.replace(/(<table\b[^>]*?\bref=")[^"]*"/, (_m, a: string) => a + ref + '"').replace(/(<autoFilter\b[^>]*?\bref=")[^"]*"/, (_m, a: string) => a + filterRef + '"'))
+  }
+  const stylesPath = 'xl/styles.xml', nativeStyles = await output.zip.file(stylesPath)!.async('string')
+  const finalStyles = nativeStyles.replace(/(<fonts\b[^>]*>\s*)<font>[\s\S]*?<\/font>/, `$1<font><sz val="${wb.props.defaultFont.size}"/><name val="${escapeXml(wb.props.defaultFont.name)}"/><family val="2"/></font>`)
+  output.zip.file(stylesPath, finalStyles)
+  const finalTables = (await Promise.all(output.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
+  let hasDynamic = false
+  const nativeNames = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}>${escapeXml(excelFormula(n.formula))}</definedName>`).join('')
+  // One _xlnm.Print_Area per sheet listing every area of a multi-area print range.
+  const builtins = printAreaNames(elements(output.workbook, 'definedName').filter(n => n.attrs.name.startsWith('_xlnm.')).map(n => n.source).join(''), wb.sheets.map(s => ({ name: s.name, print: s.props.print })))
+  let bookXml = output.workbook.replace(/<definedNames\b[^>]*>[\s\S]*?<\/definedNames>/g, '').replace(/<definedNames\s*\/>/g, '')
+  // Function replacers throughout: user text such as "$"&A1 escapes to $&quot;, i.e. contains
+  // the special `$&` replacement pattern, which would splice in the matched XML.
+  if (nativeNames || builtins) bookXml = bookXml.replace(/<calcPr\b|<\/workbook>/, m => `<definedNames>${nativeNames}${builtins}</definedNames>${m}`)
+  const iteration = wb.props.iterativeCalc
+  bookXml = bookXml.replace(/<calcPr\b[^>]*\/>/, `<calcPr calcId="171027" calcMode="${wb.props.calcMode === 'manual' ? 'manual' : 'auto'}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${iteration ? ` iterate="${iteration.enabled ? 1 : 0}" iterateCount="${iteration.maxIterations}" iterateDelta="${iteration.maxChange}"` : ''}/>`)
+  output.zip.file('xl/workbook.xml', bookXml)
+  for (const entry of output.sheets) {
+    const sheet = wb.getSheetByName(entry.name)
+    if (!sheet || !entry.path) continue
+    let xml = await output.zip.file(entry.path)!.async('string')
+    // Hyperlinks are relationships, not cell values. ExcelJS's convenience
+    // value coerces linked numbers to strings and cannot link formula cells.
+    if (sheet.hyperlinks.size) {
+      const relPath = entry.path.replace(/([^/]+)$/, '_rels/$1.rels')
+      const oldRels = await output.zip.file(relPath)?.async('string') ?? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+      let relationships = oldRels.replace(/<Relationship\b[^>]*Type="[^"]*\/hyperlink"[^>]*\/>/g, '')
+      const links: string[] = [], rels: string[] = []
+      let i = 0
+      for (const [key, link] of sheet.hyperlinks) {
+        const a = keyToAddress(key), ref = formatAddress(a), id = `rIdCellarLink${i++}`
+        links.push(`<hyperlink ref="${ref}"${link.target.startsWith('#') ? ` location="${escapeXml(link.target.slice(1))}"` : ` r:id="${id}"`}${link.tooltip ? ` tooltip="${escapeXml(link.tooltip)}"` : ''}/>`)
+        if (!link.target.startsWith('#')) rels.push(`<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(link.target)}" TargetMode="External"/>`)
+      }
+      relationships = relationships.replace('</Relationships>', () => rels.join('') + '</Relationships>')
+      output.zip.file(relPath, relationships)
+      const block = `<hyperlinks>${links.join('')}</hyperlinks>`
+      if (/<hyperlinks\b/.test(xml)) xml = xml.replace(/<hyperlinks\b[^>]*>[\s\S]*?<\/hyperlinks>/, () => block)
+      else xml = xml.replace(/<printOptions\b|<pageMargins\b|<pageSetup\b|<headerFooter\b|<drawing\b|<legacyDrawing\b|<tableParts\b|<extLst\b|<\/worksheet>/, m => block + m)
+      xml = xml.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>/g, (cellXml, attrs: string) => {
+        const ref = /\br="([^"]+)"/.exec(attrs)?.[1], a = ref ? parseRange(ref)?.start : undefined
+        if (!a || !sheet.hyperlinks.has(cellKey(a.row, a.col))) return cellXml
+        const cell = sheet.getCell(a.row, a.col)
+        if (!cell || cell.formula || typeof cell.value === 'string' || cell.value === null) return cellXml
+        const type = isError(cell.value) ? 'e' : typeof cell.value === 'boolean' ? 'b' : 'n'
+        const value = isError(cell.value) ? cell.value.code : typeof cell.value === 'boolean' ? Number(cell.value) : cell.value
+        return `<c${attrs.replace(/\s+t="[^"]*"/, '')} t="${type}"><v>${escapeXml(value)}</v></c>`
+      })
+    }
+    xml = xml.replace(/<dataValidation\b([^>]*?)(\/?>)/g, (tag, attrs: string, close: string) => {
+      const ref = /\bsqref="([^"]*)"/.exec(attrs)?.[1]
+      const dv = sheet.props.dataValidations.find(d => d.ranges.some(r => formatRange(r) === ref))
+      return dv?.showDropdown === undefined ? tag : `<dataValidation${attrs} showDropDown="${dv.showDropdown ? 0 : 1}"${close}`
+    })
+    const original = nativeExtras.get(sheet)
+    if (sheet.props.hidden && original?.state === 'veryHidden') bookXml = bookXml.replace(new RegExp(`(<sheet\\b[^>]*name="${escapeXml(sheet.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*state=")hidden("[^>]*>)`), '$1veryHidden$2')
+    if (sheet.props.protection?.enabled && original?.protectionAttributes?.password) xml = xml.replace(/<sheetProtection\b/, `<sheetProtection password="${escapeXml(original.protectionAttributes.password)}"`)
+    const dynamic = new Set<string>(original?.dynamic ?? [])
+    const dynamicRanges: Record<string, string> = { ...(original?.dynamicRanges ?? {}) }
+    const snap = bigSheets.get(sheet)
+    if (!snap) for (const [key, cell] of sheet.cells) {
+      const a = keyToAddress(key)
+      if (cell.formula && !cell.arrayRange && /(?:^|[^A-Z0-9_.])(?:_xlfn\.)?(?:_xlws\.)?(SEQUENCE|FILTER|UNIQUE|SORT|SORTBY|RANDARRAY|TAKE|DROP|TOCOL|TOROW|HSTACK|VSTACK|CHOOSECOLS|CHOOSEROWS|WRAPCOLS|WRAPROWS|EXPAND)\s*\(/i.test(cell.formula)) dynamic.add(formatAddress(a))
+      if (cell.spillParent) {
+        const parent = formatAddress(cell.spillParent), prior = dynamicRanges[parent] ? parseRange(dynamicRanges[parent]) : null
+        dynamic.add(parent)
+        dynamicRanges[parent] = formatRange({ start: cell.spillParent, end: { row: Math.max(a.row, prior?.end.row ?? a.row), col: Math.max(a.col, prior?.end.col ?? a.col) } })
+      }
+    }
+    if (dynamic.size && !snap) xml = xml.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>/g, (cellXml, attrs, body) => {
+      const address = /\br="([^"]+)"/.exec(attrs)?.[1]
+      if (!address || !dynamic.has(address) || !/<f\b/.test(body)) return cellXml
+      hasDynamic = true
+      const range = dynamicRanges[address] ?? address
+      const formula = body.replace(/<f\b[^>]*>/, `<f t="array" ref="${escapeXml(range)}" aca="1">`)
+      return `<c${attrs} cm="1">${formula}</c>`
+    })
+    if (sheet.props.autoFilter) {
+      const f = sheet.props.autoFilter
+      const columns = Object.entries(f.columns).map(([index, filter]) => `<filterColumn colId="${Number(index) - f.range.start.col}">${filter.values ? `<filters>${filter.values.map(v => `<filter val="${escapeXml(isError(v) ? v.code : v ?? '')}"/>`).join('')}</filters>` : ''}${filter.custom ? `<customFilters>${filter.custom.map(c => `<customFilter operator="${escapeXml(c.operator)}" val="${escapeXml(c.value)}"/>`).join('')}</customFilters>` : ''}${filter.top10 ? `<top10 top="${filter.top10.top ? 1 : 0}" percent="${filter.top10.percent ? 1 : 0}" val="${filter.top10.value}"/>` : ''}</filterColumn>`).join('')
+      const sort = f.sort?.length ? `<sortState ref="${formatRange(f.range)}">${f.sort.map(s => `<sortCondition ref="${formatRange({ start: { row: f.range.start.row, col: s.col }, end: { row: f.range.end.row, col: s.col } })}" descending="${s.descending ? 1 : 0}"/>`).join('')}</sortState>` : ''
+      xml = xml.replace(/<autoFilter\b[^>]*(?:\/>|>[\s\S]*?<\/autoFilter>)/, () => `<autoFilter ref="${formatRange(f.range)}">${columns}${sort}</autoFilter>`)
+    }
+    let cfIndex = 0
+    xml = xml.replace(/<conditionalFormatting\b[^>]*>[\s\S]*?<\/conditionalFormatting>/g, block => {
+      const cf = sheet.props.conditionalFormats[cfIndex++]
+      return cf?.stopIfTrue ? block.replace(/<cfRule\b/g, '<cfRule stopIfTrue="1"') : block
+    })
+    xml = spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print)
+    if (sheet.props.charts.length) {
+      // Real DrawingML charts so Excel shows them; the sidecar keeps the full Cellar definition.
+      const res = await writeSheetCharts(output.zip, entry.path, xml, wb, sheet.id, sheet.props.charts, imageZOf.get(sheet) ?? [], chartCounter)
+      xml = res.xml
+      const byId = new Map(res.written.map(w => [w.id, w]))
+      meta.sheets[sheet.name].props.charts = sheet.props.charts.map(c => ({ ...clone(c), nativeName: byId.get(c.id)?.nativeName, nativeHash: byId.get(c.id)?.nativeHash }))
+    }
+    if (sheet.props.sparklines?.length) xml = writeSparklinesXml(xml, sheet.props.sparklines)
+    if (snap) {
+      const sd = /<sheetData\b[^>]*\/>|<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/.exec(xml)!
+      const data = await writeSheetData(snap, { xf: id => xfOf.get(id) ?? 0, nativeRows: nativeRowsFrom(sd[0]), formulaToFile: excelFormula, dynamic, dynamicRanges, co: exportCo })
+      bigSheets.delete(sheet)
+      if (data.hasDynamic) hasDynamic = true
+      const head = xml.slice(0, sd.index).replace(/<dimension\b[^>]*\/>/, `<dimension ref="${data.dimension}"/>`)
+      const tail = xml.slice(sd.index + sd[0].length)
+      const enc = new TextEncoder()
+      output.zip.file(entry.path, concatParts(enc.encode(head), data.parts, enc.encode(tail)))
+      const sig = signatures(head + tail, finalTables, finalStyles, bookXml)
+      sig.rowGroups = fingerprint(data.rowSignature.join('|'))
+      meta.sheets[sheet.name].signatures = sig
+      await exportCo.yieldNow()
+      continue
+    }
+    output.zip.file(entry.path, xml)
+    meta.sheets[sheet.name].signatures = signatures(xml, finalTables, finalStyles, bookXml)
+  }
+  // Rewrite sidecar as inline strings after signatures are known. This avoids
+  // stale Cellar-only properties overwriting changes made later in Excel.
+  const metaEntry = output.sheets.find(s => s.name === name)!
+  const updatedJson = JSON.stringify(meta), rows: string[] = []
+  const inline = (row: number, text: string) => `<row r="${row}"><c r="A${row}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(text)}</t></is></c></row>`
+  rows.push(inline(1, META_MARKER))
+  for (let i = 0; i < updatedJson.length; i += 30000) rows.push(inline(2 + Math.floor(i / 30000), updatedJson.slice(i, i + 30000)))
+  const metaXml = await output.zip.file(metaEntry.path)!.async('string')
+  output.zip.file(metaEntry.path, metaXml.replace(/<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/, () => `<sheetData>${rows.join('')}</sheetData>`))
+  output.zip.file('xl/workbook.xml', bookXml)
+  if (hasDynamic) {
+    output.zip.file('xl/metadata.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xlrd="http://schemas.microsoft.com/office/spreadsheetml/2017/richdata" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>')
+    const relsPath = 'xl/_rels/workbook.xml.rels'
+    const rels = await output.zip.file(relsPath)!.async('string')
+    output.zip.file(relsPath, rels.replace('</Relationships>', '<Relationship Id="rIdCellarMetadata" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata" Target="metadata.xml"/></Relationships>'))
+    const types = await output.zip.file('[Content_Types].xml')!.async('string')
+    output.zip.file('[Content_Types].xml', types.replace('</Types>', '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/></Types>'))
+  }
+  // Large outputs: compress with JSZip's streaming worker so the event loop keeps turning.
+  return output.zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', streamFiles: exportCo.yields > 0 })
+}
+
+/**
+ * List-validation sources. Cellar stores a reference/expression as `=A1:A5` and a literal list as
+ * `Yes,No`; OOXML stores the reference without `=` and the literal as a quoted string `"Yes,No"`.
+ */
+export function listSourceFromFile(raw: string): string {
+  const t = raw.trim()
+  if (/^"[\s\S]*"$/.test(t)) return t.slice(1, -1).replace(/""/g, '"')
+  return t.startsWith('=') ? t : '=' + t
+}
+export function listSourceToFile(source: string): string {
+  const t = source.trim()
+  if (t.startsWith('=')) return t.slice(1).trim()
+  const literal = /^"[\s\S]*"$/.test(t) ? t.slice(1, -1).replace(/""/g, '"') : t
+  return '"' + literal.replace(/"/g, '""') + '"'
+}

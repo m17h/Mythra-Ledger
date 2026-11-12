@@ -5,7 +5,9 @@
  */
 import { useRef, useState } from 'react'
 import { formatAddress, parseSheetRange, type CellAddress } from '@core/model/address'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
+import { after, docCall, isPromise } from '../host/route'
+import type * as cmdTypes from '@core/commands'
 import { parseNumber } from '@core/engine'
 import { useDoc } from '../state/doc'
 import { Field, Modal } from '../dialogs/Modal'
@@ -30,7 +32,7 @@ export function GoalSeekDialog(): React.JSX.Element {
   const [toText, setToText] = useState('')
   const [byText, setByText] = useState('')
   const [error, setError] = useState('')
-  const [status, setStatus] = useState<{ req: cmd.GoalSeekRequest; res: cmd.GoalSeekResult } | null>(null)
+  const [status, setStatus] = useState<{ req: cmdTypes.GoalSeekRequest; res: cmdTypes.GoalSeekResult } | null>(null)
   const done = useRef(false)
 
   if (status) {
@@ -75,12 +77,15 @@ export function GoalSeekDialog(): React.JSX.Element {
     if (typeof by === 'string') return fail(by)
     const target = parseNumber(toText)
     if (target === null) return fail('Invalid value: To value must be a number.')
-    const req: cmd.GoalSeekRequest = { sheetId: set.sheetId, setCell: set.cell, target, changingSheetId: by.sheetId, changingCell: by.cell }
+    const req: cmdTypes.GoalSeekRequest = { sheetId: set.sheetId, setCell: set.cell, target, changingSheetId: by.sheetId, changingCell: by.cell }
     const wb = useDoc.getState().workbook
-    const problem = cmd.validateGoalSeek(wb, req)
-    if (problem) return fail(problem)
+    // Validation and the iteration read/evaluate the whole document (on the host when it runs).
     try {
-      setStatus({ req, res: cmd.goalSeek(wb, req) })
+      const done = after(docCall(wb, 'cmd', 'validateGoalSeek', cmd.validateGoalSeek, [req], true), (problem) => {
+        if (problem) return fail(problem)
+        return after(docCall(wb, 'cmd', 'goalSeek', cmd.goalSeek, [req]), (res) => { setStatus({ req, res }) })
+      })
+      if (isPromise(done)) done.catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)))
     } catch (e) {
       return fail(e instanceof Error ? e.message : String(e))
     }

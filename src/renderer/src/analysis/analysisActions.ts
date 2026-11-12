@@ -3,14 +3,16 @@
  * to the core UI commands so the ribbon, keyboard and menus dispatch through `run(id)`.
  */
 import { create } from 'zustand'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
+import { after, docCall, isPromise } from '../host/route'
+import { hostFor } from '../host/current'
+import type * as cmdTypes from '@core/commands'
 import type { PivotDef } from '@core/pivot/types'
-import { MAX_COLS } from '@core/model/address'
+import { changedRangeIntersects } from '../grid/changeIntersection'
 import { register } from '../commands/registry'
 import { useDoc, onDocChange } from '../state/doc'
 import { useUi } from '../state/ui'
 import { selectRange } from '../commands/nav'
-import { openInsertFunction } from './FunctionDialogs'
 
 /** Fields-pane visibility: the pane opens while a pivot cell is selected unless the user closed it. */
 export const useAnalysis = create<{ fieldListHidden: boolean }>(() => ({ fieldListHidden: false }))
@@ -71,13 +73,20 @@ export function lastPivot(): { sheetId: string; pivot: PivotDef } | null {
 
 function flashFill(): void {
   const { wb, sheetId, sel } = ctx()
-  try {
-    const r = cmd.flashFill(wb, sheetId, sel.active)
-    if (r.range) selectRange(r.range, r.range.start)
-    useUi.getState().set({ status: `Flash Fill changed ${r.filled.length} cell${r.filled.length === 1 ? '' : 's'}` })
-  } catch (e) {
-    if (e instanceof cmd.FlashFillError) void useUi.getState().showMessage('Cellar', e.message)
+  const failed = (e: unknown) => {
+    // FlashFillError (or its message from the host) is a user-facing explanation.
+    if (e instanceof cmd.FlashFillError || (hostFor(wb) && e instanceof Error)) void useUi.getState().showMessage('Cellar', e.message)
     else report(e)
+  }
+  try {
+    const r$ = docCall(wb, 'cmd', 'flashFill', cmd.flashFill, [sheetId, sel.active])
+    const done = after(r$, (r) => {
+      if (r.range) selectRange(r.range, r.range.start)
+      useUi.getState().set({ status: `Flash Fill changed ${r.filled.length} cell${r.filled.length === 1 ? '' : 's'}` })
+    })
+    if (isPromise(done)) done.catch(failed)
+  } catch (e) {
+    failed(e)
   }
 }
 
@@ -124,29 +133,50 @@ async function refreshOne(sheetId: string, pivot: PivotDef): Promise<void> {
  */
 const autoQueue = new Map<string, { sheetId: string; id: string }>()
 let autoToken: object | null = null
+let autoWorkbook: ReturnType<typeof useDoc.getState>['workbook'] | null = null
 let autoTimer: ReturnType<typeof setTimeout> | null = null
+let autoInstalled = false
+function clearAutoRefresh(): void {
+  autoQueue.clear()
+  autoToken = null
+  autoWorkbook = null
+  if (autoTimer) clearTimeout(autoTimer)
+  autoTimer = null
+}
 function installAutoRefresh(): void {
+  if (autoInstalled) return
+  autoInstalled = true
+  useDoc.subscribe((state, previous) => {
+    if (state.workbook !== previous.workbook) clearAutoRefresh()
+  })
   onDocChange((cs, wb) => {
     if (cs.origin === 'undo' || cs.origin === 'redo' || cs.origin === 'import' || cs.origin === 'system') return
     if (!cs.cells.size) return
+    if (autoWorkbook !== wb) {
+      clearAutoRefresh()
+      autoWorkbook = wb
+    }
     let any = false
-    for (const [sheetId, keys] of cs.cells) {
-      const cells = [...keys].map((k) => ({ row: Math.floor(k / MAX_COLS), col: k % MAX_COLS }))
-      for (const p of cmd.pivotsReading(wb, sheetId, cells)) {
-        if (!p.pivot.autoRefresh) continue
-        autoQueue.set(p.pivot.id, { sheetId: p.sheetId, id: p.pivot.id })
-        any = true
-      }
+    // Discover consumers before looking at keys: a sort can change millions of cells.
+    for (const p of cmd.allPivots(wb)) {
+      if (!p.pivot.autoRefresh || p.pivot.source.broken) continue
+      const keys = cs.cells.get(p.pivot.source.sheetId)
+      const exclude = p.sheetId === p.pivot.source.sheetId ? p.pivot.output : undefined
+      if (!keys || !changedRangeIntersects(keys, p.pivot.source.range, exclude)) continue
+      autoQueue.set(p.pivot.id, { sheetId: p.sheetId, id: p.pivot.id })
+      any = true
     }
     if (!any) return
     autoToken = wb.historyToken
     if (autoTimer) return
     autoTimer = setTimeout(() => {
       autoTimer = null
+      autoWorkbook = null
       const ids = [...autoQueue.values()]
       autoQueue.clear()
       const token = autoToken ?? {}
       autoToken = null
+      if (useDoc.getState().workbook !== wb) return
       const problems = cmd.autoRefreshPivots(wb, token, ids)
       const names = Object.keys(problems)
       if (names.length) void useUi.getState().showMessage('Cellar', `${names.join(', ')} wasn’t refreshed automatically:\n${names.map((n) => problems[n]).join('\n')}\n\nUse PivotTable Analyze › Refresh to update it.`)
@@ -158,7 +188,12 @@ export function registerAnalysisActions(): void {
   const D = (id: string, label: string, fn: (arg?: unknown) => void | Promise<void>, shortcut?: string, enabled?: () => boolean) => ({ id, label, run: fn, shortcut, enabled })
   register([
     // fx / Shift+F3: Function Arguments for the call being edited, else the Insert Function picker.
-    D('insert.function', 'Insert Function…', (arg) => openInsertFunction(typeof arg === 'string' ? arg : undefined), 'Shift+F3'),
+    D('insert.function', 'Insert Function…', async (arg) => {
+      const before = useDoc.getState(), editing = useUi.getState().editing
+      const { openInsertFunction } = await import('./FunctionDialogs')
+      const now = useDoc.getState()
+      if (now.workbook === before.workbook && now.selection === before.selection && now.activeSheetId === before.activeSheetId && useUi.getState().editing === editing) openInsertFunction(typeof arg === 'string' ? arg : undefined)
+    }, 'Shift+F3'),
     D('insert.pivotTable', 'PivotTable…', () => useUi.getState().openDialog({ type: 'pivotCreate' }), undefined, notEditing),
     D('data.refreshAll', 'Refresh All', () => refreshAll(), 'Mod+Alt+F5', notEditing),
     D('data.goalSeek', 'Goal Seek…', () => useUi.getState().openDialog({ type: 'goalSeek' }), undefined, notEditing),

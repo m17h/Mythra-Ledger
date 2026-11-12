@@ -6,7 +6,7 @@ import { useEffect } from 'react'
 import {
   ArrowLeftRight, Database, Grid2x2, LayoutList, ListTree, MousePointerClick, RefreshCw, Sigma, Table2, Target, Trash2, Wand2, Zap
 } from 'lucide-react'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem, type UiState } from '../state/ui'
 import { RButton, RDropdown, RStack } from '../toolbar/controls'

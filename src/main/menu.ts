@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron'
 import { APP_COMMANDS, type AppCommand } from '../shared/appCommands'
 import { commandInWindow, getRecentFiles, openInWindow } from './io/session'
+import { isQuitPending } from './quitState'
 
 const labels: Partial<Record<AppCommand, string>> = {
   'file.new': 'New Workbook', 'file.open': 'Open…', 'file.save': 'Save', 'file.saveAs': 'Save As…', 'file.exportCsv': 'Export CSV…', 'file.print': 'Print…', 'file.close': 'Close Window',
@@ -29,6 +30,7 @@ function item(command: AppCommand, createWindow?: () => BrowserWindow): MenuItem
   const word = command.split('.')[1].replace(/([a-z])([A-Z])/g, '$1 $2')
   const standardEdit = ['edit.undo', 'edit.redo', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.selectAll'].includes(command)
   return { id: `cellar:${command}`, label: labels[command] ?? word[0].toUpperCase() + word.slice(1), accelerator: accelerators[command], registerAccelerator: process.platform === 'darwin' || !standardEdit, click: () => {
+    if (isQuitPending()) return
     if (command === 'file.new' && createWindow) { createWindow(); return }
     const win = BrowserWindow.getFocusedWindow() ?? (command === 'file.open' ? createWindow?.() : undefined)
     if (win) commandInWindow(win, command)
@@ -48,14 +50,14 @@ export function installMenu(createWindow: () => BrowserWindow): void {
   // Export to PDF sits with the other exports, before Print (Excel: File › Export, File › Print).
   const pdf = file.findIndex(i => i.id === 'cellar:file.exportPdf'), csv = file.findIndex(i => i.id === 'cellar:file.exportCsv')
   if (pdf > csv && csv >= 0) file.splice(csv + 1, 0, ...file.splice(pdf, 1))
-  file.splice(2, 0, { label: 'Open Recent', submenu: recent.length ? recent.map(path => ({ label: path, click: () => openInWindow(BrowserWindow.getFocusedWindow() ?? createWindow(), path) })) : [{ label: 'No Recent Files', enabled: false }] }, { type: 'separator' })
+  file.splice(2, 0, { label: 'Open Recent', submenu: recent.length ? recent.map(path => ({ label: path, click: () => { if (!isQuitPending()) openInWindow(BrowserWindow.getFocusedWindow() ?? createWindow(), path) } })) : [{ label: 'No Recent Files', enabled: false }] }, { type: 'separator' })
   const template: MenuItemConstructorOptions[] = []
   if (process.platform === 'darwin') template.push({ label: app.name, submenu: [{ role: 'about' }, { type: 'separator' }, item('app.settings'), { type: 'separator' }, { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] })
   else file.push({ type: 'separator' }, { label: 'Exit', accelerator: 'Alt+F4', click: () => app.quit() })
   template.push({ label: 'File', submenu: file }, { label: 'Edit', submenu: [...group('edit'), ...(process.platform !== 'darwin' ? [{ type: 'separator' as const }, item('app.settings')] : [])] },
     { label: 'View', submenu: [...group('view'), { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
     { label: 'Insert', submenu: group('insert') }, { label: 'Format', submenu: group('format') }, { label: 'Page Layout', submenu: group('layout') }, { label: 'Formulas', submenu: group('formulas') }, { label: 'Data', submenu: group('data') }, { label: 'Review', submenu: group('review') },
-    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(process.platform === 'darwin' ? [{ type: 'separator' as const }, { role: 'front' as const }] : []), { label: 'New Window', click: () => createWindow() }] },
+    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(process.platform === 'darwin' ? [{ type: 'separator' as const }, { role: 'front' as const }] : []), { label: 'New Window', click: () => { if (!isQuitPending()) createWindow() } }] },
     { label: 'Help', submenu: [{ label: 'Spreadsheet File Format Help', click: () => { void shell.openExternal('https://support.microsoft.com/excel') } }, { label: 'About Cellar', click: () => app.showAboutPanel() }] })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
   updateEnabled()

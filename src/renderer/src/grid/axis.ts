@@ -79,9 +79,29 @@ export class Axis {
 
   /** First index >= i with positive size (or count-1). */
   firstVisibleFrom(i: number): number {
-    let j = Math.max(0, i)
-    while (j < this.count - 1 && this.size(j) <= 0) j++
-    return j
+    return Math.min(this.count - 1, this.nextVisible(i))
+  }
+
+  /** Unlike firstVisibleFrom, returns count at EOF; skips huge hidden runs logarithmically. */
+  nextVisible(i: number): number {
+    const start = Math.max(0, i)
+    if (start >= this.count || this.size(start) > 0) return start
+    const px = this.offset(start)
+    let lo = start, hi = this.count
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (this.offset(mid + 1) <= px) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  /** Value equality for rebuilt axes (e.g. a rename changed layoutVersion, not geometry). */
+  equals(other: Axis): boolean {
+    if (this === other) return true
+    if (this.count !== other.count || this.defaultSize !== other.defaultSize || this.idx.length !== other.idx.length) return false
+    for (let i = 0; i < this.idx.length; i++) if (this.idx[i] !== other.idx[i] || this.sizes[i] !== other.sizes[i]) return false
+    return true
   }
 
   /** Next visible index after i in direction dir (+1/-1), or i if none. */

@@ -7,6 +7,11 @@ import type { ChartDef } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import { resolveChartData, type ChartData } from '@core/charts/data'
 import { buildScene, type Paint, type Shape } from '@core/charts/scene'
+import { useDocValue } from '../host/useDocValue'
+import { docQuery } from '../host/route'
+import { hostFor } from '../host/current'
+
+const EMPTY_DATA = { categories: [], series: [] } as unknown as ChartData
 
 const TOKENS = new Set(['bg', 'text', 'muted', 'grid', 'axis', 'border'])
 const paint = (p: Paint | undefined): string | undefined => (p === undefined ? undefined : TOKENS.has(p) ? `var(--chart-${p})` : p)
@@ -67,7 +72,12 @@ export interface ChartViewProps {
 }
 
 export const ChartView = memo(function ChartView(p: ChartViewProps): React.JSX.Element {
-  const data = useMemo(() => p.data ?? resolveChartData(p.wb, p.sheetId, p.chart), [p.data, p.wb, p.sheetId, p.chart, p.version])
+  // Series may reference cells far outside the cached tiles: resolved on the host when it runs.
+  const { value: data } = useDocValue<ChartData>(
+    () => p.data ?? (hostFor(p.wb) ? docQuery<ChartData>('chartData', { sheetId: p.sheetId, chart: p.chart }) : resolveChartData(p.wb, p.sheetId, p.chart)),
+    [p.data, p.wb, p.sheetId, p.chart, p.version],
+    EMPTY_DATA
+  )
   const scene = useMemo(() => buildScene(p.chart, data, Math.max(40, p.width), Math.max(30, p.height)), [p.chart, data, p.width, p.height])
   return (
     <svg

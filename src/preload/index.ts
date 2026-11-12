@@ -2,11 +2,12 @@
  * Preload: exposes a typed `window.api` to the renderer. Each feature owns a
  * sub-namespace defined in its own file (./files.ts, ./claude.ts).
  */
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 import { claudeApi } from './claude'
 import { filesApi } from './files'
 import { appApi } from './app'
 import { printApi, recoveryApi, spellApi, themeApi } from './features'
+import { copyLegacyStorage } from './storageMigration'
 
 const api = {
   platform: process.platform,
@@ -22,3 +23,10 @@ const api = {
 export type AppApi = typeof api
 
 contextBridge.exposeInMainWorld('api', api)
+
+// One-time carry-over of preferences saved under the old file:// origin (see main/storageMigration.ts).
+// Runs before the app's scripts; never overwrites a key the current origin already has.
+try {
+  const copied = copyLegacyStorage(ipcRenderer.sendSync('app:legacy-storage'), localStorage)
+  if (copied) ipcRenderer.send('app:legacy-storage-ack', copied)
+} catch { /* storage unavailable: preferences just start at defaults */ }

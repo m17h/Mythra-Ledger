@@ -44,6 +44,7 @@ export function usePresentValue<T>(value: T | null | undefined, exitMs: number =
   const last = useRef<T | null>(value ?? null)
   if (value != null) last.current = value
   const { mounted, closing } = usePresence(value != null, exitMs)
+  if (!mounted) last.current = null
   return { value: mounted ? last.current : null, closing }
 }
 

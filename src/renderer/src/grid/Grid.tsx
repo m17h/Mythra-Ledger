@@ -2,20 +2,25 @@
  * The virtualized canvas grid: drawing, scrolling, pointer interaction,
  * keyboard focus, and DOM overlays (cell editor, validation list, tooltips).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { MAX_COLS, MAX_ROWS, normalizeRange, type CellAddress, type RangeAddress } from '@core/model/address'
-import * as cmd from '@core/commands'
-import { autoFill } from '@core/commands/fill'
+import { cmd } from '../host/cmd'
+import { fillCmd } from '../host/cmd'
+const { autoFill } = fillCmd
 import { useDoc } from '../state/doc'
 import { useUi, modKey } from '../state/ui'
 import { useSettings } from '../state/settings'
 import { pageBreaksFor } from '../print/pageBreaks'
-import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, type Viewport, type Hit } from './layout'
-import { drawGrid, LIGHT_THEME, mergeRect, type Theme } from './render'
+import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, visibleRangeBounds, onRangeBorder, type Viewport, type Hit } from './layout'
+import { drawGrid, drawHeaders, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
 import { CfEvaluator } from './cf'
-import { gridCtl, notifyViewport } from './controller'
-import { claudeFlash, onFlash, pruneFlash } from '../state/flash'
+import { hostFor } from '../host/session'
+import { after, docOp, docQuery } from '../host/route'
+import { tileCfEvaluator } from '../host/tileCf'
+import { gridCtl, notifyViewport, sameViewport } from './controller'
+import { onFlash, pruneFlash } from '../state/flash'
+import { drawFlash } from './flashOverlay'
 import { coloredRefs } from '../formula/tokens'
 import { gridKeyDown } from '../commands/keyboard'
 import { beginEdit, canPoint, commitEdit, pointAt } from '../editing/session'
@@ -30,6 +35,8 @@ import { ObjectLayer } from '../objects/ObjectLayer'
 import { Exit } from '../motion/Exit'
 import { Scrollbar } from './Scrollbar'
 import { copySelection, pasteClipboard } from '../clipboard/clipboard'
+import { watchDpr } from './dpr'
+import { gridAnnouncement } from './accessibility'
 
 type Drag =
   | { kind: 'select'; anchor: CellAddress; additive: boolean; base: RangeAddress[] }
@@ -40,6 +47,14 @@ type Drag =
   | { kind: 'fill'; source: RangeAddress; target: RangeAddress }
   | { kind: 'move'; source: RangeAddress; grab: CellAddress; target: RangeAddress; copy: boolean }
   | { kind: 'point'; anchor: CellAddress }
+
+type Tip = { x: number; y: number; text: string }
+/** Pointer-frequency tooltip state never re-renders the grid, objects or DOM overlays. */
+const ResizeTip = memo(function ResizeTip({ setter }: { setter: RefObject<((tip: Tip | null) => void) | null> }): React.JSX.Element | null {
+  const [tip, setTip] = useState<Tip | null>(null)
+  useLayoutEffect(() => { setter.current = setTip; return () => { setter.current = null } }, [setter])
+  return tip ? <div className="resize-tip" style={{ left: tip.x, top: tip.y }}>{tip.text}</div> : null
+})
 
 function readTheme(el: HTMLElement): Theme {
   const cs = getComputedStyle(el)
@@ -67,6 +82,7 @@ export function Grid(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   const sheetId = useDoc((s) => s.activeSheetId)
   const selection = useDoc((s) => s.selection)
+  const announcement = useDoc(gridAnnouncement)
   const version = useDoc((s) => s.version)
   const layoutVersion = useDoc((s) => s.layoutVersion)
   const editing = useUi((s) => s.editing)
@@ -81,18 +97,21 @@ export function Grid(): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
   const baseRef = useRef<HTMLCanvasElement>(null)
   const overRef = useRef<HTMLCanvasElement>(null)
+  const flashRef = useRef<HTMLCanvasElement>(null)
+  const lastViewport = useRef<{ sheet: typeof sheet; vp: Viewport } | null>(null)
   const sinkRef = useRef<HTMLTextAreaElement>(null)
   const [size, setSize] = useState({ w: 800, h: 500 })
   const scroll = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
   const vpRef = useRef<Viewport | null>(null)
   const themeRef = useRef<Theme>(LIGHT_THEME)
   const drag = useRef<Drag | null>(null)
+  const pointerSerial = useRef(0)
   const lastPointer = useRef<{ x: number; y: number; ctrl: boolean; shift: boolean } | null>(null)
   const autoScrollTimer = useRef<number | null>(null)
-  const pending = useRef({ base: false, over: false, raf: 0 })
+  const pending = useRef({ base: false, over: false, flash: false, raf: 0 })
   const antsPhase = useRef(0)
   const [, forceRender] = useState(0)
-  const [resizeTip, setResizeTip] = useState<{ x: number; y: number; text: string } | null>(null)
+  const resizeTip = useRef<((tip: Tip | null) => void) | null>(null)
   const [cursor, setCursor] = useState('cell')
   const [scrollState, setScrollState] = useState({ x: 0, y: 0 })
 
@@ -136,6 +155,12 @@ export function Grid(): React.JSX.Element {
     vpRef.current = vp
     const dpr = window.devicePixelRatio || 1
     const st = stateRef.current
+    const host = hostFor(st.wb)
+    if (host) {
+      // DocumentHost: tell it which tiles are on screen (cheap when unchanged).
+      const span = visibleSpan(vp)
+      host.setViewport(st.sheet.id, span.rows.first, span.rows.last, span.cols.first, span.cols.last, vp.geom.frozenRows, vp.geom.frozenCols)
+    }
     const theme = themeRef.current
     if (p.base && baseRef.current) {
       p.base = false
@@ -143,10 +168,10 @@ export function Grid(): React.JSX.Element {
       const ctx = canvas.getContext('2d')!
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       const cfKey = `${st.sheet.id}:${useDoc.getState().version}`
-      if (!cfRef.current || cfRef.current.key !== cfKey) cfRef.current = { key: cfKey, ev: new CfEvaluator(st.wb, st.sheet) }
+      if (!cfRef.current || cfRef.current.key !== cfKey) cfRef.current = { key: cfKey, ev: host ? tileCfEvaluator(host, st.sheet) : new CfEvaluator(st.wb, st.sheet) }
       const af = st.sheet.props.autoFilter
       const now = performance.now()
-      const { animating } = drawGrid(ctx, {
+      drawGrid(ctx, {
         wb: st.wb,
         sheet: st.sheet,
         vp,
@@ -154,9 +179,9 @@ export function Grid(): React.JSX.Element {
         selection: st.selection,
         showFormulas: st.showFormulas,
         showGridlines: st.showGridlines,
+        headers: false,
         editingCell: st.editing && st.editing.sheetId === st.sheet.id ? { row: st.editing.row, col: st.editing.col } : null,
         cf: cfRef.current.ev,
-        flash: claudeFlash.get(st.sheet.id),
         pageBreaks: pageBreaksFor(st.sheet, useDoc.getState().version),
         now,
         filterButtons: af
@@ -168,12 +193,25 @@ export function Grid(): React.JSX.Element {
             }
           : null
       })
-      if (animating || pruneFlash(now)) {
-        p.base = true
+    }
+    if (p.flash && flashRef.current) {
+      p.flash = false
+      const ctx = flashRef.current.getContext('2d')!
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const now = performance.now()
+      pruneFlash(now)
+      if (drawFlash(ctx, vp, st.sheet.id, theme.claude, now)) {
+        p.flash = true
         if (!p.raf) p.raf = requestAnimationFrame(draw)
       }
-      notifyViewport()
     }
+    const previous = lastViewport.current
+    const moved = !previous || previous.sheet !== st.sheet || !sameViewport(previous.vp, vp)
+    // Retain the newest axes even when a layout revision rebuilt equivalent geometry.
+    // Otherwise every animation frame would repeat the deep equality check.
+    if (previous) { previous.sheet = st.sheet; previous.vp = vp }
+    else lastViewport.current = { sheet: st.sheet, vp }
+    if (moved) notifyViewport()
     if (p.over && overRef.current) {
       p.over = false
       const ctx = overRef.current.getContext('2d')!
@@ -203,6 +241,9 @@ export function Grid(): React.JSX.Element {
         editing: !!e,
         activeRange
       })
+      // Headers depend on selection, cells do not. Share the cheap overlay layer rather than
+      // allocating another full-DPR canvas or repainting text on every selection movement.
+      drawHeaders(ctx, { vp, theme, selection: st.selection })
       const guide = previewRef.current.guide
       if (guide) {
         ctx.fillStyle = theme.accent
@@ -216,6 +257,7 @@ export function Grid(): React.JSX.Element {
     const p = pending.current
     if (base) p.base = true
     p.over = true
+    p.flash = true
     if (!p.raf) p.raf = requestAnimationFrame(draw)
   }, [draw])
 
@@ -245,7 +287,7 @@ export function Grid(): React.JSX.Element {
 
   useLayoutEffect(() => {
     const dpr = window.devicePixelRatio || 1
-    for (const c of [baseRef.current, overRef.current]) {
+    for (const c of [baseRef.current, flashRef.current, overRef.current]) {
       if (!c) continue
       c.width = Math.round(size.w * dpr)
       c.height = Math.round(size.h * dpr)
@@ -257,17 +299,7 @@ export function Grid(): React.JSX.Element {
 
   // DPR changes (moving between monitors)
   useEffect(() => {
-    let mq: MediaQueryList | null = null
-    const listen = () => {
-      mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
-      const handler = () => {
-        setSize((s) => ({ ...s }))
-        mq?.removeEventListener('change', handler)
-        listen()
-      }
-      mq.addEventListener('change', handler)
-    }
-    listen()
+    return watchDpr(() => setSize(s => ({ ...s })))
   }, [])
 
   // restore per-sheet scroll on sheet switch
@@ -281,9 +313,14 @@ export function Grid(): React.JSX.Element {
     }
   }, [sheetId, invalidate])
 
-  useEffect(() => invalidate(), [version, layoutVersion, selection, editing, showFormulas, showGridlines, sheet, invalidate])
+  useEffect(() => invalidate(), [version, layoutVersion, editing, showFormulas, showGridlines, sheet, invalidate])
+  useEffect(() => invalidate(false), [selection, invalidate])
   useEffect(() => invalidate(false), [clip, invalidate])
-  useEffect(() => onFlash(() => invalidate()), [invalidate])
+  useEffect(() => onFlash(() => {
+    const p = pending.current
+    p.flash = true
+    if (!p.raf) p.raf = requestAnimationFrame(draw)
+  }), [draw])
 
   // marching ants animation
   useEffect(() => {
@@ -330,7 +367,8 @@ export function Grid(): React.JSX.Element {
         const vp = vpRef.current
         if (!host || !vp) return null
         const b = host.getBoundingClientRect()
-        const r = rangeRect(vp, range)
+        const r = visibleRangeBounds(vp, range)
+        if (!r) return null
         return { x: r.x + b.left, y: r.y + b.top, w: r.w, h: r.h }
       },
       redraw: () => invalidate()
@@ -417,7 +455,7 @@ export function Grid(): React.JSX.Element {
         const size = Math.max(0, Math.round((x - left) / vp.geom.zoom))
         d.size = size
         previewRef.current.guide = { x: left + size * vp.geom.zoom }
-        setResizeTip({ x: x + 12, y: 4, text: `Width: ${(size / 7.6).toFixed(2)} (${size} pixels)` })
+        resizeTip.current?.({ x: x + 12, y: 4, text: `Width: ${(size / 7.6).toFixed(2)} (${size} pixels)` })
         invalidate(false)
         break
       }
@@ -426,7 +464,7 @@ export function Grid(): React.JSX.Element {
         const size = Math.max(0, Math.round((y - top) / vp.geom.zoom))
         d.size = size
         previewRef.current.guide = { y: top + size * vp.geom.zoom }
-        setResizeTip({ x: 4, y: y + 12, text: `Height: ${(size * 0.75).toFixed(2)} (${size} pixels)` })
+        resizeTip.current?.({ x: 4, y: y + 12, text: `Height: ${(size * 0.75).toFixed(2)} (${size} pixels)` })
         invalidate(false)
         break
       }
@@ -496,6 +534,7 @@ export function Grid(): React.JSX.Element {
 
   const onPointerDown = useCallback(async (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 2) return
+    const serial = ++pointerSerial.current
     const vp = vpRef.current ?? computeViewport()
     const { x, y } = localPoint(e)
     const hit = hitTest(vp, x, y)
@@ -533,7 +572,7 @@ export function Grid(): React.JSX.Element {
       }
       if (hit.zone === 'cell' && ui.editing.sheetId === sheet.id && ui.editing.row === hit.row && ui.editing.col === hit.col) return
       const ok = await commitEdit(null)
-      if (!ok) return
+      if (!ok || serial !== pointerSerial.current) return
     }
 
     if (hit.zone === 'corner') {
@@ -646,11 +685,12 @@ export function Grid(): React.JSX.Element {
   }, [applyDrag, autoScroll, cursor, painter, sheet])
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
+    pointerSerial.current++
     stopAutoScroll()
     const d = drag.current
     drag.current = null
     previewRef.current = { fill: null, move: null, guide: null }
-    setResizeTip(null)
+    resizeTip.current?.(null)
     try {
       overRef.current?.releasePointerCapture(e.pointerId)
     } catch {
@@ -700,16 +740,22 @@ export function Grid(): React.JSX.Element {
         if (same) break
         void (async () => {
           let occupied = false
-          for (const [a] of sheet.cellsInRange(d.target)) {
+          if (hostFor(wb)) {
+            // DocumentHost: count the target's filled cells there, minus the overlap with the source.
+            const overlap = { start: { row: Math.max(d.source.start.row, d.target.start.row), col: Math.max(d.source.start.col, d.target.start.col) }, end: { row: Math.min(d.source.end.row, d.target.end.row), col: Math.min(d.source.end.col, d.target.end.col) } }
+            const hasOverlap = overlap.start.row <= overlap.end.row && overlap.start.col <= overlap.end.col
+            const [inTarget, inOverlap] = await Promise.all([docQuery<number>('countFilled', d.target), hasOverlap ? docQuery<number>('countFilled', overlap) : 0])
+            occupied = inTarget - inOverlap > 0
+          } else for (const [a] of sheet.cellsInRange(d.target)) {
             const inSrc = a.row >= d.source.start.row && a.row <= d.source.end.row && a.col >= d.source.start.col && a.col <= d.source.end.col
-            const c = sheet.getCell(a.row, a.col)
+            const c = sheet.cells.peek(a.row * MAX_COLS + a.col)
             if (!inSrc && c && (c.value !== null || c.formula !== undefined)) occupied = true
           }
           if (occupied) {
             const b = await useUi.getState().showMessage('Cellar', "There's already data here. Do you want to replace it?", ['OK', 'Cancel'])
             if (b !== 'OK') return
           }
-          if (d.copy) cmd.pasteRange(wb, sheet.id, d.target, cmd.snapshotRange(wb, sheet.id, d.source), 'all', false, { label: 'Copy cells' })
+          if (d.copy) await docOp('copyRange', { source: d.source, target: d.target })
           else cmd.moveRange(wb, sheet.id, d.source, sheet.id, d.target.start)
           const off = { row: st.selection.active.row - d.source.start.row, col: st.selection.active.col - d.source.start.col }
           st.setSelection({ active: { row: d.target.start.row + off.row, col: d.target.start.col + off.col }, ranges: [d.target] })
@@ -722,7 +768,9 @@ export function Grid(): React.JSX.Element {
         if (useUi.getState().painter) applyPainter()
         break
     }
-    invalidate()
+    // Content mutations above emit their own document invalidation; ending a plain selection
+    // or cancelled preview must not repaint all cell text.
+    invalidate(false)
   }, [wb, sheet, invalidate])
 
   const onDoubleClick = useCallback((e: React.MouseEvent) => {
@@ -750,17 +798,13 @@ export function Grid(): React.JSX.Element {
     if (fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) {
       // fill down to the length of the adjacent data
       const S = sel.ranges[0]
-      const probe = (col: number) => {
-        if (col < 0 || col >= MAX_COLS) return -1
-        let r = S.end.row + 1
-        while (r < MAX_ROWS && sheet.getCell(r, col) && sheet.getCell(r, col)!.value !== null) r++
-        return r - 1
-      }
-      const end = Math.max(probe(S.start.col - 1), probe(S.end.col + 1))
-      if (end > S.end.row) {
-        autoFill(wb, sheet.id, S, { start: S.start, end: { row: end, col: S.end.col } })
-        st.setSelection({ active: sel.active, ranges: [{ start: S.start, end: { row: end, col: S.end.col } }] })
-      }
+      // The adjacent data may run far past the cached tiles: the extent comes from the document.
+      void after(docQuery<number>('fillExtent', S), (end) => {
+        if (end > S.end.row) {
+          autoFill(wb, sheet.id, S, { start: S.start, end: { row: end, col: S.end.col } })
+          st.setSelection({ active: sel.active, ranges: [{ start: S.start, end: { row: end, col: S.end.col } }] })
+        }
+      })
       return
     }
     if (useUi.getState().editing) return
@@ -793,6 +837,26 @@ export function Grid(): React.JSX.Element {
   const hoverRef = useRef<Hit | null>(null)
   const hoverTimer = useRef<number | null>(null)
   const [hoverTip, setHoverTip] = useState<{ x: number; y: number; kind: 'comment' | 'link'; text: string; author?: string } | null>(null)
+  const cancelDrag = () => {
+    pointerSerial.current++
+    stopAutoScroll()
+    drag.current = null
+    lastPointer.current = null
+    previewRef.current = { fill: null, move: null, guide: null }
+    resizeTip.current?.(null)
+    invalidate(false)
+  }
+  useEffect(() => {
+    setHoverTip(null)
+    return () => { if (hoverTimer.current) clearTimeout(hoverTimer.current) }
+  }, [sheetId, wb])
+  useEffect(() => () => {
+    if (pending.current.raf) cancelAnimationFrame(pending.current.raf)
+    if (autoScrollTimer.current) clearInterval(autoScrollTimer.current)
+    if (hoverTimer.current) clearTimeout(hoverTimer.current)
+    drag.current = null
+    pointerSerial.current++
+  }, [])
   const scheduleHover = (clientX: number, clientY: number, hit: Hit) => {
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current)
     if (hit.zone !== 'cell') {
@@ -824,6 +888,11 @@ export function Grid(): React.JSX.Element {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (useUi.getState().editing) return
+    if (e.key === 'F6') {
+      e.preventDefault()
+      document.querySelector<HTMLElement>(e.shiftKey ? '.fx-bar-input' : '.ribbon-tab.active')?.focus()
+      return
+    }
     gridKeyDown(e.nativeEvent)
   }
 
@@ -871,8 +940,9 @@ export function Grid(): React.JSX.Element {
 
   return (
     <div className="grid-wrap">
-      <div className="grid-host" ref={hostRef} style={{ cursor }}>
-        <canvas ref={baseRef} className="grid-canvas" />
+      <div className="grid-host" ref={hostRef} style={{ cursor }} role="grid" aria-label={`Spreadsheet grid — ${sheet.name}`} aria-rowcount={MAX_ROWS} aria-colcount={MAX_COLS} aria-multiselectable="true">
+        <canvas ref={baseRef} className="grid-canvas" aria-hidden="true" />
+        <canvas ref={flashRef} className="grid-canvas" style={{ pointerEvents: 'none' }} aria-hidden="true" />
         <canvas
           ref={overRef}
           className="grid-canvas grid-overlay"
@@ -884,19 +954,23 @@ export function Grid(): React.JSX.Element {
           }}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={cancelDrag}
+          onLostPointerCapture={() => { if (drag.current) cancelDrag() }}
           onPointerLeave={() => {
             if (hoverTimer.current) window.clearTimeout(hoverTimer.current)
             setHoverTip(null)
           }}
           onDoubleClick={onDoubleClick}
           onContextMenu={onContextMenu}
-          aria-label="Spreadsheet grid"
-          role="grid"
+          aria-hidden="true"
         />
+        <div role="row" aria-rowindex={selection.active.row + 1} className="grid-a11y-row">
+        <div role="gridcell" aria-colindex={selection.active.col + 1} aria-selected="true" aria-label={announcement}>
         <textarea
           ref={sinkRef}
           className="grid-focus-sink"
           aria-label="Grid input"
+          aria-describedby="grid-active-description"
           onKeyDown={onKeyDown}
           onInput={onInput}
           onCompositionEnd={onCompositionEnd}
@@ -904,14 +978,13 @@ export function Grid(): React.JSX.Element {
           spellCheck={false}
           tabIndex={0}
         />
+        </div>
+        </div>
+        <span id="grid-active-description" className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
         {editing && editing.sheetId === sheet.id && <CellEditor />}
         <ObjectLayer />
         <GridOverlays />
-        {resizeTip && (
-          <div className="resize-tip" style={{ left: resizeTip.x, top: resizeTip.y }}>
-            {resizeTip.text}
-          </div>
-        )}
+        <ResizeTip setter={resizeTip} />
         <Exit>{hoverTip && (
           <div className={`hover-tip hover-tip-${hoverTip.kind}`} style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }} data-motion="fade" data-state="open">
             {hoverTip.author && <div className="hover-tip-author">{hoverTip.author}:</div>}
@@ -927,23 +1000,16 @@ export function Grid(): React.JSX.Element {
 }
 
 function onSelectionBorder(vp: Viewport, r: RangeAddress, x: number, y: number): boolean {
-  const rr = rangeRect(vp, r)
-  const t = 3
-  const inX = x >= rr.x - t && x <= rr.x + rr.w + t
-  const inY = y >= rr.y - t && y <= rr.y + rr.h + t
-  if (!inX || !inY) return false
-  const nearV = Math.abs(x - rr.x) <= t || Math.abs(x - (rr.x + rr.w - 1)) <= t
-  const nearH = Math.abs(y - rr.y) <= t || Math.abs(y - (rr.y + rr.h - 1)) <= t
-  return nearV || nearH
+  return onRangeBorder(vp, r, x, y)
 }
 
 /** Spill range for a cell that is (or belongs to) a dynamic-array result. */
 function spillRange(sheet: import('@core/model/sheet').Sheet, a: CellAddress): RangeAddress | null {
-  const c = sheet.getCell(a.row, a.col)
+  const c = sheet.cells.peek(a.row * MAX_COLS + a.col)
   const parent = c?.spillParent ?? (c?.formula !== undefined ? a : null)
   if (!parent) return null
   const isChild = (r: number, col: number) => {
-    const x = sheet.getCell(r, col)?.spillParent
+    const x = sheet.cells.peek(r * MAX_COLS + col)?.spillParent
     return !!x && x.row === parent.row && x.col === parent.col
   }
   let endC = parent.col

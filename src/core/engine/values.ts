@@ -72,7 +72,14 @@ export class Matrix {
     let c = 0
     for (const x of rows) if (x.length > c) c = x.length // a loop: spreading 100k+ rows overflows the stack
     const data: Scalar[] = new Array(r * c)
-    for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) data[i * c + j] = rows[i][j] ?? ERR.NA
+    // ragged rows are padded with #N/A; blanks (null) stay blank
+    for (let i = 0; i < r; i++) {
+      const row = rows[i]
+      for (let j = 0; j < c; j++) {
+        const v = row[j]
+        data[i * c + j] = v === undefined ? ERR.NA : v
+      }
+    }
     return new Matrix(r, c, data)
   }
 

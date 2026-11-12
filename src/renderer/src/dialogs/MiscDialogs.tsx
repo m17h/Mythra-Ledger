@@ -4,13 +4,18 @@
  */
 import { useMemo, useState } from 'react'
 import { colToLetters, formatRange, MAX_COLS, MAX_ROWS, quoteSheetName, type RangeAddress } from '@core/model/address'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
+import type * as cmdTypes from '@core/commands'
 import type { DefinedName, SortKey } from '@core/model/types'
 import { listFunctions } from '@core/engine'
 import { useDoc } from '../state/doc'
 import { useUi, type DialogState } from '../state/ui'
 import { Field, Modal, closeDialog, useDialogClosing } from './Modal'
 import { ctx, dataRegion, goToReference, guessHeader } from '../commands/actions'
+import type { CellValue } from '@core/model/types'
+import { useDocValue } from '../host/useDocValue'
+import { docQuery } from '../host/route'
+import { hostFor } from '../host/current'
 import { pasteClipboard, pasteInternal } from '../clipboard/clipboard'
 import { beginEdit } from '../editing/session'
 import { clipToUsed } from '../grid/selection'
@@ -84,10 +89,26 @@ export function GoToDialog(): React.JSX.Element {
   )
 }
 
+type SortSetup = { region: RangeAddress | null; header: boolean; headers: CellValue[] }
+
+/** DocumentHost gate: the data region and its header row come from the whole document. */
 export function SortDialog(): React.JSX.Element {
-  const { sheet, wb, sheetId } = ctx()
-  const initial = useMemo(() => dataRegion(), [])
-  const [hasHeader, setHasHeader] = useState(() => (initial ? guessHeader(sheet, initial) : false))
+  const { sheet, wb } = ctx()
+  const { value: setup, pending } = useDocValue<SortSetup | null>(() => {
+    if (hostFor(wb)) return docQuery<SortSetup>('sortSetup')
+    const region = dataRegion()
+    const headers: CellValue[] = []
+    if (region) for (let c = region.start.col; c <= region.end.col; c++) headers.push(sheet.getValue(region.start.row, c))
+    return { region, header: region ? guessHeader(sheet, region) : false, headers }
+  }, [], null)
+  if (pending || !setup) return <Modal title="Sort"><p>Loading…</p></Modal>
+  return <SortDialogBody setup={setup} />
+}
+
+function SortDialogBody({ setup }: { setup: SortSetup }): React.JSX.Element {
+  const { wb, sheetId } = ctx()
+  const initial = setup.region
+  const [hasHeader, setHasHeader] = useState(() => setup.header)
   const [levels, setLevels] = useState<SortKey[]>(() => [{ col: Math.max(initial?.start.col ?? 0, Math.min(initial?.end.col ?? 0, useDoc.getState().selection.active.col)), descending: false }])
   const [caseSensitive, setCaseSensitive] = useState(false)
   void caseSensitive
@@ -100,7 +121,7 @@ export function SortDialog(): React.JSX.Element {
   }
   const cols: { col: number; label: string }[] = []
   for (let c = initial.start.col; c <= initial.end.col; c++) {
-    const h = sheet.getValue(initial.start.row, c)
+    const h = setup.headers[c - initial.start.col] ?? null
     cols.push({ col: c, label: hasHeader && h !== null && h !== '' ? String(h) : `Column ${colToLetters(c)}` })
   }
   return (
@@ -252,10 +273,10 @@ export function SizeDialog({ axis }: { axis: 'row' | 'col' }): React.JSX.Element
 
 export function PasteSpecialDialog(): React.JSX.Element {
   const hasClip = !!useUi((s) => s.clip)
-  const [mode, setMode] = useState<cmd.PasteMode>('all')
+  const [mode, setMode] = useState<cmdTypes.PasteMode>('all')
   const [skipBlanks, setSkip] = useState(false)
   const [transpose, setTranspose] = useState(false)
-  const opts: [cmd.PasteMode, string][] = [
+  const opts: [cmdTypes.PasteMode, string][] = [
     ['all', 'All'],
     ['formulas', 'Formulas'],
     ['values', 'Values'],

@@ -1,0 +1,5 @@
+currentRegion A1 (no engine): 28.8 ms
+currentRegion mid: 26.1 ms
+fillDown Q1:S(all) unchanged (engine): 207.0 ms
+undo entry created: false
+translate x600k: 1091.5 ms

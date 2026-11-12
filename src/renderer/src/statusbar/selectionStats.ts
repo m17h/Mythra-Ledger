@@ -9,6 +9,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { MAX_COLS, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
+import { ViewSheet } from '../host/viewWorkbook'
+import { hostClient } from '../host/current'
 
 export interface SelectionStats {
   sum: number
@@ -21,13 +23,13 @@ export interface SelectionStats {
 const EMPTY: SelectionStats = { sum: 0, count: 0, numCount: 0, min: Infinity, max: -Infinity }
 
 /** Cell visits done synchronously; larger selections are computed in slices. */
-export const SYNC_BUDGET = 150_000
-const SLICE_MS = 10
+export const SYNC_BUDGET = 512
+export const SLICE_MS = 0.75
 
 interface Job {
   stats: SelectionStats
   /** Returns true when finished. Processes at most `budget` cells per call. */
-  step(budget: number): boolean
+  step(budget: number, deadline?: number): boolean
 }
 
 function clip(r: RangeAddress, used: RangeAddress): RangeAddress | null {
@@ -74,10 +76,11 @@ export function statsJob(sheet: Sheet, ranges: RangeAddress[]): Job {
   }
   let part = 0
   let row = parts[0]?.start.row ?? 0
+  let col = parts[0]?.start.col ?? 0
   let scan: IterableIterator<[number, { value: unknown }]> | null = null
   return {
     stats,
-    step(budget: number): boolean {
+    step(budget: number, deadline = Infinity): boolean {
       let done = 0
       while (part < parts.length) {
         const r = parts[part]
@@ -86,7 +89,7 @@ export function statsJob(sheet: Sheet, ranges: RangeAddress[]): Job {
           // Sparse relative to the area: test every stored cell for containment.
           if (!scan) scan = sheet.cells.entries()
           for (;;) {
-            if (done >= budget) return false
+            if (done >= budget || ((done & 15) === 0 && performance.now() >= deadline)) return false
             const it = scan.next()
             if (it.done) break
             done++
@@ -97,19 +100,20 @@ export function statsJob(sheet: Sheet, ranges: RangeAddress[]): Job {
           }
           scan = null
         } else {
-          const width = r.end.col - r.start.col + 1
           for (; row <= r.end.row; row++) {
-            if (done >= budget) return false
             const base = row * MAX_COLS
-            for (let col = r.start.col; col <= r.end.col; col++) {
-              const cell = sheet.cells.get(base + col)
-              if (cell) visit(base + col, row, col, cell.value)
+            for (; col <= r.end.col; col++) {
+              // Check INSIDE the row loop, so a wide row cannot overrun a slice.
+              if (done >= budget || ((done & 15) === 0 && performance.now() >= deadline)) return false
+              visit(base + col, row, col, sheet.getValue(row, col))
+              done++
             }
-            done += width
+            col = r.start.col
           }
         }
         part++
         row = parts[part]?.start.row ?? 0
+        col = parts[part]?.start.col ?? 0
       }
       return true
     }
@@ -123,31 +127,67 @@ export function selectionStats(sheet: Sheet, ranges: RangeAddress[]): SelectionS
   return job.stats
 }
 
-/**
- * React hook: exact stats, synchronously when cheap; otherwise computed in ~10ms slices after the
- * selection settles. `pending` is true while a sliced computation is running.
- */
+/** Post background slices without timer clamping; cancel abandoned revisions/selections. */
+function scheduleSlice(run: () => void): () => void {
+  const scheduler = (globalThis as typeof globalThis & {
+    scheduler?: { postTask(fn: () => void, opts: { priority: 'background'; signal: AbortSignal }): Promise<void> }
+  }).scheduler
+  if (scheduler?.postTask) {
+    const controller = new AbortController()
+    void scheduler.postTask(run, { priority: 'background', signal: controller.signal }).catch((e: unknown) => {
+      if (!controller.signal.aborted) console.error('Selection statistics failed', e)
+    })
+    return () => controller.abort()
+  }
+  const timer = setTimeout(run, 0)
+  return () => clearTimeout(timer)
+}
+
+/** Results belong to a sheet + revision + selection, never just the ranges object. */
 export function useSelectionStats(sheet: Sheet, ranges: RangeAddress[], version: number): SelectionStats & { pending: boolean } {
-  const cost = useMemo(() => statsCost(sheet, ranges), [sheet, ranges, version])
-  const sync = useMemo(() => (cost <= SYNC_BUDGET ? selectionStats(sheet, ranges) : null), [sheet, ranges, version, cost])
-  const [async, setAsync] = useState<{ key: unknown; stats: SelectionStats } | null>(null)
+  // DocumentHost: the replica holds only visible tiles, so the host computes the statistics.
+  const host = sheet instanceof ViewSheet ? hostClient() : null
+  const revision = host ? host.revision : version
+  const key = useMemo(() => ({ sheet, ranges, version: revision }), [sheet, ranges, revision])
+  const [hosted, setHosted] = useState<{ key: typeof key; stats: SelectionStats } | null>(null)
   useEffect(() => {
-    if (sync) return
-    const job = statsJob(sheet, ranges)
-    let timer = 0
-    const run = () => {
-      const t0 = performance.now()
-      let done = false
-      while (!done && performance.now() - t0 < SLICE_MS) done = job.step(20_000)
-      if (done) setAsync({ key: ranges, stats: { ...job.stats } })
-      else timer = window.setTimeout(run, 0)
-    }
-    // Debounce: dragging a selection produces a new range on every pointer move.
-    timer = window.setTimeout(run, 60)
-    return () => window.clearTimeout(timer)
-  }, [sync, sheet, ranges, version])
-  if (sync) return { ...sync, pending: false }
-  if (async && async.key === ranges) return { ...async.stats, pending: false }
+    if (!host) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void host.query<SelectionStats>('stats', ranges, { sheetId: sheet.id, selection: { active: ranges[ranges.length - 1]?.start ?? { row: 0, col: 0 }, ranges } })
+        .then((stats) => { if (!cancelled) setHosted({ key, stats }) }, () => {})
+    }, 30)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [host, key])
+  const local = useLocalSelectionStats(host ? null : sheet, ranges, version)
+  if (!host) return local
+  if (hosted?.key === key) return { ...hosted.stats, pending: false }
   return { ...EMPTY, pending: true }
 }
 
+function useLocalSelectionStats(sheet: Sheet | null, ranges: RangeAddress[], version: number): SelectionStats & { pending: boolean } {
+  const key = useMemo(() => ({ sheet, ranges, version }), [sheet, ranges, version])
+  const cost = useMemo(() => (sheet ? statsCost(sheet, ranges) : 0), [key])
+  const sync = useMemo(() => (!sheet ? EMPTY : cost <= SYNC_BUDGET ? selectionStats(sheet, ranges) : null), [key, cost])
+  const [result, setResult] = useState<{ key: typeof key; stats: SelectionStats } | null>(null)
+  useEffect(() => {
+    if (sync) return
+    let cancelled = false
+    let cancelSlice = () => {}
+    // Debounce dragging, including job construction. Pending is already visible on this render.
+    const timer = setTimeout(() => {
+      const job = statsJob(sheet!, ranges)
+      const run = () => {
+        if (cancelled) return
+        const done = job.step(Infinity, performance.now() + SLICE_MS)
+        if (done) setResult({ key, stats: { ...job.stats } })
+        else cancelSlice = scheduleSlice(run)
+      }
+      cancelSlice = scheduleSlice(run)
+    }, 60)
+    return () => { cancelled = true; clearTimeout(timer); cancelSlice() }
+  }, [sync, key])
+  if (sync) return { ...sync, pending: false }
+  if (result?.key === key) return { ...result.stats, pending: false }
+  return { ...EMPTY, pending: true }
+}

@@ -3,14 +3,20 @@
  * input prompt, and the Auto Fill Options button.
  */
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import * as cmd from '@core/commands'
-import { autoFill, type FillMode } from '@core/commands/fill'
+import { cmd } from '../host/cmd'
+import type { FillMode } from '@core/commands/fill'
+import { fillCmd } from '../host/cmd'
+const { autoFill } = fillCmd
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { gridCtl, subscribeViewport, viewportTick, focusGrid } from './controller'
-import { cellRect, rangeRect } from './layout'
+import { cellRect, visibleRangeBounds } from './layout'
+import { fillHandleRect } from './overlay'
 import { mergeRect } from './render'
 import { listValues, validationAt } from './validation'
+import { useDocValue } from '../host/useDocValue'
+import { docQuery } from '../host/route'
+import { hostFor } from '../host/current'
 import { openMenu } from '../menus/menus'
 import { Exit } from '../motion/Exit'
 
@@ -39,14 +45,23 @@ export function GridOverlays(): React.JSX.Element | null {
     if (lf && (sel.ranges.length !== 1 || sel.ranges[0].end.row !== lf.target.end.row || sel.ranges[0].end.col !== lf.target.end.col)) useUi.getState().set({ lastFill: null })
   }, [sel])
 
+  const listKey = listOpen && sheet ? `${sheet.id}:${sel.active.row}:${sel.active.col}` : ''
+  // List sources can be ranges anywhere (or formulas): evaluated against the whole document.
+  const listState = useDocValue<string[]>(() => {
+    if (!listOpen || !sheet) return []
+    const at = sel.active
+    const dvAt = validationAt(sheet, at.row, at.col)
+    if (!dvAt || dvAt.type !== 'list') return []
+    return hostFor(wb) ? docQuery<string[]>('validationList', at) : listValues(wb, sheet, dvAt, at)
+  }, [listKey, wb, useDoc.getState().version], [])
   if (!vp || !sheet) return null
   const a = sel.active
   const dv = validationAt(sheet, a.row, a.col)
   const m = sheet.mergeAt(a.row, a.col)
   const rc = m ? mergeRect(vp, m) : cellRect(vp, a.row, a.col)
-  const inView = rc.x >= vp.geom.headerW - 1 && rc.y >= vp.geom.headerH - 1 && rc.x < vp.width && rc.y < vp.height
+  const inView = !!visibleRangeBounds(vp, m ?? { start: a, end: a })
   const showArrow = dv && dv.type === 'list' && dv.showDropdown !== false && !editing && inView
-  const values = showArrow && listOpen ? listValues(wb, sheet, dv, a) : []
+  const values = listState.value
   const choose = (v: string) => {
     cmd.setCellInput(wb, sheetId, a.row, a.col, v)
     setListOpen(false)
@@ -56,10 +71,10 @@ export function GridOverlays(): React.JSX.Element | null {
 
   let fillBtn: React.ReactElement | null = null
   if (lastFill && lastFill.sheetId === sheetId && !editing) {
-    const r = rangeRect(vp, lastFill.target)
-    const x = r.x + r.w + 2
-    const y = r.y + r.h + 2
-    if (x < vp.width - 10 && y < vp.height - 10) {
+    const handle = fillHandleRect(vp, { active: sel.active, ranges: [lastFill.target] })
+    const x = handle ? handle.x + handle.w / 2 + 3 : Infinity
+    const y = handle ? handle.y + handle.h / 2 + 3 : Infinity
+    if (handle && x < vp.width - 10 && y < vp.height - 10) {
       const redo = (mode: FillMode, what: 'all' | 'formats' | 'values' = 'all') => {
         wb.undo()
         autoFill(wb, sheetId, lastFill.source, lastFill.target, { mode, what })

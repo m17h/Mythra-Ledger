@@ -1,12 +1,18 @@
 import { useEffect, useRef } from 'react'
 import { Workbook } from '@core/model/workbook'
-import { importXlsx, exportXlsx } from '@core/io/xlsx'
+import { exportXlsx } from '@core/io/xlsx'
+import { exportLeanPackage } from '@core/io/save/prepare'
+import { cancelOpen, isDocumentLoading, openXlsxProgressive } from './openWorkbook'
+import { backgroundSave, releaseMirror, type HostBridge } from './backgroundSave'
 import { importCsv, exportCsv } from '@core/io/csv'
 import { useDoc } from '@renderer/state/doc'
 import { useUi } from '@renderer/state/ui'
 import { recoveredName, recoverySuggestedPath } from '@renderer/recovery/autorecover'
 import { exportPdf } from '@renderer/print/printJob'
 import type { AppCommand } from '../../../shared/appCommands'
+import { hostFor, isStaleReplica } from '@renderer/host/current'
+import { openInHost } from '@renderer/host/session'
+import { isQuitPending, withQuitWork } from '../lifecycle/quitGate'
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
 const workbookPath = (path: string | null) => path && /\.xlsx$/i.test(path) ? path : undefined
@@ -30,14 +36,30 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     const syncTitle = () => {
       const state = useDoc.getState()
       const title = state.filePath ? undefined : recoveredName(state.workbook) ?? undefined
-      const key = JSON.stringify([state.filePath, state.dirty, title])
+      const key = JSON.stringify([state.filePath, state.dirty, title, state.version])
       if (key === lastTitle) return
       lastTitle = key
-      api.app.setTitle({ path: state.filePath, dirty: state.dirty, title })
+      api.app.setTitle({ path: state.filePath, dirty: state.dirty, title, revision: state.version })
     }
+    let queued: Promise<boolean> | null = null
+    // Older bridges (and unit-test mocks) have no io-host channel.
+    const hasHost = () => typeof (api.files as { saveHost?: unknown }).saveHost === "function"
+    let savedNoteTimer: ReturnType<typeof setTimeout> | undefined
+    let saveNotice: string | null = null
+    const status = (text: string | null) => {
+      if (text === 'Saving…') saveNotice = null
+      if (text === 'Saved' && saveNotice) text = saveNotice
+      clearTimeout(savedNoteTimer)
+      const ui = useUi.getState()
+      if (text) ui.set({ status: text })
+      else if (ui.status === 'Saving…' || ui.status === 'Saved') ui.set({ status: null })
+      if (text === 'Saved') savedNoteTimer = setTimeout(() => status(null), 2000)
+    }
+    /** One save in flight plus at most one queued (it snapshots when it starts). */
     const save = (saveAs = false): Promise<boolean> => {
-      if (saving) return saving
+      if (saving) return (queued ??= saving.catch(() => false).then(() => { queued = null; return save(saveAs) }))
       saving = (async () => {
+        performance.mark('cellar-save-start')
         if (await beforeAction.current?.() === false) return false
         const state = useDoc.getState(), wb = state.workbook, version = state.version
         let path = workbookPath(state.filePath)
@@ -46,14 +68,48 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
           const suggested = state.filePath ? state.filePath.replace(/\.(csv|tsv)$/i, '.xlsx') : recoverySuggestedPath(wb)
           path = await api.files.saveAsDialog(suggested) ?? undefined
           if (!path) return false
+          // The document may have been replaced while the dialog was open: this save is for the
+          // workbook it started on, and that one is gone. Never write the replacement here.
+          if (useDoc.getState().workbook !== wb) return false
         }
-        const bytes = await exportXlsx(wb)
-        const savedPath = await api.files.save(bytes, path)
+        const docEpoch = hostFor(wb)?.epoch
+        // Background save through the io-host: the saved revision (snapshot token), not the
+        // current one, becomes clean, so edits made while it writes stay dirty.
+        if (hasHost()) {
+          status('Saving…')
+          try {
+            const outcome = await backgroundSave(wb, path, api.files as HostBridge)
+            if (outcome.kind === 'cancelled') { status(null); return false }
+            if (outcome.kind === 'saved') {
+              const current = useDoc.getState()
+              if (current.workbook !== wb) { status(null); return false }
+              current.markSaved(outcome.path, outcome.token)
+              syncTitle()
+              status('Saved')
+              performance.mark('cellar-save-done')
+              return !useDoc.getState().dirty
+            }
+            console.warn('Background save unavailable, saving directly:', outcome.reason)
+          } catch (error) { status(null); throw error }
+        }
+        // Fallback (no io-host): lean package built in the renderer, native zip in main; ExcelJS bytes
+        // only for bridges without savePackage.
+        const token = wb.historyToken
+        // DocumentHost: the replica is partial; the bytes come from the host, for the same document.
+        const docHost = hostFor(wb)
+        if (isStaleReplica(wb) || (docHost && docHost.epoch !== docEpoch)) { status(null); return false }
+        const savedPath = docHost
+          ? await api.files.save(await docHost.query<Uint8Array>('exportXlsx', undefined, undefined, docEpoch), path)
+          : api.files.savePackage
+            ? await api.files.savePackage(await exportLeanPackage(wb), path)
+            : await api.files.save(await exportXlsx(wb), path)
+        status(null)
         if (!savedPath) return false
         const current = useDoc.getState()
         // Never mark edits made during async export/write as saved.
         if (current.workbook !== wb) return false
         if (current.version === version) current.markSaved(savedPath)
+        else if (hasHost()) current.markSaved(savedPath, token)
         else useDoc.setState({ filePath: savedPath, dirty: true })
         syncTitle()
         return !useDoc.getState().dirty
@@ -61,15 +117,45 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       return saving
     }
     const open = async (path?: string) => {
+      performance.mark('cellar-open-start')
       path ??= await api.files.openDialog() ?? undefined
       if (!path) return
       const bytes = await api.files.read(path)
-      const wb = /\.(csv|tsv)$/i.test(path)
-        ? importCsv(bytes, { sheetName: filename(path).replace(/\.[^.]+$/, '').replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet1', delimiter: /\.tsv$/i.test(path) ? '\t' : undefined })
-        : await importXlsx(bytes)
+      const docHost = hostFor(useDoc.getState().workbook)
+      if (docHost) {
+        // DocumentHost: import and calculate in the document worker; the UI gets the first screen.
+        if (!await api.app.confirmReplace() || disposed) return
+        const csv = /\.(csv|tsv)$/i.test(path)
+        const sheetName = filename(path).replace(/\.[^.]+$/, '').replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet1'
+        const opened = await openInHost(csv ? 'csv' : 'xlsx', bytes, { name: filename(path), filePath: path, sheetName, delimiter: /\.tsv$/i.test(path) ? '\t' : undefined })
+        if (!opened || disposed) { syncTitle(); return }
+        useDoc.getState().markSaved(path)
+        syncTitle()
+        performance.mark('cellar-open-loaded')
+        return
+      }
+      if (/\.(csv|tsv)$/i.test(path)) {
+        const wb = importCsv(bytes, { sheetName: filename(path).replace(/\.[^.]+$/, '').replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet1', delimiter: /\.tsv$/i.test(path) ? '\t' : undefined })
+        if (!await api.app.confirmReplace() || disposed) return
+        useDoc.getState().setWorkbook(wb, path)
+        syncTitle()
+        return
+      }
+      // xlsx: confirm first, then show the first screen while the rest streams in (read-only).
       if (!await api.app.confirmReplace() || disposed) return
-      useDoc.getState().setWorkbook(wb, path)
-      syncTitle()
+      const target = path
+      const before = useDoc.getState()
+      const previous = { wb: before.workbook, path: before.filePath, dirty: before.dirty }
+      const bump = () => useDoc.setState(st => ({ version: st.version + 1, layoutVersion: st.layoutVersion + 1 }))
+      const wb = await openXlsxProgressive(bytes, filename(target), {
+        show: w => { useDoc.getState().setWorkbook(w, target); syncTitle(); performance.mark('cellar-open-first-screen') },
+        refresh: bump,
+        complete: w => { if (useDoc.getState().workbook === w) { useDoc.getState().markSaved(target); bump(); syncTitle() }; performance.mark('cellar-open-loaded') },
+        restore: () => { useDoc.getState().setWorkbook(previous.wb, previous.path, { unsaved: previous.dirty }); syncTitle() },
+        status: text => useUi.getState().set({ status: text })
+      })
+      if (!wb || disposed) return
+      if (useDoc.getState().workbook !== wb) { useDoc.getState().setWorkbook(wb, target); syncTitle() }
     }
     const run = async (command: AppCommand) => {
       switch (command) {
@@ -80,7 +166,10 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         case 'file.exportCsv': {
           if (await beforeAction.current?.() === false) break
           const state = useDoc.getState()
-          const text = exportCsv(state.workbook, state.activeSheetId, { bom: true })
+          const docHost = hostFor(state.workbook)
+          const text = docHost
+            ? await docHost.query<string>('exportCsv', { bom: true })
+            : exportCsv(state.workbook, state.activeSheetId, { bom: true })
           await api.files.exportCsv(text, state.filePath?.replace(/\.[^.]+$/, '.csv'))
           break
         }
@@ -91,23 +180,48 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       }
     }
     const enqueue = (work: () => Promise<unknown>) => { queue = queue.then(async () => { if (!disposed) await work() }).catch(report) }
-    const command = (cmd: AppCommand) => { if (cmd.startsWith('file.')) enqueue(() => run(cmd)) }
+    // Opening another file while one is still loading supersedes it: the running open (which holds
+    // the queue) is cancelled once the new path is known, then the new one runs.
+    const requestOpen = (path?: string) => {
+      if (!isDocumentLoading()) return enqueue(() => open(path))
+      void (async () => {
+        const target = path ?? await api.files.openDialog() ?? undefined
+        if (!target || disposed) return
+        cancelOpen()
+        enqueue(() => open(target))
+      })().catch(report)
+    }
+    const command = (cmd: AppCommand) => {
+      if (isQuitPending()) return
+      if (cmd === 'file.open') requestOpen()
+      else if (cmd.startsWith('file.')) enqueue(() => run(cmd))
+    }
     const offCommand = api.app.onCommand(command)
     // Save requests bypass the ordinary command queue: confirmReplace may itself
     // be waiting for this response, so queuing it would deadlock.
     const offDirty = api.app.onDirtyQuery(query => {
-      if (query.action === 'query') void Promise.resolve().then(() => beforeAction.current?.()).then(committed => {
-        api.app.respondDirtyQuery(query.id, { dirty: committed === false || useDoc.getState().dirty })
+      if (query.action === 'query') void withQuitWork(async () => { await (queued ?? saving)?.catch(() => {}); return beforeAction.current?.() }).then(async committed => {
+        // DocumentHost: commands still queued on the host may change the document; wait for them
+        // (ordered barrier) so history and dirty state are current. Still pending = dirty.
+        const host = hostFor(useDoc.getState().workbook)
+        const settled = host ? await host.barrier() : true
+        api.app.respondDirtyQuery(query.id, { dirty: committed === false || !settled || useDoc.getState().dirty, revision: useDoc.getState().version })
       }).catch(error => { report(error); api.app.respondDirtyQuery(query.id, { dirty: true }) })
-      else void save().then(saved => api.app.respondDirtyQuery(query.id, { dirty: useDoc.getState().dirty, saved })).catch(error => {
+      else void withQuitWork(() => save()).then(saved => api.app.respondDirtyQuery(query.id, { dirty: useDoc.getState().dirty, saved, revision: useDoc.getState().version })).catch(error => {
         report(error); api.app.respondDirtyQuery(query.id, { dirty: useDoc.getState().dirty, saved: false })
       })
     })
-    const offOpen = api.app.onOpenFile(path => enqueue(() => open(path)))
+    const offOpen = api.app.onOpenFile(path => requestOpen(path))
+    const notice = (event: MessageEvent) => {
+      if (event.source !== window || typeof event.data?.cellarIoSaveNotice !== 'string') return
+      saveNotice = event.data.cellarIoSaveNotice
+      status(saveNotice)
+    }
+    window.addEventListener('message', notice)
     // File › Open › Recent dispatches this with an absolute path.
-    const onOpenPath = (e: Event) => { const path = (e as CustomEvent<unknown>).detail; if (typeof path === 'string' && path) enqueue(() => open(path)) }
+    const onOpenPath = (e: Event) => { const path = (e as CustomEvent<unknown>).detail; if (typeof path === 'string' && path) requestOpen(path) }
     window.addEventListener('cellar:open-path', onOpenPath)
-    const offDoc = useDoc.subscribe(syncTitle)
+    const offDoc = useDoc.subscribe((s, prev) => { syncTitle(); if (s.workbook !== prev.workbook) releaseMirror(prev.workbook, api.files as HostBridge) })
     const custom = (event: Event) => { const cmd = (event as CustomEvent<AppCommand>).detail; if (typeof cmd === 'string') command(cmd) }
     const drag = (event: DragEvent) => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() }
     const drop = (event: DragEvent) => {
@@ -115,16 +229,20 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       event.preventDefault(); event.stopPropagation()
       for (const file of Array.from(event.dataTransfer.files)) {
         const path = api.files.pathForFile(file)
-        if (/\.(xlsx|csv|tsv)$/i.test(path)) enqueue(() => open(path))
+        if (/\.(xlsx|csv|tsv)$/i.test(path)) requestOpen(path)
       }
     }
     window.addEventListener('cellar:command', custom)
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && isDocumentLoading()) { event.preventDefault(); event.stopPropagation(); cancelOpen() } }
+    window.addEventListener('keydown', escape, true)
     window.addEventListener('dragover', drag, true)
     window.addEventListener('drop', drop, true)
     syncTitle()
     return () => {
       disposed = true; offCommand(); offDirty(); offOpen(); offDoc(); window.removeEventListener('cellar:open-path', onOpenPath)
+      window.removeEventListener('message', notice)
       window.removeEventListener('cellar:command', custom)
+      window.removeEventListener('keydown', escape, true)
       window.removeEventListener('dragover', drag, true)
       window.removeEventListener('drop', drop, true)
     }

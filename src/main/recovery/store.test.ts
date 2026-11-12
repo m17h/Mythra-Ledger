@@ -45,7 +45,7 @@ describe('RecoveryStore', () => {
     expect(validRecoveryId('2f3c-1-1')).toBe(true)
     await expect(store.save({ ...meta('a'), id: '../escape' }, bytes(3))).rejects.toThrow(/Invalid/)
     await store.save(meta('ok'), bytes(3))
-    expect((await readdir(dir)).sort()).toEqual(['ok.json', 'ok.xlsx'])
+    expect((await readdir(dir)).map(n => n.replace(/\.g-[0-9a-f-]{36}/, '')).sort()).toEqual(['ok.json', 'ok.xlsx'])
     // The real workbook path is metadata only; nothing is written there.
     expect(existsSync('C:\\Users\\me\\Budget.xlsx')).toBe(false)
   })
@@ -79,7 +79,7 @@ describe('RecoveryStore concurrency (review fixes)', () => {
     await writeFile(join(dir, 'other.xlsx.abc.tmp'), 'partial')
     await writeFile(join(dir, 'writing.xlsx'), bytes(4))
     expect((await store.list()).map(e => e.id)).toEqual(['good'])
-    expect((await readdir(dir)).sort()).toEqual(['good.json', 'good.xlsx', 'other.xlsx.abc.tmp', 'writing.xlsx'])
+    expect((await readdir(dir)).map(n => n.replace(/\.g-[0-9a-f-]{36}/, '')).sort()).toEqual(['good.json', 'good.xlsx', 'other.xlsx.abc.tmp', 'writing.xlsx'])
   })
   it('a list() during a save does not break the save (its temp file is in use)', async () => {
     const store = new RecoveryStore(dir, () => Date.now() + STALE_MS * 2)

@@ -1,0 +1,739 @@
+{
+  "timestamp": "2026-11-11T21:04:37.658Z",
+  "core": "ref",
+  "rows": 200000,
+  "cols": 20,
+  "commit": "0037c39",
+  "dirty": true,
+  "node": "v22.18.0",
+  "platform": "win32 x64",
+  "cpu": "Intel(R) Core(TM) i9-14900KF",
+  "memGB": 64,
+  "targets": {
+    "insert row top": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row top: undo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row top: redo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row middle": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row middle: undo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "insert row middle: redo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row top": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row top: undo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row top: redo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row middle": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row middle: undo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "delete row middle: redo": {
+      "limit": 10,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Insert / delete row, and their undo ≤ 10 ms"
+    },
+    "edit feeding the chain": {
+      "limit": 15,
+      "unit": "ms",
+      "metric": "engineMs",
+      "plan": "Edit feeding a 200k chain ≤ 15 ms engine time"
+    },
+    "full recalc": {
+      "limit": 50,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Full recalc ≤ 50 ms"
+    },
+    "sort all rows": {
+      "limit": 300,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Sort 200k × 20 ≤ 300 ms"
+    },
+    "xlsx import + engine": {
+      "limit": 4000,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Open fully loaded ≤ 4 s"
+    },
+    "xlsx export": {
+      "limit": 2000,
+      "unit": "ms",
+      "metric": "ms",
+      "plan": "Save in background ≤ 2 s"
+    },
+    "memory model+engine": {
+      "limit": 200,
+      "unit": "MB",
+      "metric": "heapMB",
+      "plan": "Memory (model + engine) ≤ 200 MB"
+    }
+  },
+  "results": [
+    {
+      "scenario": "perf",
+      "op": "build model",
+      "ms": 3327.5586,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "engine rebuild (createEngine)",
+      "ms": 3134.8087000000005,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "memory model",
+      "heapMB": 339.4467544555664,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "memory model+engine",
+      "heapMB": 1142.2390441894531,
+      "target": "≤ 200 MB",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "full recalc",
+      "ms": 1300.1301999999996,
+      "runs": 2,
+      "target": "≤ 50 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "edit feeding the chain",
+      "ms": 322.8747000000003,
+      "engineMs": 322.4372000000003,
+      "runs": 5,
+      "target": "≤ 15 ms (engine)",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "edit unrelated cell",
+      "ms": 0.06770000000142318,
+      "engineMs": 0.003400000001420267,
+      "runs": 5,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "insert row top",
+      "ms": 6899.2384999999995,
+      "engineMs": 2047.0686999999998,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "insert row top: undo",
+      "ms": 4037.711800000001,
+      "engineMs": 2321.8181000000004,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "insert row top: redo",
+      "ms": 3841.3911000000007,
+      "engineMs": 2286.999599999999,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "insert row middle",
+      "ms": 3519.5576,
+      "engineMs": 1883.7005000000063,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "insert row middle: undo",
+      "ms": 4014.5138000000006,
+      "engineMs": 2335.671699999999,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "insert row middle: redo",
+      "ms": 3173.594600000004,
+      "engineMs": 2324.096700000002,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "delete row top",
+      "ms": 5169.917500000003,
+      "engineMs": 2454.1993999999977,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "delete row top: undo",
+      "ms": 4349.6235000000015,
+      "engineMs": 2623.560000000005,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "delete row top: redo",
+      "ms": 4114.828300000001,
+      "engineMs": 2417.7360000000044,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "delete row middle",
+      "ms": 4193.9226999999955,
+      "engineMs": 2441.71620000001,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "delete row middle: undo",
+      "ms": 3337.041799999992,
+      "engineMs": 2447.6613999999972,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "delete row middle: redo",
+      "ms": 3210.6019000000088,
+      "engineMs": 2244.4821999999986,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "insert column",
+      "ms": 4917.9228999999905,
+      "engineMs": 2313.42300000001,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "insert column: undo",
+      "ms": 3915.6975999999995,
+      "engineMs": 2357.809199999989,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "insert column: redo",
+      "ms": 4168.425000000003,
+      "engineMs": 2697.984899999996,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "cut/paste 1000x20",
+      "ms": 4231.395199999999,
+      "engineMs": 3497.9136,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "cut/paste 1000x20: undo",
+      "ms": 3518.068800000008,
+      "engineMs": 3502.623800000001,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "cut/paste 1000x20: redo",
+      "ms": 3343.3092999999935,
+      "engineMs": 3328.7161999999953,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "fill down 1 col",
+      "ms": 2004.943299999999,
+      "engineMs": 1053.0239999999903,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "fill down 1 col: undo",
+      "ms": 254.6926000000094,
+      "engineMs": 217.54909999998927,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "fill down 1 col: redo",
+      "ms": 915.763300000006,
+      "engineMs": 832.2099999999919,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "sort all rows",
+      "ms": 11246.946800000005,
+      "engineMs": 4322.491699999999,
+      "runs": 1,
+      "target": "≤ 300 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "sort all rows: undo",
+      "ms": 6190.119699999996,
+      "engineMs": 4419.614199999996,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "sort all rows: redo",
+      "ms": 7768.263699999981,
+      "engineMs": 4684.323100000009,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "select-all stats",
+      "ms": 592.6874000000244,
+      "runs": 3,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx export",
+      "ms": 14213.498500000016,
+      "peakHeapMB": 249.78219604492188,
+      "note": "19.5 MB file",
+      "target": "≤ 2000 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx import (parse)",
+      "ms": 59433.211099999986,
+      "peakHeapMB": 4497.861846923828,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "perf",
+      "op": "xlsx import + engine",
+      "ms": 65177.505399999995,
+      "note": "engine 5744 ms",
+      "target": "≤ 4000 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "build model",
+      "ms": 3669.988800000021,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "engine rebuild (createEngine)",
+      "ms": 24631.301200000016,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "memory model",
+      "heapMB": 383.92909240722656,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "memory model+engine",
+      "heapMB": 1368.8909072875977,
+      "target": "≤ 200 MB",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "full recalc",
+      "ms": 20525.251699999993,
+      "runs": 1,
+      "target": "≤ 50 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "edit feeding the chain",
+      "ms": 824.0885000000126,
+      "engineMs": 823.8549999999814,
+      "runs": 2,
+      "target": "≤ 15 ms (engine)",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "edit lookup table",
+      "ms": 16897.49709999998,
+      "engineMs": 16897.372900000017,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "edit unrelated cell",
+      "ms": 0.0055000000284053385,
+      "engineMs": 0.0016999999643303454,
+      "runs": 5,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert row top",
+      "ms": 8297.876500000013,
+      "engineMs": 4369.142099999997,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert row top: undo",
+      "ms": 12445.529800000018,
+      "engineMs": 8821.59890000004,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert row top: redo",
+      "ms": 7446.611500000057,
+      "engineMs": 5768.075200000021,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert row middle",
+      "ms": 12141.490899999975,
+      "engineMs": 6343.767500000016,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert row middle: undo",
+      "ms": 8285.434000000008,
+      "engineMs": 6750.954900000012,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert row middle: redo",
+      "ms": 8534.879200000025,
+      "engineMs": 7164.446599999967,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "delete row top",
+      "ms": 11106.520799999998,
+      "engineMs": 6790.89989999996,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "delete row top: undo",
+      "ms": 9162.058100000024,
+      "engineMs": 7529.24450000003,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "delete row top: redo",
+      "ms": 8274.373800000001,
+      "engineMs": 6718.626799999969,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "delete row middle",
+      "ms": 11647.877100000042,
+      "engineMs": 6179.251600000018,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "delete row middle: undo",
+      "ms": 7495.4392000000225,
+      "engineMs": 6674.409199999995,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "delete row middle: redo",
+      "ms": 7893.59580000001,
+      "engineMs": 6799.310100000002,
+      "runs": 1,
+      "target": "≤ 10 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert column",
+      "ms": 11738.172500000044,
+      "engineMs": 7209.7976999999955,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert column: undo",
+      "ms": 8282.514599999995,
+      "engineMs": 6743.284800000023,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "insert column: redo",
+      "ms": 8856.27429999999,
+      "engineMs": 7427.01370000001,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "cut/paste 1000x20",
+      "ms": 30527.054300000018,
+      "engineMs": 28212.70629999996,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "cut/paste 1000x20: undo",
+      "ms": 29639.687599999947,
+      "engineMs": 29626.133099999977,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "cut/paste 1000x20: redo",
+      "ms": 25485.19339999999,
+      "engineMs": 25466.403700000024,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "fill down 1 col",
+      "ms": 1888.9577999999747,
+      "engineMs": 688.0314999999246,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "fill down 1 col: undo",
+      "ms": 242.7913000000408,
+      "engineMs": 208.2577000000747,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "fill down 1 col: redo",
+      "ms": 745.0742999999784,
+      "engineMs": 659.3776000000071,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "sort all rows",
+      "ms": 35982.72230000002,
+      "engineMs": 28217.2831,
+      "runs": 1,
+      "target": "≤ 300 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "sort all rows: undo",
+      "ms": 30005.977700000047,
+      "engineMs": 28106.076699999976,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "sort all rows: redo",
+      "ms": 27823.676099999924,
+      "engineMs": 25080.662100000074,
+      "runs": 1,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "select-all stats",
+      "ms": 698.8220000000438,
+      "runs": 3,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx export",
+      "ms": 13621.959399999934,
+      "peakHeapMB": 263.3931350708008,
+      "note": "19.8 MB file",
+      "target": "≤ 2000 ms",
+      "status": "❌"
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx import (parse)",
+      "ms": 63593.70290000003,
+      "peakHeapMB": 3100.589683532715,
+      "target": "—",
+      "status": ""
+    },
+    {
+      "scenario": "mixed",
+      "op": "xlsx import + engine",
+      "ms": 99705.37789999996,
+      "note": "engine 36112 ms",
+      "target": "≤ 4000 ms",
+      "status": "❌"
+    }
+  ]
+}

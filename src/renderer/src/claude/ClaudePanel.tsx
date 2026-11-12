@@ -7,7 +7,7 @@ import { CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_POLICY_NOTICE, CLAUDE_POLICY_URL,
 import { useUi } from '@renderer/state/ui'
 import { ClaudeLogo } from './ClaudeLogo'
 import { ensureChatBridge, useChat, type ToolCard } from './chat'
-import { jumpToRange, liveContext } from './executor'
+import { jumpToRange, liveContext, liveContextAsync } from './executor'
 import './claude.css'
 import { resolveApproval, useApprovals } from './approvals'
 import { Exit, usePresentList } from '@renderer/motion/Exit'
@@ -79,7 +79,7 @@ export function ClaudePanel(): JSX.Element {
     if (!text.trim() || useChat.getState().busy || saving || !ready || status?.ready === false) return
     useChat.getState().append({ id: crypto.randomUUID(), role: 'user', text: text.trim() })
     setInput(''); useChat.setState({ busy: true })
-    try { await window.api.claude.send({ text: text.trim(), context: liveContext() }) } catch (err) { report(err); useChat.setState({ busy: false }) }
+    try { await window.api.claude.send({ text: text.trim(), context: await liveContextAsync() }) } catch (err) { report(err); useChat.setState({ busy: false }) }
     if (useUi.getState().showClaude) textarea.current?.focus()
   }
   async function signIn(): Promise<void> { try { await window.api.claude.login() } catch (err) { report(err) } }

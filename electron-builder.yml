@@ -6,6 +6,7 @@ directories:
 files:
   - out/main/**/*
   - out/preload/**/*
+  # Keep renderer + worker chunks here inside app.asar (asar-aware fs handler).
   - out/renderer/**/*
   - package.json
 asar: true

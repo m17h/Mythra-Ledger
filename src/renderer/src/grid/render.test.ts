@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Workbook } from '@core/model/workbook'
 import { parseRange } from '@core/model/address'
 import * as cmd from '@core/commands'
-import { drawGrid, LIGHT_THEME } from './render'
+import { drawGrid, LIGHT_THEME, viewportFormatted, VIEWPORT_FORMAT_LIMIT } from './render'
 import { drawOverlay } from './overlay'
 import { buildAxes, type Viewport } from './layout'
 import { CfEvaluator } from './cf'
@@ -37,6 +37,19 @@ function viewport(wb: Workbook, frozen = { rows: 0, cols: 0 }, scroll = { x: 0, 
 }
 
 describe('grid renderer (smoke)', () => {
+  it('renders typed values without promoting and bounds format entries by viewport', () => {
+    const w = new Workbook(), sheet = w.sheets[0]
+    sheet.loadColumns(0, [{ col: 0, tags: new Uint8Array(5000).fill(2), nums: new Float64Array(5000).fill(3) }])
+    const get = vi.spyOn(sheet.cells, 'get').mockImplementation(() => { throw new Error('promoted') })
+    const first = viewportFormatted(sheet, 0, 0, sheet.cells.peek(0)!, '0.00')
+    expect(viewportFormatted(sheet, 0, 0, sheet.cells.peek(0)!, '0.00')).toBe(first)
+    for (let r = 1; r <= VIEWPORT_FORMAT_LIMIT; r++) viewportFormatted(sheet, r, 0, { value: 3 }, '0.00')
+    expect(viewportFormatted(sheet, 0, 0, sheet.cells.peek(0)!, '0.00')).not.toBe(first)
+    sheet.cells.writeValue(0, 7)
+    expect(viewportFormatted(sheet, 0, 0, sheet.cells.peek(0)!, '0.00').text).toBe('7.00')
+    drawGrid(mockCtx().ctx, { wb: w, sheet, vp: viewport(w), theme: LIGHT_THEME, selection: { active: { row: 0, col: 0 }, ranges: [parseRange('A1')!] }, showFormulas: false, editingCell: null, cf: new CfEvaluator(w, sheet), now: 0, filterButtons: null })
+    expect(get).not.toHaveBeenCalled()
+  })
   const wb = new Workbook()
   const s = wb.sheets[0]
   cmd.setRangeInputs(wb, s.id, { row: 0, col: 0 }, [
@@ -76,7 +89,6 @@ describe('grid renderer (smoke)', () => {
     showFormulas: false,
     editingCell: null,
     cf: new CfEvaluator(wb, s),
-    flash: new Map([[1 * 16384 + 1, 0]]),
     now: 100,
     filterButtons: { row: 0, first: 0, last: 2, filtered: new Set([1]) }
   })
@@ -86,7 +98,7 @@ describe('grid renderer (smoke)', () => {
     const res = drawGrid(ctx, params(viewport(wb)))
     expect(calls.get('fillText')).toBeGreaterThan(20)
     expect(calls.get('stroke')).toBeGreaterThan(5)
-    expect(res.animating).toBe(true)
+    expect(res.animating).toBe(false)
   })
 
   it('draws with frozen panes, scrolling and formulas shown', () => {

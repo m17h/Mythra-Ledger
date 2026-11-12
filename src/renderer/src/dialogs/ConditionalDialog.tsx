@@ -4,7 +4,7 @@
  */
 import { useState } from 'react'
 import { newId } from '@core/model/workbook'
-import * as cmd from '@core/commands'
+import { cmd } from '../host/cmd'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule } from '@core/model/types'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'

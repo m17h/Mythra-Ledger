@@ -1,6 +1,8 @@
 /**
  * Page Layout and Review ribbon tabs (Excel's groups). Kept apart from Ribbon.tsx, which mounts them.
  */
+import { useShallow } from 'zustand/react/shallow'
+import { selectedSheet } from '../state/selectors'
 import { FileText, Grid2x2Plus, Lock, MessageSquarePlus, MessageSquareX, PanelTop, Printer, Ruler, ScanLine, SeparatorHorizontal, SpellCheck2, StickyNote, Table2, Unlock, Maximize } from 'lucide-react'
 import { MARGIN_PRESETS, PAPERS, marginPresetOf, paperOf } from '@core/print/paper'
 import { isFitToPage } from '@core/print/pagination'
@@ -15,21 +17,16 @@ import { focusGrid } from '../grid/controller'
 const m = (label: string, command: string, arg?: unknown, extra: Partial<MenuItem> = {}): MenuItem => ({ label, command, arg, ...extra })
 const inches = (n: number) => `${n.toFixed(2).replace(/\.?0+$/, '')}"`
 
-function useSheet() {
-  const wb = useDoc((s) => s.workbook)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  useDoc((s) => s.version)
-  useDoc((s) => s.selection)
-  return wb.getSheet(sheetId) ?? wb.sheets[0]
-}
-
 const PAGES = ['Automatic', '1 page', '2 pages', '3 pages', '4 pages', '5 pages', '6 pages', '7 pages', '8 pages', '9 pages']
 const pagesLabel = (n: number | undefined) => (!n ? 'Automatic' : n === 1 ? '1 page' : `${n} pages`)
 
 export function PageLayoutTab(): React.JSX.Element {
-  const sheet = useSheet()
+  const props = useDoc(useShallow((s) => {
+    const p = selectedSheet(s).props
+    return { print: p.print, showGridlines: p.showGridlines, showHeaders: p.showHeaders }
+  }))
   const showPageBreaks = useUi((s) => s.showPageBreaks)
-  const p = sheet.props.print
+  const p = props.print
   const preset = marginPresetOf(p)
   const fit = isFitToPage(p)
   const check = (label: string, on: boolean, command: string) => (
@@ -71,12 +68,12 @@ export function PageLayoutTab(): React.JSX.Element {
       <RGroup label="Sheet Options" icon={Grid2x2Plus}>
         <RStack>
           <span className="rb-field-label rb-col-head">Gridlines</span>
-          {check('View', sheet.props.showGridlines, 'view.toggleGridlines')}
+          {check('View', props.showGridlines, 'view.toggleGridlines')}
           {check('Print', !!p?.gridlines, 'layout.printGridlines')}
         </RStack>
         <RStack>
           <span className="rb-field-label rb-col-head">Headings</span>
-          {check('View', sheet.props.showHeaders, 'view.toggleHeaders')}
+          {check('View', props.showHeaders, 'view.toggleHeaders')}
           {check('Print', !!p?.headings, 'layout.printHeadings')}
         </RStack>
       </RGroup>
@@ -85,10 +82,10 @@ export function PageLayoutTab(): React.JSX.Element {
 }
 
 export function ReviewTab(): React.JSX.Element {
-  const sheet = useSheet()
-  const active = useDoc((s) => s.selection.active)
-  const hasNote = sheet.comments.has(cellKey(active.row, active.col))
-  const prot = !!sheet.props.protection?.enabled
+  const { hasNote, prot } = useDoc(useShallow((s) => {
+    const sheet = selectedSheet(s), a = s.selection.active
+    return { hasNote: sheet.comments.has(cellKey(a.row, a.col)), prot: !!sheet.props.protection?.enabled }
+  }))
   return (
     <>
       <RGroup label="Proofing" icon={SpellCheck2}>
