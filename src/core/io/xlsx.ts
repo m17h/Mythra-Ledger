@@ -39,7 +39,8 @@ export function cachedValuesTrusted(wb: Workbook): boolean { return trusted.get(
 export function setImportTrust(wb: Workbook, info: { cellar: boolean; fullCalcOnLoad: boolean; uncachedFormulas: number }): void {
   trusted.set(wb, info.cellar || (!info.fullCalcOnLoad && info.uncachedFormulas === 0))
 }
-const isCellarApp = (appXml: string | undefined) => !!appXml && /<Application>\s*Cellar\s*<\/Application>/.test(appXml)
+// Workbooks saved before the rename say "Cellar"; both names mark a file this app wrote.
+const isCellarApp = (appXml: string | undefined) => !!appXml && /<Application>\s*(?:Cellar|Mythra Ledger)\s*<\/Application>/.test(appXml)
 export async function cellarWritten(zip: JSZip, x: Xml): Promise<boolean> {
   return !!metadata(x) || isCellarApp(await zip.file('docProps/app.xml')?.async('string'))
 }
@@ -588,7 +589,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       // Each saved definition is validated on its own; a malformed one is skipped, not fatal.
       const list = pivots.flatMap((pv) => {
         const def = sanitizePivotDef(pv, (name) => wb.getSheetByName(name)?.id)
-        if (!def) console.warn('Skipping an invalid PivotTable definition in the Cellar metadata of', sheet.name)
+        if (!def) console.warn('Skipping an invalid PivotTable definition in the Mythra Ledger metadata of', sheet.name)
         return def ? [def] : []
       })
       if (list.length) wb.setSheetProp(sheet.id, 'pivots', list)
@@ -658,7 +659,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     if (!st) excelStyles.set(id, (st = toExcelStyle(wb.styles.get(id))))
     return st
   }
-  x.creator = wb.props.author ?? 'Cellar'; x.title = wb.props.title ?? ''
+  x.creator = wb.props.author ?? 'Mythra Ledger'; x.title = wb.props.title ?? ''
   x.calcProperties = { calcMode: wb.props.calcMode === 'automatic' ? 'auto' : 'manual', fullCalcOnLoad: wb.props.calcMode !== 'manual', ...(wb.props.iterativeCalc ? { iterate: wb.props.iterativeCalc.enabled, iterateCount: wb.props.iterativeCalc.maxIterations, iterateDelta: wb.props.iterativeCalc.maxChange } : {}) }
   const bigSheets = new Map<Sheet, CellSnapshot>()
   const imageZOf = new Map<Sheet, (number | undefined)[]>()
@@ -693,7 +694,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     }
     for (const [key, note] of sheet.comments) {
       const a = keyToAddress(key)
-      ws.getCell(a.row + 1, a.col + 1).note = { texts: [{ text: encodeXString(note.text) }], author: encodeXString(note.author ?? 'Cellar') }
+      ws.getCell(a.row + 1, a.col + 1).note = { texts: [{ text: encodeXString(note.text) }], author: encodeXString(note.author ?? 'Mythra Ledger') }
     }
     if (!big) for (const [key, link] of sheet.hyperlinks) {
       const a = keyToAddress(key), c = ws.getCell(a.row + 1, a.col + 1)

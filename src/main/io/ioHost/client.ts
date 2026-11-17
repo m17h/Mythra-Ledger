@@ -42,7 +42,7 @@ function spawn(): Promise<UtilityProcess | null> {
   ready = new Promise(resolve => {
     let proc: UtilityProcess
     try {
-      proc = utilityProcess.fork(join(import.meta.dirname, 'ioHost.js'), [], { serviceName: 'Cellar IO', stdio: 'inherit', env: { ...process.env, UV_THREADPOOL_SIZE: String(Math.max(4, Math.min(16, availableParallelism()))) } })
+      proc = utilityProcess.fork(join(import.meta.dirname, 'ioHost.js'), [], { serviceName: 'Mythra Ledger IO', stdio: 'inherit', env: { ...process.env, UV_THREADPOOL_SIZE: String(Math.max(4, Math.min(16, availableParallelism()))) } })
     } catch (error) {
       console.error('Could not start the io-host; saving in the main process', error)
       disabled = true

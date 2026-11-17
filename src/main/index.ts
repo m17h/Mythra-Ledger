@@ -13,6 +13,8 @@ import { attachSpellMenu, registerSpellIpc } from './spell'
 import { createRendererHandler } from './rendererProtocol'
 import { isMigratingStorage, migrateLegacyStorage, registerStorageMigrationIpc } from './storageMigration'
 import { RENDERER_URL } from '../shared/rendererPolicy'
+import { migrateLegacyUserData } from './legacyData'
+import appIcon from '../../build/window-icon.png?asset'
 
 // Must precede app.ready. Do not bypass CSP or web security.
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: {
@@ -26,8 +28,10 @@ function argvFiles(argv: string[], cwd = process.cwd()): string[] {
 }
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    ...initialBounds(), minWidth: 900, minHeight: 600, title: 'Untitled — Cellar', show: false,
+    ...initialBounds(), minWidth: 900, minHeight: 600, title: 'Untitled — Mythra Ledger', show: false,
     backgroundColor: windowBackground(),
+    // Window/taskbar icon in development (packaged builds use the executable's icon; macOS uses the bundle).
+    ...(process.platform === 'darwin' ? {} : { icon: appIcon }),
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.mjs'), sandbox: false, contextIsolation: true, nodeIntegration: false, spellcheck: true }
   })
   attachSession(win); rememberBounds(win); trackRecoveryWindow(win); attachSpellMenu(win)
@@ -47,7 +51,9 @@ function openFiles(paths: string[]): void {
     else openInWindow(createWindow(), path)
   }
 }
-app.setName('Cellar')
+app.setName('Mythra Ledger')
+// Renamed from "Cellar": bring the old profile's settings, recent files and Claude history along once.
+migrateLegacyUserData(app.getPath('userData'), 'Mythra Ledger')
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', (_event, argv, cwd) => {

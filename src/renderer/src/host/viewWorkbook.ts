@@ -21,7 +21,7 @@ import { encodeArg } from './modules'
 import { isQuitPending } from '../lifecycle/quitGate'
 
 /** Refusal while a close/quit confirmation is pending (admission and execution). */
-export const QUIT_PENDING_MESSAGE = 'Cellar is waiting for quit confirmation. No changes made.'
+export const QUIT_PENDING_MESSAGE = 'Mythra Ledger is waiting for quit confirmation. No changes made.'
 import type { HistoryState, MetaDelta, RecordedCall, SheetMeta } from './protocol'
 
 /** A command reached the replica that has no host route yet. */

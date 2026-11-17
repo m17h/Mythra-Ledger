@@ -181,7 +181,7 @@ function OptionsPage(): React.JSX.Element {
       </section>
       <section className="bs-card bs-options">
         <h3>Motion</h3>
-        <Toggle label="Reduce animations" hint="Open and close menus, dialogs and panels instantly. Cellar also follows your system's reduced-motion setting." checked={settings.reduceMotion} onChange={(v) => settings.update({ reduceMotion: v })} />
+        <Toggle label="Reduce animations" hint="Open and close menus, dialogs and panels instantly. Mythra Ledger also follows your system's reduced-motion setting." checked={settings.reduceMotion} onChange={(v) => settings.update({ reduceMotion: v })} />
       </section>
       <section className="bs-card bs-options">
         <h3>Personalize</h3>
@@ -196,7 +196,7 @@ function OptionsPage(): React.JSX.Element {
       </section>
       <section className="bs-card bs-options">
         <h3>Save</h3>
-        <Toggle label="Save AutoRecover information" hint="While a workbook has unsaved changes, Cellar keeps a recovery copy in its own data folder (never over your file). After a crash you can reopen it from Document Recovery." checked={settings.autoRecover} onChange={(v) => settings.update({ autoRecover: v })} />
+        <Toggle label="Save AutoRecover information" hint="While a workbook has unsaved changes, Mythra Ledger keeps a recovery copy in its own data folder (never over your file). After a crash you can reopen it from Document Recovery." checked={settings.autoRecover} onChange={(v) => settings.update({ autoRecover: v })} />
         <label className="bs-option bs-option-row">
           <span><strong>AutoRecover interval</strong><small>How often the recovery copy is updated.</small></span>
           <span className="bs-inline">every <input type="number" aria-label="AutoRecover minutes" min={1} max={120} value={settings.autoRecoverMinutes} disabled={!settings.autoRecover} onChange={(e) => settings.update({ autoRecoverMinutes: clampMinutes(e.target.value) })} /> minutes</span>

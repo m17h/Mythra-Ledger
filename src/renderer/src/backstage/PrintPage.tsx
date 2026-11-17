@@ -76,7 +76,7 @@ export function PrintPage(): React.JSX.Element {
   const run = async (fn: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)
-    try { await fn() } catch (e) { void useUi.getState().showMessage('Cellar', e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+    try { await fn() } catch (e) { void useUi.getState().showMessage('Mythra Ledger', e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   const go = (n: number) => setPage(Math.max(0, Math.min(inRange.length - 1, n)))
 

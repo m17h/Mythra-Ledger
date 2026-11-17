@@ -32,7 +32,7 @@ function doc() {
 }
 
 function msg(text: string): void {
-  void useUi.getState().showMessage('Cellar', text)
+  void useUi.getState().showMessage('Mythra Ledger', text)
 }
 
 function geometry() {

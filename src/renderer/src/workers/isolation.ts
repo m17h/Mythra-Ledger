@@ -8,7 +8,7 @@ export function isolation() {
 export function requireSharedMemory(): void {
   const state = isolation()
   if (!state.crossOriginIsolated || !state.sharedArrayBuffer) {
-    throw new Error('Shared memory requires the isolated Cellar renderer (app://cellar or the Vite dev server).')
+    throw new Error('Shared memory requires the isolated Mythra Ledger renderer (app://cellar or the Vite dev server).')
   }
 }
 

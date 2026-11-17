@@ -58,7 +58,7 @@ export function installMenu(createWindow: () => BrowserWindow): void {
     { label: 'View', submenu: [...group('view'), { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
     { label: 'Insert', submenu: group('insert') }, { label: 'Format', submenu: group('format') }, { label: 'Page Layout', submenu: group('layout') }, { label: 'Formulas', submenu: group('formulas') }, { label: 'Data', submenu: group('data') }, { label: 'Review', submenu: group('review') },
     { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(process.platform === 'darwin' ? [{ type: 'separator' as const }, { role: 'front' as const }] : []), { label: 'New Window', click: () => { if (!isQuitPending()) createWindow() } }] },
-    { label: 'Help', submenu: [{ label: 'Spreadsheet File Format Help', click: () => { void shell.openExternal('https://support.microsoft.com/excel') } }, { label: 'About Cellar', click: () => app.showAboutPanel() }] })
+    { label: 'Help', submenu: [{ label: 'Spreadsheet File Format Help', click: () => { void shell.openExternal('https://support.microsoft.com/excel') } }, { label: 'About Mythra Ledger', click: () => app.showAboutPanel() }] })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
   updateEnabled()
   if (!watchingWindows) {

@@ -120,7 +120,7 @@ export function SpellingDialog(): React.JSX.Element | null {
     const note = skipped ? `
 
 ${skipped} locked cell${skipped === 1 ? ' was' : 's were'} skipped because the sheet is protected.` : ''
-    setTimeout(() => void useUi.getState().showMessage('Cellar', "Spell check complete. You're good to go!" + note), 0)
+    setTimeout(() => void useUi.getState().showMessage('Mythra Ledger', "Spell check complete. You're good to go!" + note), 0)
   }, [done])
 
   if (!issue) return null
@@ -130,7 +130,7 @@ ${skipped} locked cell${skipped === 1 ? ' was' : 's were'} skipped because the s
     if (value !== issue.word) {
       const text = session.change(issue, value, all)
       if (!write(issue, text)) {
-        void useUi.getState().showMessage('Cellar', "The cell you're trying to change is on a protected sheet. To make a change, unprotect the sheet.")
+        void useUi.getState().showMessage('Mythra Ledger', "The cell you're trying to change is on a protected sheet. To make a change, unprotect the sheet.")
         session.rewind(issue)
         session.skip(issue)
       }
@@ -184,7 +184,7 @@ ${skipped} locked cell${skipped === 1 ? ' was' : 's were'} skipped because the s
       </div>
       <div className="ps-row" style={{ marginTop: 10, justifyContent: 'space-between' }}>
         <label className="sp-lang">Dictionary language:
-          {engine === 'builtin' ? <span className="ps-hint">English (United States), Cellar's built-in dictionary</span> : langs && !langs.systemManaged && langs.available.length ? (
+          {engine === 'builtin' ? <span className="ps-hint">English (United States), Mythra Ledger's built-in dictionary</span> : langs && !langs.systemManaged && langs.available.length ? (
             <select value={lang} onChange={(e) => void api.setLanguage(e.target.value).then(() => api.languages().then(setLangs))}>
               {[...new Set([...(lang ? [lang] : []), ...langs.available])].map((l) => <option key={l} value={l}>{languageName(l)}</option>)}
             </select>

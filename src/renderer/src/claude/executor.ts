@@ -45,7 +45,7 @@ export function ensureClaudeExecutor(): void {
     const { requestId } = request
     if (cancelled.has(requestId) || staleSessions.has(request.sessionId) || Date.now() > request.deadline) { window.api.claude.respondToTool({ requestId, error: 'Cancelled, expired, or stale-document tool request.' }); return }
     try {
-      if (isQuitPending()) throw new Error('Cellar is waiting for quit confirmation. No changes made.')
+      if (isQuitPending()) throw new Error('Mythra Ledger is waiting for quit confirmation. No changes made.')
       const workbook = useDoc.getState().workbook
       if (needsApproval(request.tool, request.args) && !await requestApproval(request)) throw new Error('User declined or confirmation expired. No changes made.')
       if (isQuitPending() || cancelled.has(requestId) || staleSessions.has(request.sessionId) || Date.now() > request.deadline || workbook !== useDoc.getState().workbook) throw new Error('Tool cancelled or document changed before approval. No changes made.')

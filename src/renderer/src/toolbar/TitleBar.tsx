@@ -100,7 +100,7 @@ export function TitleBar(): React.JSX.Element {
         </button>
       </div>
       <div className="titlebar-name" title={filePath ?? name}>
-        {name}{dirty ? ' •' : ''}<span className="titlebar-app"> — Cellar</span>
+        {name}{dirty ? ' •' : ''}<span className="titlebar-app"> — Mythra Ledger</span>
       </div>
       <button
         className={`ribbon-claude-btn ${showClaude ? 'active' : ''}`}

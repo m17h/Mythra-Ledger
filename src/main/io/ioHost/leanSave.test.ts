@@ -126,7 +126,7 @@ describe('lean package writer (no ExcelJS on the save path)', () => {
       const target = m[1].startsWith('/') ? m[1].slice(1) : [...base, ...m[1].split('/')].reduce<string[]>((acc, seg) => (seg === '..' ? acc.slice(0, -1) : [...acc, seg]), []).join('/')
       expect(texts.has(target), `${name} -> ${target}`).toBe(true)
     }
-    expect(texts.get('docProps/app.xml')).toContain('<Application>Cellar</Application>')
+    expect(texts.get('docProps/app.xml')).toContain('<Application>Mythra Ledger</Application>')
     expect([...texts.keys()].some(n => n.includes('sharedStrings'))).toBe(false)
   })
 

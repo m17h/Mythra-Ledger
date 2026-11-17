@@ -22,4 +22,4 @@ export type ClaudeEvent =
   | { type: 'error'; message: string }
   | { type: 'result'; cost: number; inputTokens: number; outputTokens: number; durationMs: number }
 export const CLAUDE_POLICY_URL = 'https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use'
-export const CLAUDE_POLICY_NOTICE = 'Cellar runs your own, unmodified Claude Code through the Claude Agent SDK. You sign in inside Claude Code with your own Claude account or Anthropic API key; Cellar never sees, reads, or stores your Claude login. Subscription usage counts toward your plan’s normal limits and is governed by Anthropic’s terms.'
+export const CLAUDE_POLICY_NOTICE = 'Mythra Ledger runs your own, unmodified Claude Code through the Claude Agent SDK. You sign in inside Claude Code with your own Claude account or Anthropic API key; Mythra Ledger never sees, reads, or stores your Claude login. Subscription usage counts toward your plan’s normal limits and is governed by Anthropic’s terms.'

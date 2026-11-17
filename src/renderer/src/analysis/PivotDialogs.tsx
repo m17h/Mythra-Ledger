@@ -79,7 +79,7 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
     if (dest) {
       const probe = { id: '', name: '', source: src, location: dest.location, rows: [], cols: [], values: [], filters: [] }
       if (await docCall(wb, 'cmd', 'pivotConflicts', cmd.pivotConflicts, [dest.sheetId, probe], true)) {
-        const b = await ui.showMessage('Cellar', 'There’s already data in the destination. Do you want to replace it?', ['OK', 'Cancel'])
+        const b = await ui.showMessage('Mythra Ledger', 'There’s already data in the destination. Do you want to replace it?', ['OK', 'Cancel'])
         if (b !== 'OK') return
         input.force = true
       }
@@ -93,7 +93,7 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
       useAnalysis.setState({ fieldListHidden: false })
       useUi.getState().set({ ribbonTab: 'pivotAnalyze' })
     } catch (e) {
-      void ui.showMessage('Cellar', e instanceof Error ? e.message : String(e))
+      void ui.showMessage('Mythra Ledger', e instanceof Error ? e.message : String(e))
     }
   }
   return (

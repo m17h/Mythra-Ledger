@@ -34,7 +34,7 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
   const m = sheet.mergeAt(row, col)
   if (m) ({ row, col } = m.start)
   if (isCellLocked(sheet.id, row, col)) {
-    void ui.showMessage('Cellar', 'The cell or chart you\'re trying to change is on a protected sheet. To make a change, unprotect the sheet.')
+    void ui.showMessage('Mythra Ledger', 'The cell or chart you\'re trying to change is on a protected sheet. To make a change, unprotect the sheet.')
     return false
   }
   const original = cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat)
@@ -108,7 +108,7 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
   if (isFormula && wb.engine) {
     const err = wb.engine.validate(text.slice(1))
     if (err) {
-      await ui.showMessage('Cellar', `There's a problem with this formula.\n\n${err}`)
+      await ui.showMessage('Mythra Ledger', `There's a problem with this formula.\n\n${err}`)
       return false
     }
   }
@@ -118,7 +118,7 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
     ? (sheet.props.dataValidations.length ? await host.query<ReturnType<typeof checkValidation>>('checkValidation', { row: e.row, col: e.col, text }, { sheetId: e.sheetId, selection: doc.selection }) : null)
     : checkValidation(wb, sheet, e.row, e.col, text)
   if (failed) {
-    const title = failed.errorTitle || 'Cellar'
+    const title = failed.errorTitle || 'Mythra Ledger'
     const msg = failed.errorMessage || 'This value doesn\'t match the data validation restrictions defined for this cell.'
     const style = failed.errorStyle ?? 'stop'
     if (style === 'stop') {

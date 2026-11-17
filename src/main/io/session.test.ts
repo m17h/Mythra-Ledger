@@ -126,9 +126,9 @@ describe('main process file/lifecycle IPC', () => {
   it('sets document title from serializable state, and rejects subframe IPC', () => {
     const win = new FakeWindow()
     mock.listeners.get('app:document-state')!(win.event(), { path: join(root, 'Budget.xlsx'), dirty: true })
-    expect(win.title).toBe('● Budget.xlsx — Cellar')
+    expect(win.title).toBe('● Budget.xlsx — Mythra Ledger')
     expect(() => mock.listeners.get('app:document-state')!({ ...win.event(), senderFrame: {} }, { dirty: false })).not.toThrow()
-    expect(win.title).toBe('● Budget.xlsx — Cellar')
+    expect(win.title).toBe('● Budget.xlsx — Mythra Ledger')
     win.close()
   })
   it('does not overwrite read-only destinations and explains how to recover', async () => {

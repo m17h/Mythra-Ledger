@@ -92,7 +92,7 @@ export function RecoveryPane(): React.JSX.Element | null {
         <h2>Document Recovery</h2>
         <button type="button" className="icon-btn" aria-label="Close Document Recovery" title="Close" onClick={() => void close()}><X size={14} /></button>
       </div>
-      <p className="recovery-intro">Cellar has recovered the following file{entries.length === 1 ? '' : 's'}. Save the ones you wish to keep.</p>
+      <p className="recovery-intro">Mythra Ledger has recovered the following file{entries.length === 1 ? '' : 's'}. Save the ones you wish to keep.</p>
       <div className="recovery-label">Available files</div>
       <ul className="recovery-list">
         {entries.map((e) => (

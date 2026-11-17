@@ -252,7 +252,7 @@ export function SizeDialog({ axis }: { axis: 'row' | 'col' }): React.JSX.Element
       onOk={() => {
         const n = parseFloat(v)
         if (!isFinite(n) || n < 0 || (axis === 'row' ? n > 409 : n > 255)) {
-          void useUi.getState().showMessage('Cellar', axis === 'row' ? 'Row height must be between 0 and 409.' : 'Column width must be between 0 and 255.')
+          void useUi.getState().showMessage('Mythra Ledger', axis === 'row' ? 'Row height must be between 0 and 409.' : 'Column width must be between 0 and 255.')
           return false
         }
         const size = axis === 'row' ? Math.round(n / 0.75) : Math.round(n * 7 + 5)

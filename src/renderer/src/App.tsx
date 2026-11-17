@@ -38,7 +38,7 @@ installObjectSelectionTracking()
 registerFeatureActions()
 registerAnalysisActions()
 installFlashTracking()
-setErrorReporter((_id, message) => void useUi.getState().showMessage('Cellar', message))
+setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))
 
 /** Commit any in-progress cell / formula-bar edit (used before save/close). */
 async function commitPendingEdit(): Promise<boolean> {

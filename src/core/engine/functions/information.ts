@@ -226,7 +226,7 @@ define(C, [
         case 'origin':
           return '$A:$A$1'
         case 'osversion':
-          return typeof navigator !== 'undefined' ? navigator.userAgent : 'Cellar'
+          return typeof navigator !== 'undefined' ? navigator.userAgent : 'Mythra Ledger'
         case 'recalc':
           return wb.props.calcMode === 'manual' ? 'Manual' : 'Automatic'
         case 'release':

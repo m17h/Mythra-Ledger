@@ -35,14 +35,14 @@ function offline(category: string, name: string, sig: string, desc: string, e: E
 }
 
 const OFFLINE = [
-  offline('Web', 'WEBSERVICE', 'WEBSERVICE(url)', 'Returns data from a web service on the Internet or intranet. (Not available in Cellar: returns #VALUE!.)', ERR.VALUE),
+  offline('Web', 'WEBSERVICE', 'WEBSERVICE(url)', 'Returns data from a web service on the Internet or intranet. (Not available in Mythra Ledger: returns #VALUE!.)', ERR.VALUE),
   offline('Financial', 'STOCKHISTORY', 'STOCKHISTORY(stock, start_date, [end_date], [interval], [headers], [property0], [property1], ...)', 'Retrieves historical data about a financial instrument. (Requires an online data service.)', ERR.BLOCKED),
   offline('Lookup & Reference', 'IMAGE', 'IMAGE(source, [alt_text], [sizing], [height], [width])', 'Returns an image from a given source. (Requires an online connection.)', ERR.BLOCKED),
   offline('Text', 'TRANSLATE', 'TRANSLATE(text, [source_language], [target_language])', 'Translates text from one language to another. (Requires an online translation service.)', ERR.BLOCKED),
   offline('Text', 'DETECTLANGUAGE', 'DETECTLANGUAGE(text)', 'Detects the language of the specified text. (Requires an online translation service.)', ERR.BLOCKED),
-  offline('Web', 'COPILOT', 'COPILOT(prompt_part1, [context1], [prompt_part2], [context2], ...)', 'Asks Copilot in Excel to generate a result from a prompt. (Not available in Cellar: use the Claude panel instead.)', ERR.BLOCKED),
+  offline('Web', 'COPILOT', 'COPILOT(prompt_part1, [context1], [prompt_part2], [context2], ...)', 'Asks Copilot in Excel to generate a result from a prompt. (Not available in Mythra Ledger: use the Claude panel instead.)', ERR.BLOCKED),
   offline('Web', 'PY', 'PY(python_code, return_type)', 'Runs Python in Excel code. (Requires the Python in Excel cloud service.)', ERR.BLOCKED),
-  offline('Lookup & Reference', 'RTD', 'RTD(progID, server, topic1, [topic2], ...)', 'Retrieves real-time data from a program that supports COM automation. (No RTD servers in Cellar: returns #N/A.)', ERR.NA),
+  offline('Lookup & Reference', 'RTD', 'RTD(progID, server, topic1, [topic2], ...)', 'Retrieves real-time data from a program that supports COM automation. (No RTD servers in Mythra Ledger: returns #N/A.)', ERR.NA),
   offline('Cube', 'CUBEKPIMEMBER', 'CUBEKPIMEMBER(connection, kpi_name, kpi_property, [caption])', 'Returns a key performance indicator (KPI) property from an OLAP cube.', ERR.NA),
   offline('Cube', 'CUBEMEMBER', 'CUBEMEMBER(connection, member_expression, [caption])', 'Returns a member or tuple from an OLAP cube.', ERR.NA),
   offline('Cube', 'CUBEMEMBERPROPERTY', 'CUBEMEMBERPROPERTY(connection, member_expression, property)', 'Returns the value of a member property from an OLAP cube.', ERR.NA),

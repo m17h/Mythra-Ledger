@@ -43,7 +43,7 @@ export function FindDialog({ replace: initialReplace }: { replace: boolean }): R
     // Matches come from the whole document (the replica only holds what is on screen).
     void after(docCall(wb, 'findReplace', 'findNext', findNext, [query, opts(), { ...doc.selection.active, sheetId: doc.activeSheetId }, backwards], true), (m) => {
       if (!m) {
-        setStatus('Cellar cannot find the data you’re searching for.')
+        setStatus('Mythra Ledger cannot find the data you’re searching for.')
         return
       }
       setStatus('')

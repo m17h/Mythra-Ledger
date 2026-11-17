@@ -1,6 +1,6 @@
 {
-  "name": "cellar",
-  "productName": "Cellar",
+  "name": "mythra-ledger",
+  "productName": "Mythra Ledger",
   "version": "0.1.0",
   "description": "A desktop spreadsheet app with a built-in Claude agent",
   "main": "./out/main/index.js",
@@ -18,6 +18,7 @@
     "test:dochost": "vitest run --config vitest.dochost.config.ts",
     "test:diff:long": "vitest run --config src/core/__diff__/vitest.long.config.ts",
     "verify": "npm run typecheck && npm run test && npm run build",
+    "icon": "electron build/render-icon.cjs",
     "dist:win": "electron-vite build && electron-builder --win",
     "dist:mac": "electron-vite build && electron-builder --mac",
     "bench": "node bench/perf/run.mjs",

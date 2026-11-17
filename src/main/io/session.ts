@@ -113,7 +113,7 @@ async function checkDiscard(win: BrowserWindow): Promise<boolean> {
   const answer = await askRenderer(win, 'query')
   if (win.isDestroyed()) return true
   if (!answer) {
-    await dialog.showMessageBox(win, { type: 'warning', message: 'Cellar could not check for unsaved changes.', detail: 'Please wait for the document to respond, then try again.', buttons: ['Keep Open'] })
+    await dialog.showMessageBox(win, { type: 'warning', message: 'Mythra Ledger could not check for unsaved changes.', detail: 'Please wait for the document to respond, then try again.', buttons: ['Keep Open'] })
     return false
   }
   const approve = (revision: number | undefined) => {
@@ -153,7 +153,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     state.path = typeof value.path === 'string' ? value.path : null; state.dirty = value.dirty
     state.revision = Number.isSafeInteger(value.revision) && value.revision! >= 0 ? value.revision : undefined
     const title = state.path ? basename(state.path) : (typeof value.title === 'string' ? value.title.slice(0, 200) : 'Untitled')
-    win.setTitle(`${state.dirty ? '● ' : ''}${title} — Cellar`)
+    win.setTitle(`${state.dirty ? '● ' : ''}${title} — Mythra Ledger`)
     if (process.platform === 'darwin') { win.setDocumentEdited(state.dirty); win.setRepresentedFilename(state.path ?? '') }
   })
   listen('app:files-ready', event => {

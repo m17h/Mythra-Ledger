@@ -29,7 +29,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     let saving: Promise<boolean> | null = null
     const report = (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
-      console.error('Cellar file operation:', error)
+      console.error('Mythra Ledger file operation:', error)
       void api.app.showError(message).catch(() => {})
     }
     let lastTitle = ''

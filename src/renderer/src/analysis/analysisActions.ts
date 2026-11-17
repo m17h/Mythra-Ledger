@@ -34,7 +34,7 @@ export function activePivot(): { sheetId: string; pivot: PivotDef } | null {
 
 function report(e: unknown): void {
   const msg = e instanceof Error ? e.message : String(e)
-  void useUi.getState().showMessage('Cellar', msg)
+  void useUi.getState().showMessage('Mythra Ledger', msg)
 }
 
 /** Update the active pivot; asks before overwriting cells the new layout would cover. */
@@ -46,7 +46,7 @@ export async function changePivot(patch: Partial<PivotDef>, label = 'Change Pivo
   const conflict = cmd.pivotConflicts(wb, hit.sheetId, next)
   let force = false
   if (conflict) {
-    const b = await useUi.getState().showMessage('Cellar', 'There’s already data in some of the cells the PivotTable needs. Do you want to replace it?', ['OK', 'Cancel'])
+    const b = await useUi.getState().showMessage('Mythra Ledger', 'There’s already data in some of the cells the PivotTable needs. Do you want to replace it?', ['OK', 'Cancel'])
     if (b !== 'OK') return
     force = true
   }
@@ -75,7 +75,7 @@ function flashFill(): void {
   const { wb, sheetId, sel } = ctx()
   const failed = (e: unknown) => {
     // FlashFillError (or its message from the host) is a user-facing explanation.
-    if (e instanceof cmd.FlashFillError || (hostFor(wb) && e instanceof Error)) void useUi.getState().showMessage('Cellar', e.message)
+    if (e instanceof cmd.FlashFillError || (hostFor(wb) && e instanceof Error)) void useUi.getState().showMessage('Mythra Ledger', e.message)
     else report(e)
   }
   try {
@@ -101,12 +101,12 @@ async function refreshAll(): Promise<void> {
   const conflicts = cmd.refreshConflicts(wb)
   let force = false
   if (conflicts.length) {
-    const b = await useUi.getState().showMessage('Cellar', `There’s already data where ${conflicts.map((c) => c.pivot.name).join(', ')} needs to grow. Do you want to replace the contents of those cells?`, ['OK', 'Cancel'])
+    const b = await useUi.getState().showMessage('Mythra Ledger', `There’s already data where ${conflicts.map((c) => c.pivot.name).join(', ')} needs to grow. Do you want to replace the contents of those cells?`, ['OK', 'Cancel'])
     force = b === 'OK'
   }
   const errors = cmd.refreshAllPivots(wb, { force })
   const names = Object.keys(errors)
-  if (names.length) void useUi.getState().showMessage('Cellar', names.map((n) => `${n}: ${errors[n]}`).join('\n'))
+  if (names.length) void useUi.getState().showMessage('Mythra Ledger', names.map((n) => `${n}: ${errors[n]}`).join('\n'))
   else useUi.getState().set({ status: `Refreshed ${all.length} PivotTable${all.length === 1 ? '' : 's'}` })
 }
 
@@ -115,7 +115,7 @@ async function refreshOne(sheetId: string, pivot: PivotDef): Promise<void> {
   const wb = ctx().wb
   let force = false
   if (cmd.pivotConflicts(wb, sheetId, pivot)) {
-    const b = await useUi.getState().showMessage('Cellar', `There’s already data in the cells ${pivot.name} needs. Do you want to replace it?`, ['OK', 'Cancel'])
+    const b = await useUi.getState().showMessage('Mythra Ledger', `There’s already data in the cells ${pivot.name} needs. Do you want to replace it?`, ['OK', 'Cancel'])
     if (b !== 'OK') return
     force = true
   }
@@ -179,7 +179,7 @@ function installAutoRefresh(): void {
       if (useDoc.getState().workbook !== wb) return
       const problems = cmd.autoRefreshPivots(wb, token, ids)
       const names = Object.keys(problems)
-      if (names.length) void useUi.getState().showMessage('Cellar', `${names.join(', ')} wasn’t refreshed automatically:\n${names.map((n) => problems[n]).join('\n')}\n\nUse PivotTable Analyze › Refresh to update it.`)
+      if (names.length) void useUi.getState().showMessage('Mythra Ledger', `${names.join(', ')} wasn’t refreshed automatically:\n${names.map((n) => problems[n]).join('\n')}\n\nUse PivotTable Analyze › Refresh to update it.`)
     }, 0)
   })
 }
@@ -220,7 +220,7 @@ export function registerAnalysisActions(): void {
     D('pivot.delete', 'Clear PivotTable', async () => {
       const hit = activePivot()
       if (!hit) return
-      const b = await useUi.getState().showMessage('Cellar', `Delete ${hit.pivot.name}? Its report cells are cleared.`, ['Delete', 'Cancel'])
+      const b = await useUi.getState().showMessage('Mythra Ledger', `Delete ${hit.pivot.name}? Its report cells are cleared.`, ['Delete', 'Cancel'])
       if (b === 'Delete') cmd.deletePivot(ctx().wb, hit.sheetId, hit.pivot.id)
     }),
     D('pivot.changeSource', 'Change Data Source…', () => {

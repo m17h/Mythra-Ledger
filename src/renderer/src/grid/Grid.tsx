@@ -752,7 +752,7 @@ export function Grid(): React.JSX.Element {
             if (!inSrc && c && (c.value !== null || c.formula !== undefined)) occupied = true
           }
           if (occupied) {
-            const b = await useUi.getState().showMessage('Cellar', "There's already data here. Do you want to replace it?", ['OK', 'Cancel'])
+            const b = await useUi.getState().showMessage('Mythra Ledger', "There's already data here. Do you want to replace it?", ['OK', 'Cancel'])
             if (b !== 'OK') return
           }
           if (d.copy) await docOp('copyRange', { source: d.source, target: d.target })

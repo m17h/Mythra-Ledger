@@ -64,7 +64,7 @@ function notEditing(): boolean {
   return !useUi.getState().editing
 }
 
-function msg(text: string, title = 'Cellar'): void {
+function msg(text: string, title = 'Mythra Ledger'): void {
   void useUi.getState().showMessage(title, text)
 }
 
@@ -309,14 +309,14 @@ export function followHyperlink(target: string): void {
     if (parsed) {
       const s = wb.getSheetByName(parsed.sheet)
       if (!s) {
-        void useUi.getState().showMessage('Cellar', `Reference isn't valid: sheet "${parsed.sheet}" doesn't exist.`)
+        void useUi.getState().showMessage('Mythra Ledger', `Reference isn't valid: sheet "${parsed.sheet}" doesn't exist.`)
         return
       }
       doc.setActiveSheet(s.id)
-      if (!goToReference(parsed.ref)) void useUi.getState().showMessage('Cellar', `Reference isn't valid: ${parsed.ref}`)
+      if (!goToReference(parsed.ref)) void useUi.getState().showMessage('Mythra Ledger', `Reference isn't valid: ${parsed.ref}`)
       return
     }
-    if (!goToReference(target.slice(1))) void useUi.getState().showMessage('Cellar', `Reference isn't valid: ${target.slice(1)}`)
+    if (!goToReference(target.slice(1))) void useUi.getState().showMessage('Mythra Ledger', `Reference isn't valid: ${target.slice(1)}`)
     return
   }
   if (/^(https?:|mailto:)/i.test(target)) window.open(target, '_blank', 'noopener')

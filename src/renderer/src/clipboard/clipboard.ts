@@ -22,7 +22,7 @@ function copySource(): RangeAddress | null {
   const doc = useDoc.getState()
   const sel = doc.selection
   if (sel.ranges.length !== 1) {
-    void useUi.getState().showMessage('Cellar', "This action won't work on multiple selections.")
+    void useUi.getState().showMessage('Mythra Ledger', "This action won't work on multiple selections.")
     return null
   }
   let r = sel.ranges[0]
@@ -49,7 +49,7 @@ export async function copySelection(cut: boolean, event?: ClipboardEvent): Promi
   if (!range) return
   const cells = (range.end.row - range.start.row + 1) * (range.end.col - range.start.col + 1)
   if (cells > 2_000_000) {
-    void useUi.getState().showMessage('Cellar', 'The selection is too large to copy.')
+    void useUi.getState().showMessage('Mythra Ledger', 'The selection is too large to copy.')
     return
   }
   const doc = useDoc.getState()
@@ -165,7 +165,7 @@ export function pasteInternal(opts: PasteOptions = {}): void {
     const result = r as RangeAddress | undefined
     if (result) selectRange(result, result.start)
   })
-  if (isPromise(done)) done.catch((e: unknown) => void useUi.getState().showMessage('Cellar', e instanceof Error ? e.message : String(e)))
+  if (isPromise(done)) done.catch((e: unknown) => void useUi.getState().showMessage('Mythra Ledger', e instanceof Error ? e.message : String(e)))
 }
 
 export function pasteExternal(text: string, html: string, opts: PasteOptions = {}): void {
@@ -197,7 +197,7 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
   const rows = grid.length
   const cols = Math.max(...grid.map((r) => r.length))
   if (dest.row + rows > MAX_ROWS || dest.col + cols > MAX_COLS) {
-    void useUi.getState().showMessage('Cellar', "The data you're pasting doesn't fit in the sheet.")
+    void useUi.getState().showMessage('Mythra Ledger', "The data you're pasting doesn't fit in the sheet.")
     return
   }
   wb.transact('Paste', () => {

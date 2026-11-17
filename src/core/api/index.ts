@@ -115,7 +115,7 @@ function pivotTool(ctx: ToolContext, a: PivotArgs): ToolResult {
 
 /** Throws useful errors; the IPC executor turns these into MCP isError results. */
 export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolResult {
-  if (!isToolName(name)) throw new Error(`Unknown Cellar tool: ${name}`)
+  if (!isToolName(name)) throw new Error(`Unknown Mythra Ledger tool: ${name}`)
   // Validation before transaction, including all child schemas before the first mutation.
   const args = toolRegistry[name].schema.parse(raw)
   if (name === 'apply_operations') {

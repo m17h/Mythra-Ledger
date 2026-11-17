@@ -71,7 +71,7 @@ export function startHost(getStore: Store): Workbook {
       else if (ui.status === lastStatus) ui.set({ status: null })
       lastStatus = text
     },
-    error: (message) => { void useUi.getState().showMessage('Cellar', message) },
+    error: (message) => { void useUi.getState().showMessage('Mythra Ledger', message) },
     // The worker failed, or stopped answering: AutoRecover keeps the document; main offers recovery.
     fatal: (reason) => { void handleHostFailure(client, reason, false) },
     hung: (on) => { if (on) void handleHostFailure(client, 'not responding', true) },

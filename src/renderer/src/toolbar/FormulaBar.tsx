@@ -45,7 +45,7 @@ function NameBox(): React.JSX.Element {
       focusGrid()
       return
     }
-    void useUi.getState().showMessage('Cellar', 'The reference or name you typed is not valid.')
+    void useUi.getState().showMessage('Mythra Ledger', 'The reference or name you typed is not valid.')
   }
 
   return (

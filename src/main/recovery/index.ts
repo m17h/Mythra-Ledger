@@ -52,7 +52,7 @@ export function trackRecoveryWindow(win: BrowserWindow): void {
     // Keep the copy for recovery; the reloaded page autosaves under a new entry.
     entries.delete(id)
     if (win.isDestroyed()) return
-    void dialog.showMessageBox(win, { type: 'warning', message: 'Cellar stopped working in this window.', detail: 'Your most recent AutoRecover copy is kept. Reload the window to recover it.', buttons: ['Reload', 'Close Window'], defaultId: 0, cancelId: 1, noLink: true })
+    void dialog.showMessageBox(win, { type: 'warning', message: 'Mythra Ledger stopped working in this window.', detail: 'Your most recent AutoRecover copy is kept. Reload the window to recover it.', buttons: ['Reload', 'Close Window'], defaultId: 0, cancelId: 1, noLink: true })
       .then(({ response }) => {
         if (win.isDestroyed()) return
         if (response === 0) { claimedBy = id; win.webContents.reload() } else win.destroy()
@@ -185,7 +185,7 @@ export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
     const keep = () => { entries.delete(win.id) } // detached: survives the close, recoverable on reload
     if (!hung) keep()
     const { response } = await dialog.showMessageBox(win, hung
-      ? { type: 'warning', message: 'Cellar is not responding in this window.', detail: 'A long operation may still be running. You can keep waiting, or recover the document from its most recent AutoRecover copy.', buttons: ['Keep Waiting', 'Recover'], defaultId: 0, cancelId: 0, noLink: true }
+      ? { type: 'warning', message: 'Mythra Ledger is not responding in this window.', detail: 'A long operation may still be running. You can keep waiting, or recover the document from its most recent AutoRecover copy.', buttons: ['Keep Waiting', 'Recover'], defaultId: 0, cancelId: 0, noLink: true }
       : { type: 'warning', message: 'Cellar’s document engine stopped in this window.', detail: 'Your most recent AutoRecover copy is kept. Recover reloads the window and restores it.', buttons: ['Recover', 'Close Window'], defaultId: 0, cancelId: 0, noLink: true })
     if (win.isDestroyed()) return { action: 'gone' }
     if (hung && response === 0) return { action: 'wait' }

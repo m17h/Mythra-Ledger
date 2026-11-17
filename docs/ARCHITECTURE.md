@@ -1,6 +1,6 @@
-# Cellar — Architecture & Team Contract
+# Mythra Ledger — Architecture & Team Contract
 
-Cellar is a desktop spreadsheet app (goal: near feature parity with Microsoft Excel) with one key
+Mythra Ledger is a desktop spreadsheet app (goal: near feature parity with Microsoft Excel) with one key
 difference: users can plug in their existing Claude Code subscription (via the Claude Agent SDK) so
 Claude can create and manage their spreadsheets with full access to the app's features.
 
