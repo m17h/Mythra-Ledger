@@ -53,3 +53,8 @@ mac:
     NSDesktopFolderUsageDescription: Mythra Ledger opens and saves spreadsheets on your Desktop.
 dmg:
   title: Mythra Ledger
+publish:
+  provider: github
+  owner: m17h
+  repo: Mythra-Ledger
+  releaseType: release
