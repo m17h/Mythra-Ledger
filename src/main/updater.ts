@@ -24,7 +24,10 @@ let downloading: string | undefined
 async function load(): Promise<AppUpdater> {
   if (updater) return updater
   // Loaded lazily: dev runs and tests never touch the updater.
-  const { autoUpdater } = await import('electron-updater')
+  // electron-updater is CommonJS and defines autoUpdater as a lazy getter, which Node's ESM interop
+  // can't see as a named export: read it from the default (module.exports) object.
+  const mod = await import('electron-updater') as typeof import('electron-updater') & { default?: typeof import('electron-updater') }
+  const autoUpdater = mod.default?.autoUpdater ?? mod.autoUpdater
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = false
