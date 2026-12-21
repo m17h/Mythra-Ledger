@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Signed + notarized macOS release build (x64 and arm64 DMGs, plus the zips and latest-mac.yml that
-# in-app updates use). Run on the Mac from a clean copy of the repo (see docs/RELEASING.md).
+# Signed + notarized macOS release build, Apple Silicon only (arm64 DMG, plus the zip and
+# latest-mac.yml that in-app updates use). Intel Macs are not supported. Run on the Mac from a clean copy of the repo (see docs/RELEASING.md).
 #
 #   bash scripts/release/mac.sh <output-dir>
 #
@@ -20,7 +20,6 @@ if [[ -n "${KEYCHAIN_PASSWORD_FILE:-}" ]]; then
 fi
 
 npm ci --no-audit --no-fund
-node scripts/release/fetch-claude-binaries.mjs darwin
 rm -rf dist
 npx electron-vite build
 # electron-builder signs with hardened runtime and notarizes + staples each .app (APPLE_* env).

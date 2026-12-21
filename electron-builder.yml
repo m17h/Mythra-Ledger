@@ -45,10 +45,11 @@ mac:
   # The zip is what in-app updates download on macOS (latest-mac.yml).
   artifactName: Mythra-Ledger-${version}-${arch}-mac.${ext}
   target:
+    # Apple Silicon only: Intel Macs are not supported.
     - target: dmg
-      arch: [x64, arm64]
+      arch: [arm64]
     - target: zip
-      arch: [x64, arm64]
+      arch: [arm64]
   category: public.app-category.productivity
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist

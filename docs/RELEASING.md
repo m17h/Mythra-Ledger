@@ -15,8 +15,10 @@ all of these assets, with the names exactly as electron-builder writes them (no 
 | --- | --- | --- |
 | `Mythra-Ledger-Setup-<v>.exe` (x64 + arm64 in one NSIS installer) | Windows PC | Work, new installs, Windows updates |
 | `Mythra-Ledger-Setup-<v>.exe.blockmap`, `latest.yml` | Windows PC | Windows in-app updates |
-| `Mythra-Ledger-<v>-arm64.dmg`, `Mythra-Ledger-<v>-x64.dmg` | Mac | Work, new installs |
-| `Mythra-Ledger-<v>-arm64-mac.zip`, `Mythra-Ledger-<v>-x64-mac.zip` (+ `.blockmap`), `latest-mac.yml` | Mac | macOS in-app updates |
+| `Mythra-Ledger-<v>-arm64.dmg` | Mac | Work, new installs |
+| `Mythra-Ledger-<v>-arm64-mac.zip` (+ `.blockmap`), `latest-mac.yml` | Mac | macOS in-app updates |
+
+macOS builds are **Apple Silicon only**; Intel Macs are not supported (don't add x64 Mac targets).
 
 Never upload Windows and Mac files under other names: the update manifests name each file.
 
