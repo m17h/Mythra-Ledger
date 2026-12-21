@@ -4,6 +4,7 @@ import { registerClaudeIpc } from './claude'
 import { attachSession, loadRecentFiles, openInWindow, registerFileIpc, supportedFile } from './io/session'
 import { installMenu } from './menu'
 import { registerQuitHandler } from './quit'
+import { registerUpdateIpc, startUpdateChecks } from './updater'
 import { isQuitPending } from './quitState'
 import { initialBounds, rememberBounds } from './windows/bounds'
 import { loadTheme, registerThemeIpc, windowBackground } from './theme'
@@ -69,11 +70,12 @@ else {
     await migrateLegacyStorage()
     registerClaudeIpc()
     registerFileIpc(createWindow)
-    loadTheme(); registerThemeIpc(); registerRecoveryIpc(createWindow); registerPrintIpc(); registerSpellIpc()
+    loadTheme(); registerThemeIpc(); registerRecoveryIpc(createWindow); registerPrintIpc(); registerSpellIpc(); registerUpdateIpc()
     await loadRecentFiles(() => installMenu(createWindow))
     installMenu(createWindow)
     const win = createWindow()
     windowsReady = true
+    startUpdateChecks()
     const paths = [...new Set([...argvFiles(process.argv), ...earlyFiles.splice(0)])]
     paths.forEach((path, index) => openInWindow(index === 0 ? win : createWindow(), path))
     app.on('activate', () => { if (!isQuitPending() && !BrowserWindow.getAllWindows().length) createWindow() })

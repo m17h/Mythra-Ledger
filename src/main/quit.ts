@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { bypassAllClose, confirmDiscard, validateDiscardApproval } from './io/session'
-import { isQuitPending, setQuitPending } from './quitState'
+import { isQuitPending, setApprovedQuitAction, setQuitPending, takeApprovedQuitAction } from './quitState'
 import { ipcOwner } from './security'
 
 /** Keep Electron's quit sequence cancelled until every document has consented. */
@@ -37,10 +37,13 @@ export function registerQuitHandler(): void {
       }
       approved = true
       bypassAllClose()
-      app.quit()
+      // e.g. install a downloaded update and relaunch (src/main/updater.ts); otherwise just quit.
+      const action = takeApprovedQuitAction()
+      if (!action) { app.quit(); return }
+      try { action() } catch (error) { console.error('Quit action failed:', error); app.quit() }
     })().catch(error => console.error('Could not close documents:', error)).finally(() => {
       checking = false
-      if (!approved) broadcast(false)
+      if (!approved) { setApprovedQuitAction(undefined); broadcast(false) }
     })
   })
 }

@@ -206,7 +206,27 @@ function OptionsPage(): React.JSX.Element {
         <h3>Advanced</h3>
         <Toggle label="Run document in background thread (experimental)" hint="Keeps the workbook, calculation and undo history in a background thread so typing and scrolling never wait for big operations. Takes effect in new windows. AutoRecover and some commands are not available yet in this mode." checked={settings.docHost} onChange={(v) => settings.update({ docHost: v })} />
       </section>
+      <UpdatesSection />
     </div>
+  )
+}
+
+function UpdatesSection(): React.JSX.Element {
+  const [version, setVersion] = useState('')
+  const [checking, setChecking] = useState(false)
+  useEffect(() => { void window.api.app.version().then(setVersion, () => {}) }, [])
+  const check = (): void => {
+    setChecking(true)
+    void window.api.app.checkForUpdates().catch(() => {}).finally(() => setChecking(false))
+  }
+  return (
+    <section className="bs-card bs-options">
+      <h3>Updates</h3>
+      <div className="bs-option bs-option-row">
+        <span><strong>Mythra Ledger{version ? ` ${version}` : ''}</strong><small>Mythra Ledger checks for updates when it starts and downloads them in the background, then asks before restarting. You can also update it from Mythra Work.</small></span>
+        <button type="button" className="bs-update-check" disabled={checking} onClick={check}>{checking ? 'Checking…' : 'Check for Updates'}</button>
+      </div>
+    </section>
   )
 }
 

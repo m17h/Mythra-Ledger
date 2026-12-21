@@ -9,6 +9,8 @@ files:
   # Keep renderer + worker chunks here inside app.asar (asar-aware fs handler).
   - out/renderer/**/*
   - package.json
+# Keeps only the bundled Claude Code binary that matches each build's CPU (see the file).
+afterPack: build/afterPack.cjs
 asar: true
 asarUnpack:
   - node_modules/@anthropic-ai/claude-agent-sdk/**
@@ -33,11 +35,15 @@ win:
     - target: nsis
       arch: [x64, arm64]
 nsis:
+  # No spaces: GitHub renames them to dots on upload, and latest.yml must name the asset exactly.
+  artifactName: Mythra-Ledger-Setup-${version}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   perMachine: false
 mac:
   icon: build/icon.png
+  # The zip is what in-app updates download on macOS (latest-mac.yml).
+  artifactName: Mythra-Ledger-${version}-${arch}-mac.${ext}
   target:
     - target: dmg
       arch: [x64, arm64]
@@ -53,6 +59,7 @@ mac:
     NSDesktopFolderUsageDescription: Mythra Ledger opens and saves spreadsheets on your Desktop.
 dmg:
   title: Mythra Ledger
+  artifactName: Mythra-Ledger-${version}-${arch}.${ext}
 publish:
   provider: github
   owner: m17h

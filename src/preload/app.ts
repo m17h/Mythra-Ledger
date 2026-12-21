@@ -26,5 +26,8 @@ export const appApi = {
   newWindow: (): Promise<void> => ipcRenderer.invoke('app:new-window'),
   close: (): void => ipcRenderer.send('app:close'),
   print: (): Promise<void> => ipcRenderer.invoke('app:print'),
-  showError: (message: string): Promise<void> => ipcRenderer.invoke('app:show-error', message)
+  showError: (message: string): Promise<void> => ipcRenderer.invoke('app:show-error', message),
+  version: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  /** Checks GitHub for a newer release; the main process shows the result in native dialogs. */
+  checkForUpdates: (): Promise<void> => ipcRenderer.invoke('app:check-updates')
 }

@@ -4,7 +4,7 @@ vi.mock('electron', () => ({ app: { on: (_: string, fn: any) => { m.before = fn 
 vi.mock('./io/session', () => ({ confirmDiscard: m.confirm, validateDiscardApproval: m.validate, bypassAllClose: m.bypass }))
 vi.mock('./security', () => ({ ipcOwner: vi.fn() }))
 import { registerQuitHandler } from './quit'
-import { isQuitPending, setQuitPending } from './quitState'
+import { isQuitPending, setApprovedQuitAction, setQuitPending, takeApprovedQuitAction } from './quitState'
 const settle = () => new Promise(r => setTimeout(r, 10))
 beforeEach(() => { vi.clearAllMocks(); setQuitPending(false); m.windows = [1, 2].map(id => ({ id, isDestroyed: () => false, webContents: { send: vi.fn() } })); m.confirm.mockResolvedValue(true); m.validate.mockResolvedValue(true); registerQuitHandler() })
 it('reconfirms an earlier changed window without repeating unchanged approvals', async () => {
@@ -28,4 +28,17 @@ it('includes a window created during confirmation in the consent pass', async ()
   m.before({ preventDefault: vi.fn() }); await settle()
   expect(m.confirm.mock.calls.map(([w]) => w.id)).toEqual([1, 2, 3])
   expect(m.quit).toHaveBeenCalledOnce()
+})
+it('runs an approved quit action (update install) instead of a plain quit, only after consent', async () => {
+  const install = vi.fn()
+  setApprovedQuitAction(install)
+  m.before({ preventDefault: vi.fn() }); await settle()
+  expect(m.bypass).toHaveBeenCalledOnce(); expect(install).toHaveBeenCalledOnce(); expect(m.quit).not.toHaveBeenCalled()
+})
+it('drops the quit action when a document cancels the quit', async () => {
+  const install = vi.fn()
+  setApprovedQuitAction(install)
+  m.confirm.mockResolvedValueOnce(false)
+  m.before({ preventDefault: vi.fn() }); await settle()
+  expect(install).not.toHaveBeenCalled(); expect(takeApprovedQuitAction()).toBeUndefined()
 })
