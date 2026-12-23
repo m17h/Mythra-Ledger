@@ -499,7 +499,10 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
   const base = (r: number, c: number, v: number, agg: PivotAggregation): CellValue => {
     if (r >= real.rows || c >= real.cols) return null
     const p = pairs.get(r * NC + c)
-    return p === undefined ? null : evaluate(valueMeasures[v], totals, p, agg)
+    if (p === undefined) return null
+    // Records whose values are all blank count as no data.
+    const m = valueMeasures[v]
+    return modern && 'column' in m && !totals.get(m.column)!.count[p] ? null : evaluate(m, totals, p, agg)
   }
   const memo = new Map<string, CellValue>()
   const running = new Set<string>()
@@ -659,7 +662,9 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
   } else {
     const cap = newRow()
     for (let col = 0; col < L + colLines.length; col++) set(cap, col, null, { role: 'caption' })
-    set(cap, 0, nv === 1 || (!nv && !modern) ? vName(0) : modern ? null : '', { role: 'caption', button: nv === 1 ? button : undefined })
+    // Without row fields the name stands at the values, not here.
+    const named = nv === 1 && (!modern || rowLevels.length > 0)
+    set(cap, 0, named || (!nv && !modern) ? vName(0) : modern ? null : '', { role: 'caption', button: named ? button : undefined })
     if (captions) {
       if (layout === 'compact' || !modern) set(cap, L, opt.colCaption ?? 'Column Labels', { role: 'caption', button })
       else colLevels.forEach((l, i) => { if (L + i < width) set(cap, L + i, nameOf(l), { role: 'caption', button }) })
@@ -684,6 +689,7 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
         if (!l) set(levelRows[k], at, vName(cl.value), { role: k === colLevels.length - 1 ? 'header' : 'colLabel' })
         else {
           const code = cl.path[fieldLevel(colLevels, k)]
+          if (code === undefined) continue // left out by a collapsed group
           set(levelRows[k], at, label(l, code), { role: 'colLabel', ...labelInfo(l, code) })
         }
       }
@@ -728,6 +734,7 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
         const l = rowLevels[k]
         const role: PivotRole = rl.kind === 'item' || k < rl.to ? 'rowLabel' : 'subtotalLabel'
         const code = l ? rl.path[fieldLevel(rowLevels, k)] : -1
+        if (code === undefined) continue
         const indent = tabularLabels ? undefined : indents[k] * (opt.indent ?? 1)
         set(r, levelCols[k], l ? label(l, code) : vName(rl.value), { role, ...(indent === undefined ? {} : { indent }), ...labelInfo(l, code) })
       }
@@ -952,7 +959,7 @@ function showValuesAs({ def, rowTree, colTree, raw, modern }: ShowContext) {
     const get = (n: number) => (n < 0 ? null : onRow ? raw(n, c, v) : raw(r, n, v))
     if (mode === 'percentOfParentTotal') {
       const whole = get(own)
-      return own === node && !tree.kids[node].length ? 1 : share(whole)
+      return own === node && !tree.kids[node].length ? (val === null && level > 0 ? null : 1) : share(whole)
     }
     const siblings = tree.kids[tree.parent[own]]
     if (mode === 'difference' || mode === 'percentOf' || mode === 'percentDifference') {
@@ -967,7 +974,7 @@ function showValuesAs({ def, rowTree, colTree, raw, modern }: ShowContext) {
         if (other < 0) return NA
       } else {
         const at = siblings.indexOf(own) + (want?.rel === 'next' ? 1 : -1)
-        if (at < 0 || at >= siblings.length) return null
+        if (at < 0 || at >= siblings.length) return mode === 'percentOf' && val !== null ? 1 : null
         other = tree.swap(node, level, tree.code[siblings[at]])
         if (other < 0) return null
       }

@@ -669,6 +669,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
     wb.setNames(nativeNames)
     keep.finish()
   })
+  // PivotTables of the file: their parts are kept above, these are the live definitions.
+  if (wb.preserved) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml))
 }
 
 /** One OOXML package part, uncompressed (big sheet data stays split into chunks). */

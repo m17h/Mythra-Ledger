@@ -108,7 +108,7 @@ export class StyleSource {
     if (!l) { const xml = this.lists.get(tag); this.items.set(tag, (l = xml ? sliceKids(xml).kids.map((k) => k.xml) : [])) }
     return l
   }
-  private customFormats(): Map<number, string> {
+  customFormats(): Map<number, string> {
     return new Map(this.list('numFmts').map((x) => { const e = parseEl(x); return [Number(e.attrs.numFmtId), unescapeXml(e.attrs.formatCode ?? '')] }))
   }
 

@@ -8,11 +8,13 @@ import type { CellStyle, CellValue, StructuralChange } from '../model/types'
 import { newId, type Workbook } from '../model/workbook'
 import { Sheet } from '../model/sheet'
 import { computePivot, defaultAggregation, PivotError, type PivotResult, type PivotSource } from '../pivot/compute'
+import { readPivotSource } from '../pivot/source'
 import type { PivotDef } from '../pivot/types'
 import type { CmdOpts } from './index'
 
 export { PivotError } from '../pivot/compute'
 export { pivotAt } from '../pivot/getPivotData'
+export { readPivotSource, resolvePivotSource } from '../pivot/source'
 
 /** The report would overwrite cells that hold data; retry with `force` after the user confirms. */
 export class PivotConflictError extends PivotError {
@@ -44,41 +46,6 @@ export function findPivot(wb: Workbook, idOrName: string): PivotLocation | null 
 export function uniquePivotName(wb: Workbook): string {
   const used = new Set(allPivots(wb).map((p) => p.pivot.name.toLowerCase()))
   for (let i = 1; ; i++) if (!used.has(`pivottable${i}`)) return `PivotTable${i}`
-}
-
-/** Read a pivot source range: first row = field names (unique, non-blank), trailing blank rows dropped. */
-export function readPivotSource(wb: Workbook, src: PivotDef['source']): PivotSource {
-  if (src.broken) throw new PivotError('Reference isn’t valid: the PivotTable’s source data was deleted. Use Change Data Source.')
-  const sheet = wb.getSheet(src.sheetId)
-  if (!sheet) throw new PivotError('Reference isn’t valid: the source sheet no longer exists.')
-  const used = sheet.usedRange()
-  const r1 = src.range.start.row
-  const c1 = src.range.start.col
-  const c2 = Math.min(src.range.end.col, used ? used.end.col : c1)
-  let r2 = Math.min(src.range.end.row, used ? used.end.row : r1)
-  if (c2 < c1) throw new PivotError('Reference isn’t valid.')
-  const value = (r: number, c: number): CellValue => sheet.getValue(r, c)
-  // Whole-column sources stop at the last non-empty row.
-  while (r2 > r1 && [...Array(c2 - c1 + 1).keys()].every((i) => { const v = value(r2, c1 + i); return v === null || v === '' })) r2--
-  const headers: string[] = []
-  const seen = new Map<string, number>()
-  for (let c = c1; c <= c2; c++) {
-    const h = value(r1, c)
-    if (h === null || h === '') throw new PivotError('The PivotTable field name is not valid. To create a PivotTable report, you must use data that is organized as a list with labeled columns.')
-    let name = typeof h === 'object' ? h.code : String(h)
-    const k = name.toLowerCase()
-    const n = (seen.get(k) ?? 0) + 1
-    seen.set(k, n)
-    if (n > 1) name = `${name}${n}`
-    headers.push(name)
-  }
-  const rows: CellValue[][] = []
-  for (let r = r1 + 1; r <= r2; r++) {
-    const row: CellValue[] = []
-    for (let c = c1; c <= c2; c++) row.push(value(r, c))
-    rows.push(row)
-  }
-  return { headers, rows }
 }
 
 /** Compute a definition's report without writing anything (for previews and the Fields pane). */
