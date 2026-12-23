@@ -1,5 +1,5 @@
-# Creates a workbook with the installed Microsoft Excel that holds every kind of filter and sort, ignored
-# errors and iterative calculation, to test import and saving against files Excel really wrote.
+# Creates a workbook with the installed Microsoft Excel that holds every kind of filter and sort, an advanced
+# filter, watches, ignored errors and iterative calculation, to test import and saving against files Excel really wrote.
 # Windows only. Own hidden instance.
 #   powershell -NoProfile -File scripts/excel/make-filter-fixture.ps1 out.xlsx
 param([Parameter(Mandatory = $true)][string]$Out)
@@ -64,6 +64,12 @@ try {
     $s.Range('H1').Formula = '=Z99+1'; $s.Range('H1').Errors.Item(7).Ignore = $true
     $s.Range('H2').Formula = '=C2'; $s.Range('H2').Locked = $false; $s.Range('H2').Errors.Item(6).Ignore = $true
   }
+  Step 'advanced filter' {
+    $s = New-Data 'Advanced'
+    $s.Range('F1').Value2 = 'Region'; $s.Range('G1').Value2 = 'Qty'; $s.Range('F2').Value2 = 'North'; $s.Range('G3').Value2 = '>7'
+    [void]$s.Range('A1:D7').AdvancedFilter(1, $s.Range('F1:G3'), $m, $false)
+  }
+  Step 'watches' { foreach ($a in @('Values', 'C3'), @('Advanced', 'A2')) { $s = $wb.Worksheets.Item($a[0]); $s.Activate(); [void]$xl.Watches.Add($s.Range($a[1])) } }
   Step 'names' { [void]$wb.Names.Add('Rate', '=0.2'); [void]$wb.Names.Add('Qty', '=Values!$C$2:$C$7') }
   Step 'iterative' { $xl.Iteration = $true; $xl.MaxIterations = 25; $xl.MaxChange = 0.01; $s = $wb.Worksheets.Item(1); $s.Range('A1').Formula = '=A1+1' }
   Step 'save' { $wb.SaveAs($path, 51) }

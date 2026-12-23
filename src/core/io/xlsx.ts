@@ -154,6 +154,8 @@ function ruleFromExcel(r: Xml, palette = themes): ConditionalFormatRule | undefi
 }
 function ruleToExcel(r: ConditionalFormatRule, ref = 'A1'): Xml {
   const style = 'style' in r ? toExcelStyle(r.style) : undefined
+  // Excel shows a differential solid fill in its bgColor; without one the rule has no colour there.
+  if (style?.fill?.pattern === 'solid' && !style.fill.bgColor) style.fill.bgColor = style.fill.fgColor
   switch (r.type) {
     case 'cellIs': return { type: r.type, operator: r.operator, formulae: r.values.map(ruleFormulaToFile), style }
     case 'expression': return { type: r.type, formulae: [ruleFormulaToFile(r.formula)], style }

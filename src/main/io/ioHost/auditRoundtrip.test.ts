@@ -59,4 +59,28 @@ describe('watches and advanced filters in files', () => {
       }
     })
   }
+  for (const [out, write] of [['classic', async (wb: Workbook) => new Uint8Array(await exportXlsx(wb))], ['lean', lean]] as const) {
+    it(`pasted rules, validations and widths: ${out} export, both imports`, async () => {
+      const wb = sample(), id = wb.sheets[0].id
+      wb.setSheetProp(id, 'conditionalFormats', [{ id: 'cf', ranges: [R('B2:B5')], rules: [{ type: 'cellIs', operator: 'greaterThan', values: ['2'], style: { fill: { color: '#00FF00' } } }], priority: 1 }])
+      wb.setSheetProp(id, 'dataValidations', [{ id: 'dv', ranges: [R('A2:A5')], type: 'list', formulas: ['a,b,c'] }])
+      wb.setColWidth(id, 0, 150)
+      cmd.clearAdvancedFilter(wb, id)
+      const clip = cmd.copyRanges(wb, id, [R('A1:B5')])
+      cmd.pasteSpecial(wb, id, R('F1'), clip, { what: 'allMergingConditionalFormats' })
+      cmd.pasteSpecial(wb, id, R('F1'), clip, { what: 'columnWidths' })
+      cmd.pasteSpecial(wb, id, R('G2'), cmd.copyRanges(wb, id, [R('B2:B5')]), { what: 'values', operation: 'multiply' })
+      const bytes = await withoutSidecar(await write(wb))
+      // Excel takes the colour of a rule's solid fill from bgColor.
+      expect(await (await JSZip.loadAsync(bytes)).file('xl/styles.xml')!.async('string')).toMatch(/<dxf>.*<bgColor rgb="FF00FF00"\/>/)
+      for (const back of [await importXlsx(bytes), await importXlsxFast(bytes)]) {
+        const s = back.sheets[0]
+        expect([1, 2, 3, 4].map((r) => s.getValue(r, 6))).toEqual([1, 4, 9, 9])
+        const g3 = s.props.conditionalFormats.find((c) => c.ranges.some((r) => r.start.col <= 6 && r.end.col >= 6))
+        expect(g3?.rules[0]).toMatchObject({ type: 'cellIs', values: ['2'], style: { fill: { color: '#00FF00' } } })
+        expect(s.props.dataValidations.some((v) => v.ranges.some((r) => r.start.col <= 5 && r.end.col >= 5))).toBe(true)
+        expect(s.colWidths.get(5)).toBe(s.colWidths.get(0))
+      }
+    })
+  }
 })

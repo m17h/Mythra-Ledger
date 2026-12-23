@@ -48,6 +48,17 @@ src/renderer/src/    React UI
 - Outline groups are nested, one entry per run and level (`model/outline.ts`); `grid/outlineLayout.ts`
   places the gutter symbols.
 
+## Auditing, selection, paste and names
+- Core, one file each in `core/commands`: `errorCheck.ts` (green triangles), `trace.ts`, `evaluateSteps.ts`,
+  `watches.ts`, `goToSpecial.ts`, `pasteSpecial.ts` (all pastes; `copyRanges` leaves out rows a filter hides),
+  `advancedFilter.ts`, `filterCriteria.ts` (colour, icon, date and dynamic criteria), `sort.ts`, `names.ts`.
+- The renderer asks for whole-sheet answers through `host/auditOps.ts` (AUDIT_OPS / AUDIT_QUERIES). Arrows,
+  triangles and circular references live in `audit/state.ts`, are session only, and are drawn by `audit/draw.ts`.
+- `SheetProps.autoFilter`, `sortState`, `advancedFilter`, `ignoredErrors` and `watches` move with structural
+  edits in `commands/sheetState.ts`; a new range-like sheet property belongs there too.
+- In files: `io/tableXml.ts` (filters, sorts, their dxf colours, ignored errors, watches) and
+  `io/advancedFilterXml.ts` (Excel keeps an advanced filter as `_FilterDatabase` and `Criteria` names).
+
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.
    Where it lives inside the renderer depends on the DocumentHost flag (docs/PERFORMANCE_PLAN.md,
