@@ -66,3 +66,14 @@ No git identity is configured on this PC, on purpose: do not change git config. 
 the identity the repo already uses, e.g.
 `git -c user.name=m17h -c user.email=75085279+m17h@users.noreply.github.com commit -m "..."`, and end
 the message with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
+
+## Checking against real Excel
+Microsoft Excel is installed on this PC and works without sign-in. Both scripts start their own hidden
+instance and close only that one:
+- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/excel/make-fixture.ps1 out.xlsx` writes
+  a workbook with a table, PivotTable, slicer, rich text, shapes, comments, trendline, waterfall chart...
+- `... -File scripts/excel/check.ps1 a.xlsx b.xlsx` opens files and reports errors, repairs and counts.
+Any change to file output must be checked this way: open a real Excel file, save it with our writer,
+and have Excel accept the result. Run one Excel script at a time, with a time limit (Start-Process +
+WaitForExit); if it hangs, stop only the EXCEL process the script started. Extend the fixture script
+when a feature needs it.
