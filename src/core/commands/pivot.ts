@@ -3,27 +3,23 @@
  * report as plain cells (bold headers and totals, Excel's light-blue PivotStyleLight16 colours)
  * with the definition stored in SheetProps.pivots of the report's sheet.
  */
-import { MAX_COLS, MAX_ROWS, formatRange, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
-import type { CellStyle, CellValue, StructuralChange } from '../model/types'
+import { formatRange, rangeContains, type CellAddress, type RangeAddress } from '../model/address'
+import type { StructuralChange } from '../model/types'
 import { newId, type Workbook } from '../model/workbook'
 import { Sheet } from '../model/sheet'
-import { computePivot, defaultAggregation, PivotError, type PivotResult, type PivotSource } from '../pivot/compute'
+import { computePivot, defaultAggregation, isModern, PivotError, type PivotResult, type PivotSource } from '../pivot/compute'
+import { pivotAreas } from '../pivot/getPivotData'
+import { readPivotSource, resolvePivotSource } from '../pivot/source'
 import type { PivotDef } from '../pivot/types'
 import type { CmdOpts } from './index'
+import { conflictArea, renderPivot as render, settlePivot } from './pivotRender'
 
 export { PivotError } from '../pivot/compute'
-
-/** The report would overwrite cells that hold data; retry with `force` after the user confirms. */
-export class PivotConflictError extends PivotError {
-  constructor(readonly pivotName: string, readonly area: RangeAddress) {
-    super(`There’s already data in ${formatRange(area)}. Do you want to replace it?`)
-  }
-}
+export { PivotConflictError } from './pivotRender'
+export { pivotAt } from '../pivot/getPivotData'
+export { readPivotSource, resolvePivotSource } from '../pivot/source'
 
 const o = (opts?: CmdOpts) => opts?.origin ?? 'user'
-
-const HEADER_FILL = '#DDEBF7'
-const LINE = '#8EA9DB'
 
 export interface PivotLocation {
   sheetId: string
@@ -33,16 +29,6 @@ export interface PivotLocation {
 /** All pivots in the workbook with the sheet holding each report. */
 export function allPivots(wb: Workbook): PivotLocation[] {
   return wb.sheets.flatMap((s) => (s.props.pivots ?? []).map((pivot) => ({ sheetId: s.id, pivot })))
-}
-
-/** The pivot whose report covers a cell (null when none). */
-export function pivotAt(wb: Workbook, sheetId: string, row: number, col: number): PivotDef | null {
-  const s = wb.getSheet(sheetId)
-  for (const p of s?.props.pivots ?? []) {
-    const r = p.output
-    if (r && row >= r.start.row && row <= r.end.row && col >= r.start.col && col <= r.end.col) return p
-  }
-  return null
 }
 
 export function findPivot(wb: Workbook, idOrName: string): PivotLocation | null {
@@ -55,79 +41,10 @@ export function uniquePivotName(wb: Workbook): string {
   for (let i = 1; ; i++) if (!used.has(`pivottable${i}`)) return `PivotTable${i}`
 }
 
-/** Read a pivot source range: first row = field names (unique, non-blank), trailing blank rows dropped. */
-export function readPivotSource(wb: Workbook, src: PivotDef['source']): PivotSource {
-  if (src.broken) throw new PivotError('Reference isn’t valid: the PivotTable’s source data was deleted. Use Change Data Source.')
-  const sheet = wb.getSheet(src.sheetId)
-  if (!sheet) throw new PivotError('Reference isn’t valid: the source sheet no longer exists.')
-  const used = sheet.usedRange()
-  const r1 = src.range.start.row
-  const c1 = src.range.start.col
-  const c2 = Math.min(src.range.end.col, used ? used.end.col : c1)
-  let r2 = Math.min(src.range.end.row, used ? used.end.row : r1)
-  if (c2 < c1) throw new PivotError('Reference isn’t valid.')
-  const value = (r: number, c: number): CellValue => sheet.getValue(r, c)
-  // Whole-column sources stop at the last non-empty row.
-  while (r2 > r1 && [...Array(c2 - c1 + 1).keys()].every((i) => { const v = value(r2, c1 + i); return v === null || v === '' })) r2--
-  const headers: string[] = []
-  const seen = new Map<string, number>()
-  for (let c = c1; c <= c2; c++) {
-    const h = value(r1, c)
-    if (h === null || h === '') throw new PivotError('The PivotTable field name is not valid. To create a PivotTable report, you must use data that is organized as a list with labeled columns.')
-    let name = typeof h === 'object' ? h.code : String(h)
-    const k = name.toLowerCase()
-    const n = (seen.get(k) ?? 0) + 1
-    seen.set(k, n)
-    if (n > 1) name = `${name}${n}`
-    headers.push(name)
-  }
-  const rows: CellValue[][] = []
-  for (let r = r1 + 1; r <= r2; r++) {
-    const row: CellValue[] = []
-    for (let c = c1; c <= c2; c++) row.push(value(r, c))
-    rows.push(row)
-  }
-  return { headers, rows }
-}
-
 /** Compute a definition's report without writing anything (for previews and the Fields pane). */
 export function previewPivot(wb: Workbook, def: PivotDef): { source: PivotSource; result: PivotResult } {
   const source = readPivotSource(wb, def.source)
   return { source, result: computePivot(def, source) }
-}
-
-function styleFor(wb: Workbook, info: PivotResult['info'][number][number]): number {
-  if (!info) return 0
-  const s: CellStyle = {}
-  switch (info.role) {
-    case 'caption':
-    case 'header':
-    case 'colLabel':
-      s.font = { bold: true }
-      s.fill = { color: HEADER_FILL }
-      s.border = { bottom: { style: 'thin', color: LINE } }
-      break
-    case 'filterLabel':
-      s.font = { bold: true }
-      break
-    case 'subtotalLabel':
-    case 'subtotal':
-      s.font = { bold: true }
-      break
-    case 'grandLabel':
-    case 'grand':
-      s.font = { bold: true }
-      s.fill = { color: HEADER_FILL }
-      s.border = { top: { style: 'thin', color: LINE } }
-      break
-  }
-  if (info.indent) s.alignment = { horizontal: 'left', indent: info.indent }
-  if (info.numberFormat) s.numberFormat = info.numberFormat
-  return Object.keys(s).length ? wb.styles.intern(s) : 0
-}
-
-function reportRange(loc: CellAddress, res: PivotResult): RangeAddress {
-  return { start: { ...loc }, end: { row: loc.row + Math.max(1, res.rows) - 1, col: loc.col + Math.max(1, res.cols) - 1 } }
 }
 
 function inRange(r: RangeAddress | undefined, row: number, col: number): boolean {
@@ -141,68 +58,14 @@ function inRange(r: RangeAddress | undefined, row: number, col: number): boolean
 export function pivotConflicts(wb: Workbook, sheetId: string, def: PivotDef): RangeAddress | null {
   const sheet = wb.getSheet(sheetId)
   if (!sheet) return null
-  let res: PivotResult
   try {
-    res = previewPivot(wb, def).result
+    const source = readPivotSource(wb, def.source)
+    const settled = settlePivot(wb, def, source)
+    const clash = conflictArea(sheet, settled, computePivot(settled, source), sheet.props.pivots?.find((p) => p.id === def.id) ?? def)
+    return clash.pivot ?? clash.data ?? null
   } catch {
     return null
   }
-  const area = reportRange(def.location, res)
-  for (const p of sheet.props.pivots ?? []) {
-    if (p.id !== def.id && p.output && rangesIntersect(p.output, area)) return p.output
-  }
-  for (const [addr, cell] of sheet.cellsInRange(area)) {
-    if (inRange(def.output, addr.row, addr.col)) continue
-    if (cell.value !== null || cell.formula !== undefined) return area
-  }
-  return null
-}
-
-/** Write a report (inside a transaction): clears the previous output, writes cells and styles. */
-function render(wb: Workbook, sheetId: string, def: PivotDef, force: boolean): PivotDef {
-  const sheet = wb.getSheet(sheetId)
-  if (!sheet) throw new PivotError('The PivotTable sheet no longer exists.')
-  const source = readPivotSource(wb, def.source)
-  const res = computePivot(def, source)
-  const area = reportRange(def.location, res)
-  if (area.end.row >= MAX_ROWS || area.end.col >= MAX_COLS) throw new PivotError('The PivotTable report does not fit on the sheet.')
-  for (const p of sheet.props.pivots ?? []) {
-    if (p.id !== def.id && p.output && rangesIntersect(p.output, area)) throw new PivotError('A PivotTable report cannot overlap another PivotTable report.')
-  }
-  if (!force) {
-    // Every newly occupied cell is checked, on create and on each refresh/update.
-    for (const [addr, cell] of sheet.cellsInRange(area)) {
-      if (inRange(def.output, addr.row, addr.col)) continue
-      if (cell.value !== null || cell.formula !== undefined) throw new PivotConflictError(def.name, area)
-    }
-  }
-  // Clear the old report.
-  if (def.output) for (const [addr] of [...sheet.cellsInRange(def.output)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
-  for (const [addr] of [...sheet.cellsInRange(area)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
-  for (let r = 0; r < res.rows; r++) {
-    for (let c = 0; c < res.cols; c++) {
-      // A blank label is no cell (an empty-text cell would be data).
-      const v = res.cells[r][c] === '' ? null : res.cells[r][c]
-      const styleId = styleFor(wb, res.info[r][c])
-      if (v === null && !styleId) continue
-      wb.setCell(sheetId, def.location.row + r, def.location.col + c, styleId ? { value: v, styleId } : { value: v })
-    }
-  }
-  // Approximate AutoFit for the report's columns (Excel autofits on update by default).
-  for (let c = 0; c < res.cols; c++) {
-    let chars = 0
-    for (let r = 0; r < res.rows; r++) {
-      const v = res.cells[r][c]
-      if (v === null) continue
-      const indent = res.info[r][c]?.indent ?? 0
-      const len = typeof v === 'number' ? Math.min(12, String(Math.round(v * 100) / 100).length + 2) : String(typeof v === 'object' ? v.code : v).length
-      chars = Math.max(chars, len + indent * 2)
-    }
-    const want = Math.min(320, Math.ceil(chars * 7 + 14))
-    const col = def.location.col + c
-    if (want > sheet.colWidth(col) && !sheet.hiddenCols.has(col)) wb.setColWidth(sheetId, col, want)
-  }
-  return { ...def, output: area, cellIndex: res.index }
 }
 
 function savePivot(wb: Workbook, sheetId: string, def: PivotDef): void {
@@ -224,6 +87,10 @@ export interface CreatePivotInput {
   values?: PivotDef['values']
   filters?: PivotDef['filters']
   layout?: PivotDef['layout']
+  /** PivotTable style name ('' = none). Without it the report gets the fixed look of older versions. */
+  style?: string
+  /** Everything else a definition can hold. */
+  more?: Partial<Omit<PivotDef, 'id' | 'name' | 'source' | 'location' | 'output' | 'cellIndex' | 'report' | 'native'>>
   /** Overwrite existing data in the report area. */
   force?: boolean
 }
@@ -246,6 +113,7 @@ export function createPivot(wb: Workbook, input: CreatePivotInput, opts?: CmdOpt
       location = input.location ?? { row: 2, col: 0 }
     }
     const def: PivotDef = {
+      ...input.more,
       id: newId('pivot'),
       name: input.name ?? uniquePivotName(wb),
       source: input.source,
@@ -254,13 +122,17 @@ export function createPivot(wb: Workbook, input: CreatePivotInput, opts?: CmdOpt
       cols: input.cols ?? [],
       values: input.values ?? [],
       filters: input.filters ?? [],
-      layout: input.layout
+      layout: input.layout ?? input.more?.layout
     }
+    if (input.style !== undefined) def.style = input.style
     const written = render(wb, sheetId, def, !!input.force)
     savePivot(wb, sheetId, written)
     return { sheetId, pivot: written }
   }, o(opts))
 }
+
+/** What PivotTables on one cache have in common. */
+const SHARED = ['source', 'groups', 'calcFields', 'calcItems'] as const
 
 /** Change a pivot's fields/options and re-render. `patch` is shallow-merged into the definition. */
 export function updatePivot(wb: Workbook, sheetId: string, id: string, patch: Partial<Omit<PivotDef, 'id' | 'output'>>, opts?: CmdOpts & { force?: boolean }): PivotDef {
@@ -270,6 +142,14 @@ export function updatePivot(wb: Workbook, sheetId: string, id: string, patch: Pa
   return wb.transact(opts?.label ?? 'Change PivotTable', () => {
     const next = render(wb, sheetId, { ...cur, ...patch, id: cur.id, output: cur.output }, opts?.force ?? false)
     savePivot(wb, sheetId, next)
+    // PivotTables on one cache have the same data, groups and calculated fields.
+    const shared = SHARED.filter((k) => k in patch)
+    if (cur.cache !== undefined && (shared.length || !Object.keys(patch).length)) {
+      for (const p of allPivots(wb)) {
+        if (p.pivot.id === id || p.pivot.cache !== cur.cache || p.pivot.readOnly) continue
+        savePivot(wb, p.sheetId, render(wb, p.sheetId, { ...p.pivot, ...Object.fromEntries(shared.map((k) => [k, next[k]])) }, opts?.force ?? false))
+      }
+    }
     return next
   }, o(opts))
 }
@@ -286,6 +166,7 @@ export function refreshPivot(wb: Workbook, sheetId: string, id: string, opts?: C
 export function refreshConflicts(wb: Workbook): (PivotLocation & { area: RangeAddress })[] {
   const out: (PivotLocation & { area: RangeAddress })[] = []
   for (const p of allPivots(wb)) {
+    if (p.pivot.readOnly) continue
     const area = pivotConflicts(wb, p.sheetId, p.pivot)
     if (area) out.push({ ...p, area })
   }
@@ -298,7 +179,7 @@ export function refreshConflicts(wb: Workbook): (PivotLocation & { area: RangeAd
  */
 export function refreshAllPivots(wb: Workbook, opts?: CmdOpts & { force?: boolean }): Record<string, string> {
   const errors: Record<string, string> = {}
-  const all = allPivots(wb)
+  const all = allPivots(wb).filter((p) => !p.pivot.readOnly)
   if (!all.length) return errors
   wb.transact(opts?.label ?? 'Refresh All', () => {
     for (const { sheetId, pivot } of all) {
@@ -344,7 +225,7 @@ export function duplicatePivots(wb: Workbook, list: PivotDef[] | undefined): Piv
     let name = p.name
     for (let i = 2; used.has(name.toLowerCase()); i++) name = /\d+$/.test(p.name) ? p.name.replace(/\d+$/, '') + (Number(/\d+$/.exec(p.name)![0]) + i - 1) : `${p.name} ${i}`
     used.add(name.toLowerCase())
-    return { ...JSON.parse(JSON.stringify(p)), id: newId('pivot'), name } as PivotDef
+    return { ...JSON.parse(JSON.stringify(p)), id: newId('pivot'), name, ...(p.native ? { native: { ...p.native, copy: true } } : {}) } as PivotDef
   })
 }
 
@@ -359,16 +240,21 @@ export function breakPivotSources(wb: Workbook, deletedSheetId: string): void {
 }
 
 /** Cut/move: a source range moved as a whole follows the cells, like Excel. */
-export function adjustPivotsForMove(wb: Workbook, change: StructuralChange): void {
+export function adjustPivotsForMove(wb: Workbook, change: StructuralChange, moved: PivotDef[] = []): void {
   if (change.kind !== 'moveRange') return
   const within = (r: RangeAddress) => r.start.row >= change.from.start.row && r.end.row <= change.from.end.row && r.start.col >= change.from.start.col && r.end.col <= change.from.end.col
   const shift = (r: RangeAddress): RangeAddress => ({ start: { row: r.start.row + change.dRow, col: r.start.col + change.dCol }, end: { row: r.end.row + change.dRow, col: r.end.col + change.dCol } })
+  // Reports moved as a whole stay PivotTables at their new place.
+  if (moved.length) {
+    const to = wb.getSheet(change.toSheetId)!
+    wb.setSheetProp(to.id, 'pivots', [...(to.props.pivots ?? []), ...moved.map((p) => ({ ...p, location: { row: p.location.row + change.dRow, col: p.location.col + change.dCol }, output: shift(p.output!) }))])
+  }
   for (const sheet of wb.sheets) {
     const list = sheet.props.pivots
     if (!list?.length) continue
     let changed = false
     const next = list.map((p) => {
-      if (p.source.sheetId === change.sheetId && !p.source.broken && within(p.source.range)) {
+      if (p.source.sheetId === change.sheetId && !p.source.broken && p.source.table === undefined && p.source.name === undefined && within(p.source.range)) {
         changed = true
         return { ...p, source: { ...p.source, sheetId: change.toSheetId, range: shift(p.source.range) } }
       }
@@ -378,13 +264,21 @@ export function adjustPivotsForMove(wb: Workbook, change: StructuralChange): voi
   }
 }
 
+/** Take the pivots whose reports lie inside `range` off their sheet (their cells are the caller's). */
+export function dropPivotsIn(wb: Workbook, sheetId: string, range: RangeAddress): PivotDef[] {
+  const list = wb.getSheet(sheetId)?.props.pivots ?? []
+  const gone = list.filter((p) => isModern(p) && p.output && rangeContains(range, p.output.start) && rangeContains(range, p.output.end))
+  if (gone.length) wb.setSheetProp(sheetId, 'pivots', list.filter((p) => !gone.includes(p)))
+  return gone
+}
+
 /** Delete a pivot: removes its definition and (by default) clears the report cells. */
 export function deletePivot(wb: Workbook, sheetId: string, id: string, opts?: CmdOpts & { keepValues?: boolean }): void {
   const sheet = wb.getSheet(sheetId)
   const cur = sheet?.props.pivots?.find((p) => p.id === id)
   if (!sheet || !cur) throw new PivotError('PivotTable not found.')
   wb.transact(opts?.label ?? 'Delete PivotTable', () => {
-    if (cur.output && !opts?.keepValues) for (const [addr] of [...sheet.cellsInRange(cur.output)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
+    if (!opts?.keepValues) for (const area of isModern(cur) ? pivotAreas(cur) : cur.output ? [cur.output] : []) for (const [addr] of [...sheet.cellsInRange(area)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
     wb.setSheetProp(sheetId, 'pivots', (sheet.props.pivots ?? []).filter((p) => p.id !== id))
   }, o(opts))
 }
@@ -397,11 +291,11 @@ export function suggestValueField(wb: Workbook, def: PivotDef, field: string): P
 
 /** Pivots (with autoRefresh) whose source intersects changed cells on `sheetId`. */
 export function pivotsReading(wb: Workbook, sheetId: string, cells: Iterable<CellAddress>): PivotLocation[] {
-  const list = allPivots(wb).filter((p) => p.pivot.source.sheetId === sheetId)
+  const list = allPivots(wb).filter((p) => resolvePivotSource(wb, p.pivot.source).sheetId === sheetId)
   if (!list.length) return []
   const pts = [...cells]
   return list.filter(({ pivot }) => {
-    const r = pivot.source.range
+    const r = resolvePivotSource(wb, pivot.source).range
     // Changes inside the report itself never trigger a refresh of that report.
     return pts.some((a) => a.row >= r.start.row && a.row <= r.end.row && a.col >= r.start.col && a.col <= r.end.col && !inRange(pivot.output, a.row, a.col))
   })
@@ -417,9 +311,10 @@ export function adjustPivotsForBand(wb: Workbook, change: StructuralChange, adju
     const list = sheet.props.pivots
     if (!list?.length) continue
     let changed = false
-    const next = list.map((p) => {
+    // Lines holding a whole report were deleted: the PivotTable is gone with them.
+    const next = list.filter((p) => !(sheet.id === change.sheetId && isModern(p) && p.output && !adjust(p.output))).map((p) => {
       let q = p
-      if (p.source.sheetId === change.sheetId && !p.source.broken) {
+      if (p.source.sheetId === change.sheetId && !p.source.broken && p.source.table === undefined && p.source.name === undefined) {
         const range = adjust(p.source.range)
         if (!range) q = { ...q, source: { ...q.source, broken: true } }
         else if (formatRange(range) !== formatRange(p.source.range)) q = { ...q, source: { ...q.source, range } }
@@ -433,6 +328,7 @@ export function adjustPivotsForBand(wb: Workbook, change: StructuralChange, adju
       if (q !== p) changed = true
       return q
     })
+    if (next.length !== list.length) changed = true
     if (changed) wb.setSheetProp(sheet.id, 'pivots', next)
   }
 }

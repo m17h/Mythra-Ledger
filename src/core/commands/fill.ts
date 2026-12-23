@@ -13,6 +13,8 @@ import { parseInput } from './input'
 import { verifiedTranslator } from './translateFast'
 import type { CmdOpts } from './index'
 import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere } from './arrays'
+import { assertPivotsWhole } from './pivotGuard'
+import { subtractRange } from './rangeRules'
 
 // ---------------------------------------------------------------------------
 // Custom lists
@@ -245,6 +247,7 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
     const inRect = (r: number, c: number, a: RangeAddress) => r >= a.start.row && r <= a.end.row && c >= a.start.col && c <= a.end.col
     if (dir) assertWholeArraysWhere(sheet, target, (r, c) => inRect(r, c, target) && !inRect(r, c, source) && inFillLines(r, c, source, dir))
     else assertWholeArraysWhere(sheet, source, (r, c) => inRect(r, c, source) && !inRect(r, c, target))
+    if (sheet.props.pivots?.length) for (const part of subtractRange(dir ? target : source, dir ? source : target)) assertPivotsWhole(sheet, part)
   }
   wb.transact(
     opts.label ?? 'AutoFill',

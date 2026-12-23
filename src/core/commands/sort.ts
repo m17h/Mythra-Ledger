@@ -5,6 +5,7 @@ import type { CellData, CellValue, SortKey } from '../model/types'
 import { toCellData, type Workbook } from '../model/workbook'
 import { findTable, tableAutoFilter } from '../model/tables'
 import { rangeInside } from './arrays'
+import { assertNoPivots } from './pivotGuard'
 import { applyAutoFilter } from './filter'
 import { iconMatches, LookReader, sameColor } from './filterCriteria'
 import { clearRange, collectKeyed, type CmdOpts } from './index'
@@ -151,6 +152,7 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
   const axis = opts?.leftToRight ? 'col' : 'row'
   const body: RangeAddress = hasHeader ? { start: { ...range.start, [axis]: range.start[axis] + 1 }, end: range.end } : range
   if (body.end[axis] <= body.start[axis]) return
+  assertNoPivots(sheet, body)
   const top = body.start[axis]
   const n = body.end[axis] - top + 1
   const perm = sortOrder(wb, sheet, body, keys, opts)

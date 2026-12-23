@@ -108,6 +108,9 @@ export class StyleSheetWriter {
     } else this.xfs = all
   }
 
+  /** Id of a number format, for parts beside the style sheet. */
+  numFmt(code: string | undefined): number { return this.fmtId(code) }
+
   /** cellXfs index of a style id. */
   xf(id: number): number {
     return this.map ? this.map[id] ?? 0 : id

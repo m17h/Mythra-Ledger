@@ -1,5 +1,5 @@
 /**
- * What table styles contribute to cells on the grid and in print. The table's look sits UNDER the
+ * What table and PivotTable styles contribute to cells on the grid and in print. The table's look sits UNDER the
  * cell's own formatting; conditional formats go on top of both.
  */
 import { cellKey, rangesIntersect, type RangeAddress } from '@core/model/address'
@@ -9,6 +9,8 @@ import { hasCriterion } from '@core/commands/filterCriteria'
 import { mergeStyle } from '@core/model/styles'
 import { firstDataRow, lastDataRow, showsFilterButtons, tableAt } from '@core/model/tables'
 import { tableCellStyle, tableStyle, type TableCellStyle, type TableStyleDef } from '@core/model/tableStyles'
+import { isModern } from '@core/pivot/getPivotData'
+import { pivotCellStyle, pivotStyle } from '@core/pivot/styles'
 import type { FilterButtons } from './render'
 
 /** The table style of a cell as a CellStyle, or null outside styled tables. */
@@ -58,7 +60,7 @@ function countBelow(sorted: number[], row: number): number {
   return lo
 }
 
-/** Null when no styled table touches `window` (the usual case: nothing to pay). */
+/** Null when no styled table or PivotTable touches `window` (the usual case: nothing to pay). */
 export function tableLook(sheet: Sheet, window: RangeAddress, owner: object): TableLook | null {
   const near = { start: { row: window.start.row - 1, col: window.start.col - 1 }, end: { row: window.end.row + 1, col: window.end.col + 1 } }
   const list: { t: TableDef; def: TableStyleDef; hidden: number[]; first: number }[] = []
@@ -67,7 +69,11 @@ export function tableLook(sheet: Sheet, window: RangeAddress, owner: object): Ta
     const def = tableStyle(t.styleName)
     if (def) list.push({ t, def, hidden: t.showBandedRows ? hiddenIn(sheet, t, owner) : [], first: firstDataRow(t) })
   }
-  if (!list.length) return null
+  const pivots = (sheet.props.pivots ?? []).flatMap((p) => {
+    const els = p.output && p.report && isModern(p) && rangesIntersect(p.output, near) ? pivotStyle(p.style) : undefined
+    return els ? [{ p, els }] : []
+  })
+  if (!list.length && !pivots.length) return null
   const memo = new Map<number, CellStyle | null>()
   return (row, col) => {
     const k = cellKey(row, col)
@@ -77,6 +83,11 @@ export function tableLook(sheet: Sheet, window: RangeAddress, owner: object): Ta
     for (const x of list) {
       const st = tableCellStyle(x.def, x.t, row, col, row - x.first - (x.hidden.length ? countBelow(x.hidden, row) : 0))
       if (st) { s = toCellStyle(st); break }
+    }
+    if (!s) for (const { p, els } of pivots) {
+      const st = pivotCellStyle(els, p, row, col)
+      // Fills are chosen for black ink, also where the style names no colour.
+      if (st) { s = toCellStyle(st.fill && !st.color ? { ...st, color: BLACK } : st); break }
     }
     memo.set(k, s)
     return s

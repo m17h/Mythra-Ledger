@@ -137,6 +137,8 @@ export interface PreservedPackage {
   theme?: string
   /** The file has a VBA project (or Excel 4 macro sheets). */
   macros: boolean
+  /** PivotTable parts the model has definitions for (SheetProps.pivots): io/pivot/save.ts writes those. */
+  livePivots?: Set<string>
   /** Things that cannot be written back at all. */
   lost: PreservedLoss[]
 }

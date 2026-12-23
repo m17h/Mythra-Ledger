@@ -5,7 +5,7 @@ import { rangesIntersect, MAX_COLS, MAX_ROWS } from '@core/model/address'
 import { findTable, firstDataRow, lastDataRow, tableAt, tableDataRange } from '@core/model/tables'
 import type { TableDef } from '@core/model/types'
 import { cmd } from '../host/cmd'
-import { register } from '../commands/registry'
+import { isEnabled, register, run } from '../commands/registry'
 import { runDocOp } from '../commands/actions'
 import { selectRange } from '../commands/nav'
 import { useDoc } from '../state/doc'
@@ -139,8 +139,8 @@ export function registerTableActions(): void {
     }, 'Alt+Down', () => { const { sheet, sel } = ctx(); return notEditing() && !!filterButtonsAt(sheet, sel.active.row, sel.active.col) }),
 
     // ----- outline -----
-    D('data.group', 'Group…', () => groupSelection(false), 'Shift+Alt+Right', notEditing),
-    D('data.ungroup', 'Ungroup…', () => groupSelection(true), 'Shift+Alt+Left', () => notEditing() && hasGroups()),
+    D('data.group', 'Group…', () => (isEnabled('pivot.group') ? void run('pivot.group') : groupSelection(false)), 'Shift+Alt+Right', notEditing),
+    D('data.ungroup', 'Ungroup…', () => (isEnabled('pivot.ungroup') ? void run('pivot.ungroup') : groupSelection(true)), 'Shift+Alt+Left', () => notEditing() && (hasGroups() || isEnabled('pivot.ungroup'))),
     D('data.autoOutline', 'Auto Outline', async () => {
       const { wb, sheetId } = ctx()
       if (hasGroups()) {

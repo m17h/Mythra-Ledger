@@ -66,3 +66,65 @@ describe('pivot_table tool: refresh never overwrites without approval', () => {
     expect(wb.sheets[0].getValue(4, 5)).toBe('Grand Total')
   })
 })
+
+describe('pivot_table tool: groups, calculations, filters and looks', () => {
+  function sales() {
+    const { wb, call } = setup()
+    const rows = [['Date', 'Region', 'Product', 'Sales', 'Cost']]
+    const days = ['2023-01-15', '2023-02-20', '2023-02-25', '2024-01-05', '2024-07-09', '2024-11-30']
+    days.forEach((d, i) => rows.push([d, i % 2 ? 'West' : 'East', ['Apple', 'Pear', 'Plum'][i % 3], String((i + 1) * 10), String(i + 1)]))
+    call('write_range', { range: 'H1', values: rows })
+    call('table', { action: 'add', range: 'H1:L7', data: { name: 'Orders' } })
+    const grid = (sheet: string, r0: number, r1: number, c1: number) => { const s = wb.getSheetByName(sheet)!; return Array.from({ length: r1 - r0 + 1 }, (_, r) => Array.from({ length: c1 + 1 }, (_, c) => s.getValue(r0 + r, c))) }
+    return { wb, call, grid }
+  }
+
+  it('creates from a table with grouped dates and a calculated field in one step', () => {
+    const { wb, call, grid } = sales()
+    const before = wb.sheets.length
+    const made = call('pivot_table', {
+      action: 'create', source: 'Orders', rows: ['Date'], values: ['Sales', { field: 'Margin', name: 'Margin %', numberFormat: '0%' }], style: 'PivotStyleMedium2', styleOptions: { rowStripes: true },
+      edits: [{ op: 'group', field: 'Date', units: ['years'] }, { op: 'calcField', name: 'Margin', formula: '=(Sales-Cost)/Sales' }]
+    }) as Record<string, unknown>
+    expect(made).toMatchObject({ source: 'Orders', style: 'PivotStyleMedium2', rows: [{ field: 'Years (Date)' }] })
+    expect(grid(made.sheet as string, 2, 5, 2)).toEqual([['Row Labels', 'Sum of Sales', 'Margin %'], ['2023', 60, 0.9], ['2024', 150, 0.9], ['Grand Total', 210, 0.9]])
+    expect((call('pivot_table', { action: 'fields', name: made.name, itemsOf: ['Region'] }) as { fields: { name: string; items?: string[] }[] }).fields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Years (Date)', kind: 'group' }), expect.objectContaining({ name: 'Margin', kind: 'calc' }), expect.objectContaining({ name: 'Region', items: ['East', 'West'] })
+    ]))
+    wb.undo()
+    expect(wb.sheets).toHaveLength(before)
+  })
+
+  it('filters, shows running totals and expands items', () => {
+    const { call, grid } = sales()
+    const p = call('pivot_table', { action: 'create', source: 'Orders', rows: [{ field: 'Date', labelFilter: { op: 'greaterThanOrEqual', value: '2024-01-01', date: true } }], values: ['Sales', { field: 'Sales', name: 'So far', showAs: 'runningTotal', baseField: 'Date' }] }) as Record<string, unknown>
+    expect(grid(p.sheet as string, 3, 6, 2).map((r) => r.slice(1))).toEqual([[40, 40], [50, 90], [60, 150], [150, null]])
+    call('pivot_table', { action: 'update', id: p.id, rows: [{ field: 'Product', valueFilter: { op: 'top', by: 0, value: 1 } }, 'Region'], values: ['Sales'], layout: 'outline', edits: [{ op: 'expand', field: 'Product', open: false }] })
+    expect(grid(p.sheet as string, 2, 4, 2)).toEqual([['Product', 'Region', 'Sum of Sales'], ['Plum', null, 90], ['Grand Total', null, 90]])
+  })
+
+  it('moves, lists source rows and formulas, makes filter pages', () => {
+    const { wb, call } = sales()
+    const p = call('pivot_table', { action: 'create', source: 'Orders', destination: 'N3', rows: ['Product'], values: ['Sales'], filters: ['Region'], edits: [{ op: 'calcItem', field: 'Product', name: 'Fruit', formula: '=Apple+Pear' }] }) as Record<string, unknown>
+    expect(p.report).toBe('N3:O10')
+    const moved = call('pivot_table', { action: 'move', name: p.name, destination: 'Q3' }) as Record<string, unknown>
+    expect(moved.report).toBe('Q3:R10')
+    const s = wb.sheets[0].name
+    const d = call('pivot_table', { action: 'details', cell: `${s}!R6` }) as { sheet: string }
+    expect(wb.getSheetByName(d.sheet)!.getValue(0, 0)).toBe('Date')
+    const f = call('pivot_table', { action: 'list_formulas', name: p.name }) as { sheet: string }
+    expect(wb.getSheetByName(f.sheet)).toBeDefined()
+    expect((call('pivot_table', { action: 'filter_pages', name: p.name, field: 'Region' }) as { sheets: string[] }).sheets).toEqual(['East', 'West'])
+  })
+
+  it('leaves everything as it was when part of a request fails', () => {
+    const { wb, call } = sales()
+    const sheets = wb.sheets.length
+    expect(() => call('pivot_table', { action: 'create', source: 'Orders', rows: ['Region'], edits: [{ op: 'calcField', name: 'X', formula: '=Nope*2' }] })).toThrow()
+    expect(wb.sheets).toHaveLength(sheets)
+    const p = call('pivot_table', { action: 'create', source: 'Orders', rows: ['Region'], values: ['Sales'] }) as Record<string, unknown>
+    expect(() => call('pivot_table', { action: 'update', id: p.id, style: 'Fancy' })).toThrow('Unknown PivotTable style')
+    expect(() => call('pivot_table', { action: 'update', id: p.id, cols: ['Nope'] })).toThrow('not in the PivotTable source')
+    expect(() => call('pivot_table', { action: 'update', id: p.id, options: { nope: 1 } })).toThrow()
+  })
+})

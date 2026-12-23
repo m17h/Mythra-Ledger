@@ -1,10 +1,49 @@
 /** Pure helpers for the analysis UI (unit-tested without a DOM). */
 import { numberToText, type FunctionInfo } from '@core/engine'
 import type { CellValue } from '@core/model/types'
-import type { PivotAxisField, PivotDef, PivotFilterField, PivotValueField } from '@core/pivot/types'
+import type { PivotAxisField, PivotDef, PivotFilterField, PivotShowAs, PivotValueField } from '@core/pivot/types'
 import { tokenize } from '../formula/tokens'
 
 export type Area = 'filters' | 'cols' | 'rows' | 'values'
+
+/** Show Values As: mode, name, and what it is compared with (a field, or a field and an item). */
+export const SHOW_AS: [PivotShowAs, string, ('field' | 'item')?][] = [
+  ['normal', 'No Calculation'],
+  ['percentOfGrandTotal', '% of Grand Total'],
+  ['percentOfColumnTotal', '% of Column Total'],
+  ['percentOfRowTotal', '% of Row Total'],
+  ['percentOf', '% Of', 'item'],
+  ['percentOfParentRowTotal', '% of Parent Row Total'],
+  ['percentOfParentColumnTotal', '% of Parent Column Total'],
+  ['percentOfParentTotal', '% of Parent Total', 'field'],
+  ['difference', 'Difference From', 'item'],
+  ['percentDifference', '% Difference From', 'item'],
+  ['runningTotal', 'Running Total In', 'field'],
+  ['percentRunningTotal', '% Running Total In', 'field'],
+  ['rankAscending', 'Rank Smallest to Largest', 'field'],
+  ['rankDescending', 'Rank Largest to Smallest', 'field'],
+  ['index', 'Index']
+]
+
+/** Sorts and filters point at value fields by position: keep them right when `values` changes. */
+export function keepValueRefs(p: PivotDef, patch: Partial<PivotDef>): Partial<PivotDef> {
+  if (!patch.values) return patch
+  const next = patch.values
+  const at = p.values.map((v, i) => {
+    const same = next.indexOf(v)
+    return same >= 0 ? same : next.length === p.values.length && !p.values.includes(next[i]) ? i : -1
+  })
+  if (at.every((n, i) => n === i)) return patch
+  const fix = (f: PivotAxisField): PivotAxisField => {
+    const { sortByValue: s, valueFilter: v } = f
+    if (!s && !v) return f
+    const out = { ...f }
+    if (s) { if (at[s.value] >= 0) out.sortByValue = { ...s, value: at[s.value] }; else delete out.sortByValue }
+    if (v) { if (at[v.by] >= 0) out.valueFilter = { ...v, by: at[v.by] }; else delete out.valueFilter }
+    return out
+  }
+  return { ...patch, rows: (patch.rows ?? p.rows).map(fix), cols: (patch.cols ?? p.cols).map(fix) }
+}
 
 /** Search like Excel's "Search for a function": names first, then words in descriptions. */
 export function searchFunctions(all: FunctionInfo[], q: string): FunctionInfo[] {
@@ -67,6 +106,31 @@ export function previewText(v: CellValue | CellValue[][] | undefined): string {
     return s.length > 80 ? s.slice(0, 78) + '…}' : s
   }
   return one(v)
+}
+
+/** The chip that stands for the value fields as a group (as Excel names it). */
+export const VALUES_CHIP = 'Σ Values'
+/** Position of the Values chip among the fields of `area`; -1 = not there. */
+export function valuesChipAt(p: Pick<PivotDef, 'values' | 'rows' | 'cols' | 'valuesOn' | 'valuesAt'>, area: Area): number {
+  if (p.values.length < 2 || (p.valuesOn ?? 'cols') !== area) return -1
+  return Math.min(p[area as 'rows'].length, Math.max(0, p.valuesAt ?? Infinity))
+}
+
+/** Move a field, or the Values chip, to place `at` of an area; places count the chip too. */
+export function placeChip(p: PivotDef, field: string, to: Area, at: number, from: Area | null, fromIndex: number, agg?: PivotValueField['agg']): Partial<PivotDef> | null {
+  if (field === VALUES_CHIP) {
+    if (to !== 'rows' && to !== 'cols') return null
+    const now = valuesChipAt(p, to)
+    return { valuesOn: to, valuesAt: now >= 0 && now < at ? at - 1 : at }
+  }
+  const chip = valuesChipAt(p, to)
+  const patch = placeField(p, field, to, chip >= 0 && at > chip ? at - 1 : at, from, fromIndex, agg)
+  // Fields put in or taken out before the chip move it along; at the end it stays at the end.
+  const area = p.valuesOn ?? 'cols'
+  const was = valuesChipAt(p, area)
+  if (was < 0 || (p.valuesAt === undefined && !(to === area && at <= was))) return patch
+  const before = p[area].slice(0, was).filter((f) => patch[area]!.includes(f) && f.field.toLowerCase() !== field.toLowerCase()).length
+  return { ...patch, valuesAt: before + (to === area && at <= was ? 1 : 0) }
 }
 
 /** Pure helpers (exported for tests): move/add/remove fields between areas. */

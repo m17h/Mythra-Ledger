@@ -43,6 +43,8 @@
 .pv-tabs { display: flex; gap: 2px; margin: 10px 0 6px; border-bottom: 1px solid var(--border); }
 .pv-tab { background: none; border: 1px solid transparent; border-bottom: none; padding: 5px 10px; color: var(--text-muted); cursor: pointer; border-radius: var(--radius) var(--radius) 0 0; font: inherit; }
 .pv-tab.active { color: var(--text); border-color: var(--border); background: var(--surface); margin-bottom: -1px; }
+.pv-base { height: 118px; }
+.list-box[aria-disabled='true'] { opacity: .5; pointer-events: none; }
 .pv-agg-list { height: 150px; margin: 6px 0 10px; }
 
 /* ----- PivotTable Fields pane ----- */
@@ -66,7 +68,7 @@
 .pv-field { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px; cursor: grab; color: var(--text); }
 .pv-field:hover { background: var(--hover); }
 .pv-field .check { display: flex; gap: 6px; align-items: center; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.pv-areas { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pv-areas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
 .pv-area { border: 1px solid var(--border); border-radius: var(--radius); min-height: 92px; padding: 4px; display: flex; flex-direction: column; gap: 3px; transition: background var(--motion-fast, 120ms), border-color var(--motion-fast, 120ms); }
 .pv-area.over { border-color: var(--accent); background: var(--accent-soft); }
 .pv-area-title { font-size: 11.5px; color: var(--text-muted); padding: 0 2px 2px; }
@@ -74,8 +76,35 @@
 .pv-chip-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-grip { color: var(--text-muted); flex: none; }
 .pv-chip-menu { flex: none; padding: 1px; }
-.pv-itemfilter { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 6px; background: var(--bg); display: flex; flex-direction: column; gap: 3px; animation: m-fade-in var(--motion-base, 180ms) ease-out backwards; }
-.pv-itemfilter .check { display: flex; gap: 6px; align-items: center; }
-.pv-itemlist { max-height: 150px; overflow: auto; padding-left: 2px; }
-.pv-itemfilter-buttons { justify-content: flex-end; margin-top: 4px; }
-.pv-ribbon-name { display: inline-block; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 3px 4px; color: var(--text-muted); }
+.pv-tag { flex: none; padding: 0 4px; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--text-muted); font-size: 10.5px; font-style: italic; margin-left: auto; margin-right: 4px; }
+.pv-field .check span { overflow: hidden; text-overflow: ellipsis; }
+.pv-field .check input { flex: none; }
+
+/* ----- PivotTable Options, field settings, grouping, calculations, filters ----- */
+.pv-options { display: flex; flex-direction: column; gap: 6px; }
+.pv-options .field input, .pv-options .field select { width: 100%; }
+.pv-options .check { align-items: center; }
+.pv-options-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 280px; }
+.pv-options-body > .field, .pv-options-body > .list-box, .pv-options-body > .pv-opt-row { align-self: stretch; }
+.pv-options .pv-section { margin: 6px 0 2px; }
+.pv-opt-row { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: 10px; align-items: center; }
+.pv-opt-row input:not([type='checkbox']), .pv-opt-row select, .pv-cond select, .pv-cond input { padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); min-width: 0; font: inherit; }
+.pv-opt-row input:disabled { opacity: .55; }
+.pv-indent { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-left: 22px; }
+.pv-fns { height: 112px; }
+.pv-units { height: 158px; }
+.pv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pv-calc-head { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 12px; align-items: start; }
+.pv-calc-head .field { margin-bottom: 6px; }
+.pv-calc-buttons { display: flex; flex-direction: column; gap: 6px; padding-top: 17px; }
+.pv-calc-list { height: 138px; }
+.pv-cond { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pv-cond select { flex: 0 1 auto; }
+.pv-cond input { flex: 1 1 70px; width: 70px; }
+
+/* ----- Drop-down of a report caption ----- */
+.pv-menu-field { display: flex; flex-direction: column; gap: 3px; padding: 2px 4px 6px; font-size: 12px; color: var(--text-muted); }
+.pv-menu-field select, .pv-menu .fm-custom select { padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
+.pv-menu .fm-list .fm-item { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-many { padding-top: 4px; }
+.pv-options .field.inline .field-label { flex: 0 0 170px; }

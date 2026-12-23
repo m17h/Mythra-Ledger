@@ -15,6 +15,7 @@ import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, sc
 import { drawGrid, drawHeaders, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
 import { filterButtonsAt, sheetFilterButtons } from './tableLook'
+import { dropPivotItem, pivotDoubleClick, pivotHit, pivotPointerDown } from '../analysis/pivotGrid'
 import { CfEvaluator } from './cf'
 import { hostFor } from '../host/session'
 import { after, docOp, docQuery } from '../host/route'
@@ -613,6 +614,12 @@ export function Grid(): React.JSX.Element {
       applyDrag(x, y, ctrl)
       return
     }
+    // PivotTable buttons
+    if (pivotPointerDown(sheet, vp, hit.row, hit.col, x, y, overRef.current!.getBoundingClientRect())) {
+      e.preventDefault()
+      drag.current = null
+      return
+    }
     // filter dropdown button
     const buttons = filterButtonsAt(sheet, hit.row, hit.col)
     if (buttons) {
@@ -687,7 +694,7 @@ export function Grid(): React.JSX.Element {
         if (filterButtonsAt(sheet, hit.row, hit.col)) {
           const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
           if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) c = 'pointer'
-        }
+        } else if (pivotHit(sheet, vp, hit.row, hit.col, x, y)) c = 'pointer'
       }
     }
     if (painter && c === 'cell') c = 'copy'
@@ -750,7 +757,7 @@ export function Grid(): React.JSX.Element {
       }
       case 'move': {
         const same = d.target.start.row === d.source.start.row && d.target.start.col === d.source.start.col
-        if (same) break
+        if (same || (!d.copy && dropPivotItem(sheet, d.source, d.target))) break
         void (async () => {
           let occupied = false
           if (hostFor(wb)) {
@@ -824,6 +831,7 @@ export function Grid(): React.JSX.Element {
       return
     }
     if (useUi.getState().editing) return
+    if (pivotDoubleClick(sheet, hit.row, hit.col)) return
     // text editing: position caret near the click (end of text)
     beginEdit({ mode: 'edit' })
   }, [wb, sheet])

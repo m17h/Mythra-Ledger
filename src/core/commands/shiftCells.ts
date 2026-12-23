@@ -8,6 +8,7 @@ import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type Ra
 import type { CellData, StructuralChange, TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
+import type { PivotDef } from '../pivot/types'
 import { adjustAllFormulas, adjustRangeForBand, type CmdOpts } from './index'
 import { assertWholeArrays } from './arrays'
 import { shiftSparklineLocations } from './sparklines'
@@ -159,13 +160,14 @@ export function shiftCells(wb: Workbook, sheetId: string, s: CellShift, own?: Ta
   }, opts?.origin ?? 'user')
 }
 
-/** A pivot source on the moved lines follows its cells. */
+/** A pivot source on the moved lines follows its cells (tables and names do that themselves). */
 function adjustPivotSources(wb: Workbook, sheetId: string, s: CellShift): void {
+  const moves = ({ source: x }: PivotDef) => x.sheetId === sheetId && !x.broken && x.table === undefined && x.name === undefined && touched(x.range, s) && within(x.range, s)
   for (const sheet of wb.sheets) {
     const list = sheet.props.pivots
-    if (!list?.some((p) => p.source.sheetId === sheetId && !p.source.broken && touched(p.source.range, s) && within(p.source.range, s))) continue
+    if (!list?.some(moves)) continue
     wb.setSheetProp(sheet.id, 'pivots', list.map((p) => {
-      if (p.source.sheetId !== sheetId || p.source.broken || !touched(p.source.range, s) || !within(p.source.range, s)) return p
+      if (!moves(p)) return p
       const range = adjustRangeForBand(p.source.range, s.axis, s.at, s.count, s.insert)
       return range ? { ...p, source: { ...p.source, range } } : { ...p, source: { ...p.source, broken: true } }
     }))

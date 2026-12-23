@@ -27,6 +27,7 @@ const FunctionArgsDialog = lazy(() => import('../analysis/FunctionDialogs').then
 const InsertFunctionDialog = lazy(() => import('../analysis/FunctionDialogs').then(m => ({ default: m.InsertFunctionDialog })))
 const GoalSeekDialog = lazy(() => import('../analysis/GoalSeekDialog').then(m => ({ default: m.GoalSeekDialog })))
 const PivotCreateDialog = lazy(() => import('../analysis/PivotDialogs').then(m => ({ default: m.PivotCreateDialog })))
+const PivotDialog = lazy(() => import('../analysis/PivotSettings').then(m => ({ default: m.PivotDialog })))
 const PivotValueFieldDialog = lazy(() => import('../analysis/PivotDialogs').then(m => ({ default: m.PivotValueFieldDialog })))
 const tableDialogs = () => import('../tables/TableDialogs')
 const CreateTableDialog = lazy(() => tableDialogs().then(m => ({ default: m.CreateTableDialog })))
@@ -75,7 +76,8 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'functionArgs': return <FunctionArgsDialog name={d.name} args={d.args} replace={d.replace} />
     case 'goalSeek': return <GoalSeekDialog />
     case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} />
-    case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} />
+    case 'pivot': return <PivotDialog d={d} />
+    case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} showAs={d.showAs} />
     case 'createTable': return <CreateTableDialog styleName={d.styleName} />
     case 'resizeTable': return <ResizeTableDialog tableId={d.tableId} />
     case 'removeDuplicates': return <RemoveDuplicatesDialog />

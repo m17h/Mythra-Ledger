@@ -69,7 +69,8 @@ export type DialogState =
   | { type: 'pasteName' }
   | { type: 'advancedFilter' }
   | { type: 'pivotCreate'; pivotId?: string }
-  | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number }
+  | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number; showAs?: string }
+  | { type: 'pivot'; what: 'options' | 'field' | 'group' | 'calcField' | 'calcItem' | 'labelFilter' | 'valueFilter' | 'top10' | 'move' | 'pages'; sheetId: string; pivotId: string; field?: string }
 
 export type MenuKind = 'cell' | 'rowHeader' | 'colHeader' | 'sheetTab' | 'custom'
 
@@ -129,7 +130,7 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'pictureFormat' | 'sparkline' | 'pivotAnalyze' | 'tableDesign'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'pictureFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
   /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
   hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */
