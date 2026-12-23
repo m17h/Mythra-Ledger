@@ -63,6 +63,8 @@ export * from './scenarios'
 export * from './places'
 export * from './solver'
 export * from './forecastSheet'
+export * from './consolidate'
+export * from './analysisTools'
 
 export interface CmdOpts {
   origin?: ChangeOrigin

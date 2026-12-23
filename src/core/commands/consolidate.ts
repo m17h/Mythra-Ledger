@@ -1,11 +1,14 @@
 /** Data > Consolidate: one table out of several, by position or by the labels of rows and columns. */
 import { formatAddress, quoteSheetName, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import { isError, type CellValue } from '../model/types'
-import type { Sheet, Workbook } from '../model/workbook'
-import { average, product, stdev, sum } from '../engine/functions/stats'
+import { outlineLevels } from '../model/outline'
+import type { Sheet } from '../model/sheet'
+import type { Workbook } from '../model/workbook'
+import { varP, varS } from '../analysis/stats'
+import { average, product, sum } from '../engine/functions/stats'
 import { assertWholeArrays } from './arrays'
 import type { CmdOpts } from './index'
-import { hiddenOf, outlineLevels, setGroupCollapsed, setOutlineLevels } from './outline'
+import { outlineGroups, setGroupCollapsed, setOutlineLevels } from './outline'
 import { parsePlaces, type Place } from './places'
 import { Report } from './report'
 import { SUBTOTAL_FUNCTIONS } from './subtotal'
@@ -38,9 +41,9 @@ function total(fn: string, all: CellValue[]): CellValue {
     case 'max': return n.reduce((a, b) => Math.max(a, b))
     case 'min': return n.reduce((a, b) => Math.min(a, b))
     case 'product': return product(n)
-    case 'stdDevp': return stdev(n, false)
-    case 'varp': return stdev(n, false) ** 2
-    default: return n.length < 2 ? div : fn === 'stdDev' ? stdev(n, true) : stdev(n, true) ** 2
+    case 'stdDevp': return Math.sqrt(varP(n))
+    case 'varp': return varP(n)
+    default: return n.length < 2 ? div : fn === 'stdDev' ? Math.sqrt(varS(n)) : varS(n)
   }
 }
 
@@ -154,8 +157,7 @@ export function consolidate(wb: Workbook, sheetId: string, at: CellAddress, o: C
     if (o.link) {
       if (sheet.props.summaryAbove) wb.setSheetProp(sheetId, 'summaryAbove', undefined)
       setOutlineLevels(wb, sheet, 'row', levels)
-      const wanted = new Set(groups.map(([a, b]) => `${a}:${b}`))
-      for (const g of [...(sheet.props.rowGroups ?? [])]) if (wanted.has(`${g.start}:${g.end}`) && !hiddenOf(sheet, 'row').has(g.start)) setGroupCollapsed(wb, sheetId, 'row', g, true, opts)
+      for (const [start, end] of groups) for (const g of outlineGroups(sheet, 'row')) if (g.start === start && g.end === end) setGroupCollapsed(wb, sheetId, 'row', g, true, opts)
     }
     w.fit()
   }, opts?.origin ?? 'user')
