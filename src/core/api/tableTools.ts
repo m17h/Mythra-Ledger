@@ -5,6 +5,7 @@ import { colToLetters, formatRange } from '../model/address'
 import { columnIndex, findTable, firstDataRow, lastDataRow, tableAutoFilter, type TableHit } from '../model/tables'
 import { summaryBefore } from '../model/outline'
 import { tableStyle } from '../model/tableStyles'
+import { shownColors } from './auditTools'
 import { index, need, sheetFor, target, validateFormula, type ToolContext, type ToolResult } from './index'
 import type { tableRegistry } from './tableSchemas'
 
@@ -94,7 +95,7 @@ export function tableTool(ctx: ToolContext, a: TableArgs): ToolResult {
     case 'insert_columns': cmd.insertTableColumns(wb, id, a.before === undefined ? table.range.end.col + 1 : c0 + col(a.before), a.count, { ...opts, names: a.name ? [a.name] : undefined }); return describe(id, `Inserted ${a.count} table column(s)`)
     case 'delete_columns': { const i = c0 + col(need(a.column, 'column')); cmd.deleteTableColumns(wb, id, i, i + a.count - 1, opts); return describe(id, `Deleted ${a.count} table column(s)`) }
     case 'filter': {
-      const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([name, f]) => [c0 + col(name), f]))
+      const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([name, f]) => [c0 + col(name), shownColors(wb, f)]))
       if (a.columns && !table.headerRow) throw new Error('Turn the header row on to filter this table.')
       applyAutoFilter(wb, sheet.id, a.columns ? { ...tableAutoFilter(table), columns } : undefined, 'Filter', id, 'claude')
       return describe(id, a.columns ? 'Filtered table' : 'Cleared table filter')

@@ -3,7 +3,10 @@
  * Pure TS (no DOM) — unit tested. HTML is parsed with a small tolerant scanner so
  * it works in tests and handles Excel / Google Sheets / generic web tables.
  */
-import type { CellStyle } from '@core/model/types'
+import type { CellStyle, FontStyle, RichRun } from '@core/model/types'
+import { mergeFont, sameFormat, type DeepReadonly } from '@core/model/styles'
+import { segments, type Runs } from '@core/model/richText'
+import { mainColor } from '../grid/fills'
 import type { RangeAddress } from '@core/model/address'
 
 // ---------------------------------------------------------------------------
@@ -77,6 +80,8 @@ export function parseTSV(text: string): string[][] {
 export interface HtmlCell {
   text: string
   css?: string
+  /** The text in pieces with a look of their own. */
+  runs?: { text: string; css: string; vert?: 'sup' | 'sub' }[]
   colspan?: number
   rowspan?: number
   /** Skip (covered by a merge). */
@@ -85,6 +90,20 @@ export interface HtmlCell {
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+const textHtml = (s: string) => escapeHtml(s).replace(/\n/g, '<br>')
+const runHtml = (r: NonNullable<HtmlCell['runs']>[number]) => `<span style="${escapeHtml(r.css)}">${r.vert ? `<${r.vert}>${textHtml(r.text)}</${r.vert}>` : textHtml(r.text)}</span>`
+
+/** The pieces of a formatted text for `HtmlCell.runs`. Colours and fonts must be real ones; `base` is the workbook's font. */
+export function runsToHtml(text: string, runs: Runs, cellFont: DeepReadonly<FontStyle> | undefined, base: { name: string; size: number }): NonNullable<HtmlCell['runs']> {
+  return segments(text, runs).map((s) => {
+    const f = s.font ?? cellFont ?? {}
+    const deco = [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].join(' ').trim() || 'none'
+    // Whatever the reader's own style is: a run says everything about itself.
+    const css = `color:${f.color ?? '#000000'};font-size:${f.size ?? base.size}pt;font-weight:${f.bold ? 'bold' : 'normal'};font-style:${f.italic ? 'italic' : 'normal'};text-decoration:${deco};font-family:${f.name ?? base.name}`
+    return { text: s.text, css, ...(f.vertAlign ? { vert: f.vertAlign === 'superscript' ? 'sup' as const : 'sub' as const } : {}) }
+  })
 }
 
 export function toHTML(grid: HtmlCell[][]): string {
@@ -96,7 +115,7 @@ export function toHTML(grid: HtmlCell[][]): string {
           .filter((c) => !c.covered)
           .map((c) => {
             const attrs = `${c.colspan && c.colspan > 1 ? ` colspan="${c.colspan}"` : ''}${c.rowspan && c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ''}${c.css ? ` style="${escapeHtml(c.css)}"` : ''}`
-            return `<td${attrs}>${escapeHtml(c.text).replace(/\n/g, '<br>')}</td>`
+            return `<td${attrs}>${c.runs ? c.runs.map(runHtml).join('') : textHtml(c.text)}</td>`
           })
           .join('') +
         '</tr>'
@@ -106,7 +125,7 @@ export function toHTML(grid: HtmlCell[][]): string {
 }
 
 /** CSS for a cell style (used when copying to other apps). */
-export function styleToCss(s: CellStyle): string {
+export function styleToCss(s: DeepReadonly<CellStyle>): string {
   const parts: string[] = []
   const f = s.font
   if (f?.bold) parts.push('font-weight:bold')
@@ -116,7 +135,8 @@ export function styleToCss(s: CellStyle): string {
   if (f?.color) parts.push(`color:${f.color}`)
   if (f?.name) parts.push(`font-family:${f.name}`)
   if (f?.size) parts.push(`font-size:${f.size}pt`)
-  if (s.fill?.color) parts.push(`background-color:${s.fill.color}`)
+  const fill = mainColor(s.fill)
+  if (fill) parts.push(`background-color:${fill}`)
   const h = s.alignment?.horizontal
   if (h && h !== 'general') parts.push(`text-align:${h === 'centerContinuous' ? 'center' : h}`)
   const v = s.alignment?.vertical
@@ -138,6 +158,8 @@ export interface ParsedCell {
   style?: CellStyle
   /** Number format hint from Excel's mso-number-format. */
   numberFormat?: string
+  /** Formatting of parts of the text. */
+  runs?: RichRun[]
 }
 
 export interface ParsedTable {
@@ -223,6 +245,63 @@ function attr(tag: string, name: string): string | undefined {
   return m ? (m[2] ?? m[3] ?? m[4]) : undefined
 }
 
+/** What CSS changes about a font; undefined values take something back (font-weight: normal). */
+function cssFontPatch(d: Record<string, string>): FontStyle {
+  const p: FontStyle = {}
+  const weight = d['font-weight'], deco = d['text-decoration'] ?? d['text-decoration-line']
+  if (weight) p.bold = weight === 'bold' || parseInt(weight, 10) >= 600 || undefined
+  if (d['font-style']) p.italic = d['font-style'] === 'italic' || undefined
+  if (deco) { p.underline = deco.includes('underline') ? 'single' : undefined; p.strike = deco.includes('line-through') || undefined }
+  if (d.color) { const c = cssColor(d.color); p.color = c === '#000000' ? undefined : c }
+  const { font } = declsToStyle({ ...(d['font-size'] ? { 'font-size': d['font-size'] } : {}), ...(d['font-family'] ? { 'font-family': d['font-family'] } : {}) }).style ?? {}
+  Object.assign(p, font)
+  const v = d['vertical-align']
+  if (v === 'super' || v === 'sub') p.vertAlign = v === 'super' ? 'superscript' : 'subscript'
+  return p
+}
+const TAG_FONT: Record<string, FontStyle> = {
+  b: { bold: true }, strong: { bold: true }, i: { italic: true }, em: { italic: true }, u: { underline: 'single' }, ins: { underline: 'single' },
+  s: { strike: true }, strike: { strike: true }, del: { strike: true }, sup: { vertAlign: 'superscript' }, sub: { vertAlign: 'subscript' }
+}
+
+/** The fonts of the pieces of a cell's content, for the text `htmlToText` makes of it. */
+function htmlRuns(inner: string, text: string, cellFont: FontStyle, classCss: Map<string, Record<string, string>>): RichRun[] | undefined {
+  if (!/<(?!br\b|\/|p\b|div\b|!)[a-z]/i.test(inner)) return undefined
+  const stack: { tag: string; font: FontStyle }[] = []
+  let out = '', font = cellFont
+  const runs: RichRun[] = []
+  const add = (s: string) => {
+    for (const ch of s.replace(/\r/g, '')) {
+      const c = ch !== '\n' && /[ \t\f\v]/.test(ch) ? ' ' : ch
+      if (c === ' ' && out.endsWith(' ')) continue
+      if (!runs.length || !sameFormat(runs[runs.length - 1].font, font)) runs.push({ at: out.length, font })
+      out += c
+    }
+  }
+  for (const m of inner.replace(/<style[\s\S]*?<\/style>/gi, '').matchAll(/<(\/?)([a-z][\w:-]*)([^>]*)>|<[^>]*>|[^<]+|</gi)) {
+    const tag = m[2]?.toLowerCase()
+    if (!tag) { if (m[0][0] !== '<' || m[0] === '<') add(decodeEntities(m[0])); continue }
+    if (tag === 'br') { add('\n'); continue }
+    if (m[1]) {
+      const at = stack.map((s) => s.tag).lastIndexOf(tag)
+      if (at >= 0) { font = stack[at].font; stack.length = at }
+      if (tag === 'p' || tag === 'div') add('\n')
+    } else if (!m[3].endsWith('/')) {
+      stack.push({ tag, font })
+      const decls: Record<string, string> = {}
+      for (const k of (attr(m[3], 'class') ?? '').split(/\s+/)) Object.assign(decls, classCss.get(k) ?? {})
+      if (tag === 'font') { const c = attr(m[3], 'color'), f = attr(m[3], 'face'); if (c) decls.color = c; if (f) decls['font-family'] = f }
+      Object.assign(decls, parseCssDecls(decodeEntities(attr(m[3], 'style') ?? '')))
+      font = mergeFont(mergeFont(font, TAG_FONT[tag] ?? {}), cssFontPatch(decls))
+    }
+  }
+  // Trimmed like the text itself.
+  const lead = /^\n* ?/.exec(out)![0].length
+  if (out.slice(lead).replace(/\n+$/, '').replace(/ $/, '') !== text) return undefined
+  const shifted = runs.map((r) => ({ ...r, at: Math.max(0, r.at - lead) })).filter((r, i, all) => r.at < text.length && all[i + 1]?.at !== r.at)
+  return shifted.length ? shifted : undefined
+}
+
 function htmlToText(inner: string): string {
   let s = inner.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div)>/gi, '\n')
   s = s.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, '')
@@ -270,14 +349,19 @@ export function parseHTMLTable(html: string): ParsedTable | null {
       if (cls) for (const k of cls.split(/\s+/)) Object.assign(decls, classCss.get(k) ?? {})
       const inline = attr(tagAttrs, 'style')
       if (inline) decls = { ...decls, ...parseCssDecls(decodeEntities(inline)) }
-      // inner <b>/<i>/<font color> hints
       const inner = cm[3]
-      if (/<(b|strong)\b/i.test(inner) && !decls['font-weight']) decls['font-weight'] = 'bold'
-      if (/<(i|em)\b/i.test(inner) && !decls['font-style']) decls['font-style'] = 'italic'
       if (cm[1].toLowerCase() === 'th' && !decls['font-weight']) decls['font-weight'] = 'bold'
-      const { style, numberFormat } = declsToStyle(decls)
+      const parsed = declsToStyle(decls), { numberFormat } = parsed, text = htmlToText(inner)
+      let style = parsed.style
+      let runs = htmlRuns(inner, text, style?.font ?? {}, classCss)
+      if (runs?.length === 1) {
+        // All of the text looks the same: that is the cell's font.
+        const font = Object.fromEntries(Object.entries(runs[0].font ?? {}).filter(([, v]) => v !== undefined)) as FontStyle
+        if (Object.keys(font).length) style = { ...style, font }
+        runs = undefined
+      }
       if (!cells[r]) cells[r] = []
-      cells[r][c] = { text: htmlToText(inner), style, numberFormat }
+      cells[r][c] = { text, style, numberFormat, ...(runs ? { runs } : {}) }
       if (colspan > 1 || rowspan > 1) merges.push({ start: { row: r, col: c }, end: { row: r + rowspan - 1, col: c + colspan - 1 } })
       for (let i = 0; i < rowspan; i++) for (let j = 0; j < colspan; j++) occupied.add(`${r + i},${c + j}`)
       c += colspan

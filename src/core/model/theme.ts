@@ -1,10 +1,33 @@
 /**
- * Theme colours. `themeColor` is the ONE place that turns a theme slot + tint into a hex colour for
- * built-in styles (table styles today). A workbook theme only has to pass its own palette here.
+ * Workbook themes: 12 colours and two fonts that formatting can refer to instead of naming a colour.
+ *
+ * A colour in the model is a string: "#RRGGBB", or a theme colour written "theme:<slot>" or
+ * "theme:<slot>:<tint>" (`themeRef`). Such strings may stand wherever the model holds a colour: cell
+ * styles, rich text runs, borders, conditional formats, sparklines, charts, sheet tabs. Whoever draws,
+ * compares or exports a colour resolves it with `resolveColor` (or a whole style with `resolveStyle`)
+ * against the workbook's theme, `wb.theme`. Because nothing stores the resolved colour, switching the
+ * theme changes one workbook property and recolours everything.
  */
-export type ThemeSlot = 'lt1' | 'dk1' | 'lt2' | 'dk2' | 'accent1' | 'accent2' | 'accent3' | 'accent4' | 'accent5' | 'accent6' | 'hlink' | 'folHlink'
+import type { CellStyle, FontStyle } from './types'
+import type { DeepReadonly } from './styles'
+
+export const THEME_SLOTS = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'] as const
+/** Slots in the order of the `theme="n"` index in spreadsheet files. */
+export type ThemeSlot = (typeof THEME_SLOTS)[number]
 
 export type ThemeColors = Readonly<Record<ThemeSlot, string>>
+
+export interface WorkbookTheme {
+  readonly name: string
+  /** Name of the colour set. */
+  readonly colorScheme: string
+  readonly colors: ThemeColors
+  /** Name of the font pair. */
+  readonly fontScheme: string
+  /** Font for headings / for body text. */
+  readonly major: string
+  readonly minor: string
+}
 
 /** The default "Office" theme (Excel 2013-2022). */
 export const OFFICE_THEME: ThemeColors = {
@@ -21,6 +44,89 @@ export const OFFICE_THEME: ThemeColors = {
   hlink: '#0563C1',
   folHlink: '#954F72'
 }
+
+/** Theme of new workbooks, and of files without one. */
+export const DEFAULT_THEME: WorkbookTheme = { name: 'Office Theme', colorScheme: 'Office', colors: OFFICE_THEME, fontScheme: 'Office', major: 'Calibri Light', minor: 'Calibri' }
+
+// ---- references ---------------------------------------------------------------------------------
+
+/** The tints of the five rows under a theme colour in a colour picker, as Excel stores them. */
+export const TINTS = { '0.8': 0.79998168889431442, '0.6': 0.59999389629810485, '0.4': 0.39997558519241921, '-0.25': -0.249977111117893, '-0.5': -0.499984740745262 } as const
+
+/** A theme colour as a colour string of the model. */
+export const themeRef = (slot: ThemeSlot, tint = 0): string => (tint ? `theme:${slot}:${tint}` : `theme:${slot}`)
+
+/** Slot and tint of a theme colour string; null for any other colour. */
+export function parseThemeRef(color: string | undefined): { slot: ThemeSlot; tint: number } | null {
+  if (!color || color.charCodeAt(0) !== 116 /* t */) return null
+  const [kind, slot, tint] = color.split(':')
+  if (kind !== 'theme' || !(THEME_SLOTS as readonly string[]).includes(slot)) return null
+  const t = tint ? Number(tint) : 0
+  return { slot: slot as ThemeSlot, tint: Number.isFinite(t) ? Math.max(-1, Math.min(1, t)) : 0 }
+}
+
+const resolved = new WeakMap<ThemeColors, Map<string, string>>()
+
+/**
+ * The "#RRGGBB" a colour of the model stands for. THE one place where theme colours become real ones;
+ * other colours pass through untouched.
+ */
+export function resolveColor(color: string, theme: ThemeColors | undefined): string
+export function resolveColor(color: string | undefined, theme: ThemeColors | undefined): string | undefined
+export function resolveColor(color: string | undefined, theme: ThemeColors = OFFICE_THEME): string | undefined {
+  if (!color || color.charCodeAt(0) !== 116) return color
+  let map = resolved.get(theme)
+  if (!map) resolved.set(theme, (map = new Map()))
+  let hex = map.get(color)
+  if (hex === undefined) {
+    const ref = parseThemeRef(color)
+    map.set(color, (hex = ref ? themeColor(ref.slot, ref.tint, theme) : color))
+  }
+  return hex
+}
+
+/** Font name of a model font: its own, its theme font, else undefined (the workbook's default font). */
+export const fontNameOf = (f: Pick<FontStyle, 'name' | 'scheme'> | undefined, theme: WorkbookTheme): string | undefined =>
+  f?.name ?? (f?.scheme ? theme[f.scheme] : undefined)
+
+const styles = new WeakMap<WorkbookTheme, WeakMap<object, object>>()
+
+/**
+ * `style` for drawing: every colour a real one, every font by its name. Interned (frozen) styles are
+ * cached, so this costs one lookup per cell; a style without theme references is returned as it is.
+ * Never write the result back into the model: that would cut its tie to the theme.
+ */
+export function resolveStyle<T extends DeepReadonly<CellStyle>>(style: T, theme: WorkbookTheme): T {
+  let cache = styles.get(theme)
+  if (!cache) styles.set(theme, (cache = new WeakMap()))
+  let out = cache.get(style)
+  if (!out) {
+    out = resolveDeep(style, theme) as object
+    if (Object.isFrozen(style)) cache.set(style, out)
+  }
+  return out as T
+}
+
+function resolveDeep(v: unknown, theme: WorkbookTheme): unknown {
+  if (typeof v === 'string') return resolveColor(v, theme.colors)
+  if (v === null || typeof v !== 'object') return v
+  if (Array.isArray(v)) {
+    const list = v.map((x) => resolveDeep(x, theme))
+    return list.some((x, i) => x !== v[i]) ? list : v
+  }
+  let out: Record<string, unknown> | null = null
+  for (const [k, x] of Object.entries(v)) {
+    if (k === 'native') continue
+    // Only colours can look like theme references, but a number format is free text.
+    const y = k === 'numberFormat' ? x : resolveDeep(x, theme)
+    if (y !== x) (out ??= { ...v })[k] = y
+  }
+  const scheme = (v as FontStyle).scheme
+  if (scheme && (v as FontStyle).name === undefined) (out ??= { ...v }).name = theme[scheme]
+  return out ?? v
+}
+
+// ---- arithmetic ---------------------------------------------------------------------------------
 
 /** The colour of a theme slot, lightened (tint > 0) or darkened (tint < 0) like Excel does. */
 export function themeColor(slot: ThemeSlot, tint = 0, theme: ThemeColors = OFFICE_THEME): string {

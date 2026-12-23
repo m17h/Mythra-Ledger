@@ -21,7 +21,7 @@ import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { jsDateToSerial } from '../model/dates'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
 import { hideTableFilters } from './tableXml'
-import { addGroup, buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, themePalette, type SheetCellSource } from './xlsx'
+import { addGroup, buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, styleBase, type SheetCellSource } from './xlsx'
 import { forExcelJS, elements, openXml, unprefixMain } from './ooxml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { F_ARRAY, F_CM, F_FORMULA, F_STR_RESULT, K_BOOL, K_DATE, K_ERR, K_NUM, K_SST, K_STR, type Slab } from './fast/sheetScanner'
@@ -31,9 +31,9 @@ import { findClose, findTag, runText } from './fast/xmlText'
 import { decodeXString } from './strings'
 import { materializeDefaultXf, materializeDefaultReferences } from './defaultXf'
 import { removeMergeFollowers } from './fast/merges'
-import { StyleSource, markRich } from './preserve/styles'
+import { StyleSource } from './preserve/styles'
+import { NO_BASE, richStyleId, type StyleBase } from './styleParts'
 import { richInline } from './preserve/richSst'
-import type { RichVariant } from './preserve/types'
 
 type Xml = any
 
@@ -78,7 +78,7 @@ export interface ProbedStyles {
 }
 
 /** Map cellXfs indexes to model style ids (+ date-format flags) through ExcelJS's own style reader. */
-export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workbookXml' | 'workbookRels' | 'stylesXml' | 'themeXml'>, palette: string[], source = StyleSource.of(pkg.stylesXml)): Promise<ProbedStyles> {
+export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workbookXml' | 'workbookRels' | 'stylesXml' | 'themeXml'>, base: StyleBase, source = StyleSource.of(pkg.stylesXml)): Promise<ProbedStyles> {
   const xfs = elements(elements(pkg.stylesXml, 'cellXfs')[0]?.body ?? '', 'xf').length
   const styleOf = new Int32Array(Math.max(1, xfs))
   const isDate = new Uint8Array(Math.max(1, xfs))
@@ -106,13 +106,13 @@ export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workb
     const style = styleAt(i)
     if (!style || typeof style !== 'object' || !Object.keys(style).length) return {}
     let s = read.get(style)
-    if (!s) read.set(style, (s = fromExcelStyle(style, palette)))
+    if (!s) read.set(style, (s = fromExcelStyle(style, base)))
     return s
   }
-  const natives = source.natives(model)
+  const natives = source.natives(model, base), extras = source.extras()
   for (let i = normal.index === undefined ? 1 : 0; i < xfs; i++) {
-    if (natives[i]) native.add(i)
-    styleOf[i] = wb.styles.intern(natives[i] ? { ...model(i), native: natives[i] } : model(i))
+    if (natives[i] || extras[i]) native.add(i)
+    styleOf[i] = wb.styles.intern(native.has(i) ? { ...model(i), ...extras[i], ...(natives[i] ? { native: natives[i] } : {}) } : model(i))
     if (isDateFormat(styleAt(i)?.numFmt)) isDate[i] = 1
   }
   return { styleOf, isDate, native }
@@ -166,9 +166,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
   let pkg: PackageMessage | null = null
   let styles: ProbedStyles | null = null
   let styleSource: StyleSource | undefined
-  /** Texts with formatting inside them (Workbook.preserved.rich once the import is complete). */
-  const rich = new Map<string, RichVariant[]>()
-  let palette: string[] = []
+  let base: StyleBase = NO_BASE
   const queue: ScanMessage[] = []
   const ends = new Map<number, SheetEndMessage>()
   /** Workbook sheet index -> Sheet (created on first data). */
@@ -215,7 +213,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
   const richStyle = (styleId: number, text: string, xml: string): number => {
     const key = `${styleId} ${xml}`
     let id = richIds.get(key)
-    if (id === undefined) richIds.set(key, (id = markRich(wb, rich, styleId, text, xml)))
+    if (id === undefined) richIds.set(key, (id = richStyleId(wb, styleId, text, xml, base)))
     return id
   }
   const applySlab = (slab: Slab) => {
@@ -293,9 +291,9 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
           pkg = m
           firstSheet = m.activeTab
           estimate = m.sst.length * 2
-          palette = themePalette(m.themeXml)
+          base = styleBase(m.themeXml, m.stylesXml, m.workbookXml)
           styleSource = StyleSource.of(m.stylesXml)
-          styles = await probeStyles(wb, m, palette, styleSource)
+          styles = await probeStyles(wb, m, base, styleSource)
         } else if (m.type === 'slab') applySlab(m.slab)
         else if (m.type === 'sheetEnd') {
           ends.set(m.sheet, m)
@@ -352,8 +350,8 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
       const sheet = sheets.get(index)
       if (sheet) await removeMergeFollowers(sheet, ranges, { budgetMs: opts.budgetMs, checkCancelled: () => { if (aborted()) throw new ImportCancelled() } })
     }
-    ctx.palette = palette
-    Object.assign(ctx, { bytes, rich, styleSource, nativeStyles: { ids: styles!.native, styleOf: styles!.styleOf } })
+    ctx.base = base
+    Object.assign(ctx, { bytes, styleSource, nativeStyles: { ids: styles!.native, styleOf: styles!.styleOf } })
     const byName = new Map(pkg.sheets.map((s, i) => [s.name, i]))
     const links = new Map<number, Map<string, string>>()
     for (const i of byName.values()) {

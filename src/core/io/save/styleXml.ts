@@ -1,10 +1,16 @@
 /** xl/styles.xml from the model's style table (hand-written; used by leanPackage.ts). */
 import type { Workbook } from '../../model/workbook'
-import type { CellStyle } from '../../model/types'
+import type { CellStyle, NamedStyle, StylePart, WorkbookProps } from '../../model/types'
+import { builtinStyle, isNormal, NORMAL, partKey } from '../../model/cellStyles'
+import type { Runs } from '../../model/richText'
+import { DEFAULT_THEME } from '../../model/theme'
 import type { DeepReadonly } from '../../model/styles'
 import type { PreservedStyles } from '../preserve/types'
 import { BUILTIN_FORMATS } from '../../format'
+import { colorAttrs } from '../colorXml'
 import { escapeXml } from '../ooxml'
+import { encodeXString } from '../strings'
+import type { RichTexts } from './richTexts'
 import { alignmentOf, borderOf, defaultFontOf, extensionOf, fillOf, fontOf } from '../preserve/styles'
 
 export const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -12,22 +18,39 @@ export const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 
 type Style = DeepReadonly<CellStyle>
 
-export const argb = (hex: string) => `FF${hex.replace('#', '').slice(-6).toUpperCase()}`
-const color = (tag: string, hex: string | undefined) => (hex ? `<${tag} rgb="${argb(hex)}"/>` : '')
+const color = (tag: string, c: string | undefined) => (c ? `<${tag} ${colorAttrs(c)}/>` : '')
 
-export function fontXml(f: NonNullable<Style['font']>, differential = false): string {
-  let x = '<font>'
+/** What a font is written against: the workbook's theme and default font. */
+export type FontBase = Pick<WorkbookProps, 'theme' | 'defaultFont'>
+
+/** Everything a font has. Files spell out what the model leaves to the default font. */
+export function fullFont(f: NonNullable<Style['font']>, base: FontBase): NonNullable<Style['font']> {
+  const d = base.defaultFont, theme = base.theme ?? DEFAULT_THEME
+  const scheme = f.name === undefined ? f.scheme ?? d.scheme : undefined
+  const color = f.color ?? d.color
+  return { ...f, name: f.name ?? (f.scheme ? theme[f.scheme] : d.name), size: f.size ?? d.size, ...(scheme ? { scheme } : {}), ...(color ? { color } : {}) }
+}
+
+/** `tag` 'rPr': the properties of a text run, whose font name element has another name. */
+export function fontXml(f: NonNullable<Style['font']>, differential = false, tag: 'font' | 'rPr' = 'font'): string {
+  // In the order Excel writes.
+  let x = `<${tag}>`
   const flag = (tag: string, v: boolean | undefined) => v === undefined ? '' : v ? `<${tag}/>` : differential ? `<${tag} val="0"/>` : ''
-  x += flag('b', f.bold) + flag('i', f.italic)
+  x += flag('b', f.bold) + flag('i', f.italic) + flag('strike', f.strike)
   if (f.underline) x += f.underline === 'single' ? '<u/>' : `<u val="${f.underline}"/>`
-  x += color('color', f.color)
   if (f.vertAlign) x += `<vertAlign val="${f.vertAlign}"/>`
-  x += flag('strike', f.strike)
   if (f.size !== undefined) x += `<sz val="${f.size}"/>`
-  if (f.name) x += `<name val="${escapeXml(f.name)}"/>`
-  return x + '</font>'
+  x += color('color', f.color)
+  if (f.name) x += `<${tag === 'rPr' ? 'rFont' : 'name'} val="${escapeXml(f.name)}"/>`
+  if (f.scheme && (f.name || differential)) x += `<scheme val="${f.scheme}"/>`
+  return `${x}</${tag}>`
 }
 export function fillXml(f: NonNullable<Style['fill']>, dxf = false): string {
+  if (f.gradient) {
+    const g = f.gradient, n = (k: string, v: number | undefined) => (v ? ` ${k}="${v}"` : '')
+    const attrs = g.type === 'path' ? ` type="path"${n('left', g.left)}${n('right', g.right)}${n('top', g.top)}${n('bottom', g.bottom)}` : n('degree', g.degree)
+    return `<fill><gradientFill${attrs}>${g.stops.map((s) => `<stop position="${s.position}">${color('color', s.color)}</stop>`).join('')}</gradientFill></fill>`
+  }
   const pattern = f.pattern ?? 'solid'
   // In differential formats Excel takes a solid fill's colour from bgColor; fgColor is kept for
   // readers that use the cell-fill convention.
@@ -36,7 +59,8 @@ export function fillXml(f: NonNullable<Style['fill']>, dxf = false): string {
 }
 export function borderXml(b: NonNullable<Style['border']>): string {
   const edge = (tag: string, e: { style: string; color?: string } | undefined) => (e?.style ? `<${tag} style="${e.style}">${color('color', e.color)}</${tag}>` : `<${tag}/>`)
-  return `<border${b.diagonal?.style ? ' diagonalUp="1"' : ''}>${edge('left', b.left)}${edge('right', b.right)}${edge('top', b.top)}${edge('bottom', b.bottom)}${edge('diagonal', b.diagonal)}</border>`
+  const down = b.diagonal?.style && b.diagonalDown, up = b.diagonal?.style && (b.diagonalUp || !down)
+  return `<border${up ? ' diagonalUp="1"' : ''}${down ? ' diagonalDown="1"' : ''}>${edge('left', b.left)}${edge('right', b.right)}${edge('top', b.top)}${edge('bottom', b.bottom)}${edge('diagonal', b.diagonal)}</border>`
 }
 export function alignmentXml(a: NonNullable<Style['alignment']>, differential = false): string {
   let x = ''
@@ -54,8 +78,8 @@ const protectionXml = (p: Style['protection']): string =>
   p && (p.locked !== undefined || p.hidden !== undefined) ? `<protection${p.locked !== undefined ? ` locked="${p.locked ? 1 : 0}"` : ''}${p.hidden !== undefined ? ` hidden="${p.hidden ? 1 : 0}"` : ''}/>` : ''
 
 export const hasFont = (s: Style): boolean => !!s.font && Object.values(s.font).some(v => v !== undefined)
-export const hasBorder = (s: Style): boolean => !!s.border && Object.values(s.border).some(Boolean)
-export const defaultFontXml = (f: { name: string; size: number }): string => `<font><sz val="${f.size}"/><name val="${escapeXml(f.name)}"/><family val="2"/></font>`
+export const hasBorder = (s: Style): boolean => !!s.border && Object.values(s.border).some((e) => typeof e === 'object')
+export const defaultFontXml = (f: WorkbookProps['defaultFont']): string => `<font><sz val="${f.size}"/>${color('color', f.color)}<name val="${escapeXml(f.name)}"/><family val="2"/>${f.scheme ? `<scheme val="${f.scheme}"/>` : ''}</font>`
 
 export const BUILTIN_IDS = new Map(Object.entries(BUILTIN_FORMATS).map(([id, code]) => [code, Number(id)]))
 
@@ -85,9 +109,25 @@ class Pool {
 
 const block = (tag: string, items: string[]) => `<${tag} count="${items.length}">${items.join('')}</${tag}>`
 
+const PART_FLAGS: [StylePart, string][] = [['number', 'applyNumberFormat'], ['font', 'applyFont'], ['fill', 'applyFill'], ['border', 'applyBorder'], ['alignment', 'applyAlignment'], ['protection', 'applyProtection']]
+
+/** The named styles a file needs: Normal, those of the workbook, and built-in ones in use. */
+function namedStyles(wb: Workbook): NamedStyle[] {
+  const list = [...(wb.props.cellStyles ?? [])]
+  const names = new Set(list.map((s) => s.name.toLowerCase()))
+  for (const s of wb.styles.all()) {
+    if (s.named === undefined || names.has(s.named.toLowerCase())) continue
+    names.add(s.named.toLowerCase())
+    const b = builtinStyle(s.named)
+    if (b) list.push(b)
+  }
+  const normal = list.find(isNormal) ?? NORMAL
+  return [normal, ...list.filter((s) => s !== normal && !isNormal(s))]
+}
+
 /**
  * Writes every interned style. Style id i is cellXfs index i, except in workbooks with rich text:
- * styles that differ only in their rich-text mark share one entry (`xf` maps ids).
+ * styles that differ only in the runs of a text share one entry (`xf` maps ids).
  */
 export class StyleSheetWriter {
   private fonts: Pool
@@ -97,11 +137,16 @@ export class StyleSheetWriter {
   private fmtIx = new Map<string, number>()
   private xfs: string[]
   private map: number[] | null = null
+  private named: NamedStyle[]
+  /** cellStyleXfs index by style name. */
+  private base: Map<string, number>
 
-  constructor(wb: Workbook, private keep?: PreservedStyles) {
+  constructor(private wb: Workbook, private keep?: PreservedStyles) {
     this.fonts = new Pool([defaultFontOf(defaultFontXml(wb.props.defaultFont), keep)])
+    this.named = namedStyles(wb)
+    this.base = new Map(this.named.map((s, i) => [s.name.toLowerCase(), i]))
     const all = wb.styles.all().map((s, id) => this.xfXml(s, id))
-    if (wb.styles.all().some(s => s.rich)) {
+    if (wb.styles.hasRich) {
       const pool = new Pool([])
       this.map = all.map(x => pool.add(x))
       this.xfs = pool.list
@@ -123,32 +168,69 @@ export class StyleSheetWriter {
   }
   private fmtId = (code: string | undefined): number => code && code !== 'General' ? BUILTIN_IDS.get(code) ?? this.customFmt(code) : 0
 
-  private xfXml(s: Style, id: number): string {
-    if (id === 0) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-    const fontId = hasFont(s) ? this.fonts.add(fontOf(s, fontXml(s.font!))) : 0
+  /** The parts of an <xf>: ids into the lists, and its children. */
+  private parts(s: Style) {
+    const fontId = hasFont(s) ? this.fonts.add(fontOf(s, fontXml(fullFont(s.font!, this.wb.props)))) : 0
     const fillId = s.fill ? this.fills.add(fillOf(s, fillXml(s.fill))) : 0
     const borderId = hasBorder(s) ? this.borders.add(borderOf(s, borderXml(s.border!))) : 0
     const align = alignmentOf(s, s.alignment ? alignmentXml(s.alignment) : '')
     const prot = protectionXml(s.protection)
-    const ext = extensionOf(s, this.keep)
+    const ext = extensionOf(s)
     const numFmtId = s.numberFormat && s.numberFormat !== 'General' ? this.fmtId(s.numberFormat) : ext.numFmtId
-    const apply = `${numFmtId ? ' applyNumberFormat="1"' : ''}${fontId ? ' applyFont="1"' : ''}${fillId ? ' applyFill="1"' : ''}${borderId ? ' applyBorder="1"' : ''}${align ? ' applyAlignment="1"' : ''}${prot ? ' applyProtection="1"' : ''}`
-    const body = align + prot
-    return `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="${ext.xfId}"${ext.attrs}${apply}${body ? `>${body}</xf>` : '/>'}`
+    return { ids: `numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}"`, numFmtId, fontId, fillId, borderId, align, prot, attrs: ext.attrs }
+  }
+
+  private xfXml(s: Style, id: number): string {
+    if (id === 0) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    const p = this.parts(s)
+    const apply = `${p.numFmtId ? ' applyNumberFormat="1"' : ''}${p.fontId ? ' applyFont="1"' : ''}${p.fillId ? ' applyFill="1"' : ''}${p.borderId ? ' applyBorder="1"' : ''}${p.align ? ' applyAlignment="1"' : ''}${p.prot ? ' applyProtection="1"' : ''}`
+    const xfId = s.named === undefined ? 0 : this.base.get(s.named.toLowerCase()) ?? 0
+    const body = p.align + p.prot
+    return `<xf ${p.ids} xfId="${xfId}"${p.attrs}${xfId ? this.applied(s, this.named[xfId]) : apply}${body ? `>${body}</xf>` : '/>'}`
+  }
+
+  /** For a cell with a named style the flags say what was formatted by hand since: Excel leaves that alone when the style changes. */
+  private applied(s: Style, base: NamedStyle): string {
+    return PART_FLAGS.map(([part, flag]) => {
+      const own = partKey(s, part, this.wb.props), of = base.parts.includes(part) ? partKey(base.style, part, this.wb.props) : '{}'
+      return own === of ? '' : ` ${flag}="1"`
+    }).join('')
+  }
+
+  private namedXml(): { xfs: string[]; styles: string[] } {
+    const xfs = this.named.map((s, i) => {
+      if (!i) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
+      const p = this.parts(s.style), body = p.align + p.prot
+      return `<xf ${p.ids}${p.attrs}${PART_FLAGS.map(([part, flag]) => (s.parts.includes(part) ? '' : ` ${flag}="0"`)).join('')}${body ? `>${body}</xf>` : '/>'}`
+    })
+    const styles = this.named.map((s, i) => `<cellStyle name="${escapeXml(encodeXString(s.name))}" xfId="${i}"${s.builtinId === undefined ? '' : ` builtinId="${s.builtinId}"`}${s.iLevel === undefined ? '' : ` iLevel="${s.iLevel}"`}${s.hidden ? ' hidden="1"' : ''}${s.custom ? ' customBuiltin="1"' : ''}/>`)
+    return { xfs, styles }
   }
 
   /** The part. `dxfs` entries are styles (conditional formats of the model) or finished <dxf> XML. */
   xml(dxfs: (Style | string)[], tableStyles = this.keep?.tableStyles): string {
     const k = this.keep
     const dxfXmls = dxfs.map(s => typeof s === 'string' ? s : dxfXml(s, this.customFmt))
-    const base = k?.styleXfs.map(x => {
-      const a = Object.entries(x.attrs).map(([n, v]) => ` ${n}="${v}"`).join('')
-      return `<xf numFmtId="${typeof x.format === 'number' ? x.format : this.fmtId(x.format)}" fontId="${x.font ? this.fonts.add(x.font) : 0}" fillId="${x.fill ? this.fills.add(x.fill) : 0}" borderId="${x.border ? this.borders.add(x.border) : 0}"${a}${x.kids ? `>${x.kids}</xf>` : '/>'}`
-    }) ?? []
+    const named = this.namedXml()
     const root = Object.entries(k?.root ?? {}).map(([n, v]) => ` ${n}="${v}"`).join('')
     return `${HEAD}<styleSheet xmlns="${MAIN}"${root}>${this.numFmts.length ? block('numFmts', this.numFmts) : ''}${block('fonts', this.fonts.list)}${block('fills', this.fills.list)}${block('borders', this.borders.list)}` +
-      block('cellStyleXfs', base.length ? base : ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>']) + block('cellXfs', this.xfs) +
-      block('cellStyles', base.length && k!.cellStyles.length ? k!.cellStyles : ['<cellStyle name="Normal" xfId="0" builtinId="0"/>']) + block('dxfs', dxfXmls) +
+      block('cellStyleXfs', named.xfs) + block('cellXfs', this.xfs) + block('cellStyles', named.styles) + block('dxfs', dxfXmls) +
       `${tableStyles ?? '<tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>'}${k?.colors ?? ''}${k?.ext ?? ''}</styleSheet>`
   }
+}
+
+/** The runs of formatted texts for whoever writes the cells (plain data, sent to the io-host). */
+export function richTexts(wb: Workbook): RichTexts | undefined {
+  if (!wb.styles.hasRich) return undefined
+  const fonts = new Map<string, string>()
+  const rPr = (r: Runs[number]): string => {
+    if (!r.font && !r.extra) return ''
+    const key = JSON.stringify([r.font, r.extra])
+    let xml = fonts.get(key)
+    if (xml === undefined) fonts.set(key, (xml = fontXml(fullFont(r.font ?? {}, wb.props), false, 'rPr').replace('</rPr>', () => `${r.extra ?? ''}</rPr>`)))
+    return xml
+  }
+  const styles: RichTexts['styles'] = []
+  wb.styles.all().forEach((s, id) => { if (s.rich) styles.push([id, s.rich.of, s.rich.runs.map((r) => [r.at, rPr(r)]), s.rich.phonetic ?? '']) })
+  return { styles }
 }

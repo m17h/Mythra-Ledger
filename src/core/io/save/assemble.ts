@@ -12,7 +12,7 @@ import type { HostSheet } from '../xlsx'
 import type { NativeRow } from '../sheetWriter'
 import { BLOCK_ROWS, blockStrings, blockXml, nativeRowsInBlock, type EncodedBlock } from './blocks'
 import type { LongStringCell } from '../longStrings'
-import { richLookup, type RichTexts } from '../preserve/richTexts'
+import { richLookup, type RichTexts } from './richTexts'
 
 export interface BlockBounds { minR: number; maxR: number; minC: number; maxC: number; hasDynamic: boolean; longStringCount?: number; longStrings?: LongStringCell[] }
 

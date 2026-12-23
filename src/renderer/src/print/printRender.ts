@@ -10,12 +10,16 @@
 import { colToLetters, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
 import type { Workbook } from '@core/model/workbook'
-import type { BorderEdge, Cell, CellStyle, PrintSettings } from '@core/model/types'
+import type { BorderEdge, Cell, CellStyle, FontStyle, PrintSettings } from '@core/model/types'
 import { formatHeaderFooter, type HfRun, type HfSections } from '@core/print/headerFooter'
 import { pageAt, paginate, type PageDef, type PageLayout, type PaginateOptions } from '@core/print/pagination'
 import { paperOf } from '@core/print/paper'
 import { mergeStyle } from '@core/model/styles'
-import { formatted, fontFamily } from '../grid/render'
+import { autoInk, fontCss as canvasFont, formatted, fontFamily } from '../grid/render'
+import { paintOf, paintSvg, type Paint } from '../grid/fills'
+import { runsOf, segments } from '@core/model/richText'
+import { fontNameOf } from '@core/model/theme'
+import type { DeepReadonly } from '@core/model/styles'
 import { CfEvaluator } from '../grid/cf'
 import { overTable, tableLook } from '../grid/tableLook'
 import { hostFor } from '../host/current'
@@ -136,11 +140,29 @@ function edgeCss(e: BorderEdge): string {
 }
 const edgeWidth = (e: BorderEdge) => (e.style === 'thick' || e.style === 'double' ? 3 : /^medium|slant/.test(e.style) ? 2 : 1)
 
-function fontCss(st: CellStyle, wb: Workbook): string {
-  const f = st.font ?? {}
-  const pt = (f.size ?? wb.props.defaultFont.size) * (f.vertAlign ? 0.75 : 1)
-  const deco = [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].filter(Boolean).join(' ')
-  return `font-family:${esc(fontFamily(f.name, wb.props.defaultFont.name)).replace(/&quot;/g, "'")};font-size:${pt}pt;${f.bold ? 'font-weight:bold;' : ''}${f.italic ? 'font-style:italic;' : ''}${deco ? `text-decoration:${deco};` : ''}${f.underline === 'double' || f.underline === 'doubleAccounting' ? 'text-decoration-style:double;' : ''}`
+function fontCss(f: DeepReadonly<FontStyle>, wb: Workbook, scale = 1): string {
+  const pt = Math.round((f.size ?? wb.props.defaultFont.size) * (f.vertAlign ? 0.75 : 1) * scale * 100) / 100
+  return `font-family:${esc(fontFamily(fontNameOf(f, wb.theme), wb.props.defaultFont.name)).replace(/&quot;/g, "'")};font-size:${pt}pt;${f.bold ? 'font-weight:bold;' : ''}${f.italic ? 'font-style:italic;' : ''}${deco(f)}`
+}
+/** Underline and strikethrough. (Text decorations of a box cannot be switched off for a part of it.) */
+function deco(f: DeepReadonly<FontStyle> | undefined): string {
+  const lines = [f?.underline ? 'underline' : '', f?.strike ? 'line-through' : ''].filter(Boolean).join(' ')
+  return `${lines ? `text-decoration:${lines};` : ''}${f?.underline === 'double' || f?.underline === 'doubleAccounting' ? 'text-decoration-style:double;' : ''}`
+}
+
+/** A filled box: one colour as CSS, patterns and gradients as an image. */
+function fillBox(fill: Paint, x: number, y: number, w: number, h: number): string {
+  const at = `left:${px(x)};top:${px(y)};width:${px(w)};height:${px(h)}`
+  return typeof fill === 'string' ? `<div class="pp-fill" style="${at};background:${esc(fill)}"></div>` : `<div class="pp-fill" style="${at}">${paintSvg(fill, w, h)}</div>`
+}
+
+let mctx: CanvasRenderingContext2D | null | undefined
+/** Width of a text on screen metrics; null where nothing can measure (tests). */
+function widthOf(font: string, text: string): number | null {
+  if (mctx === undefined) mctx = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  if (!mctx) return null
+  mctx.font = font
+  return mctx.measureText(text).width
 }
 
 const isEmpty = (c: Cell | undefined) => !c || (c.formula === undefined && (c.value === null || c.value === ''))
@@ -158,9 +180,9 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
   const parts: string[] = []
   const merges = sheet.props.merges.filter((m) => m.start.row <= rows[1] && m.end.row >= rows[0] && m.start.col <= cols[1] && m.end.col >= cols[0])
   const mergeAt = (r: number, c: number) => merges.find((m) => r >= m.start.row && r <= m.end.row && c >= m.start.col && c <= m.end.col)
-  const look = tableLook(sheet, { start: { row: rows[0], col: cols[0] }, end: { row: rows[1], col: cols[1] } }, ctx)
+  const look = tableLook(sheet, { start: { row: rows[0], col: cols[0] }, end: { row: rows[1], col: cols[1] } }, ctx, wb.theme.colors)
   const styleAt = (r: number, c: number) => {
-    const own = wb.styles.get(sheet.styleIdAt(r, c))
+    const own = wb.shownStyle(sheet.styleIdAt(r, c)) as CellStyle
     const base = look ? overTable(look(r, c), own) : own
     const res = ctx.cf?.evaluate(r, c) ?? null
     return { st: res?.style ? mergeStyle(base, res.style) : base, res }
@@ -174,8 +196,8 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
       const w = cw(c)
       if (!w || mergeAt(r, c)) continue
       const { st, res } = styleAt(r, c)
-      const fill = res?.fill ?? st.fill?.color
-      if (fill && !print.blackAndWhite) parts.push(`<div class="pp-fill" style="left:${px(ca.pos[c - cols[0]])};top:${px(ra.pos[r - rows[0]])};width:${px(w)};height:${px(h)};background:${esc(fill)}"></div>`)
+      const fill = res?.fill ?? paintOf(st.fill, '#000000')
+      if (fill && !print.blackAndWhite) parts.push(fillBox(fill, ca.pos[c - cols[0]], ra.pos[r - rows[0]], w, h))
     }
   }
   // 2. gridlines
@@ -196,9 +218,9 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
     for (let c = m.start.col; c <= m.end.col; c++) w += cw(c)
     for (let r = m.start.row; r <= m.end.row; r++) h += rh(r)
     const { st, res } = styleAt(m.start.row, m.start.col)
-    const fill = print.blackAndWhite ? '#ffffff' : res?.fill ?? st.fill?.color ?? '#ffffff'
+    const fill = print.blackAndWhite ? '#ffffff' : res?.fill ?? paintOf(st.fill, '#000000') ?? '#ffffff'
     const inset = print.gridlines ? 1 : 0
-    parts.push(`<div class="pp-fill" style="left:${px(mx + inset)};top:${px(my + inset)};width:${px(w - inset)};height:${px(h - inset)};background:${esc(fill)}"></div>`)
+    parts.push(fillBox(fill, mx + inset, my + inset, w - inset, h - inset))
     const cell = sheet.getCell(m.start.row, m.start.col)
     if (cell && !isEmpty(cell) && !res?.hideValue) parts.push(textBox(ctx, cell, st, mx, my, w, h, mx, mx + w, true))
     parts.push(bordersOf(st, mx, my, w, h))
@@ -250,6 +272,11 @@ function bordersOf(st: CellStyle, x: number, y: number, w: number, h: number): s
   if (b.bottom) out += `<div class="pp-b" style="left:${px(x)};top:${px(y + h - Math.ceil(edgeWidth(b.bottom) / 2))};width:${px(w + 1)};border-top:${edgeCss(b.bottom)}"></div>`
   if (b.left) out += `<div class="pp-b" style="left:${px(x - Math.floor(edgeWidth(b.left) / 2))};top:${px(y)};height:${px(h + 1)};border-left:${edgeCss(b.left)}"></div>`
   if (b.right) out += `<div class="pp-b" style="left:${px(x + w - Math.ceil(edgeWidth(b.right) / 2))};top:${px(y)};height:${px(h + 1)};border-left:${edgeCss(b.right)}"></div>`
+  if (b.diagonal) {
+    const e = b.diagonal, sw = edgeWidth(e) === 3 && e.style === 'double' ? 1 : edgeWidth(e), dash = /ash/.test(e.style) ? ' stroke-dasharray="5 3"' : /dot|hair/.test(e.style) ? ' stroke-dasharray="1 1"' : ''
+    const line = (y1: number, y2: number) => (e.style === 'double' ? [-1.5, 1.5] : [0]).map((d) => `<line x1="0" y1="${y1 + d}" x2="${w}" y2="${y2 + d}"/>`).join('')
+    out += `<div class="pp-fill" style="left:${px(x)};top:${px(y)};width:${px(w)};height:${px(h)}"><svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" stroke="${esc(e.color ?? '#000000')}" stroke-width="${sw}"${dash}>${b.diagonalDown ? line(0, h) : ''}${b.diagonalUp || !b.diagonalDown ? line(h, 0) : ''}</svg></div>`
+  }
   return out
 }
 
@@ -259,20 +286,33 @@ function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: numbe
   const horiz = al.horizontal && al.horizontal !== 'general' ? al.horizontal : fv.align
   const ta = horiz === 'centerContinuous' || horiz === 'distributed' ? 'center' : horiz === 'fill' ? 'left' : horiz
   const va = al.vertical === 'top' ? 'flex-start' : al.vertical === 'middle' || al.vertical === 'justify' || al.vertical === 'distributed' ? 'center' : 'flex-end'
-  const color = ctx.print.blackAndWhite ? '#000000' : fv.color ?? st.font?.color ?? '#000000'
+  const color = ctx.print.blackAndWhite ? '#000000' : fv.color ?? st.font?.color ?? autoInk(st, ctx.wb, { text: '#000000' })
   const indent = (al.indent ?? 0) * 9
   const pad = `padding:0 ${px(2 + (ta === 'right' ? indent : 0))} 1px ${px(2 + (ta === 'left' ? indent : 0))};`
   let text = fv.text
   if (cell.value === true || cell.value === false) text = text.toUpperCase()
   const wrap = !!al.wrapText
+  const runs = text === cell.value ? runsOf(st, text, cell.formula) : undefined
+  // Shrink to fit: as on screen, measured there.
+  let scale = 1
+  if (al.shrinkToFit && !wrap) {
+    const parts = runs ? segments(text, runs) : [{ text, font: undefined }]
+    const need = parts.reduce<number | null>((n, s) => { const k = n === null ? null : widthOf(canvasFont(s.font ?? st.font ?? {}, ctx.wb, 1).font, s.text); return k === null ? null : n! + k }, 0)
+    if (need && need > w - 6 - indent) scale = Math.max(0.3, (w - 6 - indent) / need)
+  }
   let inner: string
-  if (fv.fill && !wrap) {
+  if (runs) {
+    const ink = ctx.print.blackAndWhite ? '#000000' : autoInk(st, ctx.wb, { text: '#000000' })
+    inner = `<span class="pp-t">${segments(text, runs).map((s) => s.font
+      ? `<span style="${fontCss(s.font, ctx.wb, scale)}${s.font.bold ? '' : 'font-weight:normal;'}${s.font.italic ? '' : 'font-style:normal;'}color:${esc(ctx.print.blackAndWhite ? ink : s.font.color ?? ink)};${s.font.vertAlign ? `vertical-align:${s.font.vertAlign === 'superscript' ? 'super' : 'sub'};` : ''}">${esc(s.text)}</span>`
+      : `<span style="${deco(st.font)}">${esc(s.text)}</span>`).join('')}</span>`
+  } else if (fv.fill && !wrap) {
     inner = `<span class="pp-fillrow"><span>${esc(text.slice(0, fv.fill.index))}</span><span>${esc(text.slice(fv.fill.index))}</span></span>`
-  } else inner = `<span class="pp-t">${esc(text)}</span>`
+  } else inner = `<span class="pp-t"${st.font?.vertAlign ? ` style="position:relative;top:${st.font.vertAlign === 'superscript' ? '-0.4em' : '0.2em'}"` : ''}>${esc(text)}</span>`
   const rot = al.textRotation
   const rotate = rot && rot !== 0 ? rot === 255 ? 'writing-mode:vertical-rl;text-orientation:upright;' : '' : ''
   const transform = rot && rot !== 255 ? `transform:rotate(${rot <= 90 ? -rot : rot - 90}deg);` : ''
-  return `<div class="pp-cell${wrap ? ' wrap' : ''}" style="left:${px(merged ? x0 : left)};top:${px(y0)};width:${px(merged ? w : right - left)};height:${px(h)};justify-content:${ta === 'left' ? 'flex-start' : ta === 'right' ? 'flex-end' : ta === 'justify' ? 'stretch' : 'center'};align-items:${va};text-align:${ta === 'justify' ? 'justify' : ta};${pad}color:${esc(color)};${fontCss(st, ctx.wb)}${rotate}${transform}${st.font?.vertAlign === 'superscript' ? 'vertical-align:super;' : ''}">${inner}</div>`
+  return `<div class="pp-cell${wrap ? ' wrap' : ''}" style="left:${px(merged ? x0 : left)};top:${px(y0)};width:${px(merged ? w : right - left)};height:${px(h)};justify-content:${ta === 'left' ? 'flex-start' : ta === 'right' ? 'flex-end' : ta === 'justify' ? 'stretch' : 'center'};align-items:${va};text-align:${ta === 'justify' ? 'justify' : ta};${pad}color:${esc(color)};${runs ? fontCss({ ...st.font, underline: undefined, strike: undefined }, ctx.wb, scale) : fontCss(st.font ?? {}, ctx.wb, scale)}${rotate}${transform}">${inner}</div>`
 }
 
 function headingsBlock(kind: 'cols' | 'rows', sheet: Sheet, segs: [number, number][], x: number, y: number, size: number): string {

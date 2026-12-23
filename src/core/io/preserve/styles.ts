@@ -1,19 +1,17 @@
 /**
- * Formatting beyond the model: theme / tint / indexed colours, gradients, font schemes, named cell
- * styles, rich text. It travels inside CellStyle (`native`, `rich`), so sorting, copying, undo,
- * AutoRecover's journal and the document host carry it without knowing about it.
- *
- * A later real model (themes, gradients, rich-text editing) replaces this by reading the same XML
- * into fields and no longer setting the matching `native` part.
+ * Formatting beyond the model: character sets, outlined text, indexed colours, reading order, unknown
+ * attributes. It travels inside CellStyle (`native`), so sorting, copying, undo, AutoRecover's journal
+ * and the document host carry it without knowing about it.
  */
-import type { CellStyle, NativePart, NativeStyle } from '../../model/types'
+import type { CellStyle, NamedStyle, NativePart, NativeStyle, StylePart, WorkbookProps } from '../../model/types'
 import type { DeepReadonly } from '../../model/styles'
-import type { Workbook } from '../../model/workbook'
-import type { PreservedStyles, RichVariant } from './types'
+import { builtinStyle, partKey, STYLE_PARTS } from '../../model/cellStyles'
+import type { PreservedStyles } from './types'
 import { BUILTIN_FORMATS } from '../../format'
 import { unescapeXml, unprefixMain } from '../ooxml'
-import { alignmentXml, borderXml, defaultFontXml, fillXml, fontXml, hasBorder, hasFont } from '../save/styleXml'
-import type { RichTexts } from './richTexts'
+import { decodeXString } from '../strings'
+import { readAlignment, readBorder, readFill, readFont, type StyleBase } from '../styleParts'
+import { alignmentXml, borderXml, defaultFontXml, fillXml, fontXml, fullFont, hasBorder, hasFont } from '../save/styleXml'
 import { COLORS, elementsOf, kid, kidsNamed, local, mergeFormat, parseEl, serialize, sliceKids, type El } from './xml'
 
 type Style = DeepReadonly<CellStyle>
@@ -57,9 +55,8 @@ export function alignmentOf(s: Style, now: string): string {
   const out = merged({ raw: n.raw, was: n.was || empty }, now || empty)
   return out === empty ? '' : out
 }
-export function extensionOf(s: Style, keep: PreservedStyles | undefined): { attrs: string; xfId: number; numFmtId: number } {
-  const n = s.native, base = n?.base ?? 0
-  return { attrs: n?.xf ? ` ${n.xf}` : '', xfId: keep && base < keep.styleXfs.length ? base : 0, numFmtId: n?.numFmtId ?? 0 }
+export function extensionOf(s: Style): { attrs: string; numFmtId: number } {
+  return { attrs: s.native?.xf ? ` ${s.native.xf}` : '', numFmtId: s.native?.numFmtId ?? 0 }
 }
 export function defaultFontOf(now: string, keep: PreservedStyles | undefined): string {
   return keep?.font && keep.font.was === now ? keep.font.raw : now
@@ -67,23 +64,29 @@ export function defaultFontOf(now: string, keep: PreservedStyles | undefined): s
 
 // ---- reading ------------------------------------------------------------------------------------
 
-/** A colour our writer reproduces: plain RGB, or "automatic" (which it writes as black). */
-const plainColor = (c: El): boolean => Object.entries(c.attrs).every(([k, v]) => k === 'rgb' || (k === 'indexed' && v === '64') || k === 'auto')
+/** A colour our writer reproduces: RGB, a theme colour, or "automatic" (which it writes as black). */
+const plainColor = (c: El): boolean => c.attrs.theme !== undefined
+  ? Number(c.attrs.theme) < 12 && Object.keys(c.attrs).every((k) => k === 'theme' || k === 'tint')
+  : Object.entries(c.attrs).every(([k, v]) => k === 'rgb' || (k === 'indexed' && v === '64') || k === 'auto')
 const plainColors = (el: El): boolean => elementsOf(el).every((k) => (COLORS.has(local(k.name)) ? plainColor(k) : plainColors(k)))
-const FONT_TAGS = new Set(['b', 'i', 'u', 'strike', 'vertAlign', 'sz', 'name', 'family', 'color'])
+const FONT_TAGS = new Set(['b', 'i', 'u', 'strike', 'vertAlign', 'sz', 'name', 'family', 'color', 'scheme'])
 
 const plainFont = (el: El) => plainColors(el) && elementsOf(el).every((k) => FONT_TAGS.has(local(k.name)))
 const plainFill = (el: El) => {
-  const p = kid(el, 'patternFill')
+  const p = kid(el, 'patternFill'), g = kid(el, 'gradientFill')
+  if (g) return elementsOf(g).every((s) => elementsOf(s).every(plainColor))
   if (!p) return false
-  // Excel puts <bgColor indexed="64"/> into every solid fill.
-  return elementsOf(p).every((k) => plainColor(k))
+  // Excel puts <bgColor indexed="64"/> or 65 into every solid fill, where it means nothing.
+  const solid = p.attrs.patternType === 'solid' && !!kid(p, 'fgColor')
+  return elementsOf(p).every((k) => plainColor(k) || (solid && local(k.name) === 'bgColor'))
 }
 const EDGES = new Set(['left', 'right', 'top', 'bottom', 'diagonal'])
-const plainBorder = (el: El) => plainColors(el) && Object.entries(el.attrs).every(([k, v]) => k === 'diagonalUp' || v === '0') &&
+const plainBorder = (el: El) => plainColors(el) && Object.entries(el.attrs).every(([k, v]) => k === 'diagonalUp' || k === 'diagonalDown' || v === '0') &&
   elementsOf(el).every((k) => EDGES.has(local(k.name)) || !Object.keys(k.attrs).length)
 const ALIGN_MODEL = new Set(['horizontal', 'vertical', 'wrapText', 'shrinkToFit', 'indent', 'textRotation'])
 const KNOWN_FORMAT = (id: number, custom: Set<number>) => id === 0 || custom.has(id) || BUILTIN_FORMATS[id] !== undefined
+
+const APPLY: Record<StylePart, string> = { number: 'applyNumberFormat', alignment: 'applyAlignment', font: 'applyFont', border: 'applyBorder', fill: 'applyFill', protection: 'applyProtection' }
 
 /** The parts of styles.xml this layer looks at, split up once. */
 export class StyleSource {
@@ -112,19 +115,71 @@ export class StyleSource {
     return new Map(this.list('numFmts').map((x) => { const e = parseEl(x); return [Number(e.attrs.numFmtId), unescapeXml(e.attrs.formatCode ?? '')] }))
   }
 
-  /** Quick look: could any cell format hold more than the model does? */
+  /** Quick look: could any cell format hold more than the library that reads the file tells? */
   special(): boolean {
     const odd = (tag: string, plain: (el: El) => boolean) => this.list(tag).some((xml) => { try { return !plain(parseEl(xml)) } catch { return false } })
-    return odd('fonts', plainFont) || odd('fills', plainFill) || odd('borders', plainBorder) ||
+    return odd('fonts', plainFont) || odd('fills', plainFill) || odd('borders', plainBorder) || this.list('fills').some((xml) => xml.includes('gradientFill')) ||
       this.list('cellXfs').some((xml) => /\b(quotePrefix|pivotButton|readingOrder|relativeIndent|justifyLastLine)=/.test(xml) || /\bxfId="[1-9]/.test(xml)) ||
       this.list('cellXfs').some((xml) => !KNOWN_FORMAT(Number(/\bnumFmtId="(\d+)"/.exec(xml)?.[1] ?? 0), new Set(this.customFormats().keys())))
+  }
+
+  /** Per cellXfs entry: what the library does not tell although the model has it (gradients, the name of the cell style). */
+  extras(): (Pick<CellStyle, 'fill' | 'named'> | undefined)[] {
+    const names = this.styleNames(), fills = this.list('fills')
+    return this.list('cellXfs').map((xml) => {
+      const a = sliceKids(xml).open.attrs, named = names.get(Number(a.xfId ?? 0)), src = fills[Number(a.fillId ?? 0)]
+      const fill = src?.includes('gradientFill') ? readFill(parseEl(src)) : undefined
+      return named !== undefined || fill ? { ...(named === undefined ? {} : { named }), ...(fill ? { fill } : {}) } : undefined
+    })
+  }
+  /** cellStyleXfs index -> name, without Normal. */
+  private styleNames(): Map<number, string> {
+    const out = new Map<number, string>()
+    for (const xml of this.list('cellStyles')) {
+      const a = parseEl(xml).attrs, xf = Number(a.xfId ?? 0)
+      if (a.name !== undefined && a.builtinId !== '0' && !out.has(xf)) out.set(xf, decodeXString(unescapeXml(a.name)))
+    }
+    return out
+  }
+
+  /** The named cell styles of the file. */
+  cellStyles(base: StyleBase): NamedStyle[] {
+    const xfs = this.list('cellStyleXfs'), formats = this.customFormats(), out: NamedStyle[] = [], seen = new Set<string>()
+    const list = (tag: string, id: string | undefined) => { const xml = this.list(tag)[Number(id ?? 0)]; return xml ? parseEl(xml) : undefined }
+    for (const xml of this.list('cellStyles')) {
+      const a = parseEl(xml).attrs, name = decodeXString(unescapeXml(a.name ?? '')), src = xfs[Number(a.xfId ?? 0)]
+      if (!name || !src || seen.has(name.toLowerCase())) continue
+      seen.add(name.toLowerCase())
+      const xf = parseEl(src), x = xf.attrs, off = (k: string) => x[k] === '0' || x[k] === 'false'
+      const parts = STYLE_PARTS.filter((p) => !off(APPLY[p]))
+      const font = list('fonts', x.fontId), border = list('borders', x.borderId), fill = list('fills', x.fillId), al = kid(xf, 'alignment'), pr = kid(xf, 'protection')
+      const id = Number(x.numFmtId ?? 0), code = formats.get(id) ?? BUILTIN_FORMATS[id]
+      const native: NativeStyle = {}
+      const style: CellStyle = {}
+      const put = <K extends keyof CellStyle>(k: K, v: CellStyle[K] | undefined) => { if (v !== undefined && (typeof v !== 'object' || Object.keys(v as object).length)) style[k] = v }
+      if (parts.includes('font') && font) { put('font', readFont(font, base)); if (style.font && !plainFont(font)) native.font = { raw: serialize(font), was: fontXml(fullFont(style.font, { theme: base.theme, defaultFont: base.font })) } }
+      if (parts.includes('fill') && fill) { put('fill', readFill(fill)); if (style.fill && !plainFill(fill)) native.fill = { raw: serialize(fill), was: fillXml(style.fill) } }
+      if (parts.includes('border') && border) { put('border', readBorder(border)); if (style.border && !plainBorder(border)) native.border = { raw: serialize(border), was: borderXml(style.border) } }
+      if (parts.includes('number') && id) { if (code) put('numberFormat', code); else native.numFmtId = id }
+      if (parts.includes('alignment') && al) { put('alignment', readAlignment(al)); if (Object.keys(al.attrs).some((k) => !ALIGN_MODEL.has(k))) native.align = { raw: serialize(al), was: style.alignment ? alignmentXml(style.alignment) : '' } }
+      if (parts.includes('protection') && pr) put('protection', Object.fromEntries(['locked', 'hidden'].flatMap((k) => (pr.attrs[k] === undefined ? [] : [[k, pr.attrs[k] === '1' || pr.attrs[k] === 'true']]))))
+      if (Object.keys(native).length) style.native = native
+      const flag = (k: string) => a[k] === '1' || a[k] === 'true'
+      out.push({ name, style, parts, ...(a.builtinId === undefined ? {} : { builtinId: Number(a.builtinId) }), ...(a.iLevel === undefined ? {} : { iLevel: Number(a.iLevel) }), ...(flag('customBuiltin') ? { custom: true } : {}), ...(flag('hidden') ? { hidden: true } : {}) })
+    }
+    // A built-in style that is as Excel has it needs no entry.
+    const props = { theme: base.theme, defaultFont: base.font }
+    return out.filter((s) => {
+      const b = s.builtinId !== undefined && !s.hidden && !s.style.native && s.iLevel === undefined ? builtinStyle(s.name) : undefined
+      return !b || b.builtinId !== s.builtinId || s.custom || STYLE_PARTS.some((p) => s.parts.includes(p) !== b.parts.includes(p) || partKey(s.style, p, props) !== partKey(b.style, p, props))
+    })
   }
 
   /**
    * NativeStyle per cellXfs entry (undefined: our writer loses nothing). `model` is what the
    * importer made of the entry.
    */
-  natives(model: (xf: number) => Style): (NativeStyle | undefined)[] {
+  natives(model: (xf: number) => Style, base: StyleBase): (NativeStyle | undefined)[] {
     const parts = { font: this.list('fonts'), fill: this.list('fills'), border: this.list('borders') }
     const seen = new Map<string, string | null>()
     /** The part's XML when it holds more than the model does. */
@@ -143,69 +198,28 @@ export class StyleSource {
       if (!i) return undefined // the default format has its own rules (defaultFontOf)
       const xf = parseEl(xml), a = xf.attrs, s = model(i), n: NativeStyle = {}
       const num = (k: string) => Number(a[k] ?? 0) || 0
-      if (hasFont(s)) { const raw = special('font', num('fontId'), plainFont); if (raw) n.font = { raw, was: fontXml(s.font!) } }
+      if (hasFont(s)) { const raw = special('font', num('fontId'), plainFont); if (raw) n.font = { raw, was: fontXml(fullFont(s.font!, { theme: base.theme, defaultFont: base.font })) } }
       if (num('fillId') && s.fill) { const raw = special('fill', num('fillId'), plainFill); if (raw) n.fill = { raw, was: fillXml(s.fill) } }
       if (num('borderId') && hasBorder(s)) { const raw = special('border', num('borderId'), plainBorder); if (raw) n.border = { raw, was: borderXml(s.border!) } }
       const al = kid(xf, 'alignment')
       if (al && Object.keys(al.attrs).some((k) => !ALIGN_MODEL.has(k))) n.align = { raw: serialize(al), was: s.alignment ? alignmentXml(s.alignment) : '' }
       const extra = ['quotePrefix', 'pivotButton'].filter((k) => a[k] === '1' || a[k] === 'true').map((k) => `${k}="1"`)
       if (extra.length) n.xf = extra.join(' ')
-      if (num('xfId')) n.base = num('xfId')
       if (!KNOWN_FORMAT(num('numFmtId'), custom)) n.numFmtId = num('numFmtId')
       return Object.keys(n).length ? n : undefined
     })
   }
 
   /** Workbook-wide style content: named styles, dxfs for preserved parts, table styles, palettes. */
-  preserved(defaultFont: { name: string; size: number }): PreservedStyles | undefined {
+  preserved(defaultFont: WorkbookProps['defaultFont']): PreservedStyles | undefined {
     if (!this.lists.size) return undefined
-    const formats = this.customFormats()
-    const fonts = this.list('fonts'), fills = this.list('fills'), borders = this.list('borders')
-    const out: PreservedStyles = { root: this.root, styleXfs: [], cellStyles: this.list('cellStyles'), dxfs: this.list('dxfs') }
-    const first = fonts[0] && parseEl(fonts[0])
+    const out: PreservedStyles = { root: this.root, dxfs: this.list('dxfs') }
+    const fonts = this.list('fonts'), first = fonts[0] && parseEl(fonts[0])
     if (first && !plainFont(first)) out.font = { raw: serialize(first), was: defaultFontXml(defaultFont) }
-    for (const xml of this.list('cellStyleXfs')) {
-      const el = parseEl(xml), { numFmtId = '0', fontId = '0', fillId = '0', borderId = '0', ...attrs } = el.attrs
-      // Entry 0 of each list is what our writer puts there anyway.
-      out.styleXfs.push({ attrs, font: fontId === '0' ? '' : fonts[Number(fontId)] ?? '', fill: Number(fillId) < 2 ? (fillId === '1' ? fills[1] ?? '' : '') : fills[Number(fillId)] ?? '', border: borderId === '0' ? '' : borders[Number(borderId)] ?? '', format: formats.get(Number(numFmtId)) ?? (Number(numFmtId) || 0), kids: elementsOf(el).map(serialize).join('') })
-    }
     const table = this.lists.get('tableStyles')
     if (table && kidsNamed(parseEl(table), 'tableStyle').length) out.tableStyles = table
     out.colors = this.lists.get('colors')
     out.ext = this.lists.get('extLst')
-    return out.font || out.styleXfs.length > 1 || out.cellStyles.length > 1 || out.dxfs.length || out.tableStyles || out.colors || out.ext ? out : undefined
+    return out.font || out.dxfs.length || out.tableStyles || out.colors || out.ext ? out : undefined
   }
-}
-
-// ---- rich text ----------------------------------------------------------------------------------
-
-/** Remember the runs of a text and return its style with the mark that finds them again. */
-export function markRich(wb: Workbook, store: Map<string, RichVariant[]>, styleId: number, text: string, xml: string): number {
-  const style = wb.styles.get(styleId)
-  const font = fontXml(style.font ?? {})
-  // Phonetic settings point at a font of the old style sheet; the default font always exists.
-  xml = xml.replace(/(<phoneticPr\b[^>]*?\bfontId=")[^"]*"/g, '$10"')
-  let list = store.get(text)
-  if (!list) store.set(text, (list = []))
-  // The mark depends on the content only, so AutoRecover's journal fits a re-import of the file.
-  let mark = (hash(xml + font) % 61) + 1
-  while (list[mark] && (list[mark].xml !== xml || list[mark].font !== font)) mark++
-  list[mark] = { xml, font }
-  return wb.styles.intern({ ...(style as CellStyle), rich: mark })
-}
-function hash(s: string): number {
-  let h = 2166136261
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
-  return h >>> 0
-}
-
-export function richTexts(wb: Workbook): RichTexts | undefined {
-  const store = wb.preserved?.rich
-  if (!store?.size) return undefined
-  const styles: RichTexts['styles'] = []
-  wb.styles.all().forEach((s, id) => { if (s.rich) styles.push([id, s.rich, fontXml(s.font ?? {})]) })
-  if (!styles.length) return undefined
-  const texts: RichTexts['texts'] = []
-  for (const [text, list] of store) list.forEach((v, mark) => { if (v) texts.push([text, mark, v.xml, v.font]) })
-  return { texts, styles }
 }

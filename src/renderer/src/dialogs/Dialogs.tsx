@@ -29,6 +29,12 @@ const GoalSeekDialog = lazy(() => import('../analysis/GoalSeekDialog').then(m =>
 const PivotCreateDialog = lazy(() => import('../analysis/PivotDialogs').then(m => ({ default: m.PivotCreateDialog })))
 const PivotDialog = lazy(() => import('../analysis/PivotSettings').then(m => ({ default: m.PivotDialog })))
 const PivotValueFieldDialog = lazy(() => import('../analysis/PivotDialogs').then(m => ({ default: m.PivotValueFieldDialog })))
+const styleDialogs = () => import('./StyleDialogs')
+const CellStyleDialog = lazy(() => styleDialogs().then(m => ({ default: m.CellStyleDialog })))
+const TabColorDialog = lazy(() => styleDialogs().then(m => ({ default: m.TabColorDialog })))
+const MergeStylesDialog = lazy(() => styleDialogs().then(m => ({ default: m.MergeStylesDialog })))
+const ThemeColorsDialog = lazy(() => styleDialogs().then(m => ({ default: m.ThemeColorsDialog })))
+const ThemeFontsDialog = lazy(() => styleDialogs().then(m => ({ default: m.ThemeFontsDialog })))
 const tableDialogs = () => import('../tables/TableDialogs')
 const CreateTableDialog = lazy(() => tableDialogs().then(m => ({ default: m.CreateTableDialog })))
 const ResizeTableDialog = lazy(() => tableDialogs().then(m => ({ default: m.ResizeTableDialog })))
@@ -36,7 +42,8 @@ const RemoveDuplicatesDialog = lazy(() => tableDialogs().then(m => ({ default: m
 const GroupDialog = lazy(() => tableDialogs().then(m => ({ default: m.GroupDialog })))
 const OutlineSettingsDialog = lazy(() => tableDialogs().then(m => ({ default: m.OutlineSettingsDialog })))
 const SubtotalDialog = lazy(() => tableDialogs().then(m => ({ default: m.SubtotalDialog })))
-const auditDialogs = () => import('../audit/AuditDialogs')
+
+const auditDialogs = () => import('../audit/AuditDialogs')
 const selectDialogs = () => import('../audit/SelectDialogs')
 const listDialogs = () => import('../audit/ListDialogs')
 const nameDialogs = () => import('../audit/NameDialogs')
@@ -90,6 +97,11 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'defineName': return <DefineNameDialog edit={d.edit} />
     case 'createNames': return <CreateNamesDialog />
     case 'pasteName': return <PasteNameDialog />
+    case 'cellStyle': return <CellStyleDialog mode={d.mode} name={d.name} />
+    case 'tabColor': return <TabColorDialog sheetId={d.sheetId} />
+    case 'mergeStyles': return <MergeStylesDialog />
+    case 'themeColors': return <ThemeColorsDialog />
+    case 'themeFonts': return <ThemeFontsDialog />
     case 'advancedFilter': return <AdvancedFilterDialog />
     default: return null
   }

@@ -4,6 +4,10 @@
 import { create } from 'zustand'
 import type { CellAddress, RangeAddress } from '@core/model/address'
 import type { ClipboardData } from '@core/commands'
+import type { DeepReadonly } from '@core/model/styles'
+import type { Runs } from '@core/model/richText'
+import type { FontStyle } from '@core/model/types'
+import { nextEdit, type EditSnapshot } from '../editing/editState'
 
 export interface PointRef {
   /** Span of the inserted reference text in `text`. */
@@ -29,6 +33,18 @@ export interface EditState {
   point: PointRef | null
   /** Text when editing began (to detect changes). */
   original: string
+  /** Formatting inside the text (undefined: none so far). Kept in step with `text` by editing/editState.ts. */
+  runs?: Runs
+  originalRuns?: Runs
+  /** Font for the characters typed next, when it was changed without a selection. */
+  typing?: DeepReadonly<FontStyle>
+  /** Font of the cell itself. */
+  cellFont?: DeepReadonly<FontStyle>
+  /** Undo and redo inside the edit. */
+  past?: EditSnapshot[]
+  future?: EditSnapshot[]
+  /** Caret after the last typed letter: the next one there belongs to the same undo step. */
+  typedAt?: number
 }
 
 export type DialogState =
@@ -68,6 +84,10 @@ export type DialogState =
   | { type: 'createNames' }
   | { type: 'pasteName' }
   | { type: 'advancedFilter' }
+  | { type: 'cellStyle'; mode: 'new' | 'modify' | 'duplicate'; name?: string }
+  | { type: 'mergeStyles' }
+  | { type: 'themeColors' }
+  | { type: 'themeFonts' }
   | { type: 'pivotCreate'; pivotId?: string }
   | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number; showAs?: string }
   | { type: 'pivot'; what: 'options' | 'field' | 'group' | 'calcField' | 'calcItem' | 'labelFilter' | 'valueFilter' | 'top10' | 'move' | 'pages'; sheetId: string; pivotId: string; field?: string }
@@ -183,7 +203,7 @@ export const useUi = create<UiState>((set, get) => ({
   setEditing: (editing) => set({ editing }),
   patchEditing: (p) => {
     const e = get().editing
-    if (e) set({ editing: { ...e, ...p } })
+    if (e) set({ editing: nextEdit(e, p) })
   },
   openDialog: (dialog) => set({ dialog, menu: null }),
   closeDialog: () => set({ dialog: null }),

@@ -9,16 +9,21 @@ import { tableDataRange } from '@core/model/tables'
 import { fillCmd } from '../host/cmd'
 const { fillDown, fillRight } = fillCmd
 import type { CellStyle } from '@core/model/types'
+import type { WorkbookTheme } from '@core/model/theme'
+import type { ColorSet, FontPair } from '@core/model/themes'
 import type { Sheet } from '@core/model/sheet'
 import { dateToSerial, timeToSerial } from '@core/model/dates'
 import { register } from './registry'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
 import { beginEdit, commitEdit } from '../editing/session'
+import { applyEditFont } from '../editing/richEdit'
+import { canFormatText, editingFont } from '../editing/editState'
 import { copySelection, pasteClipboard, pasteInternal, type PasteOptions } from '../clipboard/clipboard'
 import { focusGrid, revealCell, gridCtl } from '../grid/controller'
 import { selectAll, selectCell, selectRange } from './nav'
 import { boundingRange, cellIsEmpty, clipToUsed, isWholeCols, isWholeRows } from '../grid/selection'
+import { fontPatch } from '../toolbar/fonts'
 import { adjustDecimals, COMMA_STYLE } from '../format/numfmt'
 import { autofitColumns, autofitRows } from '../grid/autofit'
 import { formatted } from '../grid/render'
@@ -56,9 +61,20 @@ export function formatSelection(patch: CellStyle, label = 'Format cells'): void 
   })
 }
 
+/** The font to toggle from: of the characters selected in an edit, else of the active cell. */
+function activeFont(): NonNullable<CellStyle['font']> {
+  return (editingFont(useUi.getState().editing) ?? activeStyle().font ?? {}) as NonNullable<CellStyle['font']>
+}
+
+/** Change the font of the selected characters while text is edited, else of the selected cells. */
+export function formatFont(font: NonNullable<CellStyle['font']>, label = 'Font'): void {
+  if (useUi.getState().editing) applyEditFont(font)
+  else formatSelection({ font }, label)
+}
+
 function toggleFont(key: 'bold' | 'italic' | 'strike'): void {
-  const on = !activeStyle().font?.[key]
-  formatSelection({ font: { [key]: on ? true : undefined } }, key === 'bold' ? 'Bold' : key === 'italic' ? 'Italic' : 'Strikethrough')
+  const on = !activeFont()[key]
+  formatFont({ [key]: on ? true : undefined }, key === 'bold' ? 'Bold' : key === 'italic' ? 'Italic' : 'Strikethrough')
 }
 
 function notEditing(): boolean {
@@ -217,9 +233,9 @@ const FONT_STEPS = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72
 
 function stepFont(dir: 1 | -1): void {
   const { wb } = ctx()
-  const cur = activeStyle().font?.size ?? wb.props.defaultFont.size
+  const cur = activeFont().size ?? wb.props.defaultFont.size
   const next = dir > 0 ? FONT_STEPS.find((s) => s > cur) ?? cur + 4 : [...FONT_STEPS].reverse().find((s) => s < cur) ?? Math.max(1, cur - 1)
-  formatSelection({ font: { size: next } }, 'Font size')
+  formatFont({ size: next }, 'Font size')
 }
 
 function stepIndent(dir: 1 | -1): void {
@@ -562,24 +578,27 @@ export function registerActions(): void {
     }),
 
     // ----- format -----
-    D('format.cells', 'Format Cells…', (tab) => useUi.getState().openDialog({ type: 'formatCells', tab: tab as never }), 'Mod+1'),
+    D('format.cells', 'Format Cells…', (tab) => {
+      const e = useUi.getState().editing
+      if (!e || canFormatText(e)) useUi.getState().openDialog({ type: 'formatCells', tab: e ? 'font' : (tab as never) })
+    }, 'Mod+1'),
     D('format.bold', 'Bold', () => toggleFont('bold'), 'Mod+B'),
     D('format.italic', 'Italic', () => toggleFont('italic'), 'Mod+I'),
     D('format.underline', 'Underline', (arg) => {
-      const cur = activeStyle().font?.underline
+      const cur = activeFont().underline
       const kind = (arg as 'single' | 'double' | undefined) ?? 'single'
-      formatSelection({ font: { underline: cur === kind ? undefined : kind } }, 'Underline')
+      formatFont({ underline: cur === kind ? undefined : kind }, 'Underline')
     }, 'Mod+U'),
     D('format.strike', 'Strikethrough', () => toggleFont('strike'), 'Mod+5'),
     D('format.clear', 'Clear Formats', () => clearWhat('formats', 'Clear formats')),
-    D('format.fontName', 'Font', (name) => formatSelection({ font: { name: String(name) } }, 'Font')),
+    D('format.fontName', 'Font', (name) => formatFont(fontPatch(String(name)))),
     D('format.fontSize', 'Font Size', (size) => {
       const n = Number(size)
-      if (n > 0 && n <= 409) formatSelection({ font: { size: n } }, 'Font size')
+      if (n > 0 && n <= 409) formatFont({ size: n }, 'Font size')
     }),
     D('format.fontGrow', 'Increase Font Size', () => stepFont(1), 'Mod+Shift+.'),
     D('format.fontShrink', 'Decrease Font Size', () => stepFont(-1), 'Mod+Shift+,'),
-    D('format.fontColor', 'Font Color', (c) => formatSelection({ font: { color: (c as string) || undefined } }, 'Font color')),
+    D('format.fontColor', 'Font Color', (c) => formatFont({ color: (c as string) || undefined }, 'Font color')),
     D('format.fillColor', 'Fill Color', (c) => formatSelection({ fill: c ? { color: c as string } : undefined }, 'Fill color')),
     D('format.borders', 'Borders', (arg) => {
       const a = (typeof arg === 'string' ? { preset: arg } : arg) as { preset: string; style?: string; color?: string }
@@ -670,7 +689,19 @@ export function registerActions(): void {
     D('format.unhideRows', 'Unhide Rows', () => hideBands('row', false), 'Mod+Shift+9'),
     D('format.hideCols', 'Hide Columns', () => hideBands('col', true), 'Mod+0'),
     D('format.unhideCols', 'Unhide Columns', () => hideBands('col', false), 'Mod+Shift+0'),
-    D('format.styleSet', 'Cell Style', (style) => formatSelection(style as CellStyle, 'Cell style')),
+
+    // ----- cell styles and themes -----
+    D('style.apply', 'Cell Style', (name) => { const { wb, sheetId, sel } = ctx(); cmd.applyCellStyle(wb, sheetId, sel.ranges, String(name)) }, undefined, notEditing),
+    D('style.new', 'New Cell Style…', () => useUi.getState().openDialog({ type: 'cellStyle', mode: 'new' }), undefined, notEditing),
+    D('style.modify', 'Modify Cell Style…', (name) => useUi.getState().openDialog({ type: 'cellStyle', mode: 'modify', name: String(name) }), undefined, notEditing),
+    D('style.duplicate', 'Duplicate Cell Style…', (name) => useUi.getState().openDialog({ type: 'cellStyle', mode: 'duplicate', name: String(name) }), undefined, notEditing),
+    D('style.delete', 'Delete Cell Style', (name) => cmd.deleteCellStyle(ctx().wb, String(name)), undefined, notEditing),
+    D('style.merge', 'Merge Styles…', () => useUi.getState().openDialog({ type: 'mergeStyles' }), undefined, notEditing),
+    D('theme.set', 'Theme', (t) => cmd.setTheme(ctx().wb, t as WorkbookTheme), undefined, notEditing),
+    D('theme.colors', 'Theme Colors', (c) => { const { name, colors } = c as ColorSet; cmd.setThemeColors(ctx().wb, name, colors) }, undefined, notEditing),
+    D('theme.fonts', 'Theme Fonts', (f) => { const { name, major, minor } = f as FontPair; cmd.setThemeFonts(ctx().wb, name, major, minor) }, undefined, notEditing),
+    D('theme.customizeColors', 'Customize Theme Colors…', () => useUi.getState().openDialog({ type: 'themeColors' }), undefined, notEditing),
+    D('theme.customizeFonts', 'Customize Theme Fonts…', () => useUi.getState().openDialog({ type: 'themeFonts' }), undefined, notEditing),
 
     // ----- data -----
     D('data.sortAsc', 'Sort A to Z', () => sortBy(false)),

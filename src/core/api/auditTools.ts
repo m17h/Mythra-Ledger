@@ -5,8 +5,9 @@ import { colToLetters, formatAddress, formatRange, parseAddress, quoteSheetName,
 import { formatCellValue } from '../format'
 import type { SortKey } from '../model/types'
 import type { Sheet } from '../model/sheet'
+import type { Workbook } from '../model/workbook'
 import { index, need, sheetFor, target, type ToolContext, type ToolResult } from './index'
-import type { auditRegistry, sortKeys } from './auditSchemas'
+import type { auditRegistry, filterColumns, sortKeys } from './auditSchemas'
 
 const opts = { origin: 'claude' as const }
 type Args<K extends keyof typeof auditRegistry> = ReturnType<(typeof auditRegistry)[K]['schema']['parse']>
@@ -93,13 +94,16 @@ export function pasteTool(ctx: ToolContext, a: Args<'paste_special'>): ToolResul
   return { message: 'Pasted', sheet: to.s.name, range: formatRange(done) }
 }
 
-export function sortKeysFrom(range: RangeAddress, keys: z.infer<typeof sortKeys>, leftToRight: boolean): SortKey[] {
+/** Filters and sorts compare the colours that are shown. */
+export const shownColors = <T extends z.infer<typeof filterColumns>[string]>(wb: Workbook, f: T): T => (f.color?.color ? { ...f, color: { ...f.color, color: wb.color(f.color.color) } } : f)
+
+export function sortKeysFrom(wb: Workbook, range: RangeAddress, keys: z.infer<typeof sortKeys>, leftToRight: boolean): SortKey[] {
   return keys.map(({ column, row, by, color, icon, ...k }) => {
     const col = leftToRight ? need(row, 'row') - 1 : index(need(column, 'column'), 'col')
     const axis = leftToRight ? 'row' : 'col'
     if (col < range.start[axis] || col > range.end[axis]) throw new Error(`Sort ${leftToRight ? 'rows' : 'columns'} must lie within range.`)
     if (by === 'icon') need(icon, 'icon')
-    return { col, ...k, ...(by && by !== 'value' ? { by } : {}), ...(color && (by === 'cellColor' || by === 'fontColor') ? { color } : {}), ...(icon && by === 'icon' ? { icon } : {}) }
+    return { col, ...k, ...(by && by !== 'value' ? { by } : {}), ...(color && (by === 'cellColor' || by === 'fontColor') ? { color: wb.color(color) } : {}), ...(icon && by === 'icon' ? { icon } : {}) }
   })
 }
 

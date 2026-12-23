@@ -158,11 +158,12 @@ const sample = (o: StyleLook): Parameters<typeof pivotCellStyle>[1] => ({
 })
 
 export function PivotStyleThumb({ name, look }: { name: string; look: StyleLook }): React.JSX.Element {
+  const colors = useDoc((s) => s.workbook.theme.colors)
   const cells = useMemo(() => {
-    const els = pivotStyle(name)
+    const els = pivotStyle(name, colors)
     const def = sample(look)
     return Array.from({ length: 40 }, (_, i) => (els ? pivotCellStyle(els, def, Math.floor(i / 5), i % 5) : null))
-  }, [name, look.styleOptions])
+  }, [name, look.styleOptions, colors])
   return <StylePicture cells={cells} />
 }
 

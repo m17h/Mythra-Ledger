@@ -27,19 +27,19 @@ import { toFileFormula } from '../../engine/fileformat'
 import { BUILTIN_FORMATS } from '../../format'
 import { escapeXml } from '../ooxml'
 import { encodeXString, splitString } from '../strings'
-import { META_MARKER, cloneJson, fingerprint, listSourceToFile, nativeExtrasOf, pixelsToChars, ruleFormulaToFile, ruleToExcel, signatures, type HostSheet, type SidecarMetadata, type XlsxPart } from '../xlsx'
+import { META_MARKER, cloneJson, fingerprint, listSourceToFile, nativeExtrasOf, pixelsToChars, ruleFormulaToFile, ruleToExcel, sidecarProps, signatures, type HostSheet, type SidecarMetadata, type XlsxPart } from '../xlsx'
 import { outlineRowSignature, type NativeRow } from '../sheetWriter'
 import { writeSheetCharts } from '../chartsXml'
 import { writeSparklinesXml } from '../sparklinesXml'
 import { excelPageSetup, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
-import { THEME1_XML } from './theme1'
-import { HEAD, MAIN, StyleSheetWriter, argb } from './styleXml'
+import { themeToXml } from '../themeXml'
+import { colorAttrs } from '../colorXml'
+import { HEAD, MAIN, richTexts, StyleSheetWriter } from './styleXml'
 import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
 import type { PreservedLoss } from '../preserve/types'
 import type { OutPart } from '../preserve/parts'
 import type { FileFormat, SheetKeeper } from '../preserve/save'
 import { findTable } from '../../model/tables'
-import { richTexts } from '../preserve/styles'
 import { sliceKids } from '../preserve/xml'
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -97,7 +97,7 @@ function sheetHead(sheet: Sheet, index: number, xf: (id: number) => number = (id
     return `<col min="${c + 1}" max="${c + 1}"${w !== undefined ? ` width="${pixelsToChars(w)}" customWidth="1"` : ' width="9"'}${style ? ` style="${xf(style)}"` : ''}${sheet.hiddenCols.has(c) ? ' hidden="1"' : ''}${lvl ? ` outlineLevel="${lvl}"` : ''}${outline.marked.has(c) ? ' collapsed="1"' : ''}/>`
   }).join('')
   const fit = p.print && (p.print.fitToWidth !== undefined || p.print.fitToHeight !== undefined)
-  const pr = (p.tabColor ? `<tabColor rgb="${argb(p.tabColor)}"/>` : '') + outlinePrXml(p) + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')
+  const pr = (p.tabColor ? `<tabColor ${colorAttrs(p.tabColor)}/>` : '') + outlinePrXml(p) + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')
   return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr || p.advancedFilter ? `<sheetPr${p.advancedFilter ? ' filterMode="1"' : ''}>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
 }
 
@@ -131,8 +131,8 @@ function cfRuleXml(rule: ConditionalFormatRule, ref: string, priority: number, s
     case 'expression': return `<cfRule type="expression"${dx} priority="${priority}"${stop}>${formulas(r.formulae)}</cfRule>`
     case 'top10': return `<cfRule type="top10"${dx} priority="${priority}"${stop} rank="${r.rank ?? 10}"${r.percent ? ' percent="1"' : ''}${r.bottom ? ' bottom="1"' : ''}/>`
     case 'aboveAverage': return `<cfRule type="aboveAverage"${dx} priority="${priority}"${stop}${r.aboveAverage === false ? ' aboveAverage="0"' : ''}/>`
-    case 'colorScale': return `<cfRule type="colorScale" priority="${priority}"${stop}><colorScale>${r.cfvo.map(cfvo).join('')}${r.color.map((c: Json) => `<color rgb="${c.argb}"/>`).join('')}</colorScale></cfRule>`
-    case 'dataBar': return `<cfRule type="dataBar" priority="${priority}"${stop}><dataBar>${r.cfvo.map(cfvo).join('')}<color rgb="${r.color.argb}"/></dataBar></cfRule>`
+    case 'colorScale': return `<cfRule type="colorScale" priority="${priority}"${stop}><colorScale>${r.cfvo.map(cfvo).join('')}${(rule as { colors: string[] }).colors.map((c) => `<color ${colorAttrs(c)}/>`).join('')}</colorScale></cfRule>`
+    case 'dataBar': return `<cfRule type="dataBar" priority="${priority}"${stop}><dataBar>${r.cfvo.map(cfvo).join('')}<color ${colorAttrs((rule as { color: string }).color)}/></dataBar></cfRule>`
     case 'iconSet': return `<cfRule type="iconSet" priority="${priority}"${stop}><iconSet iconSet="${escapeXml(r.iconSet)}"${r.reverse ? ' reverse="1"' : ''}${r.showValue === false ? ' showValue="0"' : ''}>${r.cfvo.map(cfvo).join('')}</iconSet></cfRule>`
     default: return ''
   }
@@ -285,7 +285,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const keep = wb.preserved ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
   const pivots = wb.sheets.some(s => s.props.pivots?.length) ? await (await import('../pivot/save')).PivotBook.create(wb, { format: code => styleWriter.numFmt(code), keep, losses: opts.losses }) : null
-  const meta: SidecarMetadata = { props: cloneJson(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
+  const meta: SidecarMetadata = { props: sidecarProps(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   // Pictures and charts own parts in the SAME drawing namespace. A separate range for charts
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).
   const chartCounter = { chart: 0, drawing: 0 }
@@ -450,7 +450,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   ]
   const rootRels: typeof wbRels = [{ id: 'rId1', type: `${REL}/officeDocument`, target: 'xl/workbook.xml' }, { id: 'rId2', type: `${PKG_REL}/metadata/core-properties`, target: 'docProps/core.xml' }, { id: 'rId3', type: `${REL}/extended-properties`, target: 'docProps/app.xml' }]
   let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
-  let theme: { xml: string | Uint8Array; rels: typeof wbRels } = { xml: THEME1_XML, rels: [] }
+  let theme: { xml: string | Uint8Array; rels: typeof wbRels } = { xml: themeToXml(wb.theme), rels: [] }
   if (keep) {
     const book = await keep.workbook({ sheets: tabs, names: allNames, calc, rels: wbRels, pivotCaches: pivots?.bookEntries() })
     workbook = HEAD + book.xml

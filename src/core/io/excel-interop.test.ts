@@ -128,7 +128,7 @@ describe('builtin numFmt ids from Excel files', () => {
     const s = wb.sheets[0]
     const f = (c: number) => wb.styles.get(s.styleIdAt(0, c)).numberFormat
     expect(f(0)).toBe('m/d/yyyy')
-    expect(f(1)).toBe('_("$"* #,##0.00_);_("$"* \(#,##0.00\);_("$"* "-"??_);_(@_)')
+    expect(f(1)).toBe('_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)')
     expect(f(2)).toBe('@')
     expect(f(3)).toBe('m/d/yyyy h:mm')
     expect(s.getValue(0, 0)).toBe(45296.5)

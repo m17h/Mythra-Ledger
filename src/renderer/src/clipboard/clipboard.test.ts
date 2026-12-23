@@ -5,6 +5,7 @@ import * as cmd from '@core/commands'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { selectRange } from '../commands/nav'
+import { hostFor } from '../host/current'
 import { copySelection, pasteClipboard, pasteExternal, pasteInternal } from './clipboard'
 
 const R = (s: string) => parseRange(s)!
@@ -69,5 +70,49 @@ describe('UI clipboard carries notes and hyperlinks (headless)', () => {
     expect(s.getValue(1, 3)).toBe('x')
     expect(s.getCell(1, 4)?.formula).toBe('D1+E1')
     expect(s.comments.size).toBe(1)
+  })
+})
+
+describe('formatted text and theme colours on the clipboard', () => {
+  /** What Ctrl+C puts on the system clipboard. */
+  const copied = async () => {
+    const data: Record<string, string> = {}
+    await copySelection(false, { clipboardData: { setData: (k: string, v: string) => { data[k] = v } }, preventDefault() {} } as unknown as ClipboardEvent)
+    const doc = useDoc.getState(), host = hostFor(doc.workbook)
+    // The document host builds the same payload; there it reaches the clipboard through the browser.
+    if (host) return host.query<{ text: string; html: string }>('copy', { ranges: doc.selection.ranges, all: false }, { sheetId: doc.activeSheetId, selection: doc.selection })
+    return { text: data['text/plain'], html: data['text/html'] }
+  }
+  const runs = [{ at: 0 }, { at: 1, font: { vertAlign: 'subscript' as const } }, { at: 2, font: { bold: true, color: 'theme:accent2' } }]
+
+  it('pastes inside the app as it is, with undo and redo', async () => {
+    const wb = fresh(), s = wb.sheets[0]
+    cmd.setCellRich(wb, s.id, 0, 0, 'H2O', runs)
+    selectRange(R('A1')); await copied()
+    selectRange(R('B2:B3')); pasteInternal()
+    expect(cmd.cellRuns(wb, s.id, 2, 1)).toEqual(cmd.cellRuns(wb, s.id, 0, 0))
+    wb.undo()
+    expect(s.getValue(2, 1)).toBeNull()
+    wb.redo()
+    expect(cmd.cellRuns(wb, s.id, 1, 1)).toHaveLength(3)
+  })
+
+  it('gives other apps real colours, and takes them back', async () => {
+    const wb = fresh(), s = wb.sheets[0], { accent1, accent2 } = wb.theme.colors
+    cmd.setCellRich(wb, s.id, 0, 0, 'H2O', runs)
+    cmd.formatRange(wb, s.id, R('B1'), { fill: { color: 'theme:accent1' } })
+    cmd.setCellInput(wb, s.id, 0, 1, 'x')
+    selectRange(R('A1:B1'))
+    const { text, html } = await copied()
+    expect(html).not.toContain('theme:')
+    expect(html.toUpperCase()).toContain(accent2.toUpperCase())
+    const other = fresh(), o = other.sheets[0]
+    selectRange(R('A1')); pasteExternal(text, html)
+    const back = cmd.cellRuns(other, o.id, 0, 0)!
+    expect(o.getValue(0, 0)).toBe('H2O')
+    expect(back.map((r) => r.at)).toEqual([0, 1, 2])
+    expect(back[1].font?.vertAlign).toBe('subscript')
+    expect(back[2].font).toMatchObject({ bold: true, color: accent2 })
+    expect(other.styles.get(o.styleIdAt(0, 1)).fill?.color).toBe(accent1)
   })
 })

@@ -3,6 +3,9 @@
  */
 import { useShallow } from 'zustand/react/shallow'
 import { ribbonFormat, selectedSheet } from '../state/selectors'
+import { editingFont } from '../editing/editState'
+import { mainColor } from '../grid/fills'
+import { familyOf, FONT_SIZES, fontLabel, fontOptions } from './fonts'
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
@@ -23,12 +26,11 @@ import { PageLayoutTab, ReviewTab } from './FeatureTabs'
 import { ContextualTabBody, ContextualTabs, InsertObjectGroups, type RibbonTabId } from '../objects/ObjectTabs'
 import { FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
 import { filterButtonsOn } from '../grid/tableLook'
+import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
 import { SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
-const FONTS = ['Calibri', 'Aptos', 'Arial', 'Arial Black', 'Cambria', 'Candara', 'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Helvetica', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana']
-const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '20', '22', '24', '26', '28', '36', '48', '72']
 
 const fileCmd = (id: string) => window.dispatchEvent(new CustomEvent('cellar:command', { detail: id }))
 
@@ -101,22 +103,6 @@ function cfMenu(): MenuItem[] {
   ]
 }
 
-function cellStylesMenu(): MenuItem[] {
-  const st = (label: string, style: object) => m(label, 'format.styleSet', style)
-  return [
-    st('Normal', { font: { bold: undefined, italic: undefined, color: undefined }, fill: undefined }),
-    st('Good', { font: { color: '#006100' }, fill: { color: '#C6EFCE' } }),
-    st('Bad', { font: { color: '#9C0006' }, fill: { color: '#FFC7CE' } }),
-    st('Neutral', { font: { color: '#9C5700' }, fill: { color: '#FFEB9C' } }),
-    sep,
-    st('Title', { font: { size: 18, bold: true, color: '#44546A' } }),
-    st('Heading 1', { font: { size: 15, bold: true, color: '#44546A' }, border: { bottom: { style: 'thick', color: '#4472C4' } } }),
-    st('Heading 2', { font: { size: 13, bold: true, color: '#44546A' }, border: { bottom: { style: 'thick', color: '#A9C4EB' } } }),
-    st('Total', { font: { bold: true }, border: { top: { style: 'thin', color: '#4472C4' }, bottom: { style: 'double', color: '#4472C4' } } }),
-    st('Note', { fill: { color: '#FFFFCC' }, border: { top: { style: 'thin', color: '#B2B2B2' }, bottom: { style: 'thin', color: '#B2B2B2' }, left: { style: 'thin', color: '#B2B2B2' }, right: { style: 'thin', color: '#B2B2B2' } } })
-  ]
-}
-
 function insertMenu(): MenuItem[] {
   return [m('Insert Cells…', 'insert.cells'), m('Insert Sheet Rows', 'insert.rowsAbove'), m('Insert Sheet Columns', 'insert.colsLeft'), m('Insert Sheet', 'insert.sheet')]
 }
@@ -166,9 +152,11 @@ function currencyMenu(): MenuItem[] {
 }
 
 function HomeTab(): React.JSX.Element {
-  const { style: st, merged, fontName, fontSize } = useDoc(useShallow(ribbonFormat))
+  const { style: st, merged, fontName, fontSize, theme } = useDoc(useShallow(ribbonFormat))
   const painter = useUi((s) => !!s.painter)
-  const f = st.font ?? {}
+  // While text is edited, the font controls are about the characters selected there.
+  const edited = useUi(useShallow((s) => editingFont(s.editing)))
+  const f = edited ?? st.font ?? {}
   const al = st.alignment ?? {}
   const preset = presetFor(st.numberFormat)
   return (
@@ -191,8 +179,8 @@ function HomeTab(): React.JSX.Element {
       <RGroup label="Font" icon={Bold} priority={-1}>
         <RStack>
           <RRow>
-            <RCombo label="Font" width={118} value={f.name ?? fontName} options={FONTS} fontPreview onCommit={(v) => run('format.fontName', v)} />
-            <RCombo label="Font Size" width={52} value={String(f.size ?? fontSize)} options={SIZES} onCommit={(v) => run('format.fontSize', v)} />
+            <RCombo label="Font" width={118} value={fontLabel(f, theme, fontName)} options={fontOptions(theme)} family={familyOf} onCommit={(v) => run('format.fontName', v)} />
+            <RCombo label="Font Size" width={52} value={String(f.size ?? fontSize)} options={FONT_SIZES} onCommit={(v) => run('format.fontSize', v)} />
             <RButton label="Increase Font Size" command="format.fontGrow"><span className="rb-text-icon">A<sup>▲</sup></span></RButton>
             <RButton label="Decrease Font Size" command="format.fontShrink"><span className="rb-text-icon small">A<sup>▼</sup></span></RButton>
           </RRow>
@@ -202,8 +190,8 @@ function HomeTab(): React.JSX.Element {
             <RSplit icon={Underline} label="Underline" command="format.underline" active={!!f.underline} items={() => [m('Underline', 'format.underline', 'single'), m('Double Underline', 'format.underline', 'double')]} />
             <RButton icon={Strikethrough} label="Strikethrough" command="format.strike" active={!!f.strike} />
             <RSplit icon={Grid3x3} label="Borders" command="format.borders" arg="bottom" items={bordersMenu} />
-            <RColor icon={PaintBucket} label="Fill Color" command="format.fillColor" initial="#FFFF00" noneLabel="No Fill" />
-            <RColor icon={Baseline} label="Font Color" command="format.fontColor" initial="#FF0000" noneLabel="Automatic" />
+            <RColor icon={PaintBucket} label="Fill Color" command="format.fillColor" initial="#FFFF00" noneLabel="No Fill" value={mainColor(st.fill)} />
+            <RColor icon={Baseline} label="Font Color" command="format.fontColor" initial="#FF0000" noneLabel="Automatic" value={f.color} />
           </RRow>
         </RStack>
       </RGroup>
@@ -246,7 +234,7 @@ function HomeTab(): React.JSX.Element {
         <RStack>
           <RDropdown icon={Highlighter} label="Conditional Formatting" showLabel items={cfMenu} />
           <FormatAsTableButton />
-          <RDropdown icon={Paintbrush} label="Cell Styles" showLabel items={cellStylesMenu} />
+          <CellStylesButton />
         </RStack>
       </RGroup>
       <RGroup label="Cells" icon={Rows3} compact>

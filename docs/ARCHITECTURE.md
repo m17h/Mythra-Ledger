@@ -43,12 +43,32 @@ src/renderer/src/    React UI
 - Table formulas are stored with the table name (`Orders[@Qty]`); the editor hides it inside that table
   (`tables/tableModel.ts shownText`). Renaming a column by editing its header is part of that edit's undo
   step. Growth and calculated-column fill (`cmd.autoExpandTables`) are a separate undo step after it.
-- `model/theme.ts themeColor` is the only place that resolves theme colours; `model/tableStyles.ts` holds
-  the built-in styles. A table's look lies under the cells' own formatting, on the grid and in print.
+- `model/tableStyles.ts` holds the built-in table styles. A table's look lies under the cells' own
+  formatting, on the grid and in print.
 - Filters: `SheetProps.autoFilter` is the sheet's own, `TableDef.filter` one per table (columns relative to
   the table). `model/tables.ts sheetFilters` lists them all.
 - Outline groups are nested, one entry per run and level (`model/outline.ts`); `grid/outlineLayout.ts`
   places the gutter symbols.
+
+## Formatting
+- **Colours are strings**: `#RRGGBB`, or `theme:<slot>[:<tint>]` (`theme:accent1:0.4`; `themeRef` makes one).
+  Store them as they are. Whatever draws, compares or exports a colour resolves it first, and only through
+  `model/theme.ts`: `wb.color(c)`, `wb.shownStyle(styleId)`, `resolveColor`, `resolveStyle`. Fonts with a
+  `scheme` (`minor` body, `major` headings) go through `fontNameOf`. The theme is `wb.theme`
+  (`props.theme`): switching it (`commands/cellStyles.ts setTheme`) changes one property and no cell.
+  Pickers: `toolbar/ColorPalette.tsx` (`ColorField` for dialogs). Built-in themes: `model/themes.ts`.
+- **Runs** (parts of a text with their own font) are in the interned style: `CellStyle.rich`, valid only for
+  the text they were made for (a fingerprint), so cells without runs cost nothing and a new value drops them.
+  Read them with `cmd.cellRuns` / `runsOf`, never from `style.rich`. A run's `font` is its whole font, not a
+  difference; a run without one looks like the cell. Write with `cmd.setCellRich` / `formatCellText`.
+- While a text is edited the runs live in `EditState.runs`; every change of the text goes through
+  `patchEditing` -> `editing/editState.ts nextEdit`, which keeps them with their characters.
+  `editing/RichInput.tsx` is the editor, `grid/richLayout.ts` the layout for canvas, AutoFit and hit tests.
+- **Cell styles**: `CellStyle.named` plus the formatting it stands for, copied into the cell. Changing a style
+  rewrites the interned styles that carry its name, except for parts formatted by hand (`followStyle`).
+  `model/cellStyles.ts` knows Excel's built-in ones; `props.cellStyles` only holds changed and own ones.
+- **Fills**: `grid/fills.ts` describes patterns and gradients once, for the canvas and as SVG for print and
+  dialogs. With a `pattern`, `color` is its lines and `patternColor` what is behind them (`mainColor`).
 
 ## Auditing, selection, paste and names
 - Core, one file each in `core/commands`: `errorCheck.ts` (green triangles), `trace.ts`, `evaluateSteps.ts`,

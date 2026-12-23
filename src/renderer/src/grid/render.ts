@@ -4,7 +4,7 @@
  */
 import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
-import type { BorderEdge, Cell, CellStyle, CellValue } from '@core/model/types'
+import type { BorderEdge, Cell, CellStyle, CellValue, FontStyle } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import { formatCellValue, type FormattedValue } from '@core/format'
 import { mergeStyle } from '@core/model/styles'
@@ -13,6 +13,11 @@ import type { CfEvaluator, CfResult } from './cf'
 import { drawSparklines } from './sparklines'
 import { overTable, tableLook, type TableLook } from './tableLook'
 import { drawFold, foldAt, foldRect, foldWidth, hasPivotMarks, pivotButtonAt } from './pivotMarks'
+import { drawPaint, isDark, mainColor, paintOf, type Paint } from './fills'
+import { layoutRuns, type RichBlock } from './richLayout'
+import { runsOf, type Runs } from '@core/model/richText'
+import { fontNameOf, tintColor } from '@core/model/theme'
+import type { DeepReadonly } from '@core/model/styles'
 import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, paneRangeRect, visibleRangeBounds, rangeRect, type Pane, type Rect, type Viewport } from './layout'
 
 export interface Theme {
@@ -140,11 +145,40 @@ export function fontPx(pt: number, zoom: number): number {
   return (pt * 96) / 72 * zoom
 }
 
-export function cssFont(style: CellStyle, wb: Workbook, zoom: number, scale = 1): { font: string; px: number } {
-  const f = style.font ?? {}
-  const pt = f.size ?? wb.props.defaultFont.size
+export function cssFont(style: DeepReadonly<CellStyle>, wb: Workbook, zoom: number, scale = 1): { font: string; px: number } {
+  return fontCss(style.font ?? NO_FONT, wb, zoom, scale)
+}
+const NO_FONT: FontStyle = Object.freeze({})
+interface CssFont { zoom: number; scale: number; theme: object; def: object; css: { font: string; px: number } }
+/** The last answer per font (fonts are never changed in place): most cells of a frame share a few. */
+const cssFonts = new WeakMap<object, CssFont>()
+export function fontCss(f: DeepReadonly<FontStyle>, wb: Workbook, zoom: number, scale = 1): { font: string; px: number } {
+  const theme = wb.theme, def = wb.props.defaultFont, hit = cssFonts.get(f)
+  if (hit && hit.zoom === zoom && hit.scale === scale && hit.theme === theme && hit.def === def) return hit.css
+  const pt = f.size ?? def.size
   const px = fontPx(pt, zoom) * scale * (f.vertAlign ? 0.75 : 1)
-  return { font: `${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${px.toFixed(2)}px ${fontFamily(f.name, wb.props.defaultFont.name)}`, px }
+  const css = { font: `${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${px.toFixed(2)}px ${fontFamily(fontNameOf(f, theme), def.name)}`, px }
+  cssFonts.set(f, { zoom, scale, theme, def, css })
+  return css
+}
+
+/** Colour of text without one: the default font's, else the sheet's ink, readable on the cell's own fill. */
+export function autoInk(st: DeepReadonly<CellStyle>, wb: Workbook, theme: Pick<Theme, 'text'>, cfFill?: string): string {
+  const own = wb.color(wb.props.defaultFont.color)
+  if (!own && theme.text === '#000000') return theme.text
+  if (own && own.toUpperCase() !== '#000000') return own
+  const fill = cfFill ?? mainColor(st.fill)
+  return fill && /^#[0-9a-f]{6}/i.test(fill) && theme.text.toUpperCase() !== '#000000' && !isDark(fill) ? '#000000' : theme.text
+}
+
+/**
+ * A text colour as shown: the theme's two dark text colours stand for "text on the sheet", so on the
+ * dark grid, without a fill behind them, they are drawn light. Every other colour is kept.
+ */
+export function shownInk(color: string, st: DeepReadonly<CellStyle>, wb: Workbook, theme: Pick<Theme, 'text'>, cfFill?: string): string {
+  if (theme.text === '#000000' || theme.text.toUpperCase() === '#000000' || cfFill || mainColor(st.fill)) return color
+  const { dk1, dk2 } = wb.theme.colors, c = color.toUpperCase()
+  return c === dk2.toUpperCase() ? (isDark(dk2) ? tintColor(dk2, 0.6) : color) : c === dk1.toUpperCase() ? theme.text : color
 }
 
 const wrapCache = new Map<string, string[]>()
@@ -182,7 +216,7 @@ export function wrapLines(ctx: CanvasRenderingContext2D, font: string, text: str
 // ---------------------------------------------------------------------------
 
 export function effectiveStyle(wb: Workbook, sheet: Sheet, row: number, col: number, cf: CfResult | null, look: TableLook | null = null): CellStyle {
-  const own = wb.styles.get(sheet.styleIdAt(row, col))
+  const own = wb.shownStyle(sheet.styleIdAt(row, col)) as CellStyle
   const base = look ? overTable(look(row, col), own) : own
   return cf?.style ? mergeStyle(base, cf.style) : base
 }
@@ -209,6 +243,25 @@ function dashFor(style: BorderEdge['style']): number[] {
     case 'dashDotDot': case 'mediumDashDotDot': return [6, 2, 2, 2, 2, 2]
     default: return []
   }
+}
+
+/** Draw a diagonal border from corner to corner. */
+function strokeDiagonal(ctx: CanvasRenderingContext2D, e: BorderEdge, x1: number, y1: number, x2: number, y2: number, zoom: number): void {
+  ctx.strokeStyle = e.color ?? autoBorderColor
+  ctx.lineWidth = e.style === 'double' ? 1 : lineWidthFor(e.style, zoom)
+  ctx.setLineDash(dashFor(e.style))
+  ctx.beginPath()
+  for (const d of e.style === 'double' ? [-1.5, 1.5] : [0]) { ctx.moveTo(x1, y1 + d); ctx.lineTo(x2, y2 + d) }
+  ctx.stroke()
+  ctx.setLineDash([])
+}
+export function drawDiagonals(ctx: CanvasRenderingContext2D, b: DeepReadonly<NonNullable<CellStyle['border']>>, x: number, y: number, w: number, h: number, zoom: number): void {
+  if (!b.diagonal) return
+  ctx.save()
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip()
+  if (b.diagonalDown) strokeDiagonal(ctx, b.diagonal, x, y, x + w, y + h, zoom)
+  if (b.diagonalUp || !b.diagonalDown) strokeDiagonal(ctx, b.diagonal, x, y + h, x + w, y, zoom)
+  ctx.restore()
 }
 
 /** Draw one border edge along a pixel line. Horizontal when y1 === y2. */
@@ -363,7 +416,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
 
   const window: RangeAddress = { start: { row: r0, col: c0 }, end: { row: r1, col: c1 } }
   const useCf = !cf.empty && cf.relevant(window)
-  const look = tableLook(sheet, window, g.rows)
+  const look = tableLook(sheet, window, g.rows, wb.theme.colors)
   const cfAt = (r: number, c: number) => (useCf ? cf.evaluate(r, c) : null)
 
   // merges in view
@@ -395,6 +448,8 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
     return cfCache.get(k)!
   }
 
+  const paint = (f: Paint, x: number, y: number, w: number, h: number) => drawPaint(ctx, f, x, y, w, h, theme.bg)
+
   // 1. fills
   for (const r of rows) {
     const y = ys.get(r)!
@@ -403,11 +458,8 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
       if (inMerge(r, c)) continue
       const res = cfFor(r, c)
       const st = effectiveStyle(wb, sheet, r, c, res, look)
-      const fill = res?.fill ?? st.fill?.color
-      if (fill) {
-        ctx.fillStyle = fill
-        ctx.fillRect(xs.get(c)!, y, g.cols.size(c), h)
-      }
+      const fill = res?.fill ?? (st.fill ? paintOf(st.fill, theme.text) : null)
+      if (fill) paint(fill, xs.get(c)!, y, g.cols.size(c), h)
     }
   }
 
@@ -433,11 +485,8 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
         if (inMerge(r, c)) continue
         const res = cfFor(r, c)
         const st = effectiveStyle(wb, sheet, r, c, res, look)
-        const fill = res?.fill ?? st.fill?.color
-        if (fill) {
-          ctx.fillStyle = fill
-          ctx.fillRect(xs.get(c)!, y, g.cols.size(c), h)
-        }
+        const fill = res?.fill ?? (st.fill ? paintOf(st.fill, theme.text) : null)
+        if (fill) paint(fill, xs.get(c)!, y, g.cols.size(c), h)
       }
     }
   }
@@ -447,8 +496,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
     const rr = mergeRect(vp, m.range, pane)
     const res = cfFor(m.range.start.row, m.range.start.col)
     const st = effectiveStyle(wb, sheet, m.range.start.row, m.range.start.col, res)
-    ctx.fillStyle = res?.fill ?? st.fill?.color ?? theme.bg
-    ctx.fillRect(rr.x, rr.y, rr.w - 1, rr.h - 1)
+    paint(res?.fill ?? paintOf(st.fill, theme.text) ?? theme.bg, rr.x, rr.y, rr.w - 1, rr.h - 1)
   }
 
   // 3b. in-cell sparklines (behind text, like Excel)
@@ -520,7 +568,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
     for (const c of bCols) {
       const sid = sheet.styleIdAt(r, c)
       if (!sid) continue
-      const b = wb.styles.get(sid).border
+      const b = wb.shownStyle(sid).border
       if (!b) continue
       const w = g.cols.size(c)
       if (w <= 0) continue
@@ -530,17 +578,18 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
       if (b.bottom && (!m || r === m.end.row)) strokeEdge(ctx, b.bottom, x - 1, y + h - 1, x + w, y + h - 1, zoom)
       if (b.left && (!m || c === m.start.col)) strokeEdge(ctx, b.left, x - 1, y - 1, x - 1, y + h, zoom)
       if (b.right && (!m || c === m.end.col)) strokeEdge(ctx, b.right, x + w - 1, y - 1, x + w - 1, y + h, zoom)
-      if (b.diagonal) strokeEdge(ctx, b.diagonal, x, y + h - 1, x + w - 1, y + h - 1, zoom)
+      if (b.diagonal && !m) drawDiagonals(ctx, b, x, y, w - 1, h - 1, zoom)
     }
   }
   // merged blocks: draw perimeter borders from anchor style when constituents have none
   for (const m of merges) {
-    const st = wb.styles.get(sheet.styleIdAt(m.range.start.row, m.range.start.col))
+    const st = wb.shownStyle(sheet.styleIdAt(m.range.start.row, m.range.start.col))
     const b = st.border
     if (!b) continue
     const rr = mergeRect(vp, m.range, pane)
     if (b.top) strokeEdge(ctx, b.top, rr.x - 1, rr.y - 1, rr.x + rr.w, rr.y - 1, zoom)
     if (b.left) strokeEdge(ctx, b.left, rr.x - 1, rr.y - 1, rr.x - 1, rr.y + rr.h, zoom)
+    drawDiagonals(ctx, b, rr.x, rr.y, rr.w - 1, rr.h - 1, zoom)
   }
 
   // 7. indicators: comments, filter buttons
@@ -669,7 +718,9 @@ function drawCellText(
   if (res?.hideValue) text = ''
   const pad = Math.max(2, Math.round(3 * zoom))
   const isLink = sheet.hyperlinks.has(cellKey(row, col))
-  const color = fv.color ?? st.font?.color ?? (isLink ? theme.link : theme.text)
+  const color = fv.color ?? (st.font?.color && shownInk(st.font.color, st, wb, theme, res?.fill)) ?? (isLink ? theme.link : autoInk(st, wb, theme, res?.fill))
+  // Formatting inside the text, unless a number format shows something else than the text.
+  const runs = st.rich && text === cell.value ? runsOf(st, cell.value, cell.formula) : undefined
   const underline = st.font?.underline ?? (isLink ? 'single' : undefined)
   let { font, px } = cssFont(st, wb, zoom)
   const wrap = !!al.wrapText || al.horizontal === 'justify' || al.horizontal === 'distributed'
@@ -715,6 +766,11 @@ function drawCellText(
   const availW = rc.w - pad * 2 - indent - iconW
   ctx.fillStyle = color
   ctx.textBaseline = 'alphabetic'
+
+  if (runs) {
+    drawRuns(ctx, p, { row, st, runs, text, rc, ink: isLink ? theme.link : autoInk(st, wb, theme, res?.fill), cfFill: res?.fill, halign, valign, wrap, rotation, indent, pad, iconW, availW, isMerge, visible, fill: h === 'fill', link: isLink, spill })
+    return
+  }
 
   if (al.shrinkToFit && !wrap) {
     const tw = measure(ctx, font, text)
@@ -798,8 +854,31 @@ function drawCellText(
   // Overflow region for non-numeric text
   let left = rc.x
   let right = rc.x + rc.w
-  const overflows = tw > availW && !isNumber && !isMerge && h !== 'fill' && textCols.length > 0
-  if (overflows) {
+  if (tw > availW && !isNumber && !isMerge && h !== 'fill' && textCols.length > 0) {
+    [left, right] = spill(tw)
+    ctx.fillStyle = color
+    ctx.font = font
+  } else if (!visible) return
+
+  let tx: number
+  if (halign === 'right') tx = rc.x + rc.w - pad - tw - indent
+  else if (halign === 'center') tx = rc.x + (rc.w - tw) / 2
+  else tx = rc.x + pad + indent + iconW
+  const needsClip = tw > right - left - pad * 2 || baseY - px < rc.y || isMerge
+  if (needsClip) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(left, rc.y, right - left - 1, rc.h - 1)
+    ctx.clip()
+  }
+  const vshift = st.font?.vertAlign === 'superscript' ? -px * 0.4 : st.font?.vertAlign === 'subscript' ? px * 0.2 : 0
+  ctx.fillText(text, tx, baseY + vshift)
+  decorate(ctx, st, underline, tx, baseY + vshift, tw, px, color)
+  if (needsClip) ctx.restore()
+
+  /** The room text of width `tw` gets: its cell and the empty ones next to it, whose gridlines go. */
+  function spill(tw: number): [number, number] {
+    let left = rc.x, right = rc.x + rc.w
     const needR = halign === 'left' ? tw - availW : halign === 'center' ? (tw - availW) / 2 : 0
     const needL = halign === 'right' ? tw - availW : halign === 'center' ? (tw - availW) / 2 : 0
     let j = ci + 1
@@ -825,32 +904,85 @@ function drawCellText(
         const cw = g.cols.size(c)
         if (c === col || cx + cw <= left || cx >= right) continue
         const nst = effectiveStyle(wb, sheet, row, c, null, look)
-        ctx.fillStyle = nst.fill?.color ?? theme.bg
+        ctx.fillStyle = mainColor(nst.fill) ?? theme.bg
         // cover the vertical gridline to the left of this neighbour
         if (cx > left) ctx.fillRect(cx - 1, rc.y, 1, rc.h - 1)
         if (cx + cw < right) ctx.fillRect(cx + cw - 1, rc.y, 1, rc.h - 1)
       }
       ctx.restore()
-      ctx.fillStyle = color
-      ctx.font = font
     }
-  } else if (!visible) return
+    return [left, right]
+  }
+}
 
-  let tx: number
-  if (halign === 'right') tx = rc.x + rc.w - pad - tw - indent
-  else if (halign === 'center') tx = rc.x + (rc.w - tw) / 2
-  else tx = rc.x + pad + indent + iconW
-  const needsClip = tw > right - left - pad * 2 || baseY - px < rc.y || isMerge
-  if (needsClip) {
-    ctx.save()
-    ctx.beginPath()
+interface RunsJob {
+  row: number; st: CellStyle; runs: Runs; text: string; rc: Rect; /** Colour of text without one. */ ink: string; cfFill?: string; halign: 'left' | 'right' | 'center'; valign: string
+  wrap: boolean; rotation: number; indent: number; pad: number; iconW: number; availW: number; isMerge: boolean; visible: boolean; fill: boolean; link: boolean
+  spill: (tw: number) => [number, number]
+}
+
+/** Text with formatting inside it: the same placement as plain text, piece by piece. */
+function drawRuns(ctx: CanvasRenderingContext2D, p: RenderParams, j: RunsJob): void {
+  const { rc, st, pad } = j, { wb, theme } = p, zoom = p.vp.geom.zoom
+  const lay = (maxW: number | null, scale = 1): RichBlock => layoutRuns(j.text, j.runs, st.font, wb, zoom, scale, fontCss, (f, t) => measure(ctx, f, t), maxW, maxW === null)
+  let block = lay(j.wrap && !j.rotation ? Math.max(4, j.availW) : null)
+  if (st.alignment?.shrinkToFit && !j.wrap && block.w > j.availW && block.w > 0) block = lay(null, Math.max(0.3, j.availW / block.w))
+  const drawLine = (line: RichBlock['lines'][number], x: number, y: number) => {
+    for (const s of line.pieces) {
+      const c = s.look.color ? shownInk(s.look.color, st, wb, theme, j.cfFill) : j.ink
+      ctx.font = s.font
+      ctx.fillStyle = c
+      const dy = s.look.vertAlign === 'superscript' ? -s.full * 0.33 : s.look.vertAlign === 'subscript' ? s.full * 0.14 : 0
+      ctx.fillText(s.text, x + s.x, y + dy)
+      decorate(ctx, { font: s.look as FontStyle }, s.look.underline ?? (j.link ? 'single' : undefined), x + s.x, y + dy, s.w, s.px, c)
+    }
+  }
+  const middle = j.valign === 'middle' || j.valign === 'justify' || j.valign === 'distributed'
+  ctx.save()
+  ctx.beginPath()
+  if (j.rotation) {
+    ctx.rect(rc.x, rc.y, rc.w - 1, rc.h - 1)
+    ctx.clip()
+    if (j.rotation === 255) {
+      const chars = block.lines.flatMap((l) => l.pieces.flatMap((s) => [...s.text].map((ch) => ({ ch, s }))))
+      const total = chars.reduce((n, c) => n + c.s.full * 1.15, 0)
+      let y = j.valign === 'top' ? rc.y : middle ? rc.y + (rc.h - total) / 2 : rc.y + rc.h - total - pad
+      ctx.textAlign = 'center'
+      for (const { ch, s } of chars) {
+        ctx.font = s.font
+        ctx.fillStyle = s.look.color ? shownInk(s.look.color, st, wb, theme, j.cfFill) : j.ink
+        ctx.fillText(ch, rc.x + rc.w / 2, y + s.full)
+        y += s.full * 1.15
+      }
+      ctx.textAlign = 'left'
+    } else {
+      const deg = j.rotation > 90 ? -(j.rotation - 90) : j.rotation
+      ctx.translate(rc.x + rc.w / 2, rc.y + rc.h / 2)
+      ctx.rotate((-deg * Math.PI) / 180)
+      for (const l of block.lines) drawLine(l, -l.w / 2, l.px * 0.36)
+    }
+  } else if (j.wrap) {
+    ctx.rect(rc.x, rc.y, rc.w - 1, rc.h - 1)
+    ctx.clip()
+    let y = j.valign === 'top' ? rc.y + pad / 2 : middle ? rc.y + (rc.h - block.h) / 2 : rc.y + rc.h - block.h - pad / 2
+    for (const l of block.lines) {
+      drawLine(l, j.halign === 'right' ? rc.x + rc.w - pad - l.w - j.indent : j.halign === 'center' ? rc.x + (rc.w - l.w) / 2 : rc.x + pad + j.indent + j.iconW, y + l.px * 0.97)
+      y += l.px * 1.2
+    }
+  } else {
+    const l = block.lines[0]
+    let left = rc.x, right = rc.x + rc.w
+    if (l.w > j.availW && !j.isMerge && !j.fill && !st.alignment?.shrinkToFit) [left, right] = j.spill(l.w)
+    else if (!j.visible) { ctx.restore(); return }
+    const y = j.valign === 'top' ? rc.y + pad / 2 + l.px * 0.95 : middle ? rc.y + rc.h / 2 + l.px * 0.36 : rc.y + rc.h - Math.max(3, Math.round(4 * zoom))
     ctx.rect(left, rc.y, right - left - 1, rc.h - 1)
     ctx.clip()
+    const n = j.fill ? Math.max(1, Math.floor(j.availW / (l.w || 1))) : 1
+    const x = j.halign === 'right' ? rc.x + rc.w - pad - l.w * n - j.indent : j.halign === 'center' ? rc.x + (rc.w - l.w * n) / 2 : rc.x + pad + j.indent + j.iconW
+    for (let i = 0; i < n; i++) drawLine(l, x + i * l.w, y)
   }
-  const vshift = st.font?.vertAlign === 'superscript' ? -px * 0.4 : st.font?.vertAlign === 'subscript' ? px * 0.2 : 0
-  ctx.fillText(text, tx, baseY + vshift)
-  decorate(ctx, st, underline, tx, baseY + vshift, tw, px, color)
-  if (needsClip) ctx.restore()
+  ctx.restore()
+  ctx.fillStyle = theme.text
 }
 
 function decorate(ctx: CanvasRenderingContext2D, st: CellStyle, underline: string | undefined, x: number, y: number, w: number, px: number, color: string): void {

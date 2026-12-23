@@ -82,6 +82,36 @@ describe('DocumentHost in a real worker', { timeout: 120_000 }, () => {
     expect(back.getValue(ROWS, 0)).toBeNull()
   })
 
+  it('formatted text, cell styles, gradients and themes go through the worker and into the file', async () => {
+    host = await startRealHost()
+    const { client } = host, view = client.view, id = view.sheets[0].id
+    client.setViewport(id, 0, 40, 0, 10)
+    const at = (row: number) => view.styles.get(view.getSheet(id)!.styleIdAt(row, 0))
+    const range = (row: number) => ({ start: { row, col: 0 }, end: { row, col: 0 } })
+    cmd.setCellRich(view, id, 0, 0, 'H2O', [{ at: 0 }, { at: 1, font: { vertAlign: 'subscript', color: 'theme:accent1' } }, { at: 2 }])
+    cmd.applyCellStyle(view, id, [range(1)], 'Accent1')
+    cmd.formatRange(view, id, range(2), { fill: { gradient: { type: 'linear', degree: 90, stops: [{ position: 0, color: '#FFFFFF' }, { position: 1, color: 'theme:accent1' }] } } })
+    cmd.createCellStyle(view, { name: 'Mine', style: { font: { bold: true } }, parts: ['font'] })
+    cmd.setThemeColors(view, 'Own', { ...view.theme.colors, accent1: '#102030' })
+    await until(() => view.theme.colors.accent1 === '#102030' && !!at(2).fill?.gradient && !!view.props.cellStyles, 10_000, 'results')
+    expect(host.errors).toEqual([])
+    expect(cmd.cellRuns(view, id, 0, 0)?.[1].font?.vertAlign).toBe('subscript')
+    expect(at(1).named).toBe('Accent1')
+    expect(view.shownStyle(view.getSheet(id)!.styleIdAt(1, 0)).fill?.color).toBe('#102030')
+    cmd.modifyCellStyle(view, 'Accent1', { style: { fill: { color: 'theme:accent1' }, font: { italic: true } } })
+    await until(() => !!at(1).font?.italic, 10_000, 'cells follow their style')
+    view.undo()
+    await until(() => !at(1).font?.italic, 10_000, 'undo')
+    const snap = await client.saveSnapshot()
+    const back = await writeAndRead(snap.request), s = back.sheets[0]
+    await client.saveDone(snap.jobId, true, { epoch: snap.epoch })
+    expect(back.theme.colors.accent1).toBe('#102030')
+    expect(back.styles.get(s.styleIdAt(0, 0)).rich?.runs).toHaveLength(3)
+    expect(back.styles.get(s.styleIdAt(1, 0)).named).toBe('Accent1')
+    expect(back.styles.get(s.styleIdAt(2, 0)).fill?.gradient?.stops).toHaveLength(2)
+    expect(back.props.cellStyles?.some((x) => x.name === 'Mine')).toBe(true)
+  })
+
   it('keeps content the app does not model: it never leaves the worker, and is saved from there', async () => {
     host = await startRealHost()
     const { client } = host

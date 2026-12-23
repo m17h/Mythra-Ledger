@@ -17,7 +17,8 @@ import { applyAutoFilter, detectFilterRange } from '../filter/logic'
 import { checkValidation, listValues, validationAt } from '../grid/validation'
 import { selectionStats } from '../statusbar/selectionStats'
 import { formatCellValue } from '@core/format'
-import { styleToCss, toHTML, toTSV, type HtmlCell } from '../clipboard/format'
+import { runsToHtml, styleToCss, toHTML, toTSV, type HtmlCell } from '../clipboard/format'
+import { runsOf } from '@core/model/richText'
 import { resolveChartData } from '@core/charts/data'
 import { chartFromRange, recommendType, type SeriesLayout } from '@core/charts/fromRange'
 import { measureColumnWidthsWith, offscreenMeasure } from '../grid/measure'
@@ -228,7 +229,7 @@ export function copyPayload(wb: Workbook, sheet: Sheet, range: RangeAddress, onl
     for (let c = range.start.col; c <= range.end.col; c++) {
       if (sheet.hiddenCols.has(c) || (colSet && !colSet.has(c))) continue
       const cell = sheet.cells.peek(r * MAX_COLS + c)
-      const st = wb.styles.get(sheet.styleIdAt(r, c))
+      const st = wb.shownStyle(sheet.styleIdAt(r, c))
       let text = ''
       if (cell) {
         try {
@@ -239,7 +240,8 @@ export function copyPayload(wb: Workbook, sheet: Sheet, range: RangeAddress, onl
       }
       row.push(text)
       const m = sheet.mergeAt(r, c)
-      const hc: HtmlCell = { text, css: styleToCss(st) || undefined }
+      const runs = cell && runsOf(st, cell.value, cell.formula)
+      const hc: HtmlCell = runs ? { text, css: styleToCss({ ...st, font: undefined }) || undefined, runs: runsToHtml(text, runs, st.font, wb.props.defaultFont) } : { text, css: styleToCss(st) || undefined }
       if (m && m.start.row === r && m.start.col === c) {
         hc.colspan = Math.min(m.end.col, range.end.col) - c + 1
         hc.rowspan = Math.min(m.end.row, range.end.row) - r + 1
@@ -328,16 +330,16 @@ export function autofitColumnTexts(wb: Workbook, sheet: Sheet, from: number, to:
 }
 const lineLen = (t: string) => Math.max(...t.split('\n').map((l) => l.length))
 
-/** Cells of rows [from, to] for AutoFit row height (text only where it wraps). */
-export function autofitRowCells(wb: Workbook, sheet: Sheet, from: number, to: number): { row: number; col: number; styleId: number; wrapText?: string }[] {
-  const out: { row: number; col: number; styleId: number; wrapText?: string }[] = []
+/** Cells of rows [from, to] for AutoFit row height (text only where it wraps or has formatting inside). */
+export function autofitRowCells(wb: Workbook, sheet: Sheet, from: number, to: number): { row: number; col: number; styleId: number; text?: string }[] {
+  const out: { row: number; col: number; styleId: number; text?: string }[] = []
   const used = sheet.usedRange()
   if (!used) return out
   for (const [a, cell] of sheet.cellsInRange({ start: { row: from, col: used.start.col }, end: { row: to, col: used.end.col } })) {
     const st = wb.styles.get(cell.styleId)
-    const e: { row: number; col: number; styleId: number; wrapText?: string } = { row: a.row, col: a.col, styleId: cell.styleId ?? 0 }
-    if (st.alignment?.wrapText && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(a.row, a.col)) {
-      try { e.wrapText = formatCellValue(cell.value, st.numberFormat).text } catch { e.wrapText = String(cell.value ?? '') }
+    const e: { row: number; col: number; styleId: number; text?: string } = { row: a.row, col: a.col, styleId: cell.styleId ?? 0 }
+    if ((st.alignment?.wrapText || st.rich) && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(a.row, a.col)) {
+      try { e.text = formatCellValue(cell.value, st.numberFormat).text } catch { e.text = String(cell.value ?? '') }
     }
     out.push(e)
   }

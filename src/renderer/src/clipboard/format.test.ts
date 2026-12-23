@@ -43,6 +43,21 @@ describe('HTML tables', () => {
     expect(t.cells[1][0]).toBeNull()
     expect(t.cells[1][1]!.text).toBe('C')
   })
+  it('reads parts of a text with their own font, from Excel and from elsewhere', () => {
+    const excel = parseHTMLTable(`<style><!--.xl65{font-size:11.0pt;font-family:Calibri;color:black}
+      .font5{color:red;font-size:11.0pt;font-weight:700;font-family:Calibri}.font6{color:black;font-size:11.0pt;font-family:Calibri}--></style>
+      <table><tr><td class=xl65>one <font class="font5">two</font><font class="font6"> three</font></td></tr></table>`)!.cells[0][0]!
+    expect(excel.text).toBe('one two three')
+    expect(excel.runs!.map((r) => r.at)).toEqual([0, 4, 7])
+    expect(excel.runs![1].font).toMatchObject({ bold: true, color: '#FF0000' })
+    expect(excel.runs![2].font?.bold).toBeFalsy()
+    const web = parseHTMLTable('<table><tr><td>H<sub>2</sub>O <b>is <i>wet</i></b></td><td><b>all</b></td></tr></table>')!.cells[0]
+    expect(web[0]!.text).toBe('H2O is wet')
+    expect(web[0]!.runs!.map((r) => [r.at, r.font])).toMatchObject([[0, {}], [1, { vertAlign: 'subscript' }], [2, {}], [4, { bold: true }], [7, { bold: true, italic: true }]])
+    // One look for the whole text is the look of the cell.
+    expect(web[1]).toMatchObject({ style: { font: { bold: true } } })
+    expect(web[1]!.runs).toBeUndefined()
+  })
   it('returns null without a table and builds HTML', () => {
     expect(parseHTMLTable('<p>hi</p>')).toBeNull()
     expect(toHTML([[{ text: 'a<b', css: 'font-weight:bold' }]])).toContain('a&lt;b')

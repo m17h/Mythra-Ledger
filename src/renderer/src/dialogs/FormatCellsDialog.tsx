@@ -7,8 +7,12 @@ import type { BorderEdge, BorderStyle, CellStyle } from '@core/model/types'
 import { formatCellValue } from '@core/format'
 import { Field, Modal } from './Modal'
 import { ctx, formatSelection } from '../commands/actions'
-import { ColorPalette, STANDARD_COLORS } from '../toolbar/controls'
-import type { DialogState } from '../state/ui'
+import { ColorField } from '../toolbar/ColorPalette'
+import { familyOf, fontLabel, fontOptions, fontPatch } from '../toolbar/fonts'
+import { FillTab } from './FillTab'
+import { applyEditFont } from '../editing/richEdit'
+import { editingFont } from '../editing/editState'
+import { useUi, type DialogState } from '../state/ui'
 
 type Tab = NonNullable<Extract<DialogState, { type: 'formatCells' }>['tab']>
 
@@ -33,28 +37,43 @@ function categoryOf(fmt: string): string {
 }
 
 const BORDER_STYLES: BorderStyle[] = ['hair', 'dotted', 'dashDotDot', 'dashDot', 'dashed', 'thin', 'mediumDashDotDot', 'slantDashDot', 'mediumDashDot', 'mediumDashed', 'medium', 'thick', 'double']
-type EdgeKey = 'top' | 'bottom' | 'left' | 'right' | 'insideH' | 'insideV' | 'diagonal'
+type EdgeKey = 'top' | 'bottom' | 'left' | 'right' | 'insideH' | 'insideV' | 'up' | 'down'
 type EdgeState = BorderEdge | null | undefined // undefined = unchanged, null = remove
 
-const FONTS = ['Calibri', 'Aptos', 'Arial', 'Cambria', 'Consolas', 'Courier New', 'Georgia', 'Helvetica', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana']
+const UNCHANGED: Record<EdgeKey, EdgeState> = { top: undefined, bottom: undefined, left: undefined, right: undefined, insideH: undefined, insideV: undefined, up: undefined, down: undefined }
+const NO_FONT: CellStyle['font'] = { name: undefined, scheme: undefined, size: undefined, bold: undefined, italic: undefined, underline: undefined, strike: undefined, color: undefined, vertAlign: undefined }
 
-export function FormatCellsDialog({ tab: initialTab }: { tab?: Tab }): React.JSX.Element {
+export interface FormatCellsProps {
+  tab?: Tab
+  /** Format this instead of the selected cells (the format of a cell style); the result goes to `onApply`. */
+  base?: CellStyle
+  onApply?: (style: CellStyle) => void | boolean
+  /** Only these tabs. */
+  parts?: Tab[]
+  /** Return false to keep the dialog's place open. */
+  onCancel?: () => void | boolean
+}
+
+export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCancel, parts }: FormatCellsProps): React.JSX.Element {
   const { wb, sheet, sheetId, sel } = ctx()
+  // While text is edited, only the font of the characters selected there.
+  const [textFont] = useState(() => (given ? null : editingFont(useUi.getState().editing)))
   const a = sel.active
-  const base = wb.styles.get(sheet.styleIdAt(a.row, a.col))
+  const base = given ?? (textFont ? { font: textFont } : wb.styles.get(sheet.styleIdAt(a.row, a.col)))
   const sample = sheet.getValue(a.row, a.col)
-  const [tab, setTab] = useState<Tab>(initialTab ?? 'number')
+  const [tab, setTab] = useState<Tab>(textFont ? 'font' : initialTab ?? 'number')
   const [patch, setPatch] = useState<CellStyle>({})
-  const merged = useMemo((): CellStyle => ({ ...base, ...patch, font: { ...base.font, ...patch.font }, alignment: { ...base.alignment, ...patch.alignment }, fill: patch.fill === undefined ? base.fill : patch.fill, protection: { ...base.protection, ...patch.protection } }), [base, patch])
+  const merged = useMemo((): CellStyle => ({ ...base, ...patch, font: { ...base.font, ...patch.font }, alignment: { ...base.alignment, ...patch.alignment }, fill: 'fill' in patch ? patch.fill : (base.fill as CellStyle['fill']), protection: { ...base.protection, ...patch.protection } }), [base, patch])
   const fmt = patch.numberFormat ?? base.numberFormat ?? 'General'
   const [cat, setCat] = useState(categoryOf(fmt))
   const [mergeCells, setMergeCells] = useState<boolean | undefined>(undefined)
-  const [edges, setEdges] = useState<Record<EdgeKey, EdgeState>>({ top: undefined, bottom: undefined, left: undefined, right: undefined, insideH: undefined, insideV: undefined, diagonal: undefined })
+  const [edges, setEdges] = useState(UNCHANGED)
   const [lineStyle, setLineStyle] = useState<BorderStyle>('thin')
-  const [lineColor, setLineColor] = useState('#000000')
-  const multi = sel.ranges.some((r) => r.start.row !== r.end.row || r.start.col !== r.end.col)
+  const [lineColor, setLineColor] = useState<string | undefined>(undefined)
+  const multi = !given && sel.ranges.some((r) => r.start.row !== r.end.row || r.start.col !== r.end.col)
   const isMerged = !!sheet.mergeAt(a.row, a.col)
 
+  const [fontText, setFontText] = useState<string | null>(null)
   const set = (p: CellStyle) => setPatch((x) => ({ ...x, ...p, font: p.font ? { ...x.font, ...p.font } : x.font, alignment: p.alignment ? { ...x.alignment, ...p.alignment } : x.alignment, protection: p.protection ? { ...x.protection, ...p.protection } : x.protection }))
 
   const preview = useMemo(() => {
@@ -66,7 +85,22 @@ export function FormatCellsDialog({ tab: initialTab }: { tab?: Tab }): React.JSX
     }
   }, [sample, fmt, cat])
 
+  const upOn = () => edgeOn('up'), downOn = () => edgeOn('down')
+  /** Both diagonals share one line. */
+  const diagonal = (): CellStyle['border'] => {
+    if (!upOn() && !downOn()) return { diagonal: undefined }
+    return { diagonal: (edges.up || edges.down || base.border?.diagonal) as BorderEdge, diagonalUp: upOn() || undefined, diagonalDown: downOn() || undefined }
+  }
+
   const apply = () => {
+    if (textFont) return applyEditFont(patch.font ?? {})
+    if (onApply) {
+      const border: NonNullable<CellStyle['border']> = { ...base.border }
+      for (const k of ['top', 'bottom', 'left', 'right'] as const) if (edges[k] !== undefined) border[k] = edges[k] ?? undefined
+      if (edges.up !== undefined || edges.down !== undefined) Object.assign(border, { diagonalUp: undefined, diagonalDown: undefined }, diagonal())
+      const { named: _n, rich: _r, ...style } = { ...merged, border } as CellStyle
+      return onApply(JSON.parse(JSON.stringify(style)) as CellStyle)
+    }
     wb.transact('Format cells', () => {
       if (Object.keys(patch).length) formatSelection(patch)
       if (mergeCells !== undefined) {
@@ -89,7 +123,7 @@ export function FormatCellsDialog({ tab: initialTab }: { tab?: Tab }): React.JSX
         if (edges.insideV !== undefined)
           for (let col = r.start.col; col < r.end.col; col++)
             cmd.formatRange(wb, sheetId, { start: { row: r.start.row, col }, end: { row: r.end.row, col } }, { border: { right: edges.insideV ?? undefined } as CellStyle['border'] })
-        if (edges.diagonal !== undefined) cmd.formatRange(wb, sheetId, r, { border: { diagonal: edges.diagonal ?? undefined } as CellStyle['border'] })
+        if (edges.up !== undefined || edges.down !== undefined) cmd.formatRange(wb, sheetId, r, { border: diagonal() })
       }
     })
   }
@@ -98,23 +132,27 @@ export function FormatCellsDialog({ tab: initialTab }: { tab?: Tab }): React.JSX
     const e = edges[k]
     if (e !== undefined) return !!e
     if (k === 'insideH' || k === 'insideV') return false
+    if (k === 'up') return !!base.border?.diagonal && (!!base.border.diagonalUp || !base.border.diagonalDown)
+    if (k === 'down') return !!base.border?.diagonal && !!base.border.diagonalDown
     return !!base.border?.[k as 'top']
   }
   const toggleEdge = (k: EdgeKey) => setEdges((x) => ({ ...x, [k]: edgeOn(k) ? null : { style: lineStyle, color: lineColor } }))
   const presetEdges = (p: 'none' | 'outline' | 'inside') => {
     const e = { style: lineStyle, color: lineColor }
-    if (p === 'none') setEdges({ top: null, bottom: null, left: null, right: null, insideH: null, insideV: null, diagonal: null })
+    if (p === 'none') setEdges({ top: null, bottom: null, left: null, right: null, insideH: null, insideV: null, up: null, down: null })
     else if (p === 'outline') setEdges((x) => ({ ...x, top: e, bottom: e, left: e, right: e }))
     else setEdges((x) => ({ ...x, insideH: e, insideV: e }))
   }
 
-  const tabs: [Tab, string][] = [['number', 'Number'], ['alignment', 'Alignment'], ['font', 'Font'], ['border', 'Border'], ['fill', 'Fill'], ['protection', 'Protection']]
+  const tabs = ([['number', 'Number'], ['alignment', 'Alignment'], ['font', 'Font'], ['border', 'Border'], ['fill', 'Fill'], ['protection', 'Protection']] as [Tab, string][]).filter(([id]) => (textFont ? id === 'font' : !parts || parts.includes(id)))
   const al = merged.alignment ?? {}
   const f = merged.font ?? {}
-  const edgeCss = (k: EdgeKey) => (edgeOn(k) ? `2px solid ${(edges[k] as BorderEdge | undefined)?.color ?? base.border?.[k as 'top']?.color ?? '#000'}` : '1px dashed #ccc')
+  const edgeColor = (k: EdgeKey) => wb.color(((edges[k] ?? (k === 'up' || k === 'down' ? base.border?.diagonal : base.border?.[k as 'top'])) as BorderEdge | undefined)?.color) ?? '#000000'
+  const edgeCss = (k: EdgeKey) => (edgeOn(k) ? `2px solid ${edgeColor(k)}` : '1px dashed #ccc')
+  const edgeButton = (k: EdgeKey, label: string, cls = '') => <button type="button" className={`edge-btn ${cls}`} aria-pressed={edgeOn(k)} onClick={() => toggleEdge(k)}>{label}</button>
 
   return (
-    <Modal title="Format Cells" width={600} onOk={apply}>
+    <Modal title="Format Cells" width={600} onOk={apply} onCancel={onCancel}>
       <div className="tabs-row">
         {tabs.map(([id, label]) => (
           <button key={id} className={`tab ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>{label}</button>
@@ -168,15 +206,15 @@ export function FormatCellsDialog({ tab: initialTab }: { tab?: Tab }): React.JSX
             </Field>
             <label className="check"><input type="checkbox" checked={!!al.wrapText} onChange={(e) => set({ alignment: { wrapText: e.target.checked || undefined } })} /> Wrap text</label>
             <label className="check"><input type="checkbox" checked={!!al.shrinkToFit} onChange={(e) => set({ alignment: { shrinkToFit: e.target.checked || undefined } })} /> Shrink to fit</label>
-            <label className="check"><input type="checkbox" checked={mergeCells ?? isMerged} disabled={!multi && !isMerged} onChange={(e) => setMergeCells(e.target.checked)} /> Merge cells</label>
+            <label className="check"><input type="checkbox" checked={mergeCells ?? isMerged} disabled={!!given || (!multi && !isMerged)} onChange={(e) => setMergeCells(e.target.checked)} /> Merge cells</label>
             <label className="check"><input type="checkbox" checked={al.textRotation === 255} onChange={(e) => set({ alignment: { textRotation: e.target.checked ? 255 : undefined } })} /> Vertical text</label>
           </div>
         )}
         {tab === 'font' && (
           <div className="grid2">
             <Field label="Font:">
-              <input list="fc-fonts" value={f.name ?? wb.props.defaultFont.name} onChange={(e) => set({ font: { name: e.target.value } })} />
-              <datalist id="fc-fonts">{FONTS.map((n) => <option key={n} value={n} />)}</datalist>
+              <input list="fc-fonts" value={fontText ?? fontLabel(f, wb.theme, wb.props.defaultFont.name)} onChange={(e) => { setFontText(e.target.value); if (e.target.value.trim()) set({ font: { name: undefined, scheme: undefined, ...fontPatch(e.target.value) } }) }} onBlur={() => setFontText(null)} />
+              <datalist id="fc-fonts">{fontOptions(wb.theme).map((n) => <option key={n} value={n} />)}</datalist>
             </Field>
             <Field label="Size:">
               <input type="number" min={1} max={409} value={f.size ?? wb.props.defaultFont.size} onChange={(e) => set({ font: { size: +e.target.value || undefined } })} />
@@ -198,24 +236,20 @@ export function FormatCellsDialog({ tab: initialTab }: { tab?: Tab }): React.JSX
                 <option value="doubleAccounting">Double Accounting</option>
               </select>
             </Field>
-            <Field label="Color:">
-              <div className="swatch-row">
-                <button className={`cp-swatch auto ${!f.color ? 'active' : ''}`} title="Automatic" onClick={() => set({ font: { color: undefined } })}>A</button>
-                {['#000000', '#FFFFFF', '#7F7F7F', ...STANDARD_COLORS].map((c) => (
-                  <button key={c} className={`cp-swatch ${f.color === c ? 'active' : ''}`} style={{ background: c }} aria-label={c} onClick={() => set({ font: { color: c } })} />
-                ))}
-                <input type="color" aria-label="Custom font color" value={f.color ?? '#000000'} onChange={(e) => set({ font: { color: e.target.value.toUpperCase() } })} />
-              </div>
-            </Field>
+            <div className="field">
+              <span className="field-label">Color:</span>
+              <ColorField label="Font color" value={f.color} noneLabel="Automatic" onChange={(c) => set({ font: { color: c } })} />
+            </div>
             <div>
               <label className="check"><input type="checkbox" checked={!!f.strike} onChange={(e) => set({ font: { strike: e.target.checked || undefined } })} /> Strikethrough</label>
               <label className="check"><input type="checkbox" checked={f.vertAlign === 'superscript'} onChange={(e) => set({ font: { vertAlign: e.target.checked ? 'superscript' : undefined } })} /> Superscript</label>
               <label className="check"><input type="checkbox" checked={f.vertAlign === 'subscript'} onChange={(e) => set({ font: { vertAlign: e.target.checked ? 'subscript' : undefined } })} /> Subscript</label>
+              <button type="button" className="btn small" onClick={() => { setFontText(null); set({ font: NO_FONT }) }}>Normal font</button>
             </div>
             <fieldset className="box" style={{ gridColumn: '1 / span 2' }}>
               <legend>Preview</legend>
-              <div className="fc-sample" style={{ fontFamily: `"${f.name ?? wb.props.defaultFont.name}"`, fontSize: `${Math.min(36, f.size ?? 11)}pt`, fontWeight: f.bold ? 'bold' : undefined, fontStyle: f.italic ? 'italic' : undefined, textDecoration: [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].join(' ') || undefined, color: f.color }}>
-                AaBbCcYyZz
+              <div className="fc-sample" style={{ fontFamily: `"${familyOf(fontLabel(f, wb.theme, wb.props.defaultFont.name))}", sans-serif`, fontSize: `${Math.min(36, f.size ?? 11)}pt`, fontWeight: f.bold ? 'bold' : undefined, fontStyle: f.italic ? 'italic' : undefined, textDecoration: [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].join(' ') || undefined, color: wb.color(f.color) }}>
+                {f.vertAlign ? <>Aa{f.vertAlign === 'superscript' ? <sup>BbCc</sup> : <sub>BbCc</sub>}YyZz</> : 'AaBbCcYyZz'}
               </div>
             </fieldset>
           </div>
@@ -231,9 +265,10 @@ export function FormatCellsDialog({ tab: initialTab }: { tab?: Tab }): React.JSX
                   </div>
                 ))}
               </div>
-              <Field label="Color:">
-                <input type="color" value={lineColor} onChange={(e) => setLineColor(e.target.value.toUpperCase())} />
-              </Field>
+              <div className="field">
+                <span className="field-label">Color:</span>
+                <ColorField label="Line color" value={lineColor} noneLabel="Automatic" onChange={setLineColor} />
+              </div>
             </div>
             <div className="fc-border-right">
               <div className="row gap">
@@ -242,34 +277,33 @@ export function FormatCellsDialog({ tab: initialTab }: { tab?: Tab }): React.JSX
                 <button className="btn" disabled={!multi} onClick={() => presetEdges('inside')}>Inside</button>
               </div>
               <div className="border-preview">
-                <button className="edge-btn top" aria-pressed={edgeOn('top')} onClick={() => toggleEdge('top')}>Top</button>
+                {edgeButton('top', 'Top', 'top')}
                 <div className="row">
-                  <button className="edge-btn left" aria-pressed={edgeOn('left')} onClick={() => toggleEdge('left')}>Left</button>
+                  {edgeButton('left', 'Left', 'left')}
                   <div className="border-box" style={{ borderTop: edgeCss('top'), borderBottom: edgeCss('bottom'), borderLeft: edgeCss('left'), borderRight: edgeCss('right') }}>
+                    {(edgeOn('up') || edgeOn('down')) && (
+                      <svg className="border-diagonal" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                        {edgeOn('up') && <line x1="0" y1="100" x2="100" y2="0" stroke={edgeColor('up')} strokeWidth="2" vectorEffect="non-scaling-stroke" />}
+                        {edgeOn('down') && <line x1="0" y1="0" x2="100" y2="100" stroke={edgeColor('down')} strokeWidth="2" vectorEffect="non-scaling-stroke" />}
+                      </svg>
+                    )}
                     {multi && <div className="border-inside-h" style={{ borderTop: edgeCss('insideH') }} />}
                     {multi && <div className="border-inside-v" style={{ borderLeft: edgeCss('insideV') }} />}
                     <span>Text</span>
                   </div>
-                  <button className="edge-btn right" aria-pressed={edgeOn('right')} onClick={() => toggleEdge('right')}>Right</button>
+                  {edgeButton('right', 'Right', 'right')}
                 </div>
                 <div className="row gap">
-                  <button className="edge-btn bottom" aria-pressed={edgeOn('bottom')} onClick={() => toggleEdge('bottom')}>Bottom</button>
-                  {multi && <button className="edge-btn" aria-pressed={edgeOn('insideH')} onClick={() => toggleEdge('insideH')}>Inside H</button>}
-                  {multi && <button className="edge-btn" aria-pressed={edgeOn('insideV')} onClick={() => toggleEdge('insideV')}>Inside V</button>}
+                  {edgeButton('up', 'Diagonal up')}
+                  {edgeButton('bottom', 'Bottom', 'bottom')}
+                  {edgeButton('down', 'Diagonal down')}
                 </div>
+                {multi && <div className="row gap">{edgeButton('insideH', 'Inside H')}{edgeButton('insideV', 'Inside V')}</div>}
               </div>
             </div>
           </div>
         )}
-        {tab === 'fill' && (
-          <div className="fc-fill">
-            <ColorPalette noneLabel="No Color" onPick={(c) => setPatch((x) => ({ ...x, fill: c ? { color: c } : undefined }))} />
-            <fieldset className="box">
-              <legend>Sample</legend>
-              <div className="fc-fill-sample" style={{ background: merged.fill?.color ?? '#fff' }} />
-            </fieldset>
-          </div>
-        )}
+        {tab === 'fill' && <FillTab fill={merged.fill} onChange={(fill) => setPatch((x) => ({ ...x, fill }))} />}
         {tab === 'protection' && (
           <div>
             <label className="check block"><input type="checkbox" checked={merged.protection?.locked !== false} onChange={(e) => set({ protection: { locked: e.target.checked ? undefined : false } })} /> Locked</label>

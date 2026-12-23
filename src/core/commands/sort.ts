@@ -68,7 +68,7 @@ function keyColumn(wb: Workbook, sheet: Sheet, body: RangeAddress, axis: 'row' |
     for (let i = 0; inBody && i < n; i++) {
       const r = axis === 'row' ? top + i : k.col
       const c = axis === 'row' ? k.col : top + i
-      const hit = k.by === 'icon' ? iconMatches(l.icon(r, c), k.icon ?? { set: '' }) : sameColor(k.by === 'cellColor' ? l.fill(r, c) : l.font(r, c), k.color)
+      const hit = k.by === 'icon' ? iconMatches(l.icon(r, c), k.icon ?? { set: '' }) : sameColor(k.by === 'cellColor' ? l.fill(r, c) : l.font(r, c), wb.color(k.color))
       num[i] = hit ? 0 : 1
     }
     return out

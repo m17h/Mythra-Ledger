@@ -84,10 +84,10 @@ function validHostSheet(h: unknown): HostSheet {
   if (!Array.isArray(o.dynamic) || !o.dynamic.every(a => typeof a === 'string' && /^[A-Z]{1,3}\d{1,7}$/.test(a))) fail('host sheet dynamic')
   if (!o.dynamicRanges || typeof o.dynamicRanges !== 'object' || !Object.values(o.dynamicRanges).every(v => v === undefined || (typeof v === 'string' && /^[A-Z]{1,3}\d{1,7}(:[A-Z]{1,3}\d{1,7})?$/.test(v)))) fail('host sheet dynamic ranges')
   if (o.rich !== undefined) {
-    const r = o.rich as { texts?: unknown; styles?: unknown } | null
-    if (!r || !Array.isArray(r.texts) || !Array.isArray(r.styles)) fail('host sheet rich text')
-    if (!(r!.texts as unknown[]).every(t => Array.isArray(t) && t.length === 4 && typeof t[0] === 'string' && isInt(t[1]) && typeof t[2] === 'string' && typeof t[3] === 'string')) fail('host sheet rich text')
-    if (!(r!.styles as unknown[]).every(s => Array.isArray(s) && s.length === 3 && isInt(s[0]) && isInt(s[1]) && typeof s[2] === 'string')) fail('host sheet rich styles')
+    const r = o.rich as { styles?: unknown } | null
+    if (!r || !Array.isArray(r.styles)) fail('host sheet rich text')
+    const run = (e: unknown) => Array.isArray(e) && e.length === 2 && isInt(e[0]) && typeof e[1] === 'string'
+    if (!(r!.styles as unknown[]).every(s => Array.isArray(s) && s.length === 4 && isInt(s[0]) && typeof s[1] === 'string' && Array.isArray(s[2]) && s[2].every(run) && typeof s[3] === 'string')) fail('host sheet rich text')
   }
   return o as unknown as HostSheet
 }

@@ -87,7 +87,7 @@ interface LegendEntry {
 
 function legendEntries(def: ChartDef, data: ChartData): LegendEntry[] {
   if (def.type === 'pie' || def.type === 'doughnut') {
-    return data.categories.map((c, i) => ({ label: c, color: seriesColor(i, def.palette), kind: 'box' as const }))
+    return data.categories.map((c, i) => ({ label: c, color: seriesColor(i, def.palette, data.colors), kind: 'box' as const }))
   }
   return data.series.map((s) => ({
     label: s.name,
@@ -568,7 +568,7 @@ function drawPie(shapes: Shape[], def: ChartDef, data: ChartData, box: Box): voi
   const r = Math.max(4, Math.min(box.w, box.h) / 2 - 4)
   const ri = def.type === 'doughnut' ? r * 0.5 : 0
   for (const sl of pieSlices(s.values)) {
-    const color = def.series[0]?.color && data.categories.length === 1 ? def.series[0].color : seriesColor(sl.index, def.palette)
+    const color = def.series[0]?.color && data.categories.length === 1 ? data.series[0].color : seriesColor(sl.index, def.palette, data.colors)
     shapes.push({ t: 'path', d: arcPath(cx, cy, r, ri, sl.a0, sl.a1), fill: color, stroke: 'bg', sw: 1.5, tip: `${data.categories[sl.index]}: ${fmtNum(sl.value, data.valueFormat)} (${Math.round(sl.fraction * 100)}%)` })
     if (def.dataLabels && sl.fraction >= 0.03) {
       const mid = (sl.a0 + sl.a1) / 2

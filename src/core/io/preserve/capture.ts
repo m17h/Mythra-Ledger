@@ -12,13 +12,13 @@ import { unescapeXml, unprefixMain } from '../ooxml'
 import { entryData, inflateText, readCentralDirectory, relsPathOf, resolveTarget, type ZipEntry } from '../fast/zipReader'
 import { relationships } from '../fast/scanPackage'
 import { decodeXString } from '../strings'
-import { THEME1_XML } from '../save/theme1'
+import { isPlainTheme } from '../themeXml'
 import { cfBlockXml, mergedElements, pictureAnchor } from '../save/leanPackage'
 import { tableXml } from '../tableXml'
 import { isGeneratedChart, type NativeChart } from '../chartsXml'
 import { CLAIMED, MERGED_SHEET_ELEMENTS, relKind } from './claims'
 import type { StyleSource } from './styles'
-import type { PreservedAnchor, PreservedLoss, PreservedPackage, PreservedRel, PreservedSheet, RichVariant } from './types'
+import type { PreservedAnchor, PreservedLoss, PreservedPackage, PreservedRel, PreservedSheet } from './types'
 import { attr, elementEnd, elementsOf, kid, kidsNamed, local, parseEl, serialize, sliceKids, walk, type El, type Slices } from './xml'
 
 const NO_ROOT: Slices = { open: { name: '', attrs: {}, kids: [] }, kids: [] }
@@ -68,19 +68,19 @@ export class Capture {
   /** Something besides the always-present trimmings (window position, app properties) was found. */
   private significant = false
 
-  private constructor(private bytes: Uint8Array, private workbook: Slices, readonly styles: StyleSource, rich: Map<string, RichVariant[]>, sheets: { name: string; path?: string }[]) {
+  private constructor(private bytes: Uint8Array, private workbook: Slices, readonly styles: StyleSource, sheets: { name: string; path?: string }[]) {
     this.entries = readCentralDirectory(bytes)
     this.sheetPaths = new Map(sheets.filter((s) => s.path).map((s) => [s.name, s.path!]))
     this.out = {
-      parts: new Map(), rootRels: [], order: [], sheets: new Map(), rich, core: [], app: [], macros: false, lost: [],
+      parts: new Map(), rootRels: [], order: [], sheets: new Map(), core: [], app: [], macros: false, lost: [],
       book: { root: prefixed(workbook.open), rels: [], elements: [], sheetIds: {}, foreign: [], nameAttrs: {}, builtinNames: [] }
     }
   }
 
   /** Read everything needed up front, so that the calls below are synchronous. */
-  static async open(bytes: Uint8Array, source: { workbook: string; sheets: { name: string; path?: string }[] }, styles: StyleSource, rich: Map<string, RichVariant[]>): Promise<Capture> {
+  static async open(bytes: Uint8Array, source: { workbook: string; sheets: { name: string; path?: string }[] }, styles: StyleSource): Promise<Capture> {
     if (source.workbook.includes('purl.oclc.org/ooxml')) throw new Error(STRICT)
-    const c = new Capture(bytes, sliceKids(unprefixMain(source.workbook)), styles, rich, source.sheets)
+    const c = new Capture(bytes, sliceKids(unprefixMain(source.workbook)), styles, source.sheets)
     const types = await c.text('[Content_Types].xml')
     for (const t of types ? elementsOf(parseEl(types)) : []) {
       if (local(t.name) === 'Default') c.defaults.set((attr(t, 'Extension') ?? '').toLowerCase(), attr(t, 'ContentType') ?? '')
@@ -389,25 +389,25 @@ export class Capture {
     if (rootRels.some((r) => relKind(r.type) === 'origin')) this.lose({ kind: 'signature', message: 'The digital signature (it is only valid for the unchanged file)' })
     out.rootRels = this.keepRels(rootRels.filter((r) => !CLAIMED.root.has(relKind(r.type)) && relKind(r.type) !== 'thumbnail'))
     const theme = this.texts.get('xl/theme/theme1.xml')
-    if (theme && theme.replace(/\s+/g, '') !== THEME1_XML.replace(/\s+/g, '') && this.keep('xl/theme/theme1.xml')) { out.theme = 'xl/theme/theme1.xml'; this.significant = true }
+    if (theme && !isPlainTheme(theme) && this.keep('xl/theme/theme1.xml')) { out.theme = 'xl/theme/theme1.xml'; this.significant = true }
     out.core = kidsOfProps(this.texts.get('docProps/core.xml'), (t) => !['title', 'creator', 'modified', 'lastModifiedBy'].includes(t))
     out.app = kidsOfProps(this.texts.get('docProps/app.xml'), (t) => ['Company', 'Manager', 'HyperlinkBase'].includes(t))
     if (out.app.length || out.core.some((x) => !/^<dcterms:created\b/.test(x))) this.significant = true
     out.styles = this.styles.preserved(wb.props.defaultFont)
-    if (out.styles && (out.styles.styleXfs.length > 1 || out.styles.tableStyles || out.styles.colors || (out.styles.ext && elementsOf(parseEl(out.styles.ext)).some((x) => elementsOf(x).some((k) => elementsOf(k).length))))) this.significant = true
-    if (out.rich.size || out.lost.length) this.significant = true
+    if (out.styles && (out.styles.tableStyles || out.styles.colors || (out.styles.ext && elementsOf(parseEl(out.styles.ext)).some((x) => elementsOf(x).some((k) => elementsOf(k).length))))) this.significant = true
+    if (out.lost.length) this.significant = true
     if (!this.significant) return
     wb.preserved = out
     wb.structuralLog = []
   }
 
   /** The file has content of a kind this layer cannot read at all. */
-  static unreadable(wb: Workbook, rich: Map<string, RichVariant[]>, error: unknown): void {
+  static unreadable(wb: Workbook, error: unknown): void {
     const message = error instanceof Error && error.message === STRICT
       ? 'Everything Mythra Ledger has no feature for: the file is in the “Strict Open XML” format, which it can only read'
       : 'Everything Mythra Ledger has no feature for: that part of the file is damaged'
     wb.preserved = {
-      parts: new Map(), rootRels: [], order: wb.sheets.map((s) => ({ id: s.id, name: s.name })), sheets: new Map(), rich, core: [], app: [], macros: false,
+      parts: new Map(), rootRels: [], order: wb.sheets.map((s) => ({ id: s.id, name: s.name })), sheets: new Map(), core: [], app: [], macros: false,
       lost: [{ kind: 'unreadable', message }], book: { root: {}, rels: [], elements: [], sheetIds: {}, foreign: [], nameAttrs: {}, builtinNames: [] }
     }
     wb.structuralLog = []
@@ -436,8 +436,8 @@ function sameRanges(cf: ConditionalFormat, sqref: string): boolean {
   const refs = sqref.split(/\s+/).map(parseRange)
   return refs.length === cf.ranges.length && refs.every((r, i) => JSON.stringify(r) === JSON.stringify(cf.ranges[i]))
 }
-/** A differential format with theme colours or parts the model lacks. */
-const richDxf = (xml: string | undefined): boolean => !!xml && (/\b(theme|tint)="/.test(xml) || /<(gradientFill|scheme|extLst)\b/.test(xml))
+/** A differential format with parts the model lacks. */
+const richDxf = (xml: string | undefined): boolean => !!xml && /<(gradientFill|extLst|condense|extend|outline|shadow|charset)\b/.test(xml)
 
 const kidsOfProps = (xml: string | undefined, want: (tag: string) => boolean): string[] =>
   xml ? sliceKids(xml).kids.filter((k) => want(k.tag) && !/^<[^>]*(?:\/>|><\/[^>]*>)$/.test(k.xml)).map((k) => k.xml) : []

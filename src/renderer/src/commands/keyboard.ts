@@ -6,6 +6,7 @@ import { isEnabled, run } from './registry'
 import { useUi, isMac, modKey } from '../state/ui'
 import { goEnd, goHome, moveActive, moveAfterCommit, pageMove, selectColumns } from './nav'
 import { beginEdit, cancelEdit, canPoint, commitEdit, pointMove } from '../editing/session'
+import { undoEdit } from '../editing/richEdit'
 import { cycleAbsolute } from '../formula/tokens'
 import { pasteInternal } from '../clipboard/clipboard'
 
@@ -32,11 +33,11 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'F5', command: 'edit.goTo' },
   { key: 'd', mod: true, command: 'edit.fillDown' },
   { key: 'r', mod: true, command: 'edit.fillRight' },
-  { key: 'b', mod: true, command: 'format.bold' },
-  { key: 'i', mod: true, command: 'format.italic' },
-  { key: 'u', mod: true, command: 'format.underline' },
-  { key: 'code:Digit5', mod: true, command: 'format.strike' },
-  { key: 'code:Digit1', mod: true, command: 'format.cells' },
+  { key: 'b', mod: true, command: 'format.bold', inEdit: true },
+  { key: 'i', mod: true, command: 'format.italic', inEdit: true },
+  { key: 'u', mod: true, command: 'format.underline', inEdit: true },
+  { key: 'code:Digit5', mod: true, command: 'format.strike', inEdit: true },
+  { key: 'code:Digit1', mod: true, command: 'format.cells', inEdit: true },
   { key: 'code:Digit9', mod: true, command: 'format.hideRows' },
   { key: 'code:Digit0', mod: true, command: 'format.hideCols' },
   { key: 'code:Digit9', mod: true, shift: true, command: 'format.unhideRows' },
@@ -67,8 +68,8 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'ArrowLeft', shift: true, alt: true, command: 'data.ungroup' },
   { key: 'code:Digit8', mod: true, command: 'data.outlineSymbols' },
   { key: 'k', mod: true, shift: true, command: 'claude.focus', inEdit: true },
-  { key: 'code:Period', mod: true, shift: true, command: 'format.fontGrow' },
-  { key: 'code:Comma', mod: true, shift: true, command: 'format.fontShrink' },
+  { key: 'code:Period', mod: true, shift: true, command: 'format.fontGrow', inEdit: true },
+  { key: 'code:Comma', mod: true, shift: true, command: 'format.fontShrink', inEdit: true },
   { key: 'v', mod: true, alt: true, command: 'edit.pasteSpecial' },
   { key: 'code:Semicolon', alt: true, command: 'edit.selectVisible' },
   { key: 'code:Digit8', mod: true, shift: true, command: 'edit.selectRegion' },
@@ -232,6 +233,11 @@ export function editorKeyDown(e: KeyboardEvent, source: 'cell' | 'bar', ac: Auto
   if (!ed) return false
   const mod = modKey(e)
   if (handleShortcut(e, true)) return true
+  // Formatted text has an undo list of its own; plain text has the browser's.
+  if (ed.runs && mod && !e.altKey && /^[zy]$/i.test(e.key)) {
+    undoEdit(e.key.toLowerCase() === 'y' || e.shiftKey ? 1 : -1)
+    return true
+  }
   if (ac.open) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       ac.move(e.key === 'ArrowDown' ? 1 : -1)

@@ -8,7 +8,8 @@ import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { chartSchema, ruleSchema, validationSchema } from './definitions'
 import { pivotTool } from './pivotTool'
 import { applyAutoFilter } from '../commands/filter'
-import { advancedFilterTool, errorsTool, goToTool, pasteTool, sortKeysFrom, traceTool } from './auditTools'
+import { advancedFilterTool, errorsTool, goToTool, pasteTool, shownColors, sortKeysFrom, traceTool } from './auditTools'
+import { cellStyleTool, readableStyle, richTextTool, themeTool } from './formatTools'
 import { outlineTool, subtotalTool, tableTool } from './tableTools'
 
 export interface ToolContext {
@@ -109,7 +110,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         if (row !== currentRow) { data.push([]); currentRow = row }
         const clip = <T,>(value: T, field: string): T | string => { if (typeof value === 'string' && value.length > a.textLimit) { truncated.push({ address: formatAddress({ row, col }), field, length: value.length }); return value.slice(0, a.textLimit) } return value }
         const v = clip(cell?.value ?? null, 'value'); const f = cell?.formula === undefined ? null : clip('=' + cell.formula, 'formula')
-        const entry = a.formats ? { value: a.mode === 'formulas' ? f : v, ...(a.mode === 'both' ? { formula: f } : {}), style: wb.styles.get(s.styleIdAt(row, col)), display: clip(formatCellValue(cell?.value ?? null, wb.styles.get(s.styleIdAt(row, col)).numberFormat).text, 'display') } : a.mode === 'values' ? v : a.mode === 'formulas' ? f : f === null ? v : { v, f }
+        const entry = a.formats ? { value: a.mode === 'formulas' ? f : v, ...(a.mode === 'both' ? { formula: f } : {}), style: readableStyle(wb.styles.get(s.styleIdAt(row, col)), cell?.value ?? null, cell?.formula), display: clip(formatCellValue(cell?.value ?? null, wb.styles.get(s.styleIdAt(row, col)).numberFormat).text, 'display') } : a.mode === 'values' ? v : a.mode === 'formulas' ? f : f === null ? v : { v, f }
         data[data.length - 1].push(entry); chars += JSON.stringify(entry).length; processed = n + 1
       }
       return { sheet: s.name, range: formatRange(r), offset: a.offset, start: a.offset < total ? formatAddress({ row: r.start.row + Math.floor(a.offset / cols), col: r.start.col + a.offset % cols }) : null, columns: cols, grid: data, nextOffset: processed < total ? processed : null, totalCells: total, ...(truncated.length ? { truncated } : {}) }
@@ -182,8 +183,8 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       return { message: `${a.action}: ${s.name}`, sheet: s.name }
     }
     case 'select_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (s.props.hidden) throw new Error('Unhide sheet first.'); ctx.setActiveSheet(s.id); ctx.setSelection({ active: r.start, ranges: [r] }); return { message: 'Selected range', sheet: s.name, range: formatRange(r) } }
-    case 'sort_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); cmd.sortRange(wb, s.id, r, sortKeysFrom(r, a.keys, a.leftToRight), a.hasHeader, { ...opts, caseSensitive: a.caseSensitive, leftToRight: a.leftToRight, keepHidden: true }); return { message: 'Sorted range', sheet: s.name, range: formatRange(r) } }
-    case 'set_autofilter': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([k, v]) => { const i = index(k, 'col'); if (i < r.start.col || i > r.end.col) throw new Error('Filter column outside range.'); return [i, v] })); if (a.enabled && s.props.tables.some(t => rangesIntersect(t.range, r))) throw new Error('This range belongs to a table: use the table tool with action filter.'); applyAutoFilter(wb, s.id, a.enabled ? { range: r, columns } : undefined, 'Filter', undefined, 'claude'); return { message: 'Updated autofilter' } }
+    case 'sort_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); cmd.sortRange(wb, s.id, r, sortKeysFrom(wb, r, a.keys, a.leftToRight), a.hasHeader, { ...opts, caseSensitive: a.caseSensitive, leftToRight: a.leftToRight, keepHidden: true }); return { message: 'Sorted range', sheet: s.name, range: formatRange(r) } }
+    case 'set_autofilter': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([k, v]) => { const i = index(k, 'col'); if (i < r.start.col || i > r.end.col) throw new Error('Filter column outside range.'); return [i, shownColors(wb, v)] })); if (a.enabled && s.props.tables.some(t => rangesIntersect(t.range, r))) throw new Error('This range belongs to a table: use the table tool with action filter.'); applyAutoFilter(wb, s.id, a.enabled ? { range: r, columns } : undefined, 'Filter', undefined, 'claude'); return { message: 'Updated autofilter' } }
     case 'find': case 'replace': {
       const a = name === 'find' ? toolRegistry.find.schema.parse(raw) : toolRegistry.replace.schema.parse(raw); const s0 = sheetFor(ctx, a.sheet)
       const { s, r } = a.range ? target(ctx, a.range, a.sheet) : { s: s0, r: s0.usedRange() ?? { start: { row: 0, col: 0 }, end: { row: 0, col: 0 } } }
@@ -218,6 +219,9 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'table': return tableTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'outline': return outlineTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'subtotal': return subtotalTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'rich_text': return richTextTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'cell_style': return cellStyleTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'theme': return themeTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'trace_formula': return traceTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'check_errors': return errorsTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'go_to_special': return goToTool(ctx, toolRegistry[name].schema.parse(raw))

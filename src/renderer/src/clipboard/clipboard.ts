@@ -6,7 +6,7 @@ import { MAX_COLS, MAX_ROWS, type RangeAddress } from '@core/model/address'
 import { cmd } from '../host/cmd'
 import * as cmdTypes from '@core/commands'
 import { MULTI_COPY_ERROR } from '@core/commands/pasteSpecial'
-import type { CellStyle } from '@core/model/types'
+import type { CellStyle, RichRun } from '@core/model/types'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
 import { clipToUsed, isWholeCols, isWholeRows } from '../grid/selection'
@@ -184,7 +184,9 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
   let grid: string[][]
   let styles: ((CellStyle & { nf?: string }) | null)[][] = []
   let merges: RangeAddress[] = []
+  let runs: (RichRun[] | undefined)[][] = []
   if (table) {
+    runs = table.cells.map((row) => row.map((c) => c?.runs))
     grid = table.cells.map((row) => row.map((c) => c?.text ?? ''))
     styles = table.cells.map((row) => row.map((c) => (c?.style || c?.numberFormat ? { ...(c.style ?? {}), nf: c.numberFormat } : null)))
     merges = table.merges
@@ -197,6 +199,7 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
     const w = Math.max(...grid.map((r) => r.length))
     grid = Array.from({ length: w }, (_, j) => grid.map((r) => r[j] ?? ''))
     styles = []
+    runs = []
     merges = []
   }
   const rows = grid.length
@@ -224,6 +227,7 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
           cmd.formatRange(wb, sheetId, { start: at, end: at }, patch)
         })
       )
+      if (contents) runs.forEach((row, i) => row.forEach((r, j) => { if (r) cmd.setCellRich(wb, sheetId, dest.row + i, dest.col + j, grid[i][j], r) }))
       for (const m of merges)
         cmd.mergeCells(wb, sheetId, { start: { row: dest.row + m.start.row, col: dest.col + m.start.col }, end: { row: dest.row + m.end.row, col: dest.col + m.end.col } })
     }

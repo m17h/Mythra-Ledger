@@ -22,6 +22,26 @@ const cellsOnly = (wb: Workbook) => {
 }
 
 describe('AutoRecover journal', () => {
+  it('replays formatted text, gradients, cell styles and theme colours', async () => {
+    const wb = new Workbook(), s = wb.sheets[0], styles = new JournalStyles()
+    const base = await exportXlsx(wb)
+    let journal = ''
+    wb.on(cs => { journal += encodeRecords(journalRecords(wb, cs, styles)!) })
+    cmd.setCellRich(wb, s.id, 0, 0, 'ab', [{ at: 0 }, { at: 1, font: { bold: true, color: 'theme:accent1:0.4' } }])
+    cmd.formatRange(wb, s.id, { start: { row: 1, col: 0 }, end: { row: 1, col: 0 } }, { fill: { gradient: { type: 'linear', stops: [{ position: 0, color: '#FFFFFF' }, { position: 1, color: 'theme:accent2' }] } } })
+    cmd.applyCellStyle(wb, s.id, [{ start: { row: 2, col: 0 }, end: { row: 2, col: 0 } }], 'Good')
+    const back = await importXlsx(base)
+    applyJournal(back, decodeJournal(journal))
+    expect(cmd.cellRuns(back, back.sheets[0].id, 0, 0)).toEqual(cmd.cellRuns(wb, s.id, 0, 0))
+    for (const r of [0, 1, 2]) expect(back.styles.get(back.sheets[0].styleIdAt(r, 0))).toEqual(wb.styles.get(s.styleIdAt(r, 0)))
+    // The theme is a property of the workbook: a new snapshot instead of a record.
+    cmd.setThemeFonts(new Workbook(), 'x', 'Arial', 'Arial')
+    let record: unknown = 1
+    const other = new Workbook()
+    other.on(cs => { record = journalRecords(other, cs, new JournalStyles()) })
+    cmd.setThemeFonts(other, 'x', 'Arial', 'Arial')
+    expect(record).toBeNull()
+  })
   for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
     it(`replay equals the live workbook (seed ${seed})`, async () => {
       const rand = rng(seed)

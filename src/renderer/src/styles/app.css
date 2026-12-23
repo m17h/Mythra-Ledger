@@ -151,8 +151,19 @@ button { cursor: default; }
 .cp-grid { display: grid; grid-template-columns: repeat(10, 18px); gap: 2px; }
 .cp-swatch { width: 18px; height: 18px; border: 1px solid rgba(0, 0, 0, 0.15); border-radius: 2px; padding: 0; }
 .cp-swatch:hover, .cp-swatch.active { outline: 2px solid var(--accent); outline-offset: 0; }
+.cp-none.active { background: var(--pressed); }
+.cp-custom { display: flex; gap: 4px; align-items: center; padding: 4px 6px 2px; }
+.cp-custom input[type='color'], .color-field input[type='color'] { width: 28px; height: 24px; padding: 0; border: 1px solid var(--border-strong); border-radius: 4px; background: transparent; }
+.cp-custom input:not([type='color']) { flex: 1; min-width: 0; height: 24px; padding: 0 6px; font-family: var(--mono); font-size: 12px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); }
+.cp-custom input[aria-invalid='true'] { border-color: var(--danger); }
+.cp-custom .btn { min-width: 0; height: 24px; }
+.cp-theme .cp-swatch:nth-child(-n + 10) { margin-bottom: 3px; }
+.color-field { display: inline-flex; min-width: 0; }
+.cf-btn { display: inline-flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 0 8px; text-align: left; }
+.cf-chip { flex: none; width: 16px; height: 16px; border: 1px solid var(--border-strong); border-radius: 2px; }
+.cf-chip.none { background: linear-gradient(to top right, #fff 46%, #c42b1c 46% 54%, #fff 54%); }
+.cf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .cp-swatch.auto { background: #fff; font-size: 10px; font-weight: bold; }
-.cp-native { position: absolute; opacity: 0; pointer-events: none; width: 0; height: 0; }
 
 /* ---------------- Formula bar ---------------- */
 .formula-bar { display: flex; align-items: stretch; gap: 4px; padding: 4px 6px; background: var(--surface); border-bottom: 1px solid var(--border); flex: none; height: 32px; }
@@ -188,6 +199,10 @@ button { cursor: default; }
 .cell-editor .fx-mirror, .cell-editor .fx-textarea { padding: 1px 3px; }
 /* The textarea's own text is transparent (the mirror draws it), so the caret takes the cell's ink. */
 .cell-editor .fx-textarea { caret-color: var(--cell-ink, var(--grid-text)); }
+.rich-input { position: absolute; inset: 0; padding: 1px 3px; overflow: hidden; outline: 0; white-space: inherit; overflow-wrap: anywhere; caret-color: var(--cell-ink, var(--grid-text)); }
+.rich-input ::selection { background: rgba(30, 113, 69, 0.28); }
+::highlight(edit-selection) { background: rgba(30, 113, 69, 0.28); }
+.mini-toolbar { position: absolute; z-index: 40; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .fx-popup { position: fixed; z-index: 200; max-width: calc(100vw - 8px); display: flex; flex-direction: column; }
 .fx-autocomplete { margin: 0; padding: 4px 0; list-style: none; min-width: 220px; max-width: min(460px, calc(100vw - 8px)); max-height: inherit; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 12.5px; }
 .fx-autocomplete li { padding: 3px 10px; display: flex; flex-direction: column; }
@@ -256,7 +271,7 @@ button { cursor: default; }
 .claude-dock > * { flex: 1; min-height: 0; }
 
 /* ---------------- Menus ---------------- */
-.menu { position: fixed; z-index: 1000; margin: 0; padding: 4px 0; list-style: none; min-width: 200px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 12.5px; outline: 0; }
+.menu { position: fixed; z-index: 1010; margin: 0; padding: 4px 0; list-style: none; min-width: 200px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 12.5px; outline: 0; }
 .menu-item { position: relative; display: flex; align-items: center; gap: 6px; padding: 4px 12px 4px 6px; white-space: nowrap; }
 .menu-item.focus:not(.disabled) { background: var(--accent-soft); }
 .menu-item.disabled { color: #a6abb1; }
@@ -346,12 +361,22 @@ button { cursor: default; }
 .edge-btn { border: 1px solid var(--border-strong); background: var(--surface); border-radius: 4px; padding: 2px 8px; font-size: 11.5px; }
 .edge-btn[aria-pressed='true'] { background: var(--pressed); border-color: var(--accent); }
 .fc-fill { display: flex; gap: 16px; align-items: flex-start; }
+.fc-fill-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.fc-fill-right > fieldset { min-width: 0; }
+.fc-gradient .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fc-fill-right > .btn { align-self: flex-start; }
+.fill-sample { display: block; border: 1px solid var(--border); object-fit: fill; }
+.fc-variants { display: flex; gap: 6px; }
+.fc-variants button { padding: 2px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.fc-variants button[aria-pressed='true'] { outline: 2px solid var(--accent); }
+.border-diagonal { position: absolute; inset: 0; width: 100%; height: 100%; }
 .fc-fill .color-palette { box-shadow: none; }
-.fc-fill-sample { width: 160px; height: 60px; border: 1px solid var(--border); }
 .swatch-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .cf-bar-swatch { width: 60px; height: 22px; padding: 2px; border: 1px solid var(--border); background: #fff; border-radius: 3px; }
 .cf-bar-swatch.active { outline: 2px solid var(--accent); }
 .cf-bar-swatch span { display: block; height: 100%; width: 70%; }
+.cf-custom { display: inline-block; min-width: 110px; padding: 3px 8px; }
+.modal-body > .color-palette { box-shadow: none; border: 0; padding: 0; }
 .cf-scale { display: inline-block; width: 60px; height: 14px; border: 1px solid rgba(0, 0, 0, 0.15); }
 
 /* ---------------- Dark theme (File › Options › Office Theme) ----------------

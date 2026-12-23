@@ -27,6 +27,7 @@ import { drawFlash } from './flashOverlay'
 import { coloredRefs } from '../formula/tokens'
 import { gridKeyDown } from '../commands/keyboard'
 import { beginEdit, canPoint, commitEdit, pointAt } from '../editing/session'
+import { focusEditor } from '../editing/focusEditor'
 import { selectCell, selectRange } from '../commands/nav'
 import { expandForMerges, isWholeCols, isWholeRows } from './selection'
 import { applyPainter, followHyperlink } from '../commands/actions'
@@ -367,7 +368,7 @@ export function Grid(): React.JSX.Element {
   }, [computeViewport, setScroll, sheet])
 
   const focus = useCallback(() => {
-    if (!useUi.getState().editing) sinkRef.current?.focus({ preventScroll: true })
+    if (!focusEditor()) sinkRef.current?.focus({ preventScroll: true })
   }, [])
 
   useEffect(() => {

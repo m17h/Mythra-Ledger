@@ -13,6 +13,7 @@ import { run } from '../commands/registry'
 import { RButton, RCombo, RDropdown, RRow, RStack } from './controls'
 import { AdaptiveGroup as RGroup } from './AdaptiveRibbon'
 import { focusGrid } from '../grid/controller'
+import { ThemesGroup } from './ThemesGroup'
 
 const m = (label: string, command: string, arg?: unknown, extra: Partial<MenuItem> = {}): MenuItem => ({ label, command, arg, ...extra })
 const inches = (n: number) => `${n.toFixed(2).replace(/\.?0+$/, '')}"`
@@ -49,6 +50,7 @@ export function PageLayoutTab(): React.JSX.Element {
   const scale = fit ? '' : `${p?.scale ?? 100}%`
   return (
     <>
+      <ThemesGroup />
       <RGroup label="Page Setup" icon={FileText} compact>
         <RDropdown icon={Ruler} label="Margins" large items={marginsMenu} />
         <RDropdown icon={PanelTop} label="Orientation" large items={orientationMenu} />
