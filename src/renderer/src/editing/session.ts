@@ -14,6 +14,8 @@ import { checkValidation } from '../grid/validation'
 import { expandForMerges, stepAddr } from '../grid/selection'
 import { blockIfLoading } from '../files/loadingState'
 import { hostFor } from '../host/session'
+import { shownText } from '../tables/tableModel'
+import { growTables } from '../tables/growTables'
 
 export function isCellLocked(sheetId: string, row: number, col: number): boolean {
   const wb = useDoc.getState().workbook
@@ -37,7 +39,7 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
     void ui.showMessage('Mythra Ledger', 'The cell or chart you\'re trying to change is on a protected sheet. To make a change, unprotect the sheet.')
     return false
   }
-  const original = cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat)
+  const original = shownText(sheet, row, col, cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat))
   const text = opts.text ?? original
   const caret = opts.caret ?? text.length
   const e: EditState = {
@@ -150,6 +152,7 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
       if (!wb.styles.get(sheet.styleIdAt(e.row, e.col)).alignment?.wrapText) cmd.formatRange(wb, e.sheetId, r, { alignment: { wrapText: true } })
     }
   })
+  if (text !== '') growTables(e.sheetId, opts.fill ? sel.ranges : [{ start: { row: e.row, col: e.col }, end: { row: e.row, col: e.col } }])
   if (ui.clip && !ui.clip.cut) ui.set({ clip: null })
   finish(e)
   if (dir && !opts.fill) moveAfterCommit(dir)

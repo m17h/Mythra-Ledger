@@ -32,6 +32,8 @@ import { autofitColumns, autofitRows } from './autofit'
 import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus'
 import { CellEditor } from '../editing/CellEditor'
 import { GridOverlays } from './GridOverlays'
+import { TotalsButton } from '../tables/TableTab'
+import { growTables } from '../tables/growTables'
 import { ObjectLayer } from '../objects/ObjectLayer'
 import { Exit } from '../motion/Exit'
 import { Scrollbar } from './Scrollbar'
@@ -721,6 +723,7 @@ export function Grid(): React.JSX.Element {
         const numeric = single && typeof sheet.getValue(d.source.start.row, d.source.start.col) === 'number'
         const mode = ctrl ? (numeric ? 'series' : 'copy') : 'auto'
         autoFill(wb, sheet.id, d.source, d.target, { mode })
+        growTables(sheet.id, [d.target])
         const grown = d.target.end.row >= d.source.end.row && d.target.end.col >= d.source.end.col && d.target.start.row <= d.source.start.row && d.target.start.col <= d.source.start.col
         const finalSel = grown ? d.target : { start: d.source.start, end: d.target.end }
         st.setSelection({ active: st.selection.active, ranges: [finalSel] })
@@ -794,6 +797,7 @@ export function Grid(): React.JSX.Element {
       void after(docQuery<number>('fillExtent', S), (end) => {
         if (end > S.end.row) {
           autoFill(wb, sheet.id, S, { start: S.start, end: { row: end, col: S.end.col } })
+          growTables(sheet.id, [{ start: S.start, end: { row: end, col: S.end.col } }])
           st.setSelection({ active: sel.active, ranges: [{ start: S.start, end: { row: end, col: S.end.col } }] })
         }
       })
@@ -980,6 +984,7 @@ export function Grid(): React.JSX.Element {
         {editing && editing.sheetId === sheet.id && <CellEditor />}
         <ObjectLayer />
         <GridOverlays />
+        <TotalsButton />
         <ResizeTip setter={resizeTip} />
         <Exit>{hoverTip && (
           <div className={`hover-tip hover-tip-${hoverTip.kind}`} style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }} data-motion="fade" data-state="open">

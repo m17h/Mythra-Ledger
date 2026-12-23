@@ -6,7 +6,7 @@ import { cellKey, rangesIntersect, type RangeAddress } from '@core/model/address
 import type { Sheet } from '@core/model/sheet'
 import type { CellStyle, TableDef } from '@core/model/types'
 import { mergeStyle } from '@core/model/styles'
-import { firstDataRow, lastDataRow, showsFilterButtons } from '@core/model/tables'
+import { firstDataRow, lastDataRow, showsFilterButtons, tableAt } from '@core/model/tables'
 import { tableCellStyle, tableStyle, type TableCellStyle, type TableStyleDef } from '@core/model/tableStyles'
 import type { FilterButtons } from './render'
 
@@ -105,6 +105,12 @@ export function sheetFilterButtons(sheet: Pick<Sheet, 'props'>): (FilterButtons 
   return out
 }
 const sorts = (keys: { col: number; descending?: boolean }[] | undefined, c0: number) => new Map((keys ?? []).map((k) => [k.col + c0, !!k.descending]))
+
+/** Is Data > Filter on for this cell: its table's buttons, or outside tables the sheet's own filter. */
+export function filterButtonsOn(sheet: Pick<Sheet, 'props'>, at: { row: number; col: number }): boolean {
+  const t = tableAt(sheet, at.row, at.col)
+  return t ? showsFilterButtons(t) : !!sheet.props.autoFilter
+}
 
 /** The filter button row a cell belongs to. */
 export const filterButtonsAt = (sheet: Pick<Sheet, 'props'>, row: number, col: number): (FilterButtons & { tableId?: string }) | undefined =>

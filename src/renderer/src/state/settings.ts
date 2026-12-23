@@ -24,6 +24,12 @@ export interface Settings {
   spellIgnoreUppercase: boolean
   spellIgnoreNumbers: boolean
   spellIgnoreInternet: boolean
+  /** Tables take in rows and columns typed or pasted next to them. */
+  tableAutoExpand: boolean
+  /** A formula entered in a table column fills the whole column. */
+  tableAutoFill: boolean
+  /** Pointing at a table while writing a formula inserts Table1[Column] instead of A1 references. */
+  tableNamesInFormulas: boolean
   /** Experimental: run the document (workbook, engine, undo) in a background thread. Applies to new windows. */
   docHost: boolean
 }
@@ -32,7 +38,8 @@ const KEY = 'cellar.settings'
 export const DEFAULT_QAT = ['file.new', 'file.open', 'file.save', 'edit.undo', 'edit.redo']
 export const DEFAULTS: Settings = {
   showGridlines: true, reduceMotion: false, theme: 'light', qat: DEFAULT_QAT, autoRecover: true, autoRecoverMinutes: 2,
-  spellIgnoreUppercase: true, spellIgnoreNumbers: true, spellIgnoreInternet: true, docHost: false
+  spellIgnoreUppercase: true, spellIgnoreNumbers: true, spellIgnoreInternet: true, docHost: false,
+  tableAutoExpand: true, tableAutoFill: true, tableNamesInFormulas: true
 }
 
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d)
@@ -55,7 +62,10 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = glo
       spellIgnoreUppercase: bool(raw.spellIgnoreUppercase, DEFAULTS.spellIgnoreUppercase),
       spellIgnoreNumbers: bool(raw.spellIgnoreNumbers, DEFAULTS.spellIgnoreNumbers),
       spellIgnoreInternet: bool(raw.spellIgnoreInternet, DEFAULTS.spellIgnoreInternet),
-      docHost: bool(raw.docHost, DEFAULTS.docHost)
+      docHost: bool(raw.docHost, DEFAULTS.docHost),
+      tableAutoExpand: bool(raw.tableAutoExpand, DEFAULTS.tableAutoExpand),
+      tableAutoFill: bool(raw.tableAutoFill, DEFAULTS.tableAutoFill),
+      tableNamesInFormulas: bool(raw.tableNamesInFormulas, DEFAULTS.tableNamesInFormulas)
     }
   } catch {
     return { ...DEFAULTS }
