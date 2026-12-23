@@ -39,7 +39,7 @@ export function* evolve(p: Problem, objective: (f: number) => number, ctx: Conte
   }
   const score = (x: number[]): Member => {
     const e = p.evaluate(x)
-    return e ? { x, f: objective(e.f), v: violation(e.g, p.rel) <= precision ? 0 : e.g.reduce((s, g, i) => s + Math.max(0, p.rel[i] === 1 ? g : p.rel[i] === 3 ? -g : Math.abs(g)), 0) } : { x, f: Infinity, v: Infinity }
+    return e ? { x, f: objective(e.f), v: violation(e.g, p.rel, e.size) <= precision ? 0 : e.g.reduce((s, g, i) => s + Math.max(0, p.rel[i] === 1 ? g : p.rel[i] === 3 ? -g : Math.abs(g)), 0) } : { x, f: Infinity, v: Infinity }
   }
   const better = (a: Member, b: Member) => (a.v !== b.v ? a.v < b.v : a.f <= b.f)
 

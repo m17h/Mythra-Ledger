@@ -215,7 +215,7 @@ function smoothProblem(p: Problem, sign: number): { q: SmoothProblem; start(x: r
       const e = p.evaluate(perm.extra ? x.slice(0, p.n) : x)
       if (!e) return null
       const g = [...e.g, ...(value ? [e.f - p.target] : []), ...perm.rows.map((r) => { let s = -r.b; for (const [j, c] of r.a) s += c * x[j]; return s })]
-      return { f: value ? 0 : sign * e.f, g }
+      return { f: value ? 0 : sign * e.f, g, ...(e.size ? { size: [...e.size, ...(value ? [Math.abs(p.target)] : []), ...perm.rows.map(() => 1)] } : {}) }
     }
   }
   return { q, start: (x) => [...x, ...perm.startOf(x)], whole: [...p.integer.flatMap((v, j) => (v ? [j] : [])), ...Array.from({ length: perm.extra }, (_, j) => p.n + j)] }

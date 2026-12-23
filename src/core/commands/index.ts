@@ -60,6 +60,8 @@ export * from './richText'
 export * from './cellStyles'
 export * from './dataTable'
 export * from './scenarios'
+export * from './places'
+export * from './solver'
 
 export interface CmdOpts {
   origin?: ChangeOrigin

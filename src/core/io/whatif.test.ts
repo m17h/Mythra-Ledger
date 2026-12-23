@@ -112,3 +112,26 @@ describe('scenarios and hidden names in files', { timeout: 60_000 }, () => {
     expect((await part(await lean(back), 'xl/workbook.xml')).match(/hidden="1"/g)).toHaveLength(1)
   })
 })
+
+describe('Solver models in files', { timeout: 60_000 }, () => {
+  each('keeps them as the hidden names Excel has', async (read, write) => {
+    const wb = new Workbook()
+    createEngine(wb)
+    const id = wb.sheets[0].id
+    cmd.setRangeInputs(wb, id, A('A1'), [[1], [2], ['=A1*3+A2'], ['=A1+A2']])
+    const e = cmd.emptyModel()
+    const model: cmd.SolverModel = {
+      ...e, objective: '$A$3', sense: 'max', changing: '$A$1:$A$2',
+      constraints: [{ lhs: '$A$4', kind: 1, rhs: '10' }, { lhs: '$A$1', kind: 4 }, { lhs: '$A$2', kind: 5 }, { lhs: '$A$1:$A$2', kind: 1, rhs: '$A$4' }], options: { ...e.options, engine: 'lp', maxTime: 60 }
+    }
+    cmd.setSolverModel(wb, id, model)
+    const bytes = await write(wb)
+    const xml = await part(bytes, 'xl/workbook.xml')
+    expect(xml).toContain('<definedName name="solver_opt" localSheetId="0" hidden="1">Sheet1!$A$3</definedName>')
+    expect(xml).toContain('<definedName name="solver_rhs2" localSheetId="0" hidden="1">&quot;integer&quot;</definedName>')
+    const back = await read(bytes)
+    createEngine(back)
+    expect(cmd.solverModel(back, back.sheets[0].id)).toEqual(model)
+    expect(cmd.solveNow(back, back.sheets[0].id, model).objective!.after).toBe(30)
+  })
+})

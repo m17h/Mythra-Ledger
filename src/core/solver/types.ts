@@ -16,8 +16,8 @@ export interface Problem {
   different: number[][]
   sense: 'min' | 'max' | 'value'
   target: number
-  /** Null: a formula gave an error or something that is not a number. */
-  evaluate(x: readonly number[]): { f: number; g: number[] } | null
+  /** `size`: how big the compared numbers are. Null: a formula gave an error or something that is not a number. */
+  evaluate(x: readonly number[]): { f: number; g: number[]; size?: number[] } | null
 }
 
 export interface SolverOptions {
