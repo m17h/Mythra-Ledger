@@ -157,6 +157,8 @@ export interface BlockXmlContext {
   /** Dynamic-array anchors (A1) -> spill ref. */
   dynamic: Set<string>
   dynamicRanges: Record<string, string>
+  /** Content of <is> for a text with formatting inside it. */
+  rich?: (styleId: number, text: string) => string | undefined
 }
 
 export interface BlockXml {
@@ -180,6 +182,7 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
   let longStringCount = 0
   const longStrings: LongStringCell[] = []
   let ni = 0
+  let inner: string | undefined
   const open = (r1: number) => { buf += `<row r="${r1}"${ctx.nativeRows.get(r1)?.attrs ?? ''}>` }
   let j = 0
   const n = b.n
@@ -217,6 +220,7 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
         const fTag = isArray ? `<f t="array" ref="${strings[b.arr[j]]}">` : dyn ? `<f t="array" ref="${escapeXml(ctx.dynamicRanges[ref] ?? ref)}" aca="1">` : '<f>'
         buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${dyn ? ' cm="1"' : ''}>${fTag}${f}</f>${vText === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(vText)) : vText}</v>`}</c>`
       } else if (vText === null) buf += `<c r="${ref}"${s}/>`
+      else if (isStr && ctx.rich && (inner = ctx.rich(sid, vText)) !== undefined) buf += `<c r="${ref}"${s} t="inlineStr"><is>${inner}</is></c>`
       else if (isStr) buf += `<c r="${ref}"${s} t="inlineStr"><is><t${/^\s|\s$/.test(vText) ? ' xml:space="preserve"' : ''}>${escapeXml(encodeXString(vText))}</t></is></c>`
       else {
         const t = vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''

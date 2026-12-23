@@ -19,9 +19,9 @@ import { Workbook, newId } from '../model/workbook'
 import { Sheet } from '../model/sheet'
 import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { jsDateToSerial } from '../model/dates'
-import type { Cell, CellValue, ErrorCode } from '../model/types'
+import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
 import { buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, themePalette, type SheetCellSource } from './xlsx'
-import { elements, openXml } from './ooxml'
+import { elements, openXml, unprefixMain } from './ooxml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { F_ARRAY, F_CM, F_FORMULA, F_STR_RESULT, K_BOOL, K_DATE, K_ERR, K_NUM, K_SST, K_STR, type Slab } from './fast/sheetScanner'
 import { relationships, scanPackage, startTags, type PackageMessage, type ScanMessage, type SheetEndMessage } from './fast/scanPackage'
@@ -30,6 +30,9 @@ import { findClose, findTag, runText } from './fast/xmlText'
 import { decodeXString } from './strings'
 import { materializeDefaultXf, materializeDefaultReferences } from './defaultXf'
 import { removeMergeFollowers } from './fast/merges'
+import { StyleSource, markRich } from './preserve/styles'
+import { richInline } from './preserve/richSst'
+import type { RichVariant } from './preserve/types'
 
 type Xml = any
 
@@ -66,25 +69,21 @@ export function isDateFormat(fmt: string | undefined): boolean {
 const PROBE_SHEET = 'xl/worksheets/sheet1.xml'
 const MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 
-/**
- * ExcelJS matches element names literally, so SpreadsheetML written with a namespace prefix
- * (<x:worksheet xmlns:x="…/main">, common from .NET writers) reads as empty. Rewrite such a part to
- * the default namespace before handing it to ExcelJS.
- */
-export function unprefixMain(xml: string): string {
-  const m = /xmlns:([\w.-]+)="http:\/\/schemas\.openxmlformats\.org\/spreadsheetml\/2006\/main"/.exec(xml)
-  if (!m) return xml
-  const p = m[1].replace(/[.]/g, '\\.')
-  return xml.replace(new RegExp(`<(/?)${p}:`, 'g'), '<$1').replace(m[0], `xmlns="${MAIN_NS}"`)
+export interface ProbedStyles {
+  styleOf: Int32Array
+  isDate: Uint8Array
+  /** cellXfs entries whose style carries formatting the model has no field for (CellStyle.native). */
+  native: Set<number>
 }
 
 /** Map cellXfs indexes to model style ids (+ date-format flags) through ExcelJS's own style reader. */
-export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workbookXml' | 'workbookRels' | 'stylesXml' | 'themeXml'>, palette: string[]): Promise<{ styleOf: Int32Array; isDate: Uint8Array }> {
+export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workbookXml' | 'workbookRels' | 'stylesXml' | 'themeXml'>, palette: string[], source = StyleSource.of(pkg.stylesXml)): Promise<ProbedStyles> {
   const xfs = elements(elements(pkg.stylesXml, 'cellXfs')[0]?.body ?? '', 'xf').length
   const styleOf = new Int32Array(Math.max(1, xfs))
   const isDate = new Uint8Array(Math.max(1, xfs))
+  const native = new Set<number>()
   const normal = materializeDefaultXf(pkg.stylesXml)
-  if (xfs <= 1 && normal.index === undefined) return { styleOf, isDate }
+  if (xfs <= 1 && normal.index === undefined) return { styleOf, isDate, native }
   const zip = new JSZip()
   const book = unprefixMain(pkg.workbookXml).replace(/<((?:[\w.-]+:)?)sheets\b[^>]*>[\s\S]*?<\/\1sheets>|<(?:[\w.-]+:)?sheets\b[^>]*\/>/, (_m, p: string = '') => `<${p}sheets><${p}sheet name="Probe" sheetId="1" r:id="rIdCellarProbe"/></${p}sheets>`).replace(/<((?:[\w.-]+:)?)definedNames\b[^>]*>[\s\S]*?<\/\1definedNames>/, '')
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdCellarProbe" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rIdCellarStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdCellarTheme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>`
@@ -100,16 +99,22 @@ export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workb
   await x.xlsx.load(await zip.generateAsync({ type: 'uint8array', compression: 'STORE' }))
   const ws = x.worksheets[0]
   if (!ws) throw new Error('Style probe failed')
-  const byObject = new Map<object, number>()
-  for (let i = normal.index === undefined ? 1 : 0; i < xfs; i++) {
-    const style = ws.getCell(i === 0 ? xfs : i, 1).style
-    if (!style || typeof style !== 'object' || !Object.keys(style).length) continue
-    let id = byObject.get(style)
-    if (id === undefined) byObject.set(style, (id = wb.styles.intern(fromExcelStyle(style, palette))))
-    styleOf[i] = id
-    if (isDateFormat(style.numFmt)) isDate[i] = 1
+  const read = new Map<object, CellStyle>()
+  const styleAt = (i: number): Xml => ws.getCell(i === 0 ? xfs : i, 1).style
+  const model = (i: number): CellStyle => {
+    const style = styleAt(i)
+    if (!style || typeof style !== 'object' || !Object.keys(style).length) return {}
+    let s = read.get(style)
+    if (!s) read.set(style, (s = fromExcelStyle(style, palette)))
+    return s
   }
-  return { styleOf, isDate }
+  const natives = source.natives(model)
+  for (let i = normal.index === undefined ? 1 : 0; i < xfs; i++) {
+    if (natives[i]) native.add(i)
+    styleOf[i] = wb.styles.intern(natives[i] ? { ...model(i), native: natives[i] } : model(i))
+    if (isDateFormat(styleAt(i)?.numFmt)) isDate[i] = 1
+  }
+  return { styleOf, isDate, native }
 }
 
 /** Cell comments of a worksheet (Excel "notes"), from its comments part. */
@@ -158,7 +163,10 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
   const META = 'Cellar metadata v1'
 
   let pkg: PackageMessage | null = null
-  let styles: { styleOf: Int32Array; isDate: Uint8Array } | null = null
+  let styles: ProbedStyles | null = null
+  let styleSource: StyleSource | undefined
+  /** Texts with formatting inside them (Workbook.preserved.rich once the import is complete). */
+  const rich = new Map<string, RichVariant[]>()
   let palette: string[] = []
   const queue: ScanMessage[] = []
   const ends = new Map<number, SheetEndMessage>()
@@ -202,6 +210,13 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
 
   /** Empty <c> elements at default style, per sheet: they matter inside formatted rows/columns. */
   const emptyDefaults = new Map<number, number[]>()
+  const richIds = new Map<string, number>()
+  const richStyle = (styleId: number, text: string, xml: string): number => {
+    const key = `${styleId} ${xml}`
+    let id = richIds.get(key)
+    if (id === undefined) richIds.set(key, (id = markRich(wb, rich, styleId, text, xml)))
+    return id
+  }
   const applySlab = (slab: Slab) => {
     const { styleOf, isDate } = styles!
     const sst = pkg!.sst
@@ -214,9 +229,10 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     // Storage bulk-load API (no undo closures, no events); plain map writes on older models.
     const outKeys: number[] = [], outCells: Cell[] = []
     const { rows, cols, kind, num, xf, str, fml, aux, flags, strings } = slab
+    const runs = slab.rich && new Map(slab.rich)
     for (let i = 0; i < slab.n; i++) {
       const x = Math.max(0, xf[i])
-      const styleId = x < styleOf.length ? styleOf[x] : 0
+      let styleId = x < styleOf.length ? styleOf[x] : 0
       const f = flags[i]
       let value: CellValue = null
       switch (kind[i]) {
@@ -228,6 +244,10 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
         case K_DATE: value = isoToSerial(strings[str[i]]); break
       }
       const formula = f & F_FORMULA ? strings[fml[i]] : undefined
+      if (typeof value === 'string' && formula === undefined && (pkg!.sstRich || runs)) {
+        const xml = kind[i] === K_SST ? pkg!.sstRich?.get(num[i]) : runs?.get(i)
+        if (xml) styleId = richStyle(styleId, value, kind[i] === K_SST ? xml : richInline(xml))
+      }
       if (formula !== undefined && value === null && f & F_STR_RESULT) value = ''
       if (value === null && formula === undefined && !styleId) {
         let list = emptyDefaults.get(slab.sheet)
@@ -273,7 +293,8 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
           firstSheet = m.activeTab
           estimate = m.sst.length * 2
           palette = themePalette(m.themeXml)
-          styles = await probeStyles(wb, m, palette)
+          styleSource = StyleSource.of(m.stylesXml)
+          styles = await probeStyles(wb, m, palette, styleSource)
         } else if (m.type === 'slab') applySlab(m.slab)
         else if (m.type === 'sheetEnd') {
           ends.set(m.sheet, m)
@@ -326,6 +347,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
       if (sheet) await removeMergeFollowers(sheet, ranges, { budgetMs: opts.budgetMs, checkCancelled: () => { if (aborted()) throw new ImportCancelled() } })
     }
     ctx.palette = palette
+    Object.assign(ctx, { bytes, rich, styleSource, nativeStyles: { ids: styles!.native, styleOf: styles!.styleOf } })
     const byName = new Map(pkg.sheets.map((s, i) => [s.name, i]))
     const comments = new Map<number, Awaited<ReturnType<typeof readComments>>>()
     const links = new Map<number, Map<string, string>>()

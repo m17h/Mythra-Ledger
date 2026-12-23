@@ -3,6 +3,8 @@ import { Sheet, lineDataBytes, SLOT_KINDS, type FormulaProvider, type LineData }
 import { IdSpaceError } from './order'
 import { BlockKeySet } from './blockKeys'
 import { StyleTable } from './styles'
+import type { StructuralLogEntry } from './structuralLog'
+import type { PreservedPackage } from '../io/preserve/types'
 import type {
   Cell,
   CellData,
@@ -169,6 +171,13 @@ export class Workbook {
   names: DefinedName[] = []
   props: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11 } }
   engine: WorkbookEngine | null = null
+  /**
+   * Content of the opened file that the model does not represent (io/preserve). Set by the importer,
+   * never edited; undefined when the file had none, and then nothing below costs anything.
+   */
+  preserved?: PreservedPackage
+  /** Row, column and sheet edits since import; only kept while `preserved` is set. */
+  structuralLog: StructuralLogEntry[] | null = null
 
   private listeners = new Set<ChangeListener>()
   private undoStack: HistoryEntry[] = []
@@ -261,6 +270,15 @@ export class Workbook {
       console.error('engine.onChange failed', err)
     }
     for (const l of this.listeners) l(cs)
+  }
+
+  /** Log entries are pushed on do / redo and popped on undo, which is strictly last-in first-out. */
+  private logged(op: Op, entry: () => StructuralLogEntry): Op {
+    return {
+      ...op,
+      redo: () => { op.redo(); this.structuralLog?.push(entry()) },
+      undo: () => { op.undo(); this.structuralLog?.pop() }
+    }
   }
 
   // ----- lookup -------------------------------------------------------------
@@ -951,7 +969,7 @@ export class Workbook {
   /** Low-level add. Prefer commands.addSheet (handles unique naming). */
   insertSheet(sheet: Sheet, index = this.sheets.length): void {
     this.attachProvider(sheet)
-    this.record({
+    this.record(this.logged({
       redo: () => this.sheets.splice(index, 0, sheet),
       undo: () => {
         const i = this.sheets.indexOf(sheet)
@@ -961,14 +979,14 @@ export class Workbook {
         cs.sheetList = true
         cs.sheetProps.add(sheet.id)
       }
-    })
+    }, () => ({ t: 'insert', id: sheet.id, name: sheet.name, index })))
   }
 
   /** Low-level remove. Prefer commands.deleteSheet (adjusts formulas). */
   removeSheet(sheetId: string): void {
     const sheet = this.sheetOrThrow(sheetId)
     const index = this.sheets.indexOf(sheet)
-    this.record({
+    this.record(this.logged({
       redo: () => {
         const i = this.sheets.indexOf(sheet)
         if (i >= 0) this.sheets.splice(i, 1)
@@ -980,7 +998,7 @@ export class Workbook {
       },
       // While deleted, the whole sheet lives only in the history.
       bytes: () => OP_BYTES + sheetBytes(sheet)
-    })
+    }, () => ({ t: 'remove', id: sheetId, name: sheet.name })))
   }
 
   moveSheet(sheetId: string, toIndex: number): void {
@@ -991,7 +1009,7 @@ export class Workbook {
       this.sheets.splice(a, 1)
       this.sheets.splice(b, 0, sheet)
     }
-    this.record({ redo: () => move(from, toIndex), undo: () => move(toIndex, from), mark: (cs) => (cs.sheetList = true) })
+    this.record(this.logged({ redo: () => move(from, toIndex), undo: () => move(toIndex, from), mark: (cs) => (cs.sheetList = true) }, () => ({ t: 'move', id: sheetId, to: toIndex })))
   }
 
   // ----- names & workbook props --------------------------------------------
@@ -1026,7 +1044,7 @@ export class Workbook {
     let ids: Int32Array | null = null
     let dropped: Int32Array | null = null
     let droppedData: LineData | null = null
-    this.record({
+    this.record(this.logged({
       redo: () => {
         if (!ids) change.ids = ids = order.allocate(count)
         const r = sheet.insertLines(axis, at, ids)
@@ -1039,7 +1057,7 @@ export class Workbook {
       },
       bytes: () => 128 + count * 8 + (droppedData ? lineDataBytes(droppedData) : 0),
       mark: (cs) => markStructural(cs, sheetId, change)
-    })
+    }, () => ({ t: 'change', change: { kind: change.kind, sheetId, at, count } as StructuralChange })))
     return change
   }
 
@@ -1059,7 +1077,7 @@ export class Workbook {
     let tail: Int32Array | null = null
     let removed: Int32Array | null = null
     let removedData: LineData | null = null
-    this.record({
+    this.record(this.logged({
       redo: () => {
         if (!tail) tail = order.allocate(count)
         const r = sheet.removeLines(axis, at, count, tail)
@@ -1071,7 +1089,7 @@ export class Workbook {
       },
       bytes: () => 128 + count * 8 + (removedData ? lineDataBytes(removedData) : 0),
       mark: (cs) => markStructural(cs, sheetId, change)
-    })
+    }, () => ({ t: 'change', change: { kind: change.kind, sheetId, at, count } as StructuralChange })))
     return change
   }
 
@@ -1103,7 +1121,14 @@ export class Workbook {
 
   /** Record a structural change marker with no data effect (e.g. rename/move notifications for the engine). */
   noteStructural(change: StructuralChange): void {
-    this.record({ redo: () => {}, undo: () => {}, mark: (cs) => cs.structural.push(change) })
+    const op: Op = { redo: () => {}, undo: () => {}, mark: (cs) => cs.structural.push(change) }
+    // A deleted sheet is logged by removeSheet.
+    this.record(change.kind === 'deleteSheet' ? op : this.logged(op, () => ({ t: 'change', change })))
+  }
+
+  /** Record that sheet `to` (just inserted) is a copy of `from`, so preserved content is copied too. */
+  noteCopy(from: string, to: string): void {
+    this.record(this.logged({ redo: () => {}, undo: () => {}, mark: () => {} }, () => ({ t: 'copy', from, to })))
   }
 }
 

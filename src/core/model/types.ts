@@ -127,6 +127,32 @@ export interface CellStyle {
   /** Excel number format code, e.g. "0.00", "#,##0", "m/d/yyyy", "0%". Default "General". */
   numberFormat?: string
   protection?: { locked?: boolean; hidden?: boolean }
+  /**
+   * What the opened file says about this formatting beyond the fields above (theme colours with
+   * tint, gradients, font scheme, named style …). Written back for every part above that still has
+   * the value it had at import; opaque to everything but io/preserve/styles.ts.
+   */
+  native?: NativeStyle
+  /**
+   * The text had formatting of its own (rich text). A mark that, together with the text, finds the
+   * runs in `Workbook.preserved.rich`; typing something else therefore drops them, as in Excel.
+   */
+  rich?: number
+}
+
+/** `raw`: XML in the file; `was`: what our writer had made of the same part at import. */
+export interface NativePart { raw: string; was: string }
+export interface NativeStyle {
+  font?: NativePart
+  fill?: NativePart
+  border?: NativePart
+  align?: NativePart
+  /** Further <xf> attributes, e.g. quotePrefix="1". */
+  xf?: string
+  /** Index of the named cell style's entry in cellStyleXfs. */
+  base?: number
+  /** Built-in number format we have no code for. */
+  numFmtId?: number
 }
 
 // ---------------------------------------------------------------------------

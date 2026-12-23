@@ -21,6 +21,20 @@ export async function openXml(data: Uint8Array, checkCRC32 = false) {
   const workbook = await zip.file('xl/workbook.xml')!.async('string')
   const rels = await zip.file('xl/_rels/workbook.xml.rels')!.async('string')
   const relationships = Object.fromEntries(elements(rels, 'Relationship').map(r => [r.attrs.Id, relativePath('xl/workbook.xml', r.attrs.Target)]))
-  const sheets = elements(workbook, 'sheet').map(s => ({ name: s.attrs.name, state: s.attrs.state, path: relationships[s.attrs['r:id']] }))
+  // Chart, dialog and macro sheets have a tab but no cells: no path (io/preserve keeps them).
+  const foreign = new Set(elements(rels, 'Relationship').filter(r => /\/(?:chartsheet|dialogsheet|\w*[mM]acrosheet)$/.test(r.attrs.Type ?? '')).map(r => r.attrs.Id))
+  const sheets = elements(workbook, 'sheet').map(s => ({ name: s.attrs.name, state: s.attrs.state, path: (foreign.has(s.attrs['r:id']) ? undefined : relationships[s.attrs['r:id']]) as string }))
   return { zip, workbook, sheets }
+}
+const MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+/**
+ * ExcelJS matches element names literally, so SpreadsheetML written with a namespace prefix
+ * (<x:worksheet xmlns:x="…/main">, common from .NET writers) reads as empty. Rewrite such a part to
+ * the default namespace before handing it to ExcelJS.
+ */
+export function unprefixMain(xml: string): string {
+  const m = /xmlns:([\w.-]+)="http:\/\/schemas\.openxmlformats\.org\/spreadsheetml\/2006\/main"/.exec(xml)
+  if (!m) return xml
+  const p = m[1].replace(/[.]/g, '\\.')
+  return xml.replace(new RegExp(`<(/?)${p}:`, 'g'), '<$1').replace(m[0], `xmlns="${MAIN_NS}"`)
 }

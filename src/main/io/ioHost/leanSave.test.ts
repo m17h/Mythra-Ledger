@@ -183,6 +183,8 @@ describe('lean package writer: native OOXML without the sidecar', { timeout: 60_
           const d = firstDifference(strip(norm(key, ls.props[key])), strip(norm(key, model[key])), `${ls.name}.${key} (vs model)`)
           if (d) diffs.push(d)
         }
+        // ExcelJS cannot write alternative text: the lean file has the model's.
+        cs.props.images = cs.props.images.map((im, k) => ({ ...im, alt: model.images[k]?.alt }))
         for (const key of ['conditionalFormats', 'protection', 'print', 'images', 'sparklines', 'charts'] as const) {
           const d = firstDifference(strip(ls.props[key]), strip(cs.props[key]), `${ls.name}.${key}`)
           if (d) diffs.push(d)

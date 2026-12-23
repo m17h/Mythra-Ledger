@@ -120,3 +120,6 @@ export function parseSharedStrings(xml: string): string[] {
   }
   return out
 }
+
+/** Whether string content (<si> / <is>) has formatting runs or phonetic text. */
+export const hasRuns = (xml: string): boolean => findTag(xml, 'r') >= 0 || findTag(xml, 'rPh') >= 0

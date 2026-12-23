@@ -5,9 +5,16 @@
  */
 import { inflateChunks, inflateText, readCentralDirectory, relsPathOf, resolveTarget, type ZipEntry } from './zipReader'
 import { findTag, parseSharedStrings, tagAttributes } from './xmlText'
+import { richSharedStrings } from '../preserve/richSst'
 import { SheetScanner, type RowAttrs, type ScanCounters, type Slab } from './sheetScanner'
 
-export interface SheetEntry { name: string; state?: string; rId: string; path?: string }
+export interface SheetEntry {
+  name: string
+  state?: string
+  rId: string
+  /** Worksheet part; undefined for chart, dialog and macro sheets (preserve/ keeps those). */
+  path?: string
+}
 
 export interface PackageMessage {
   type: 'package'
@@ -19,6 +26,8 @@ export interface PackageMessage {
   stylesXml: string
   themeXml: string
   sst: string[]
+  /** Shared strings with formatting inside the text: index -> content of <si>. */
+  sstRich?: Map<number, string>
 }
 export interface SlabMessage { type: 'slab'; slab: Slab }
 export interface SheetEndMessage {
@@ -69,7 +78,7 @@ export async function scanPackage(bytes: Uint8Array, emit: Emit, signal?: { abor
   const rels = relationships(workbookRels)
   const sheets: SheetEntry[] = startTags(workbookXml, 'sheet').map(s => {
     const rel = rels.get(s['r:id'])
-    return { name: s.name, state: s.state, rId: s['r:id'], path: rel ? resolveTarget(workbookPath, rel.target) : undefined }
+    return { name: s.name, state: s.state, rId: s['r:id'], path: rel && !/\/(?:chartsheet|dialogsheet|\w*[mM]acrosheet)$/.test(rel.type) ? resolveTarget(workbookPath, rel.target) : undefined }
   })
   const view = startTags(workbookXml, 'workbookView')[0]
   const pr = startTags(workbookXml, 'workbookPr')[0]
@@ -82,15 +91,17 @@ export async function scanPackage(bytes: Uint8Array, emit: Emit, signal?: { abor
   for (const path of [workbookPath, relsPathOf(workbookPath), stylesPath, themePath, sstPath]) checked.add(path)
   const sst = parseSharedStrings(sstXml)
   const requested = Math.max(0, Math.min(sheets.length - 1, Number(view?.activeTab ?? 0) || 0))
-  const visible = (i: number) => !!sheets[i] && (!sheets[i].state || sheets[i].state === 'visible')
+  const visible = (i: number) => !!sheets[i]?.path && (!sheets[i].state || sheets[i].state === 'visible')
   const activeTab = visible(requested) ? requested : Math.max(0, sheets.findIndex((_, i) => visible(i)))
-  emit({ type: 'package', workbookXml, workbookRels, sheets, activeTab, date1904: pr?.date1904 === '1' || pr?.date1904 === 'true', stylesXml, themeXml, sst })
+  const sstRich = richSharedStrings(sstXml)
+  emit({ type: 'package', workbookXml, workbookRels, sheets, activeTab, date1904: pr?.date1904 === '1' || pr?.date1904 === 'true', stylesXml, themeXml, sst, ...(sstRich.size ? { sstRich } : {}) })
   // Active sheet first (first screen), then the rest in workbook order.
   const order = sheets.map((_, i) => i)
   if (activeTab > 0) { order.splice(activeTab, 1); order.unshift(activeTab) }
   for (const index of order) {
     if (signal?.aborted) return
     const s = sheets[index]
+    if (!s.path && s.rId && rels.has(s.rId)) continue
     const e = s.path ? entry(s.path) : undefined
     const scanner = new SheetScanner({ sheet: index, onSlab: slab => emit({ type: 'slab', slab }, slabTransfer(slab)) })
     if (e) {

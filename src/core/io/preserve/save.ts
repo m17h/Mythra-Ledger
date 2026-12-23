@@ -1,0 +1,874 @@
+/**
+ * Export side: puts preserved content back into the package leanPackage.ts writes. The model always
+ * wins; the file's version of something is used as far as the model still says what it said at
+ * import, moved to where its cells are now (changes.ts). What can no longer be written correctly is
+ * left out and reported as a loss, never written half right: Excel must not have to repair a file.
+ */
+import { cellKey, formatAddress, keyToAddress, quoteSheetName, formatRange, parseSheetRange } from '../../model/address'
+import type { Sheet } from '../../model/sheet'
+import type { Workbook } from '../../model/workbook'
+import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
+import { sheetObjects } from '../../commands/objects'
+import { chartAnchorXml, chartFingerprint, chartSpaceXml, CT_CHART, CT_DRAWING } from '../chartsXml'
+import { escapeXml, unescapeXml, unprefixMain } from '../ooxml'
+import { ruleFormulaToFile } from '../xlsx'
+import { Adjuster, History } from './changes'
+import { chartKey, idAttr } from './capture'
+import { MERGED_SHEET_ELEMENTS, REL, relKind, SHEET_ORDER, WORKBOOK_ORDER } from './claims'
+import { PartWriter, type OutRel, type PartContext, type PartHandler } from './parts'
+import type { PreservedAnchor, PreservedLoss, PreservedNote, PreservedPackage, PreservedRel, PreservedSheet } from './types'
+import { attr, clone, elementsOf, isEl, kid, kidsNamed, local, merge3, parseEl, prefixesOf, serialize, setAttr, setText, sliceKids, textOf, walk, type El } from './xml'
+
+const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const NS_REV = 'http://schemas.microsoft.com/office/spreadsheetml/2014/revision'
+const NS_MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006'
+const X14_CF = '{78C0D931-6437-407D-A8EE-F0AAD7539E65}'
+/** Extensions listing slicers / timelines: they do not exist twice, so a copied sheet has none. */
+const SLICER_EXT = new Set(['{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}', '{3A4CF648-6AED-40F4-86FF-DC5316D8AED3}', '{7E03D99C-DC04-49D9-9315-930204A7B6E9}'])
+
+export type FileFormat = 'xlsx' | 'xlsm'
+
+export interface KeeperOptions {
+  format: FileFormat
+  /** Registers a finished <dxf> and returns its index. */
+  dxf(xml: string): number
+  losses: PreservedLoss[]
+}
+
+export class Keeper {
+  readonly kept: PreservedPackage
+  readonly out: PartWriter
+  private history: History
+  private dxfs = new Map<string, number>()
+  private sheets = new Map<string, SheetKeeper>()
+  private tableIds = new Set<number>()
+  private deadCaches = new Set<string>()
+  private deadSlicers = new Set<string>()
+  private deadParts = new Set<string>()
+  /** Id of the generated VML drawing clusters: above every one in the file. */
+  private idmap: number
+
+  constructor(readonly wb: Workbook, readonly opts: KeeperOptions) {
+    this.kept = wb.preserved!
+    this.out = new PartWriter(this.kept)
+    this.history = new History(this.kept.order, wb.structuralLog)
+    this.idmap = Math.max(0, ...[...this.kept.sheets.values()].flatMap((s) => s.vml?.idmaps ?? []))
+    this.out.handlers = this.handlers()
+  }
+
+  /** Look into the parts that decide whether others can stay. Call before anything else. */
+  async prepare(): Promise<void> {
+    for (const s of this.wb.sheets) this.sheets.set(s.id, new SheetKeeper(this, s, this.history.origin(s.id), this.history.adjuster(s.id)))
+    const alive = new Set<string>()
+    const caches = new Map<string, { used: boolean; kept: boolean }>()
+    for (const [originId, raw] of this.kept.sheets) {
+      const here = [...this.sheets.values()].filter((s) => s.origin.id === originId)
+      for (const rel of raw.rels) {
+        if (relKind(rel.type) !== 'pivotTable' || !rel.part) continue
+        const root = sliceKids(unprefixMain(await this.out.text(rel.part)))
+        const cache = this.kept.parts.get(rel.part)?.rels.find((r) => relKind(r.type) === 'pivotCacheDefinition')?.part ?? ''
+        const c = caches.get(cache) ?? { used: true, kept: false }
+        caches.set(cache, c)
+        const loc = root.kids.find((k) => k.tag === 'location'), ref = loc && attr(parseEl(loc.xml), 'ref')
+        for (const s of here) {
+          const state = ref ? s.adj.block(ref) : 'gone'
+          if (state === 'gone' || state === 'broken') {
+            this.deadParts.add(`${rel.part}@${s.sheet.id}`)
+            if (state === 'broken') this.lose('pivot', 'PivotTables whose report area was cut by inserted, deleted or moved cells (their values stay)', s.sheet.name)
+          } else { c.kept = true; if (!s.origin.copy) alive.add(`${this.sheetId(s.sheet.id)}|${attr(root.open, 'name') ?? ''}`) }
+        }
+      }
+    }
+    for (const [part, c] of caches) if (part && !c.kept) this.deadCaches.add(part)
+    await this.pruneSlicers(alive)
+    for (const id of this.kept.sheets.keys()) for (const t of this.kept.sheets.get(id)!.tables) this.tableIds.add(Number(attr(parseEl(t.xml), 'id')) || 0)
+  }
+
+  /** A slicer whose PivotTables or table are gone would make Excel repair the file. */
+  private async pruneSlicers(alive: Set<string>): Promise<void> {
+    const deadNames = new Set<string>()
+    for (const rel of this.kept.book.rels) {
+      const kind = relKind(rel.type)
+      if ((kind !== 'slicerCache' && kind !== 'timelineCache') || !rel.part) continue
+      const root = parseEl(await this.out.text(rel.part))
+      const pivots = pivotEntries(root)
+      let table: string | undefined
+      walk(root, (e) => { if (local(e.name) === 'tableSlicerCache') table = attr(e, 'tableId') })
+      const dead = table !== undefined
+        ? ![...this.sheets.values()].some((s) => !s.origin.copy && s.raw?.tables.some((t) => attr(parseEl(t.xml), 'id') === table && s.sheet.props.tables.some((x) => x.id === t.id)))
+        : pivots.length > 0 && !pivots.some((p) => alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`))
+      if (dead) { this.deadParts.add(rel.part); deadNames.add(attr(root, 'name') ?? '') }
+      else for (const p of pivots) if (!alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`)) this.deadParts.add(`${rel.part}#${attr(p, 'tabId')}|${attr(p, 'name')}`)
+    }
+    if (!deadNames.size) return
+    let count = 0
+    const sheets = new Set<string>()
+    for (const s of this.sheets.values()) for (const rel of s.origin.copy ? [] : s.raw?.rels ?? []) {
+      const kind = relKind(rel.type)
+      if ((kind !== 'slicer' && kind !== 'timeline') || !rel.part) continue
+      for (const e of elementsOf(parseEl(await this.out.text(rel.part)))) if (deadNames.has(attr(e, 'cache') ?? '')) { this.deadSlicers.add(attr(e, 'name') ?? ''); count++; sheets.add(s.sheet.name) }
+    }
+    for (const name of sheets) this.lose('slicer', 'Slicers and timelines whose PivotTable or table is gone', name, sheets.size === 1 ? count : 1)
+  }
+
+  sheet(id: string): SheetKeeper { return this.sheets.get(id)! }
+
+  lose(kind: string, message: string, sheet?: string, count = 1): void {
+    const l = this.opts.losses.find((x) => x.kind === kind && x.message === message)
+    if (!l) this.opts.losses.push({ kind, message, count, ...(sheet === undefined ? {} : { sheets: [sheet] }) })
+    else { l.count = (l.count ?? 0) + count; if (sheet !== undefined && !l.sheets?.includes(sheet)) (l.sheets ??= []).push(sheet) }
+  }
+
+  /** Index of the file's differential format `old` in the new style sheet. */
+  dxf(old: string | undefined): number | undefined {
+    if (old === undefined) return undefined
+    let i = this.dxfs.get(old)
+    if (i === undefined) {
+      const xml = this.kept.styles?.dxfs[Number(old)]
+      if (xml === undefined) return undefined
+      this.dxfs.set(old, (i = this.opts.dxf(xml)))
+    }
+    return i
+  }
+  /** Re-point every …dxfId attribute below `el` (x14 elements carry their formats themselves). */
+  fixDxfs(el: El): void {
+    walk(el, (e) => {
+      if (e.name.includes(':')) return
+      for (const a of Object.keys(e.attrs)) if (/^dxfId$|DxfId$/.test(a)) setAttr(e, a, this.dxf(e.attrs[a]))
+    })
+  }
+
+  isDeadSlicer(name: string): boolean { return this.deadSlicers.has(name) }
+  /** Table and slicer styles, pointing at the new positions of their formats. */
+  tableStyles(): string | undefined {
+    const xml = this.kept.styles?.tableStyles
+    if (!xml) return undefined
+    const el = parseEl(xml)
+    this.fixDxfs(el)
+    return serialize(el)
+  }
+
+  nextIdmap(): number { return ++this.idmap }
+
+  tableId(own: number | undefined, taken: Set<number>): number {
+    let id = own && !taken.has(own) ? own : 1
+    while (taken.has(id) || (id !== own && this.tableIds.has(id))) id++
+    taken.add(id)
+    return id
+  }
+
+  private xlsx = () => this.opts.format === 'xlsx'
+  get dropsMacros(): boolean { return this.xlsx() }
+
+  // ---- parts with references in them --------------------------------------------------------------
+
+  private handlers(): Record<string, PartHandler> {
+    const refs: PartHandler = (xml, _p, ctx) => {
+      if (ctx.adj.idle) return xml
+      const root = parseEl(xml)
+      let changed = false
+      walk(root, (e) => { if (local(e.name) === 'f') { const f = textOf(e), g = ctx.adj.formula(f); if (g !== f) { setText(e, g); changed = true } } })
+      return changed ? prolog(root) : xml
+    }
+    const slicers: PartHandler = (xml, _p, ctx) => {
+      if (ctx.copy) return undefined
+      if (!this.deadSlicers.size) return xml
+      const root = parseEl(xml)
+      const before = root.kids.length
+      root.kids = root.kids.filter((k) => !isEl(k) || !this.deadSlicers.has(attr(k, 'name') ?? ''))
+      return root.kids.length === before ? xml : elementsOf(root).length ? prolog(root) : undefined
+    }
+    const slicerCache: PartHandler = (xml, p) => {
+      if (this.deadParts.has(p.name)) return undefined
+      const root = parseEl(xml)
+      let changed = false
+      walk(root, (e) => {
+        if (local(e.name) !== 'pivotTables') return
+        const n = e.kids.length
+        e.kids = e.kids.filter((k) => !isEl(k) || !this.deadParts.has(`${p.name}#${attr(k, 'tabId')}|${attr(k, 'name')}`))
+        changed ||= e.kids.length !== n
+      })
+      return changed ? prolog(root) : xml
+    }
+    return {
+      chart: refs,
+      chartEx: refs,
+      slicer: slicers,
+      timeline: slicers,
+      slicerCache,
+      timelineCache: slicerCache,
+      pivotTable: (xml, p, ctx) => {
+        if (this.deadParts.has(`${p.name}@${ctx.sheetId}`)) return undefined
+        const root = parseEl(unprefixMain(xml)), loc = kid(root, 'location')
+        const ref = loc && attr(loc, 'ref')
+        if (ref) setAttr(loc, 'ref', ctx.adj.block(ref))
+        this.fixDxfs(root)
+        return prolog(root)
+      },
+      pivotCacheDefinition: (xml) => {
+        const adj = this.history.adjuster()
+        if (adj.idle) return xml
+        // Records can be large, but the definition is small; still only touch the source element.
+        return xml.replace(/<(?:[\w.-]+:)?worksheetSource\b[^>]*>/, (tag) => {
+          const el = parseEl(tag.endsWith('/>') ? tag : tag.replace(/>$/, '/>')), sheet = attr(el, 'sheet'), ref = attr(el, 'ref')
+          if (!sheet || idAttr(el)) return tag
+          const f = adj.formula(`${quoteSheetName(sheet)}!${ref ?? 'A1'}`), at = parseSheetRange(f)
+          if (!at?.sheet) return tag
+          setAttr(el, 'sheet', at.sheet)
+          if (ref) setAttr(el, 'ref', formatRange(at.range))
+          const next = serialize(el)
+          return tag.endsWith('/>') ? next : next.replace(/\/>$/, '>')
+        })
+      },
+      ctrlProp: (xml, _p, ctx) => {
+        const root = parseEl(xml)
+        for (const a of ['fmlaLink', 'fmlaRange', 'fmlaTxbx', 'fmlaGroup', 'fmlaPict']) if (root.attrs[a]) setAttr(root, a, ctx.adj.formula(attr(root, a)!))
+        if (this.dropsMacros) delete root.attrs.fmlaMacro
+        return prolog(root)
+      },
+      threadedComment: (xml, _p, ctx) => {
+        const root = parseEl(xml)
+        const s = this.sheet(ctx.sheetId)
+        const ids = new Map<string, string | undefined>() // thread id -> cell
+        for (const c of elementsOf(root)) if (!attr(c, 'parentId')) ids.set(attr(c, 'id') ?? '', s.threadCell(attr(c, 'id') ?? ''))
+        root.kids = elementsOf(root).filter((c) => {
+          const cell = ids.get(attr(c, 'parentId') ?? attr(c, 'id') ?? '')
+          if (!cell) return false
+          setAttr(c, 'ref', cell)
+          for (const a of ['id', 'parentId']) if (c.attrs[a]) setAttr(c, a, s.guid(attr(c, a)!))
+          return true
+        })
+        return root.kids.length ? prolog(root) : undefined
+      }
+    }
+  }
+
+  // ---- workbook -----------------------------------------------------------------------------------
+
+  /** sheetId attribute of a model sheet (stable: slicers, custom views and macros refer to it). */
+  sheetId(id: string): number {
+    return Number(this.ids().get(id))
+  }
+  private idCache?: Map<string, number>
+  private ids(): Map<string, number> {
+    if (this.idCache) return this.idCache
+    const out = new Map<string, number>()
+    const used = new Set(this.kept.book.foreign.map((f) => Number(f.sheetId)))
+    for (const s of this.wb.sheets) { const n = Number(this.kept.book.sheetIds[s.id]); if (n > 0 && !used.has(n)) { out.set(s.id, n); used.add(n) } }
+    let next = Math.max(0, ...used)
+    for (const s of this.wb.sheets) if (!out.has(s.id)) out.set(s.id, ++next)
+    out.set('', ++next) // the metadata sheet
+    return (this.idCache = out)
+  }
+
+  /** Workbook part, its relationships and the package-level ones. */
+  async workbook(w: { sheets: { id: string; name: string; state: string; rid: string }[]; names: string; calc: string; rels: OutRel[] }): Promise<{ xml: string; rels: OutRel[]; root: OutRel[] }> {
+    const book = this.kept.book, ctx: PartContext = { sheetId: '', adj: this.history.adjuster(), copy: false }
+    const rels = [...w.rels]
+    const ids = new Map<string, string>()
+    let n = 0
+    const link = async (rel: PreservedRel): Promise<string | undefined> => {
+      const out = await this.out.relate(rel, `rIdKept${++n}`, 'xl/workbook.xml', ctx)
+      if (!out) return undefined
+      rels.push(out)
+      ids.set(rel.id, out.id)
+      return out.id
+    }
+    for (const r of book.rels) {
+      if (relKind(r.type) === 'vbaProject' && this.dropsMacros) continue
+      if (r.part && this.deadCaches.has(r.part)) continue
+      await link(r)
+    }
+    // Tabs: the model's sheets, with chart / macro sheets behind the sheet they stood behind.
+    const tabs: { id?: string; xml: string }[] = []
+    const names = new Set(this.wb.sheets.map((s) => s.name.toLowerCase()))
+    const foreign = async (after: string | undefined) => {
+      for (const f of book.foreign) {
+        const anchor = f.after !== undefined && this.wb.getSheet(f.after) ? f.after : undefined
+        if (anchor !== after || (this.dropsMacros && /macrosheet$/i.test(f.rel.type))) continue
+        const rid = await link(f.rel)
+        if (!rid) continue
+        let name = f.name
+        for (let i = 2; names.has(name.toLowerCase()); i++) name = `${f.name.slice(0, 26)} (${i})`
+        names.add(name.toLowerCase())
+        tabs.push({ xml: `<sheet sheetId="${f.sheetId}" name="${escapeXml(name)}"${f.state ? ` state="${f.state}"` : ''} r:id="${rid}"/>` })
+      }
+    }
+    await foreign(undefined)
+    for (const s of w.sheets) {
+      if (!s.id) tabs.push({ xml: `<sheet sheetId="${this.sheetId('')}" name="${escapeXml(s.name)}" state="${s.state}" r:id="${s.rid}"/>` })
+      else { tabs.push({ id: s.id, xml: `<sheet sheetId="${this.sheetId(s.id)}" name="${escapeXml(s.name)}" state="${s.state}" r:id="${s.rid}"/>` }); await foreign(s.id) }
+    }
+    const position = (id: string | undefined) => tabs.findIndex((t) => t.id === id)
+    // Names were written with the model's sheet index.
+    const defined = w.names.replace(/ localSheetId="(\d+)"/g, (_m, i: string) => ` localSheetId="${position(this.wb.sheets[Number(i)]?.id)}"`) +
+      book.builtinNames.flatMap((b) => {
+        const scope = b.scope === undefined ? '' : this.wb.getSheet(b.scope) ? ` localSheetId="${position(b.scope)}"` : null
+        const formula = ctx.adj.formula(b.formula)
+        return scope === null || (formula !== b.formula && formula.includes('#REF!')) ? [] : [`<definedName name="${b.name}"${scope}${attrText(b.attrs)}>${escapeXml(formula)}</definedName>`]
+      }).join('')
+    const parts: { tag: string; xml: string }[] = [{ tag: 'sheets', xml: `<sheets>${tabs.map((t) => t.xml).join('')}</sheets>` }, { tag: 'calcPr', xml: w.calc }]
+    if (defined) parts.push({ tag: 'definedNames', xml: `<definedNames>${defined}</definedNames>` })
+    const relPrefix = new Set(['r', ...Object.entries(book.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
+    for (const e of book.elements) {
+      const el = parseEl(e.xml)
+      if (e.tag === 'calcPr') { parts.find((p) => p.tag === 'calcPr')!.xml = w.calc.replace('/>', `${attrText(el.attrs)}/>`); continue }
+      if (e.tag === 'bookViews') for (const v of elementsOf(el)) { setAttr(v, 'activeTab', position(this.activeSheet()) || undefined); delete v.attrs.firstSheet }
+      if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
+      if (!this.linkIds(el, ids, relPrefix)) continue
+      parts.push({ tag: e.tag, xml: serialize(el) })
+    }
+    if (!parts.some((p) => p.tag === 'bookViews')) parts.push({ tag: 'bookViews', xml: `<bookViews><workbookView${position(this.activeSheet()) > 0 ? ` activeTab="${position(this.activeSheet())}"` : ''}/></bookViews>` })
+    parts.sort((a, b) => WORKBOOK_ORDER.indexOf(a.tag) - WORKBOOK_ORDER.indexOf(b.tag))
+    const root: OutRel[] = []
+    for (const r of this.kept.rootRels) { const o = await this.out.relate(r, `rIdKept${++n}`, 'x', ctx); if (o) root.push(o) }
+    return { xml: `<workbook xmlns="${MAIN}" ${rootAttrs(book.root)}>${parts.map((p) => p.xml).join('')}</workbook>`, rels, root }
+  }
+
+  /** The sheet shown when the file opens: as in the file, while it is there and visible. */
+  activeSheet(): string {
+    const id = this.kept.book.activeSheet
+    const s = id === undefined ? undefined : this.wb.getSheet(id)
+    return s && !s.props.hidden ? s.id : (this.wb.sheets.find((x) => !x.props.hidden) ?? this.wb.sheets[0]).id
+  }
+
+  /**
+   * Replace relationship ids below `el`; elements naming a dropped relationship go, and so do lists
+   * left empty by that. False when `el` itself has to go.
+   */
+  linkIds(el: El, ids: Map<string, string>, prefixes: Set<string>): boolean {
+    const rels = new Set([...prefixes, ...prefixesOf(el, REL.office)])
+    const visit = (e: El): boolean => {
+      for (const [a, v] of Object.entries(e.attrs)) {
+        const colon = a.indexOf(':')
+        if (colon < 0 || !rels.has(a.slice(0, colon)) || v === '') continue
+        const id = ids.get(v)
+        if (id === undefined) return false
+        e.attrs[a] = id
+      }
+      const before = elementsOf(e).length
+      e.kids = e.kids.filter((k) => !isEl(k) || visit(k))
+      return !before || elementsOf(e).length > 0
+    }
+    return visit(el)
+  }
+
+  /** Attributes of a defined name the model has no field for. */
+  nameAttrs(name: string, scope: string | undefined): string {
+    const a = this.kept.book.nameAttrs[`${scope ?? ''}|${name.toLowerCase()}`]
+    if (!a) return ''
+    const { xlm: _x, vbProcedure: _v, function: _f, functionGroupId: _g, ...plain } = a
+    return attrText(this.dropsMacros ? plain : a)
+  }
+
+  async theme(): Promise<{ xml: Uint8Array; rels: OutRel[] } | undefined> {
+    const part = this.kept.theme && this.kept.parts.get(this.kept.theme)
+    if (!part) return undefined
+    const rels: OutRel[] = []
+    for (const r of part.rels) { const o = await this.out.relate(r, r.id, 'xl/theme/theme1.xml', { sheetId: '', adj: new Adjuster([]), copy: false }); if (o) rels.push(o) }
+    return { xml: await this.out.bytes(part.name), rels }
+  }
+}
+
+const attrText = (a: Record<string, string>) => Object.entries(a).map(([k, v]) => ` ${k}="${v}"`).join('')
+const rootAttrs = (a: Record<string, string>) => attrText({ 'xmlns:r': REL.office, ...a }).trim()
+const prolog = (el: El) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${serialize(el)}`
+function pivotEntries(root: El): El[] {
+  const out: El[] = []
+  walk(root, (e, p) => { if (local(e.name) === 'pivotTable' && p && local(p.name) === 'pivotTables') out.push(e) })
+  return out
+}
+
+/** One sheet of the workbook being written, with what the file had for it (or for its original). */
+export class SheetKeeper {
+  readonly raw: PreservedSheet | undefined
+  readonly ctx: PartContext
+  /** Relationship ids: file -> new. */
+  private ids = new Map<string, string>()
+  private linkCount = 0
+  private liveRules = new Set<string>()
+  private ruleRanges = new Map<string, string>()
+
+  constructor(private k: Keeper, readonly sheet: Sheet, readonly origin: { id: string; copy: boolean }, readonly adj: Adjuster) {
+    this.raw = k.kept.sheets.get(origin.id)
+    this.ctx = { sheetId: sheet.id, adj, copy: origin.copy }
+  }
+
+  // ---- conditional formats --------------------------------------------------------------------------
+
+  /** The file's version of a conditional format; undefined when ours says it all. */
+  conditionalFormat(cf: ConditionalFormat, generated: () => string): string | undefined {
+    const e = this.raw?.cf.find((x) => x.id === cf.id)
+    if (!e || !cf.ranges.length) return undefined
+    const raw = parseEl(e.xml), was = JSON.parse(e.was) as ConditionalFormatRule[]
+    const sqref = cf.ranges.map(formatRange).join(' ')
+    let made: El[] | undefined
+    const gen = () => (made ??= kidsNamed(parseEl(generated() || '<conditionalFormatting/>'), 'cfRule'))
+    const same = was.length === cf.rules.length
+    const rules = kidsNamed(raw, 'cfRule')
+    const first = rules[0]?.attrs
+    const renumber = Number(first?.priority) !== cf.priority
+    const stop = !!cf.stopIfTrue
+    const kids: El[] = []
+    const unknown: El[] = []
+    rules.forEach((r, i) => {
+      const m = e.rules[i]
+      const fixed = clone(r)
+      if (m < 0 || (same && sameRule(was[m], cf.rules[m]))) {
+        let ok = true
+        kidsNamed(fixed, 'formula').forEach((f, j) => {
+          const old = textOf(f)
+          const w = m >= 0 ? formulasOf(was[m])[j] : undefined, n = m >= 0 ? formulasOf(cf.rules[m])[j] : undefined
+          const next = w !== undefined && n !== undefined ? (w === n ? old : ruleFormulaToFile(n)) : this.adj.formula(old)
+          if (next.includes('#REF!') && !old.includes('#REF!') && w === undefined) ok = false
+          setText(f, next)
+        })
+        // Values of colour scales, data bars and icon sets can be formulas too.
+        walk(fixed, (x) => { if (local(x.name) === 'cfvo' && attr(x, 'type') === 'formula') setAttr(x, 'val', this.adj.formula(attr(x, 'val') ?? '')) })
+        if (ok) {
+          this.k.fixDxfs(fixed)
+          if (i === 0 || stop !== (first?.stopIfTrue === '1' || first?.stopIfTrue === 'true')) setAttr(fixed, 'stopIfTrue', stop ? 1 : undefined)
+          if (renumber) setAttr(fixed, 'priority', cf.priority + i)
+          walk(fixed, (x) => { if (local(x.name) === 'id' && x.name.includes(':')) { this.liveRules.add(textOf(x)); this.ruleRanges.set(textOf(x), sqref) } })
+          ;(m < 0 && !same ? unknown : kids).push(fixed)
+          return
+        }
+      }
+      const now = same && m >= 0 ? gen()[m] : undefined
+      if (now) kids.push(now)
+    })
+    const all = same ? kids : [...gen(), ...unknown]
+    if (!all.length) return ''
+    return serialize({ name: 'conditionalFormatting', attrs: { ...raw.attrs, sqref }, kids: all })
+  }
+
+  // ---- tables ---------------------------------------------------------------------------------------
+
+  /** Merge the file's table part into ours; returns the XML and the part's own relationships. */
+  async table(id: string, generated: string, taken: Set<number>, part: string): Promise<{ xml: string; rels: OutRel[] }> {
+    const e = this.origin.copy ? undefined : this.raw?.tables.find((t) => t.id === id)
+    if (!e) return { xml: generated.replace(/(<table\b[^>]*?\bid=")\d+"/, (_m, a: string) => `${a}${this.k.tableId(undefined, taken)}"`), rels: [] }
+    const raw = parseEl(e.xml), was = parseEl(e.was), now = parseEl(generated)
+    const cols = (t: El) => kidsNamed(kid(t, 'tableColumns'), 'tableColumn')
+    // Columns pair up by name; a renamed one by its place when the number of columns is the same.
+    const names = cols(was).map((c) => c.attrs.name), count = cols(now).length === names.length
+    const key = new Map<El, string>()
+    cols(raw).forEach((c, i) => key.set(c, String(i)))
+    cols(was).forEach((c, i) => key.set(c, String(i)))
+    cols(now).forEach((c, i) => { const at = count && !names.includes(c.attrs.name) ? i : names.indexOf(c.attrs.name); key.set(c, at < 0 ? `new${i}` : String(at)) })
+    const ids = cols(raw).map((c) => Number(c.attrs.id) || 0)
+    let next = Math.max(0, ...ids)
+    const merged = merge3(raw, this.moved(was), now, { key: (c) => (local(c.name) === 'tableColumn' ? key.get(c) ?? '' : local(c.name)) })
+    const list = kid(merged, 'tableColumns')
+    if (list) {
+      const mergedCols = cols(now).map((c) => {
+        const at = key.get(c)!, r = at.startsWith('new') ? undefined : cols(raw)[Number(at)], w = at.startsWith('new') ? undefined : cols(was)[Number(at)]
+        const out = r && w ? merge3(r, w, c) : clone(c)
+        setAttr(out, 'id', r ? Number(r.attrs.id) : ++next)
+        return out
+      })
+      list.kids = mergedCols
+      setAttr(list, 'count', mergedCols.length)
+    }
+    // The filter inside the table follows the table's own range; its criteria follow the columns.
+    const ref = attr(now, 'ref')!
+    setAttr(merged, 'ref', ref)
+    const filter = kid(merged, 'autoFilter'), nowFilter = kid(now, 'autoFilter')
+    if (filter && nowFilter) {
+      setAttr(filter, 'ref', attr(nowFilter, 'ref'))
+      if (cols(raw).length !== cols(now).length) filter.kids = []
+    }
+    for (const s of [kid(merged, 'sortState'), filter && kid(filter, 'sortState')]) if (s) this.adjust(s)
+    merged.kids = merged.kids.filter((x) => !isEl(x) || x.attrs.ref !== '')
+    setAttr(merged, 'id', this.k.tableId(Number(attr(raw, 'id')) || undefined, taken))
+    this.k.fixDxfs(merged)
+    const rels: OutRel[] = []
+    for (const r of e.rels) { const o = await this.k.out.relate(r, r.id, part, this.ctx); if (o) rels.push(o) }
+    return { xml: prolog(merged), rels }
+  }
+
+  // ---- references in worksheet XML --------------------------------------------------------------------
+
+  private moved(el: El): El {
+    if (this.adj.idle) return el
+    const c = clone(el)
+    this.adjust(c)
+    return c
+  }
+
+  /** Move every reference below `el`; elements whose cells are gone are taken out. False: `el` itself is gone. */
+  private adjust(el: El): boolean {
+    if (this.adj.idle) return true
+    const { adj } = this
+    const visit = (e: El): boolean => {
+      const tag = local(e.name)
+      const onSheet = attr(e, 'sheet')
+      for (const a of ['ref', 'sqref']) {
+        const v = attr(e, a)
+        if (v === undefined) continue
+        if (onSheet !== undefined && tag === 'dataRef') continue
+        const next = adj.sqref(v)
+        if (next === null) { if (tag !== 'selection') return false; delete e.attrs[a]; continue }
+        setAttr(e, a, next)
+      }
+      for (const a of ['topLeftCell', 'activeCell']) { const v = attr(e, a); if (v !== undefined) setAttr(e, a, adj.ref(v) ?? undefined) }
+      if (tag === 'selection' && (e.attrs.activeCell === undefined || e.attrs.sqref === undefined)) { delete e.attrs.activeCell; delete e.attrs.sqref; delete e.attrs.activeCellId }
+      if (tag === 'inputCells' || tag === 'cellWatch') { const next = adj.ref(attr(e, 'r') ?? ''); if (next === null) return false; setAttr(e, 'r', next) }
+      for (const a of ['linkedCell', 'listFillRange']) { const v = attr(e, a); if (v) setAttr(e, a, adj.formula(v)) }
+      if ((tag === 'f' || tag === 'formula' || tag === 'formula1' || tag === 'formula2') && !elementsOf(e).length) setText(e, adj.formula(textOf(e)))
+      if (tag === 'sqref' && !elementsOf(e).length) { const next = adj.sqref(textOf(e)); if (next === null) return false; setText(e, next) }
+      if (tag === 'from' || tag === 'to') { this.moveCorner(e, tag === 'to'); return true }
+      const before = elementsOf(e).length
+      e.kids = e.kids.filter((x) => !isEl(x) || visit(x))
+      // A condition without its range, a list without entries.
+      if (before && !elementsOf(e).length && e !== el) return false
+      return !(tag === 'conditionalFormatting' && !kid(e, 'sqref') && e.attrs.sqref === undefined)
+    }
+    return visit(el)
+  }
+
+  /** <from>/<to> of an anchor. */
+  private moveCorner(e: El, end: boolean): void {
+    for (const c of elementsOf(e)) {
+      const axis = local(c.name)
+      if (axis === 'row' || axis === 'col') setText(c, String(this.adj.line(axis, Number(textOf(c)) || 0, end)))
+    }
+  }
+
+  // ---- worksheet part ---------------------------------------------------------------------------------
+
+  /** Merge the finished worksheet XML (cells stand in as <sheetData/>) with the file's. */
+  async worksheet(xml: string, rels: OutRel[], part: string): Promise<string> {
+    const { open, kids } = sliceKids(xml)
+    const raw = this.raw
+    const active = this.k.activeSheet() === this.sheet.id
+    const selected = (x: string) => {
+      const el = parseEl(x)
+      elementsOf(el).forEach((v, i) => { setAttr(v, 'tabSelected', active && i === 0 ? 1 : undefined) })
+      return serialize(el)
+    }
+    if (!raw) return `${HEAD}${startTag({ xmlns: MAIN, ...open.attrs })}${kids.map((k) => (k.tag === 'sheetViews' ? selected(k.xml) : k.xml)).join('')}</worksheet>`
+    const prefixes = new Set(['r', ...Object.entries(raw.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
+    const out = kids.filter((k) => !MERGED_SHEET_ELEMENTS.has(k.tag) && k.tag !== 'extLst')
+    const texts = [...raw.merge.map((m) => m.raw), ...raw.opaque.map((o) => o.xml), ...raw.ext.map((x) => x.xml)].join('\n')
+    const named = new Set(raw.rels.filter((r) => texts.includes(`"${r.id}"`)).map((r) => r.id))
+    const link = async (r: PreservedRel) => {
+      const o = await this.k.out.relate(r, `rIdKept${++this.linkCount}`, part, this.ctx)
+      if (o) { rels.push(o); this.ids.set(r.id, o.id) }
+    }
+    // Relationships nothing in the XML names (PivotTables, comment threads) simply belong to the sheet.
+    for (const r of raw.rels) if (!named.has(r.id)) await link(r)
+    const linked = async (el: El): Promise<boolean> => {
+      const text = serialize(el)
+      for (const r of raw.rels) if (named.has(r.id) && !this.ids.has(r.id) && text.includes(`"${r.id}"`)) await link(r)
+      return this.k.linkIds(el, this.ids, prefixes)
+    }
+    for (const tag of MERGED_SHEET_ELEMENTS) {
+      const now = kids.find((k) => k.tag === tag), m = raw.merge.find((x) => x.tag === tag)
+      if (!m) { if (now) out.push({ tag, xml: tag === 'sheetViews' ? selected(now.xml) : now.xml }); continue }
+      const el = this.mergeElement(tag, m, now?.xml)
+      if (!el) continue
+      if (tag === 'sheetPr' && this.origin.copy) delete el.attrs.codeName
+      this.k.fixDxfs(el)
+      for (const a of Object.keys(el.attrs)) if (a.includes(':') && prefixes.has(a.split(':')[0])) { await linked(el); if (!this.ids.has(m.raw.match(/:id="([^"]*)"/)?.[1] ?? '')) delete el.attrs[a]; break }
+      out.push({ tag, xml: tag === 'sheetViews' ? selected(serialize(el)) : serialize(el) })
+    }
+    for (const o of raw.opaque) {
+      if (this.origin.copy && o.tag === 'customSheetViews') continue // views are identified by GUID
+      const el = parseEl(o.xml)
+      if (!this.adjust(el)) continue
+      if (o.tag === 'phoneticPr') setAttr(el, 'fontId', 0)
+      if (this.k.dropsMacros) walk(el, (e) => { delete e.attrs.macro })
+      if (!(await linked(el))) continue
+      const tag = o.tag === 'AlternateContent' ? local(elementsOf(elementsOf(el)[0])[0]?.name ?? '') : o.tag
+      out.push({ tag, xml: serialize(el) })
+    }
+    const ext: string[] = []
+    for (const x of raw.ext) {
+      const uri = x.uri.toUpperCase()
+      if (this.origin.copy && SLICER_EXT.has(uri)) continue
+      const el = parseEl(x.xml)
+      if (uri === X14_CF) this.extendedFormats(el)
+      if (!this.adjust(el) || !(await linked(el)) || !elementsOf(el).length) continue
+      ext.push(serialize(el))
+    }
+    const own = kids.find((k) => k.tag === 'extLst')
+    if (own) ext.push(...sliceKids(own.xml).kids.map((k) => k.xml))
+    if (ext.length) out.push({ tag: 'extLst', xml: `<extLst>${ext.join('')}</extLst>` })
+    const rank = (t: string) => { const i = SHEET_ORDER.indexOf(t); return i < 0 ? SHEET_ORDER.length - 1.5 : i }
+    const sorted = out.map((k, i) => ({ k, i })).sort((a, b) => rank(a.k.tag) - rank(b.k.tag) || a.i - b.i)
+    return `${HEAD}${startTag({ xmlns: MAIN, ...raw.root, ...open.attrs })}${sorted.map((s) => s.k.xml).join('')}</worksheet>`
+  }
+
+  private mergeElement(tag: string, m: PreservedSheet['merge'][number], nowXml: string | undefined): El | undefined {
+    const raw = m.raw ? this.moved(parseEl(m.raw)) : undefined
+    const was = m.was ? this.moved(parseEl(m.was)) : undefined
+    const now = nowXml ? parseEl(nowXml) : undefined
+    if (raw && !was && !now) return raw
+    if (!now) return undefined
+    if (!raw) return was && serialize(was) === serialize(now) ? undefined : now
+    if (!was) return now
+    if (tag === 'sheetViews') {
+      const [r, w, n] = [raw, was, now].map((e) => elementsOf(e)[0])
+      delete n.attrs.tabSelected
+      delete w.attrs.tabSelected
+      const pane = (v: El) => { const p = kid(v, 'pane'); return p ? `${p.attrs.xSplit ?? 0},${p.attrs.ySplit ?? 0}` : '' }
+      // New panes: the file's selections and scroll positions belong to the old ones.
+      if (pane(w) !== pane(n)) r.kids = [...elementsOf(n), ...elementsOf(r).filter((k) => !['pane', 'selection'].includes(local(k.name)))]
+      else { w.kids = []; n.kids = [] }
+      const view = merge3(r, w, { ...n, kids: [] })
+      view.kids = r.kids
+      setAttr(view, 'workbookViewId', 0)
+      return { ...raw, kids: [view] }
+    }
+    const key = (e: El) => (local(e.name) === 'filterColumn' ? `filterColumn${e.attrs.colId}` : local(e.name))
+    return merge3(raw, was, now, { key, order: { sheetPr: ['tabColor', 'outlinePr', 'pageSetUpPr'], autoFilter: ['filterColumn', 'sortState', 'extLst'] } })
+  }
+
+  /** x14 conditional formats: the half of a rule that needs newer Excel follows its main half. */
+  private extendedFormats(ext: El): void {
+    const linkedOnce = new Set([...(this.raw?.cf ?? [])].flatMap((c) => [...c.xml.matchAll(/<[\w.-]+:id>([^<]*)</g)].map((m) => m[1])))
+    for (const list of elementsOf(ext)) list.kids = elementsOf(list).filter((cf) => {
+      cf.kids = cf.kids.filter((r) => !isEl(r) || local(r.name) !== 'cfRule' || !linkedOnce.has(attr(r, 'id') ?? '') || this.liveRules.has(attr(r, 'id') ?? ''))
+      return !!kidsNamed(cf, 'cfRule').length
+    })
+  }
+
+  // ---- drawing ----------------------------------------------------------------------------------------
+
+  get hasDrawing(): boolean { return !!this.raw?.drawing }
+
+  /**
+   * The sheet's drawing with everything in one stacking order: the model's charts and pictures plus
+   * the objects it does not know. `pictures.write` stores a bitmap and returns its part name.
+   */
+  async drawing(part: string, pictures: { writable(im: ImageDef): boolean; write(im: ImageDef): string; anchor(im: ImageDef, id: number, rel: string): string }, chartPart: () => string): Promise<{ rels: OutRel[]; charts: Map<string, { nativeName: string; nativeHash: string }> } | null> {
+    const d = this.raw?.drawing ?? { root: {} as Record<string, string>, anchors: [] as PreservedAnchor[], rels: [] as PreservedRel[] }, { wb } = this.k
+    const rels: OutRel[] = [], ids = new Map<string, string>(), charts = new Map<string, { nativeName: string; nativeHash: string }>()
+    const prefixes = new Set(['r', ...Object.entries(d.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
+    const usedIds = new Set<number>(), usedNames = new Set<string>()
+    const texts = d.anchors.map((a) => a.xml).join('\n')
+    for (const m of texts.matchAll(/<(?:[\w.-]+:)?cNvPr\b[^>]*?\bid="(\d+)"/g)) usedIds.add(Number(m[1]))
+    for (const m of texts.matchAll(/<(?:[\w.-]+:)?cNvPr\b[^>]*?\bname="([^"]*)"/g)) usedNames.add(unescapeXml(m[1]))
+    const freeId = (n: number) => { while (usedIds.has(n)) n++; usedIds.add(n); return n }
+    const link = async (rid: string): Promise<string | undefined> => {
+      if (ids.has(rid)) return ids.get(rid)
+      const r = d.rels.find((x) => x.id === rid)
+      const o = r && await this.k.out.relate(r, `rIdKept${ids.size + 1}`, part, this.ctx)
+      if (!o) return undefined
+      rels.push(o)
+      ids.set(rid, o.id)
+      return o.id
+    }
+    const linkAll = async (el: El): Promise<boolean> => {
+      const text = serialize(el)
+      for (const r of d.rels) if (text.includes(`"${r.id}"`)) await link(r.id)
+      return this.k.linkIds(el, ids, new Set([...prefixes, ...prefixesOf(el, REL.office)]))
+    }
+    const items: { z: number; own: number; make: () => Promise<string | undefined> }[] = []
+    for (const a of d.anchors) if (a.kind === 'opaque') items.push({ z: a.z, own: 0, make: async () => {
+      const el = parseEl(a.xml)
+      if (!this.keepsObject(el, a.label)) return undefined
+      this.moveAnchor(el)
+      walk(el, (e) => {
+        if (e.attrs.textlink) setAttr(e, 'textlink', this.adj.formula(attr(e, 'textlink')!))
+        if (this.k.dropsMacros && e.attrs.macro) e.attrs.macro = ''
+      })
+      return (await linkAll(el)) ? serialize(el) : undefined
+    } })
+    const entry = (id: string) => d.anchors.find((a): a is Extract<PreservedAnchor, { kind: 'image' | 'chart' }> => a.kind !== 'opaque' && a.id === id)
+    for (const [i, o] of sheetObjects(wb, this.sheet.id).entries()) {
+      if (o.kind === 'image' && !pictures.writable(o.obj as ImageDef)) continue
+      const e = entry(o.obj.id)
+      const z = o.obj.z ?? d.anchors.length + i
+      if (o.kind === 'image') items.push({ z, own: 1, make: async () => {
+        const im = o.obj as ImageDef, media = pictures.write(im)
+        const rid = `rIdPicture${rels.length + 1}`
+        rels.push({ id: rid, type: REL.image, target: media })
+        if (e?.kind !== 'image' || !e.xml) return pictures.anchor({ ...im, name: undefined }, freeId(i + 1), rid)
+        const el = parseEl(e.xml)
+        this.moveAnchor(el)
+        const [anchor, alt] = JSON.parse(e.was) as [ImageDef['anchor'], string | null]
+        if (JSON.stringify(this.movedAnchor(anchor)) !== JSON.stringify(im.anchor)) placeAnchor(el, im.anchor)
+        walk(el, (x) => { if (local(x.name) === 'cNvPr' && (im.alt ?? null) !== alt) setAttr(x, 'descr', im.alt) })
+        // The bitmap comes from the model; everything else keeps its relationship.
+        ids.set(e.embed, rid)
+        const ok = await linkAll(el)
+        if (d.rels.some((r) => r.id === e.embed)) ids.delete(e.embed)
+        return ok ? serialize(el) : pictures.anchor({ ...im, name: undefined }, freeId(i + 1), rid)
+      } })
+      else items.push({ z, own: 1, make: async () => {
+        const def = o.obj as ChartDef
+        if (e?.kind === 'chart' && e.xml) {
+          if (chartKey(this.movedChart(JSON.parse(e.was) as ChartDef)) === chartKey(def)) {
+            const el = parseEl(e.xml)
+            this.moveAnchor(el)
+            if (JSON.stringify(this.movedAnchor(JSON.parse(e.anchor) as ChartDef['anchor'])) !== JSON.stringify(def.anchor)) placeAnchor(el, def.anchor)
+            const rel = d.rels.find((r) => r.id === e.rel)
+            if (rel?.part && (await linkAll(el))) {
+              const xml = this.k.out.handlers.chart(await this.k.out.text(rel.part), this.k.kept.parts.get(rel.part)!, this.ctx)!
+              charts.set(def.id, { nativeName: attr(findName(el), 'name') ?? '', nativeHash: chartFingerprint(xml) })
+              return serialize(el)
+            }
+          } else this.k.lose('chart', `Details of charts you changed here: ${e.details.join(', ')}`, this.sheet.name)
+        }
+        const target = chartPart(), n = Number(/(\d+)\.xml$/.exec(target)?.[1])
+        const xml = chartSpaceXml(wb, this.sheet.id, def)
+        this.k.out.add(target, xml, CT_CHART)
+        const rid = `rIdCellarChart${n}`
+        rels.push({ id: rid, type: REL.chart, target: `../charts/${target.split('/').pop()}` })
+        let name = `Chart ${n}`
+        for (let j = n + 1; usedNames.has(name); j++) name = `Chart ${j}`
+        usedNames.add(name)
+        charts.set(def.id, { nativeName: name, nativeHash: chartFingerprint(xml) })
+        return chartAnchorXml(def, freeId(1000 + n), name, rid)
+      } })
+    }
+    items.sort((a, b) => a.z - b.z || a.own - b.own)
+    const anchors: string[] = []
+    for (const it of items) { const x = await it.make(); if (x) anchors.push(x) }
+    if (!anchors.length) return null
+    const root = { 'xmlns:xdr': 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', 'xmlns:a': 'http://schemas.openxmlformats.org/drawingml/2006/main', ...d.root }
+    this.k.out.add(part, `${HEAD}<xdr:wsDr${attrText(root)}>${anchors.join('')}</xdr:wsDr>`, CT_DRAWING)
+    return { rels, charts }
+  }
+
+  /** Slicer shapes need their slicer; a copied sheet has none. */
+  private keepsObject(el: El, label: string): boolean {
+    if (label !== 'slicer' && label !== 'timeline') return true
+    if (this.origin.copy) return false
+    let name: string | undefined
+    walk(el, (e) => { if ((local(e.name) === 'slicer' || local(e.name) === 'timeslicer') && e.attrs.name) name = attr(e, 'name') })
+    return name === undefined || !this.k.isDeadSlicer(name)
+  }
+
+  private moveAnchor(el: El): void {
+    if (this.adj.idle) return
+    walk(el, (e, parent) => { const t = local(e.name); if ((t === 'from' || t === 'to') && parent && /Anchor$|^anchor$/.test(local(parent.name))) this.moveCorner(e, t === 'to') })
+  }
+  private movedAnchor(a: ChartDef['anchor']): ChartDef['anchor'] {
+    if (this.adj.idle) return a
+    const pt = (p: ChartDef['anchor']['from'], end: boolean) => ({ ...p, row: this.adj.line('row', p.row, end), col: this.adj.line('col', p.col, end) })
+    return { from: pt(a.from, false), to: pt(a.to, true) }
+  }
+  /** The definition a chart has when only its cells moved (same rules as adjustAllFormulas). */
+  private movedChart(def: ChartDef): ChartDef {
+    if (this.adj.idle) return def
+    const f = (s: string) => this.adj.formula(s)
+    return { ...def, series: def.series.map((s) => ({ ...s, values: f(s.values), categories: s.categories && f(s.categories), xValues: s.xValues && f(s.xValues), sizes: s.sizes && f(s.sizes), ...(s.name && /!\$?[A-Z]{1,3}\$?\d+$/i.test(s.name) ? { name: f(s.name) } : {}) })) }
+  }
+
+  // ---- notes and legacy drawing -------------------------------------------------------------------------
+
+  private noteMap?: Map<number, PreservedNote>
+  /** File version of the note on a cell, while it still says the same. */
+  private note(key: number): PreservedNote | undefined {
+    if (!this.noteMap) {
+      this.noteMap = new Map()
+      for (const n of this.raw?.notes ?? []) {
+        const matches = (k: number) => { const c = this.sheet.comments.get(k); return !!c && c.text === n.text && c.author === n.author }
+        const at = this.adj.area({ start: { row: n.row, col: n.col }, end: { row: n.row, col: n.col } })
+        let cell = at ? cellKey(at.start.row, at.start.col) : -1
+        // Sorted or pasted elsewhere: a thread is recognised by its id.
+        if ((cell < 0 || !matches(cell)) && n.thread) cell = [...this.sheet.comments.keys()].find((k) => matches(k) && !this.noteMap!.has(k)) ?? -1
+        if (cell >= 0 && matches(cell)) this.noteMap.set(cell, n)
+      }
+    }
+    return this.noteMap.get(key)
+  }
+
+  /** Cell of a comment thread, while its note is there unchanged. */
+  threadCell(id: string): string | undefined {
+    for (const key of this.sheet.comments.keys()) if (this.note(key)?.thread === id) return formatAddress(keyToAddress(key))
+    const edited = this.raw?.notes.find((n) => n.thread === id)
+    if (edited && [...this.sheet.comments.values()].some((c) => c.author === edited.author)) this.k.lose('thread', 'Comment threads you changed here become plain notes', this.sheet.name)
+    return undefined
+  }
+  /** Comment ids are unique in the workbook: a copied sheet gets new ones, always the same. */
+  guid(id: string): string {
+    if (!this.origin.copy) return id
+    let h = 0
+    for (const ch of this.sheet.name) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0
+    return id.replace(/[0-9A-Fa-f]{8}/, (x) => ((parseInt(x, 16) ^ (h || 1)) >>> 0).toString(16).toUpperCase().padStart(8, '0'))
+  }
+
+  /** <comment> attributes and body for a cell's note, or undefined to write it plainly. */
+  commentXml(key: number, authorId: (author: string) => number): string | undefined {
+    const n = this.note(key)
+    if (!n) return undefined
+    const el = parseEl(n.xml), text = kid(el, 'text')
+    if (!text) return undefined
+    const uid = n.thread ? ` xr:uid="${this.guid(n.thread)}"` : ''
+    return `<comment ref="${formatAddress(keyToAddress(key))}" authorId="${authorId(this.author({ text: n.text, author: n.author }))}"${uid}>${serialize(text)}</comment>`
+  }
+  /** Author as written: a thread's note names the thread there. */
+  author(c: Comment): string {
+    const id = /^tc=(\{[^}]+\})/.exec(c.author ?? '')?.[1]
+    return id ? `tc=${this.guid(id)}` : c.author ?? 'Mythra Ledger'
+  }
+  readonly commentRoot = ` xmlns:mc="${NS_MC}" mc:Ignorable="xr" xmlns:xr="${NS_REV}"`
+
+  /** VML shape of a note as the file had it (size, colour, visibility), on its present cell. */
+  noteShape(key: number, shapeId: string): string | undefined {
+    const n = this.note(key)
+    if (!n?.shape) return undefined
+    const { row, col } = keyToAddress(key), dr = row - n.row, dc = col - n.col
+    return n.shape
+      .replace(/^(<v:\w+\b[^>]*?\bid=)(?:"[^"]*"|'[^']*')/, `$1"${shapeId}"`)
+      .replace(/\s+o:spid="[^"]*"/, '')
+      .replace(/(<x:Row>)\s*\d+\s*/, `$1${row}`)
+      .replace(/(<x:Column>)\s*\d+\s*/, `$1${col}`)
+      .replace(/(<x:Anchor>)([^<]*)/, (_m, tag: string, v: string) => {
+        const a = v.split(',').map((s) => Number(s.trim()))
+        return a.length === 8 && a.every(Number.isFinite) ? tag + [Math.max(0, a[0] + dc), a[1], Math.max(0, a[2] + dr), a[3], Math.max(0, a[4] + dc), a[5], Math.max(0, a[6] + dr), a[7]].join(', ') : tag + v
+      })
+  }
+
+  get hasVml(): boolean { return !!this.raw?.vml }
+  /** Shapes of controls and embedded objects for the sheet's VML drawing, with their relationships. */
+  async vml(part: string): Promise<{ root: string; shapes: string; idmaps: number[]; rels: OutRel[] } | undefined> {
+    const v = this.raw?.vml
+    if (!v) return undefined
+    const rels: OutRel[] = []
+    for (const r of v.rels) { const o = await this.k.out.relate(r, r.id, part, this.ctx); if (o) rels.push(o) }
+    const shapes = v.shapes.map((s) => {
+      if (this.k.dropsMacros) s = s.replace(/<x:FmlaMacro>[\s\S]*?<\/x:FmlaMacro>/g, '')
+      if (this.adj.idle) return s
+      return s
+        .replace(/(<x:(?:FmlaLink|FmlaRange|FmlaTxbx|FmlaGroup|FmlaPict)>)([^<]*)/g, (_m, tag: string, f: string) => tag + escapeXml(this.adj.formula(unescapeXml(f))))
+        .replace(/(<x:Anchor>)([^<]*)/, (_m, tag: string, t: string) => {
+          const a = t.split(',').map((x) => Number(x.trim()))
+          if (a.length !== 8 || !a.every(Number.isFinite)) return tag + t
+          return tag + [this.adj.line('col', a[0], false), a[1], this.adj.line('row', a[2], false), a[3], this.adj.line('col', a[4], true), a[5], this.adj.line('row', a[6], true), a[7]].join(', ')
+        })
+    }).join('')
+    return { root: v.root, shapes, idmaps: v.idmaps, rels }
+  }
+}
+
+const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+const startTag = (attrs: Record<string, string>) => `<worksheet${attrText(attrs)}>`
+
+const formulasOf = (r: ConditionalFormatRule): string[] => (r.type === 'cellIs' ? r.values : r.type === 'expression' ? [r.formula] : [])
+/** Same rule apart from its formulas (those follow the cells). */
+function sameRule(a: ConditionalFormatRule | undefined, b: ConditionalFormatRule | undefined): boolean {
+  const key = (r: ConditionalFormatRule | undefined) => JSON.stringify(r && { ...r, values: undefined, formula: undefined })
+  return !!a && !!b && key(a) === key(b) && formulasOf(a).length === formulasOf(b).length
+}
+
+function findName(el: El): El | undefined {
+  let hit: El | undefined
+  walk(el, (e) => { if (!hit && local(e.name) === 'cNvPr') hit = e })
+  return hit
+}
+
+/** Put an anchor where the user moved the object: always a two-cell anchor from then on. */
+function placeAnchor(el: El, a: ImageDef['anchor']): void {
+  const p = el.name.includes(':') ? el.name.slice(0, el.name.indexOf(':') + 1) : ''
+  const corner = (tag: string, c: ImageDef['anchor']['from']): El => ({
+    name: p + tag, attrs: {},
+    kids: ([['col', c.col], ['colOff', Math.round((c.dx ?? 0) * 9525)], ['row', c.row], ['rowOff', Math.round((c.dy ?? 0) * 9525)]] as const).map(([t, v]) => ({ name: p + t, attrs: {}, kids: [String(v)] }))
+  })
+  if (local(el.name) !== 'twoCellAnchor') { el.name = `${p}twoCellAnchor`; el.attrs = { editAs: 'oneCell' } }
+  el.kids = [corner('from', a.from), corner('to', a.to), ...elementsOf(el).filter((k) => !['from', 'to', 'pos', 'ext'].includes(local(k.name)))]
+}

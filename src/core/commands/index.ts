@@ -547,7 +547,7 @@ function inheritInsertedFormat(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', 
 }
 
 /** New position of index `i` after inserting/deleting `count` lines at `at`; null when deleted. */
-function shiftIndex(i: number, at: number, count: number, insert: boolean): number | null {
+export function shiftIndex(i: number, at: number, count: number, insert: boolean): number | null {
   if (i < at) return i
   if (insert) return i + count
   if (i < at + count) return null
@@ -981,6 +981,7 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   for (const [k, v] of src.hyperlinks) copy.hyperlinks.set(k, { ...v })
   wb.transact(opts?.label ?? 'Duplicate sheet', () => {
     wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
+    wb.noteCopy(sheetId, copy.id)
     // Like Excel, sheet-scoped names are copied to the new sheet, re-pointed at the copy.
     const local = wb.names.filter((n) => n.scopeSheetId === sheetId)
     if (local.length) {
