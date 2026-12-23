@@ -83,14 +83,16 @@ export class Capture {
     const types = await c.text('[Content_Types].xml')
     for (const t of types ? elementsOf(parseEl(types)) : []) {
       if (local(t.name) === 'Default') c.defaults.set((attr(t, 'Extension') ?? '').toLowerCase(), attr(t, 'ContentType') ?? '')
-      else c.types.set((attr(t, 'PartName') ?? '').replace(/^\//, '').toLowerCase(), attr(t, 'ContentType') ?? '')
+      else c.types.set(norm((attr(t, 'PartName') ?? '').replace(/^\//, '')), attr(t, 'ContentType') ?? '')
     }
+    const actual = new Map([...c.entries.keys()].map((n) => [norm(n), n]))
+    const find = (n: string) => (c.entries.has(n) ? n : actual.get(norm(n)) ?? n)
     // Relationship files are tiny and there is one per object at most: read them all.
     for (const name of c.entries.keys()) {
       const m = /^(.*?)_rels\/([^/]*)\.rels$/.exec(name)
       if (!m) continue
       const base = m[1] + m[2]
-      c.relsOf.set(base, [...relationships(await c.text(name))].map(([id, r]) => (r.external ? { id, type: r.type, target: r.target } : { id, type: r.type, part: resolveTarget(base, r.target) })))
+      c.relsOf.set(base, [...relationships(await c.text(name))].map(([id, r]) => (r.external ? { id, type: r.type, target: r.target } : { id, type: r.type, part: find(resolveTarget(base, r.target)) })))
     }
     const wanted = new Set<string>(['docProps/core.xml', 'docProps/app.xml', 'xl/metadata.xml', 'xl/theme/theme1.xml'])
     for (const path of c.sheetPaths.values()) for (const r of c.rels(path)) {
@@ -108,7 +110,7 @@ export class Capture {
   private async text(name: string): Promise<string> { return this.texts.get(name) ?? inflateText(this.bytes, this.entries.get(name)) }
   private rels(part: string): PreservedRel[] { return this.relsOf.get(part) ?? [] }
   private typeOf(name: string): string {
-    return this.types.get(name.toLowerCase()) ?? this.defaults.get(/\.([^./]+)$/.exec(name)?.[1].toLowerCase() ?? '') ?? 'application/octet-stream'
+    return this.types.get(norm(name)) ?? this.defaults.get(/\.([^./]+)$/.exec(name)?.[1].toLowerCase() ?? '') ?? 'application/octet-stream'
   }
 
   /** Keep a part and everything it points at. False when the file lacks it (a dangling relationship). */
@@ -410,6 +412,8 @@ export class Capture {
 }
 
 const STRICT = 'strict'
+/** Part names are case-insensitive, and percent-encoded in some archives but not in others. */
+const norm = (n: string): string => { try { return decodeURIComponent(n).toLowerCase() } catch { return n.toLowerCase() } }
 const DATA_TYPES: PreservedLoss = { kind: 'data-types', message: 'Linked data types and pictures placed inside cells (their cells keep the shown value)' }
 const MODEL_RULES = new Set(['cellIs', 'expression', 'beginsWith', 'endsWith', 'notContainsText', 'containsText', 'top10', 'aboveAverage', 'duplicateValues', 'uniqueValues', 'containsBlanks', 'notContainsBlanks', 'colorScale', 'dataBar', 'iconSet'])
 const RULE_TRIVIA = new Set(['dxfId', 'priority', 'uid'])

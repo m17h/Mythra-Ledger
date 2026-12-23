@@ -18,7 +18,7 @@ vi.mock('electron', () => ({
   dialog: { showMessageBox: mock.message, showSaveDialog: mock.save, showOpenDialog: mock.open },
   ipcMain: { handle: (channel: string, fn: (...args: any[]) => any) => mock.handlers.set(channel, fn), on: (channel: string, fn: (...args: any[]) => any) => mock.listeners.set(channel, fn) }
 }))
-import { attachSession, commandInWindow, confirmDiscard, validateDiscardApproval, getRecentFiles, openInWindow, registerFileIpc, loadRecentFiles } from './session'
+import { attachSession, commandInWindow, confirmDiscard, validateDiscardApproval, getRecentFiles, openInWindow, registerFileIpc, loadRecentFiles, supportedFile } from './session'
 
 let nextId = 1
 class FakeWindow extends EventEmitter {
@@ -121,6 +121,25 @@ describe('main process file/lifecycle IPC', () => {
     expect(await save(win.event(), new Uint8Array([5]))).toBeNull()
     await expect(save(win.event(), new Uint8Array([5]), join(root, 'no.exe'))).rejects.toThrow('Unsupported')
     await expect(read(win.event(), 'relative.xlsx')).rejects.toThrow('absolute')
+    win.close()
+  })
+  it('reads and saves macro workbooks, opens templates but never saves over one, and offers both workbook types', async () => {
+    const win = new FakeWindow(), path = join(root, 'Tool.xlsm')
+    const save = mock.handlers.get('files:save')!, read = mock.handlers.get('files:read')!, saveAs = mock.handlers.get('files:save-as-dialog')!
+    expect(await save(win.event(), new Uint8Array([1, 2]), path)).toBe(path)
+    expect([...await read(win.event(), path)]).toEqual([1, 2])
+    for (const name of ['Form.xltx', 'Form.xltm']) {
+      await writeFile(join(root, name), new Uint8Array([7]))
+      expect([...await read(win.event(), join(root, name))]).toEqual([7])
+      await expect(save(win.event(), new Uint8Array([8]), join(root, name))).rejects.toThrow('Unsupported')
+    }
+    mock.save.mockResolvedValue({ canceled: false, filePath: join(root, 'New') })
+    expect(await saveAs(win.event(), path)).toBe(join(root, 'New.xlsm'))
+    expect(mock.save.mock.lastCall!.at(-1).filters.map((f: any) => f.extensions[0])).toEqual(['xlsm', 'xlsx'])
+    expect(await saveAs(win.event(), join(root, 'Old.xlsx'))).toBe(join(root, 'New.xlsx'))
+    expect(mock.save.mock.lastCall!.at(-1).filters.map((f: any) => f.extensions[0])).toEqual(['xlsx', 'xlsm'])
+    for (const f of ['a.xlsx', 'a.XLSM', 'a.xltx', 'a.xltm', 'a.csv', 'a.tsv']) expect(supportedFile(f)).toBe(true)
+    for (const f of ['a.xls', 'a.xlsb', 'xlsx', 'a.xlsx.exe']) expect(supportedFile(f)).toBe(false)
     win.close()
   })
   it('sets document title from serializable state, and rejects subframe IPC', () => {

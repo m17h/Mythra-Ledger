@@ -261,6 +261,25 @@ describe('what a save would lose', { timeout: 60_000 }, () => {
     obj.addImage(wb, s.id, { src: 'data:image/webp;base64,AAAA', anchor: { from: { row: 0, col: 0 }, to: { row: 1, col: 1 } } as never })
     expect((await saveLosses(wb)).map((l) => l.kind)).toEqual(['signature', 'picture'])
   })
+
+  it('accepts odd part names and files with loose ends', async () => {
+    const rel = (id: string, target: string) => `<Relationship Id="${id}" Type="http://example.com/relationships/extra" Target="${target}"/>`
+    const wb = await open({ edit: (f) => {
+      f['_rels/.rels'] = (f['_rels/.rels'] as string).replace('</Relationships>', `${rel('rIdX1', 'extra%20data/Mein%20Blatt%20%C3%A9.xml')}${rel('rIdX2', '/extra data/missing.xml')}</Relationships>`)
+      f['extra data/Mein Blatt é.xml'] = '<extra note="é"/>'
+      f['[trash]/0000.dat'] = 'zzz'
+    } })
+    const p = await saved(wb)
+    expect([...p.text.values()]).toContain('<extra note="é"/>')
+    expect(p.names(/trash|missing/)).toEqual([])
+  })
+
+  it('says so when a file is in the strict format, and still opens and saves it', async () => {
+    const strict = await open({ edit: (f) => { f['xl/workbook.xml'] = (f['xl/workbook.xml'] as string).replace('http://schemas.openxmlformats.org/spreadsheetml/2006/main', 'http://purl.oclc.org/ooxml/spreadsheetml/main') } })
+    expect((await saveLosses(strict)).map(lossText).join()).toContain('Strict Open XML')
+    expect(strict.sheets[0].getValue(1, 0)).toBe('North')
+    await saved(strict)
+  })
 })
 
 describe('claiming preserved content', { timeout: 60_000 }, () => {

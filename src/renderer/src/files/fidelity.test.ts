@@ -8,7 +8,7 @@ import { Workbook } from '@core/model/workbook'
 import { everythingFile, Package, VBA_BYTES, zipFiles, type FixtureOptions } from '@core/io/preserve/fixture'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
-import { cmd } from '../host/cmd'
+import { cmd, objectsCmd } from '../host/cmd'
 import { hostFor } from '../host/current'
 import { useFileCommands } from './useFileCommands'
 
@@ -29,8 +29,9 @@ const answer = async (button: string) => {
   d.onResult!(button)
   return d
 }
-const saves = () => api.files.save.mock.calls.length + api.files.savePackage.mock.calls.length
-const store = (path: string, bytes: Uint8Array) => { files.set(path, bytes); return Promise.resolve(path) }
+let written = 0
+const saves = () => written
+const store = (path: string, bytes: Uint8Array) => { files.set(path, bytes); written++; return Promise.resolve(path) }
 
 async function open(path: string, bytes: Uint8Array) {
   files.set(path, bytes)
@@ -53,6 +54,7 @@ const signed = (f: Record<string, string | Uint8Array>) => {
 
 beforeEach(() => {
   files.clear()
+  written = 0
   useUi.getState().set({ dialog: null, notice: null, status: null })
   api = {
     files: {
@@ -114,8 +116,7 @@ describe('files with preserved content', { timeout: 60_000 }, () => {
 
     // Another kind of loss is news.
     const wb = useDoc.getState().workbook, chart = wb.getSheetByName('Data')!.props.charts[0]
-    const { updateChart } = (await import('../host/cmd')).objects
-    await change(() => updateChart(wb, sheetId('Data'), chart.id, { title: 'Changed' }))
+    await change(() => objectsCmd.updateChart(wb, sheetId('Data'), chart.id, { title: 'Changed' }))
     command('file.save')
     expect((await answer('Save Anyway')).message).not.toContain('Slicers')
     await until(() => saves() === 3, 'third save')
