@@ -113,7 +113,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
     return { id, f, runsX, slots: 1, between: true, marks: [], outer: [], st: p.text(f.text, LABEL_SIZE), rot: 0, wrapped: null, shown: !f.hidden, labelled: !f.hidden && f.labels !== 'none', a: 0, b: 0, room: 0, ...(title ? { title } : {}) }
   }
   const len = { x: Math.max(40, box.w - 40), y: Math.max(30, box.h - LABEL_SIZE * 2) }
-  const ticks = (runsX: boolean) => Math.max(2, Math.floor((runsX ? len.x : len.y) / (runsX ? 70 : 36)))
+  const ticks = (runsX: boolean) => Math.max(2, Math.floor((runsX ? len.x / 40 : len.y / 17) * (LABEL_SIZE / Math.max(6, p.text(ax[runsX === horizontal ? 'val' : 'cat']?.text, LABEL_SIZE).size))))
   const wantsMinor = (f: AxisFormat) => !!f.minorGrid || (!!f.minorTick && f.minorTick !== 'none')
   let dates: DateSlots | null = null
   const shift = xy ? 0 : Math.ceil(backward)
@@ -240,7 +240,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
         for (const k of members) { const v = stack.hi[k][i]; if (v !== null && v > top) { top = v; best = at(k, i, v) } }
         if (best) d += `M${r1(best[0])} ${r1(best[1])}${horizontal ? `H${r1(crossPx(cat, val))}` : `V${r1(crossPx(cat, val))}`}`
       }
-      if (d) p.add({ t: 'path', d, ...p.line(drop, 'axis') })
+      if (d) p.add({ t: 'path', d, ...p.line(drop, 'muted') })
     })
     const use = isStock ? stock : lineSeries
     if (!use.length) return
@@ -252,7 +252,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
         const a = at(use[0], i, hi), b = at(use[0], i, lo)
         if (a && b) d += `M${r1(a[0])} ${r1(a[1])}V${r1(b[1])}`
       }
-      if (d) p.add({ t: 'path', d, ...p.line(hilo, 'text') })
+      if (d) p.add({ t: 'path', d, ...p.line(hilo, 'muted') })
     })
     if (updown && use.length > 1) p.as('updown', () => {
       const w = Math.max(1, slotPx / (1 + (updown.gapWidth ?? 150) / 100)), first = use[0], last = use[use.length - 1]
@@ -315,7 +315,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
     const gap = ((group(k) ? def.gapWidth2 : undefined) ?? def.gapWidth ?? autoGap(def, horizontal ? 'bar' : 'column')) / 100
     const lap = Math.max(-1, Math.min(1, ((group(k) ? def.overlap2 : undefined) ?? def.overlap ?? autoOverlap(def, horizontal ? 'bar' : 'column')) / 100))
     const slot = Math.abs(c.b - c.a) / Math.max(1, c.slots), units = 1 + (side - 1) * (1 - lap)
-    const w = slot / (units + gap), flip = c.b < c.a !== horizontal
+    const w = slot / (units + gap), flip = c.b < c.a
     const from = (centre: number) => { const start = -(units * w) / 2 + g * w * (1 - lap); return centre + (flip ? -start - w : start) }
     const lo = stack.lo[k], hi = stack.hi[k]
     const clampLo = Math.min(v.a, v.b), clampHi = Math.max(v.a, v.b), lim = (q: number) => Math.max(clampLo, Math.min(clampHi, q))
@@ -343,11 +343,11 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
           col.set(b, was ? [Math.min(was[0], q), Math.max(was[1], q + size)] : [q, q + size])
         } else if (single && !look.special) d += `M${r1(x)} ${r1(y)}h${r1(Math.max(horizontal ? 0.5 : 0, bw))}v${r1(Math.max(horizontal ? 0 : 0.5, bh))}h${-r1(Math.max(horizontal ? 0.5 : 0, bw))}Z`
         else p.add({ t: 'rect', x: r1(x), y: r1(y), w: r1(Math.max(horizontal ? 0.5 : 0, bw)), h: r1(Math.max(horizontal ? 0 : 0.5, bh)), ...look.of(i) })
-        if (!flat && def.style?.seriesLines) connect.push([start, e])
+        if (!flat && def.style?.seriesLines) connect.push([start, e, a])
         if (lab.any && n <= 2000) {
           const l = lab.of(i)
           if (l) labels.push(() => {
-            const fwd = value >= 0 === (horizontal ? v.b > v.a : v.b < v.a)
+            const fwd = value >= (flat ? 0 : lo[i] ?? 0) === (horizontal ? v.b > v.a : v.b < v.a)
             const spot = barLabelAt({ x, y, w: bw, h: bh }, horizontal, fwd, l.position && l.position !== 'bestFit' && !(mode !== 'none' && l.position === 'outsideEnd') ? l.position : mode === 'none' ? 'outsideEnd' : 'center')
             lab.draw(l, i, lab.text(l, i, { value: s.values[i], ...(pct ? { percent: Math.abs(value - (lo[i] ?? 0)) } : {}) }), spot.x, spot.y, spot.anchor, spot.baseline, spot.inside ? look.of(i).fill : undefined, [spot.x, spot.y])
           })
@@ -357,7 +357,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
       if (d) p.add({ t: 'path', d, ...look.base })
       if (connect.length > 1) {
         const back = c.b < c.a
-        p.add({ t: 'path', d: connect.slice(1).map(([s1, e1], j) => { const [s0, e0] = connect[j]; if (over.stack) e1 = e0; const p0 = back ? s0 : s0 + w, p1 = back ? s1 + w : s1; return horizontal ? `M${r1(e0)} ${r1(p0)}L${r1(e1)} ${r1(p1)}` : `M${r1(p0)} ${r1(e0)}L${r1(p1)} ${r1(e1)}` }).join(''), stroke: 'axis', sw: 1 })
+        p.add({ t: 'path', d: connect.slice(1).map(([s1, e1, a1], j) => { const [s0, e0] = connect[j]; if (over.stack && Math.abs(a1 - e0) < 0.5) e1 = a1; const p0 = back ? s0 : s0 + w, p1 = back ? s1 + w : s1; return horizontal ? `M${r1(e0)} ${r1(p0)}L${r1(e1)} ${r1(p1)}` : `M${r1(p0)} ${r1(e0)}L${r1(p1)} ${r1(e1)}` }).join(''), stroke: over.stack ? 'axis' : 'muted', sw: 1 })
       }
     })
     const place = new Map(m.index.map((i, j) => [i, j]))
@@ -386,7 +386,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
     const upper = linePath(top, width), lower = linePath(bottom.reverse(), width)
     const outline = p.line(d?.line, undefined)
     p.as(id, () => {
-      p.add({ t: 'path', d: `${upper}L${lower.slice(1)}Z`, ...p.fill({ ...d?.fill, color: undefined }, s.color), ...outline, ...(mode === 'none' && data.series.length > 1 && !d?.fill ? { opacity: 0.85 } : {}) })
+      p.add({ t: 'path', d: `${upper}L${lower.slice(1)}Z`, ...p.fill({ ...d?.fill, color: undefined }, s.color), ...outline })
     })
     const lab = new SeriesLabels(p, k)
     if (lab.any && idx.length <= 500) m.index.forEach((i, j) => {
@@ -406,7 +406,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
     p.as(id, () => {
       if (lines) {
         const path = smooth && pts.length <= 2000 ? smoothPath(pts) : linePath(pts, plot.w)
-        const st = p.line(d.line, s.color, 2.25)
+        const st = p.line(d.line, s.color, 3)
         const special = [...own.values()].filter((f) => f.line)
         if (path && st.stroke) {
           if (!special.length || smooth) p.add({ t: 'path', d: path, ...st })
@@ -418,7 +418,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
               const f = own.get(idx ? idx[j] : j)
               if (q && prev) {
                 const seg = `M${r1(prev[0])} ${r1(prev[1])}L${r1(q[0])} ${r1(q[1])}`
-                if (f?.line) { const o = p.line({ ...d.line, ...f.line }, s.color, 2.25); if (o.stroke) p.add({ t: 'path', d: seg, ...o }) } else rest += seg
+                if (f?.line) { const o = p.line({ ...d.line, ...f.line }, s.color, 3); if (o.stroke) p.add({ t: 'path', d: seg, ...o }) } else rest += seg
               }
               prev = q
             })
@@ -590,7 +590,7 @@ export function legendKey(p: Painter, k: number, x: number, cy: number, w: numbe
     return p.add({ t: 'rect', x: r1(x + w / 2 - 4.5), y: r1(cy - 4.5), w: 9, h: 9, ...p.fill({ ...d.fill, color: undefined }, s.color), ...p.line(d.line, undefined) })
   }
   const lines = t === 'line' || t === 'radar' ? !d.line?.none : d.line ? !d.line.none : t === 'scatter' && p.def.style?.lines === true
-  if (lines) p.add({ t: 'path', d: `M${r1(x)} ${r1(cy)}h${w}`, ...p.line(d.line, s.color, 2.25) })
+  if (lines) p.add({ t: 'path', d: `M${r1(x)} ${r1(cy)}h${w}`, ...p.line(d.line, s.color, 3) })
   const auto: MarkerSymbol = t === 'scatter' ? (p.def.style?.markers === false ? 'none' : 'circle') : p.def.style?.markers === true ? 'circle' : 'none'
   const symbol = d.marker?.symbol === 'auto' ? AUTO_SYMBOLS[k % AUTO_SYMBOLS.length] : d.marker?.symbol ?? auto
   p.marker(x + w / 2, cy, { ...d.marker, size: Math.min(6, d.marker?.size ?? 5) }, symbol, s.color)

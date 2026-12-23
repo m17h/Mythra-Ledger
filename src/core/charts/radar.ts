@@ -13,7 +13,7 @@ export function drawRadar(p: Painter, box: Box): { plot: Box; valueScale: AxisSc
   const r = l && !l.outer ? Math.min(area.w, area.h) / 2 : Math.max(10, Math.min(area.w / 2 - labelW - 8, area.h / 2 - (named ? st.size * 1.5 : 4)))
   let lo = Infinity, hi = -Infinity
   for (const s of data.series) for (const v of s.values) if (v !== null) { if (v < lo) lo = v; if (v > hi) hi = v }
-  const scale = axisScale(f.log ? lo : Math.min(0, lo), hi, f, { maxTicks: Math.max(2, Math.floor(r / 28)), includeZero: true })
+  const scale = axisScale(f.log ? lo : Math.min(0, lo), hi, f, { maxTicks: Math.max(2, Math.floor(r / 17)), includeZero: true })
   const ang = (i: number) => -Math.PI / 2 + ((cf.reverse ? -i : i) / Math.max(1, n)) * Math.PI * 2
   const rad = (v: number) => {
     const t = scale.log ? Math.log(Math.max(v, scale.min) / scale.min) / Math.log(scale.max / scale.min) : (v - scale.min) / (scale.max - scale.min || 1)
@@ -48,8 +48,8 @@ export function drawRadar(p: Painter, box: Box): { plot: Box; valueScale: AxisSc
     })
     if (!path) return
     p.as(`series:${k}`, () => {
-      if (filled) p.add({ t: 'path', d: path + 'Z', ...p.fill({ ...d?.fill, color: undefined }, s.color), ...p.line(d?.line, undefined), ...(d?.fill ? {} : { opacity: 0.5 }) })
-      else p.add({ t: 'path', d: path + (whole || def.blanks === 'span' ? 'Z' : ''), ...p.line(d?.line, s.color, 2.25) })
+      if (filled) p.add({ t: 'path', d: path + 'Z', ...p.fill({ ...d?.fill, color: undefined }, s.color), ...p.line(d?.line, undefined) })
+      else p.add({ t: 'path', d: path + (whole || def.blanks === 'span' ? 'Z' : ''), ...p.line(d?.line, s.color, 3) })
       const auto: MarkerSymbol = def.style?.markers === true && !filled ? 'circle' : 'none'
       m.index.forEach((i, j) => {
         const pt = own.get(i), want = pt?.marker?.symbol ?? d?.marker?.symbol, sym = want === 'auto' ? AUTO_SYMBOLS[k % AUTO_SYMBOLS.length] : want ?? auto

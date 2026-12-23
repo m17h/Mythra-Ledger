@@ -5,7 +5,7 @@
  */
 import type { ChartDef, ChartSeries, ChartType } from '../model/types'
 import type { Workbook } from '../model/workbook'
-import { AUTO, autoGap, AXIS_TITLE_PT, TEXT_PT, TITLE_PT } from '../charts/defaults'
+import { AUTO, autoGap, AXIS_TITLE_PT, TEXT_PT, TITLE_PT, WHITE_LABELS } from '../charts/defaults'
 import { readRef, resolveChartData, type ChartData } from '../charts/data'
 import { saysNothing } from '../charts/labels'
 import type { AxisFormat, AxisId, BoxOptions, ChartOptions, DataLabels, DisplayUnits, HistogramBins, LabelPosition, PointFormat, TextFormat } from '../charts/types'
@@ -52,7 +52,7 @@ const HIERARCHY = new Set<ChartType>(['treemap', 'sunburst'])
 function labelsXml(ctx: Ctx, s: ChartSeries): string {
   const { def } = ctx, all: DataLabels | undefined = s.labels === false ? undefined : s.labels ?? (def.dataLabels ? {} : undefined)
   if (!all) return ''
-  const body = (l: DataLabels) => (l.numberFormat ? `<cx:numFmt formatCode="${escapeXml(l.numberFormat)}" sourceLinked="0"/>` : '') + (l.fill || l.line ? spPrXml(l, undefined, undefined, 0.75, 'cx:spPr') : '') + txPr(over(def, l.text), TEXT_PT, AUTO.label) +
+  const body = (l: DataLabels) => (l.numberFormat ? `<cx:numFmt formatCode="${escapeXml(l.numberFormat)}" sourceLinked="0"/>` : '') + (l.fill || l.line ? spPrXml(l, undefined, undefined, 0.75, 'cx:spPr') : '') + txPr(over(def, l.text), TEXT_PT, WHITE_LABELS.has(def.type) ? 'bg1' : AUTO.label) +
     `<cx:visibility seriesName="${l.series ? 1 : 0}" categoryName="${l.category ? 1 : 0}" value="${l.value || saysNothing(l) ? 1 : 0}"/>` + (l.separator !== undefined ? `<cx:separator>${escapeXml(l.separator)}</cx:separator>` : '')
   const auto = def.type === 'waterfall' || def.type === 'histogram' || def.type === 'pareto' ? 'outEnd' : def.type === 'boxWhisker' ? 'r' : HIERARCHY.has(def.type) ? undefined : 'ctr'
   const at = (all.position && POS[all.position]) || auto
@@ -165,7 +165,7 @@ export function readChartex(xml: string): Omit<ChartDef, 'id' | 'anchor'> | null
         if (p && p !== usual) o.position = p
         const f = child(l, 'numFmt')?.attrs
         if (f?.formatCode && !yes(f.sourceLinked)) o.numberFormat = f.formatCode
-        const t = readText(child(l, 'txPr'), TEXT_PT, AUTO.label), shape = shapeOf(lessAutoFill(readFill(child(l, 'spPr')), null), lessAuto(readLine(child(l, 'spPr')), null))
+        const t = readText(child(l, 'txPr'), TEXT_PT, WHITE_LABELS.has(def.type) ? 'bg1' : AUTO.label), shape = shapeOf(lessAutoFill(readFill(child(l, 'spPr')), null), lessAuto(readLine(child(l, 'spPr')), null))
         if (t) o.text = t
         if (shape) Object.assign(o, shape)
         const sep = child(l, 'separator')

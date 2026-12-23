@@ -1,7 +1,7 @@
 /** Data labels: which points have one, what it says, and drawing it. */
 import type { ChartDef } from '../model/types'
-import { contrastText } from './colors'
 import type { ChartData } from './data'
+import { WHITE_LABELS } from './defaults'
 import { fmtNum, LABEL_SIZE, PT, r1, textWidth, type Box, type Painter } from './shapes'
 import type { DataLabels, LabelPosition, PointFormat, PointLabel } from './types'
 
@@ -53,15 +53,18 @@ export class SeriesLabels {
     if (v.value !== null && (l.value || (plain && (this.kind !== 'pie' || v.percent === undefined)))) out.push(num(v.value))
     if (v.percent !== undefined && (l.percent || (plain && this.kind === 'pie'))) out.push(percent(v.percent))
     if (l.bubbleSize && v.size !== null && v.size !== undefined) out.push(fmtNum(v.size, l.numberFormat))
-    return out.filter(Boolean).join(l.separator ?? ', ')
+    return out.filter(Boolean).join(l.separator ?? (this.kind === 'pie' && out.length === 2 && l.percent ? '\n' : ', '))
   }
+
+  /** Width and height of the text. */
+  size(text: string): [number, number] { const lines = text.split('\n'); return [Math.max(...lines.map((t) => textWidth(t, LABEL_SIZE))), LABEL_SIZE * 1.25 * lines.length] }
 
   /** Draw at (x, y); `on` is the colour under the label when it sits on a filled shape. */
   draw(l: PointLabel, i: number, text: string, x: number, y: number, anchor: 'start' | 'middle' | 'end', baseline: 'top' | 'middle' | 'bottom', on?: string, leader?: [number, number]): void {
     if (!text) return
     const p = this.p
     if (l.offset) { x += l.offset.x * p.width; y += l.offset.y * p.height }
-    const st = p.text(l.text, LABEL_SIZE - 1, on && /^#/.test(on) && !l.fill?.color ? contrastText(on) : 'muted')
+    const st = p.text(l.text, LABEL_SIZE, on && WHITE_LABELS.has(p.def.type) && !l.fill?.color ? '#FFFFFF' : 'text')
     const lines = text.split('\n'), h = st.size * 1.25, wide = Math.max(...lines.map((t) => textWidth(t, st.size)))
     const key = l.legendKey ? st.size * 0.9 : 0, w = wide + (key ? key + 3 : 0)
     const left = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2

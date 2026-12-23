@@ -55,11 +55,13 @@ export const r1 = (v: number) => Math.round(v * 10) / 10
 /** Math.max over an array without spreading (spread overflows the call stack on huge arrays). */
 export function maxOf(xs: readonly number[]): number { let m = -Infinity; for (const x of xs) if (x > m) m = x; return m }
 
-/** Approximate text width (no DOM): average glyph ≈ 0.55em for Calibri/Segoe-like fonts. */
+/** Advance widths of the characters 32-126 in the chart font (Calibri and Carlito), in hundredths of the size. */
+const WIDTHS = [23, 33, 40, 50, 51, 71, 68, 22, 30, 30, 50, 50, 25, 31, 25, 39, 51, 51, 51, 51, 51, 51, 51, 51, 51, 51, 27, 27, 50, 50, 50, 46, 89, 58, 54, 53, 62, 49, 46, 63, 62, 25, 32, 52, 42, 85, 65, 66, 52, 67, 54, 46, 49, 64, 57, 89, 52, 49, 47, 31, 39, 31, 50, 50, 29, 48, 53, 42, 53, 50, 31, 47, 53, 23, 24, 45, 23, 80, 53, 53, 53, 53, 35, 39, 33, 53, 45, 71, 43, 45, 40, 31, 46, 31, 50]
+/** Text width without a DOM. Letters outside ASCII count as an average one, East Asian ones as a full square. */
 export function textWidth(text: string, size: number): number {
   let w = 0
-  for (const ch of text) w += /[il.,:;'|!1 ]/.test(ch) ? 0.32 : /[MW@%]/.test(ch) ? 0.85 : /[A-Z]/.test(ch) ? 0.64 : 0.54
-  return w * size
+  for (const ch of text) { const c = ch.codePointAt(0)!; w += c < 32 ? 0 : c < 127 ? WIDTHS[c - 32] : c >= 0x1100 && c < 0x1ffff && !(c >= 0x2000 && c < 0x2e80) ? 100 : 54 }
+  return (w * size) / 100
 }
 
 export function ellipsize(text: string, size: number, max: number): string {

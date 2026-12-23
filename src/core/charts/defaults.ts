@@ -26,5 +26,7 @@ export const isXY = (t: ChartType): boolean => t === 'scatter' || t === 'bubble'
 /** Types stored in the newer chart format of Excel 2016 (cx:chartSpace). */
 export const CHARTEX: ReadonlySet<ChartType> = new Set(['histogram', 'pareto', 'boxWhisker', 'waterfall', 'treemap', 'sunburst', 'funnel'])
 export const PIE_TYPES: ReadonlySet<ChartType> = new Set(['pie', 'doughnut', 'pieOfPie', 'barOfPie'])
+/** Their labels stand on the colours of the chart, in white. */
+export const WHITE_LABELS: ReadonlySet<ChartType> = new Set(['treemap', 'sunburst', 'funnel'])
 /** Types with a category (or x) and a value axis. */
 export const hasAxes = (t: ChartType): boolean => !PIE_TYPES.has(t) && t !== 'treemap' && t !== 'sunburst'

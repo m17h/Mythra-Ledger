@@ -18,6 +18,9 @@ import { boxStats, histogramBins, paretoTotals } from './stats'
 type Drawn = { plot: Box; valueScale?: AxisScale }
 const auto = (p: Painter, i: number): Paint => chartColor(autoColor(i, p.def.palette), p.theme)
 
+/** The names of the categories stand at the foot of the plot, also below negative values. */
+const lowLabels = (axes: ChartDef['axes']): ChartDef['axes'] => ({ ...axes, cat: { labels: 'low', ...axes?.cat } })
+
 export function drawHistogram(p: Painter, box: Box): Drawn {
   const { def, data } = p, s = data.series[0], pareto = def.type === 'pareto'
   const byCategory = def.bins?.by === 'category' || (pareto && def.bins === undefined && !!def.series[0]?.categories)
@@ -34,7 +37,7 @@ export function drawHistogram(p: Painter, box: Box): Drawn {
     series.push({ name: 'Cumulative share', values: cells.map((c) => (sum += c.value) / total), color: auto(p, 1), type: 'line', secondary: true, format: '0%' })
     defs.push({ values: '', labels: false })
   }
-  const axes: ChartDef['axes'] = { ...def.axes, ...(pareto ? { val2: { min: 0, max: 1, ...def.axes?.val2 } } : {}), ...(byCategory || !def.axes?.cat ? {} : { cat: { ...def.axes.cat, numberFormat: undefined } }) }
+  const axes: ChartDef['axes'] = { ...def.axes, ...(pareto ? { val2: { min: 0, max: 1, ...(box.h > 240 ? { major: 0.1 } : {}), ...def.axes?.val2 } } : {}), ...(byCategory || !def.axes?.cat ? {} : { cat: { ...def.axes.cat, numberFormat: undefined } }) }
   const sub = p.with({ ...def, type: 'combo', stacked: 'none', series: defs, axes, gapWidth: def.gapWidth ?? (byCategory ? 5 : 0) }, { categories: cells.map((c) => c.label), series, valueFormat: byCategory ? data.valueFormat : undefined, numericCategories: false, theme: data.theme, titles: data.titles })
   const from = p.marks.length
   const out = drawAxesChart(sub, box)
@@ -61,7 +64,7 @@ export function drawWaterfall(p: Painter, box: Box): Drawn {
   const over: Overrides = { stack: { lo: [w.lo], hi: [w.hi] }, colors, tip: (_k, i) => `${categoryName(data, i)}: ${fmtNum(s.values[i] ?? w.hi[i]!, s.format ?? data.valueFormat)}${w.kind[i] === 'total' ? '' : `\nTotal so far: ${fmtNum(w.hi[i]!, s.format ?? data.valueFormat)}`}` }
   // The label of a total is its height, also when the cell is empty.
   const values = s.values.map((v, i) => (w.kind[i] === 'total' ? w.hi[i] : v))
-  const sub = p.with({ ...def, type: 'column', stacked: 'none', series: def.series.slice(0, 1), gapWidth: def.gapWidth ?? autoGap(def), style: { ...def.style, seriesLines: def.connectors !== false } }, { ...data, series: [{ ...s, values, type: 'column', secondary: false }] })
+  const sub = p.with({ ...def, type: 'column', stacked: 'none', series: def.series.slice(0, 1), axes: lowLabels(def.axes), gapWidth: def.gapWidth ?? autoGap(def), style: { ...def.style, seriesLines: def.connectors !== false } }, { ...data, series: [{ ...s, values, type: 'column', secondary: false }] })
   return drawAxesChart(sub, box, over)
 }
 
@@ -99,7 +102,7 @@ export function drawBox(p: Painter, box: Box): Drawn {
     })
   }
   const empty = data.series.map((s) => ({ ...s, values: cats.map(() => null), type: 'column' as const, secondary: false }))
-  const sub = p.with({ ...def, type: 'column', stacked: 'none', series: def.series.map((s) => ({ values: s.values })) }, { ...data, categories: cats, levels: undefined, dates: undefined, series: empty })
+  const sub = p.with({ ...def, type: 'column', stacked: 'none', axes: lowLabels(def.axes), series: def.series.map((s) => ({ values: s.values })) }, { ...data, categories: cats, levels: undefined, dates: undefined, series: empty })
   return drawAxesChart(sub, box, { range: lo === Infinity ? [0, 1] : [lo, hi], draw })
 }
 
@@ -204,16 +207,15 @@ export function drawTreemap(p: Painter, box: Box): Drawn {
       m.index.push(node.index); m.x.push(b.x); m.y.push(b.y); m.w!.push(b.w); m.h!.push(b.h)
       tips.push(hierarchyTip(p, node, root, path))
       const lb = lab.any ? lab.of(node.index) : undefined
-      if (lb && b.h > LABEL_SIZE && b.w > 18) texts.push(() => { const st = LABEL_SIZE - 1; lab.draw(lb, node.index, ellipsize(lab.text(lb, node.index, { value: data.series[0].values[node.index], x: node.name }), st, b.w - 6), b.x + 4, b.y + 3, 'start', 'top', fill.fill) })
+      if (lb && b.h > LABEL_SIZE && b.w > 18) texts.push(() => { const st = LABEL_SIZE - 1; lab.draw(lb, node.index, ellipsize(lab.text(lb, node.index, { value: data.series[0].values[node.index], x: node.name }), st, b.w - 6), b.x + 5, b.y + b.h - 3, 'start', 'bottom', fill.fill) })
       return
     }
     let inner = b
     if (depth === 1 && def.parentLabels !== 'none') {
-      const st = p.text(undefined, LABEL_SIZE), color = single ? data.series[0].color : auto(p, node.top)
+      const st = p.text(undefined, LABEL_SIZE)
       if (def.parentLabels === 'banner' && b.h > LABEL_SIZE * 2.5) {
         const h = LABEL_SIZE * 1.6
-        p.add({ t: 'rect', x: r1(b.x), y: r1(b.y), w: r1(b.w), h: r1(h), fill: color, stroke: 'bg', sw: 1.5 })
-        texts.push(() => p.write(ellipsize(node.name, st.size, b.w - 8), b.x + 4, b.y + h / 2, { ...st, fill: '#FFFFFF', bold: true }, 'start'))
+        texts.push(() => p.write(ellipsize(node.name, st.size, b.w - 8), b.x + 4, b.y + h / 2, st, 'start'))
         inner = { ...b, y: b.y + h, h: b.h - h }
       } else if (b.w > 30 && b.h > LABEL_SIZE * 2) texts.push(() => p.write(ellipsize(node.name, 15, b.w - 8), b.x + b.w / 2, b.y + b.h / 2, { ...st, size: 15, fill: '#FFFFFF', bold: true }))
     }
@@ -229,7 +231,7 @@ export function drawSunburst(p: Painter, box: Box): Drawn {
   const { def, data } = p, root = categoryTree(data), lab = new SeriesLabels(p, 0), own = pointFormats(def, 0), tips: string[] = []
   const depth = Math.max(1, (data.levels?.length ?? 0) + 1), l = def.plotLayout
   const area: Box = l ? { x: l.x * p.width, y: l.y * p.height, w: l.w * p.width, h: l.h * p.height } : box
-  const cx = area.x + area.w / 2, cy = area.y + area.h / 2, R = Math.max(4, Math.min(area.w, area.h) / 2 - 2), hole = R * 0.2, ring = (R - hole) / depth
+  const cx = area.x + area.w / 2, cy = area.y + area.h / 2, R = Math.max(4, Math.min(area.w, area.h) / 2 - 2), hole = R / (depth + 1), ring = hole
   const plot = { x: cx - R, y: cy - R, w: R * 2, h: R * 2 }
   p.element('plot', 'Plot area', plot)
   const m: SceneMarks = { series: 0, index: [], x: [], y: [], arcs: [], tip: (j) => tips[j] }
@@ -249,7 +251,7 @@ export function drawSunburst(p: Painter, box: Box): Drawn {
       }
     }
     let a = a0
-    for (const c of node.children) { const b = a + (c.value / node.value) * (a1 - a0); walk(c, a, b, d + 1, path ? `${path} › ${c.name}` : c.name); a = b }
+    for (const c of [...node.children].sort((x, y) => y.value - x.value)) { const b = a + (c.value / node.value) * (a1 - a0); walk(c, a, b, d + 1, path ? `${path} › ${c.name}` : c.name); a = b }
   }
   p.as('series:0', () => walk(root, -Math.PI / 2, Math.PI * 1.5, 0, ''))
   texts.forEach((f) => f())

@@ -69,6 +69,8 @@ interface LegendEntry {
   /** Position in the file's list of entries (legendHidden). */
   at: number
   draw(x: number, cy: number, w: number): void
+  /** Its key is a line, not a square. */
+  line?: boolean
 }
 
 function legendEntries(p: Painter): LegendEntry[] {
@@ -82,30 +84,34 @@ function legendEntries(p: Painter): LegendEntry[] {
   else if (def.type === 'surface') surfaceBands(p).bands.forEach((b) => box(b.label, b.color))
   else if (def.type === 'treemap' || def.type === 'sunburst') categoryTree(data).children.forEach((c, i) => box(c.name, chartColor(autoColor(i, def.palette), p.theme)))
   else {
-    data.series.forEach((s, k) => out.push({ label: s.name, at: out.length, draw: (x, cy, w) => legendKey(p, k, x, cy, w) }))
-    data.series.forEach((s, k) => def.series[k]?.trendlines?.forEach((t) => out.push({ label: trendlineName(t, s.name), at: out.length, draw: (x, cy, w) => p.add({ t: 'path', d: `M${r1(x)} ${r1(cy)}h${w}`, ...p.line({ dash: 'sysDot', ...t.line }, s.color, 2) }) })))
+    data.series.forEach((s, k) => out.push({ label: s.name, at: out.length, line: isLine(def, s.type), draw: (x, cy, w) => legendKey(p, k, x, cy, w) }))
+    data.series.forEach((s, k) => def.series[k]?.trendlines?.forEach((t) => out.push({ label: trendlineName(t, s.name), at: out.length, line: true, draw: (x, cy, w) => p.add({ t: 'path', d: `M${r1(x)} ${r1(cy)}h${w}`, ...p.line({ dash: 'sysDot', ...t.line }, s.color, 2) }) })))
   }
   const hidden = new Set(def.legendHidden)
   return out.filter((e) => !hidden.has(e.at) && e.label !== '')
 }
 
+const isLine = (def: ChartDef, t: ChartDef['type']): boolean => t === 'line' || t === 'scatter' || (t === 'radar' && !def.style?.filled)
+
 /** Reserve space for and draw the legend; returns the remaining box. */
 function layoutLegend(p: Painter, box: Box, pos: string, entries: LegendEntry[]): Box {
   if (pos === 'none' || !entries.length) return box
-  const { def } = p, st = p.text(def.legendText, LABEL_SIZE), size = st.size, sw = 18, rowH = size * 1.5
-  const itemW = (e: LegendEntry) => sw + 5 + textWidth(e.label, size)
+  const { def } = p, st = p.text(def.legendText, LABEL_SIZE), size = st.size, sw = entries.some((e) => e.line) ? 28 : 9, rowH = size * 1.5
+  const itemW = (e: LegendEntry) => sw + 3 + textWidth(e.label, size)
   const drawn = (b: Box, rows: { e: LegendEntry; x: number; y: number }[], maxLabel: number) => p.as('legend', () => {
     p.box(def.legendFormat, b)
-    for (const { e, x, y } of rows) p.as(`legendEntry:${e.at}`, () => { e.draw(x, y + size * 0.6, sw); p.write(ellipsize(e.label, size, maxLabel), x + sw + 5, y + size * 0.6, st, 'start') })
+    for (const { e, x, y } of rows) p.as(`legendEntry:${e.at}`, () => { e.draw(x, y + size * 0.6, sw); p.write(ellipsize(e.label, size, maxLabel), x + sw + 3, y + size * 0.6, st, 'start') })
     p.element('legend', 'Legend', b)
   })
   const own = def.legendLayout, side = pos === 'right' || pos === 'left'
   // Stacked columns: the legend lists them as they are piled up.
   if (side && def.stacked && def.stacked !== 'none' && (def.type === 'column' || def.type === 'area')) entries = [...entries].reverse()
+  // Bars side by side: the first is the lowest of its group, and the last in the legend.
+  if (def.type === 'bar' && (def.stacked ?? 'none') === 'none' && !perPoint(def, p.data)) entries = [...entries].reverse()
   const at: Box = own ? { x: own.x * p.width, y: own.y * p.height, w: own.w * p.width || box.w, h: own.h * p.height || box.h } : box
   if (own ? at.w < at.h || side : side) {
     const maxLabel = own ? Math.max(30, at.w - sw - 9) : Math.max(30, box.w * 0.3)
-    const w = own ? at.w : Math.min(maxOf(entries.map(itemW)), sw + 5 + maxLabel) + 8
+    const w = own ? at.w : Math.min(maxOf(entries.map(itemW)), sw + 4 + maxLabel) + 8
     const shown = entries.slice(0, Math.max(1, Math.floor(at.h / rowH)))
     const total = shown.length * rowH
     const x = own ? at.x : pos === 'right' ? box.x + box.w - w + 4 : box.x
@@ -115,11 +121,11 @@ function layoutLegend(p: Painter, box: Box, pos: string, entries: LegendEntry[])
     return pos === 'right' ? { ...box, w: box.w - w - 6 } : { ...box, x: box.x + w + 6, w: box.w - w - 6 }
   }
   // top / bottom: wrap into centred rows
-  const gap = 14, maxLabel = Math.max(40, at.w * 0.45), most = own ? Math.max(1, Math.floor(at.h / rowH)) : 3
+  const gap = 9, maxLabel = Math.max(40, at.w * 0.45), most = own ? Math.max(1, Math.floor(at.h / rowH)) : 3
   const rows: LegendEntry[][] = [[]]
   let lineW = 0
   for (const e of entries) {
-    const w = Math.min(itemW(e), sw + 5 + maxLabel) + gap
+    const w = Math.min(itemW(e), sw + 4 + maxLabel) + gap
     if (lineW + w > at.w && rows[rows.length - 1].length) {
       if (rows.length >= most) break
       rows.push([])
@@ -133,7 +139,7 @@ function layoutLegend(p: Painter, box: Box, pos: string, entries: LegendEntry[])
   const top = y, places: { e: LegendEntry; x: number; y: number }[] = []
   let left = Infinity, right = 0
   for (const row of rows) {
-    const widths = row.map((e) => Math.min(itemW(e), sw + 5 + maxLabel))
+    const widths = row.map((e) => Math.min(itemW(e), sw + 4 + maxLabel))
     const total = widths.reduce((a, b) => a + b, 0) + gap * (row.length - 1)
     let x = at.x + Math.max(0, (at.w - total) / 2)
     left = Math.min(left, x)

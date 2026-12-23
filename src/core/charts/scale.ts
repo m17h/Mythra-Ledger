@@ -27,6 +27,13 @@ export function niceNum(span: number, round: boolean): number {
   return nf * Math.pow(10, exp)
 }
 
+/** Distance between the ticks of an automatic axis: the smallest of 1, 2, 5 × 10^k that leaves at most `most` intervals. */
+export function tickStep(span: number, most: number): number {
+  if (!(span > 0) || !Number.isFinite(span)) return 1
+  const raw = (span / most) * (1 - 1e-9), unit = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / unit
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * unit
+}
+
 /** Remove binary noise from tick values (0.30000000000000004 -> 0.3). */
 export function cleanNumber(v: number, step: number): number {
   // Snap to the step grid, then drop noise relative to the step's magnitude (works for 1e-16 too).
@@ -50,7 +57,8 @@ export interface ScaleOptions {
 
 /**
  * Compute a nice axis covering [lo, hi]. Like Excel, a value axis whose data are all positive starts
- * at zero unless the data sit in a narrow band far from zero (min > 5/6 of max).
+ * at zero unless the data sit in a narrow band far from zero (min > 5/6 of max); then it starts half
+ * the band below the data.
  */
 export function niceScale(lo: number, hi: number, opts: ScaleOptions = {}): AxisScale {
   const maxTicks = Math.max(2, opts.maxTicks ?? 6)
@@ -62,8 +70,8 @@ export function niceScale(lo: number, hi: number, opts: ScaleOptions = {}): Axis
   if (opts.includeZero) {
     if (lo > 0) lo = 0
     if (hi < 0) hi = 0
-  } else if (lo > 0 && lo < (hi * 5) / 6) lo = 0
-  else if (hi < 0 && hi > (lo * 5) / 6) hi = 0
+  } else if (lo > 0) lo = lo < (hi * 5) / 6 ? 0 : lo - (hi - lo) / 2
+  else if (hi < 0) hi = hi > (lo * 5) / 6 ? 0 : hi + (hi - lo) / 2
   if (opts.fixedMin !== undefined) lo = opts.fixedMin
   if (opts.fixedMax !== undefined) hi = opts.fixedMax
   if (lo === hi) {
@@ -72,9 +80,9 @@ export function niceScale(lo: number, hi: number, opts: ScaleOptions = {}): Axis
     else hi = opts.fixedMax ?? 0
     if (lo === hi) hi = lo + 1
   }
-  const step = niceNum((hi - lo) / maxTicks, false)
   // Excel leaves ~5% headroom beyond the data before rounding out to the next tick.
   const pad = (hi - lo) * 0.05
+  const step = tickStep((opts.fixedMax === undefined && hi > 0 ? hi + pad : hi) - (opts.fixedMin === undefined && lo < 0 ? lo - pad : lo), maxTicks)
   const min = opts.fixedMin ?? Math.floor((lo < 0 ? lo - pad : lo) / step + 1e-9) * step
   const max = opts.fixedMax ?? Math.ceil((hi > 0 ? hi + pad : hi) / step - 1e-9) * step
   const ticks: number[] = []

@@ -114,10 +114,10 @@ function fitCategoryLabels(x: Axis, len: number, across: number): number {
   }
   const widest = Math.max(0, maxOf(x.marks.map((m) => textWidth(m.text, size))))
   x.rot = x.f.rotation ?? 0
-  if (x.f.rotation === undefined && widest > room - 4 && n > 1) {
+  if (x.f.rotation === undefined && widest > room && n > 1) {
     // Break at spaces when every word fits, else slant.
-    const words = room > 24 && x.marks.length <= 60 && x.marks.every((m) => m.text.split(' ').every((w) => textWidth(w, size) <= room - 4))
-    const lines = words ? x.marks.map((m) => wrap(m.text, size, room - 4, 99)) : []
+    const words = room > 24 && x.marks.length <= 60 && x.marks.every((m) => m.text.split(' ').every((w) => textWidth(w, size) <= room))
+    const lines = words ? x.marks.map((m) => wrap(m.text, size, room, 99)) : []
     if (words && lines.every((l) => l.length <= 3)) x.wrapped = lines
     else x.rot = -45
   }
@@ -128,7 +128,7 @@ function fitCategoryLabels(x: Axis, len: number, across: number): number {
     if (!every) { const step = Math.max(1, Math.ceil((size * 1.35) / Math.max(1e-6, slot))); if (step > 1) x.marks = x.marks.filter((_, i) => i % step === 0) }
     return Math.min(cap, Math.max(0, maxOf(x.marks.map((m) => textWidth(m.text, size)))) * Math.sin(rad) + size * Math.cos(rad))
   }
-  if (!every) { const step = Math.max(1, Math.ceil((widest + 6) / Math.max(1e-6, slot))); if (step > 1) x.marks = x.marks.filter((_, i) => i % step === 0) }
+  if (!every) { const step = Math.max(1, Math.ceil((x.f.rotation === undefined ? widest : widest + 6) / Math.max(1e-6, slot) - 1e-6)); if (step > 1) x.marks = x.marks.filter((_, i) => i % step === 0) }
   return size * 1.2
 }
 
@@ -355,7 +355,7 @@ export function dateMarks(s: DateSlots, f: AxisFormat, format: string | undefine
   const per = { days: 1, months: 30.44, years: 365.25 }
   const span = (s.slots * per[s.base]) / per[unit]
   let step = f.major && f.major >= 1 ? Math.round(f.major) : 1
-  if (!f.major) for (const k of unit === 'days' ? [1, 2, 7, 14, 28, 56, 91, 182, 364, 728, 1820, 3640] : unit === 'months' ? [1, 2, 3, 6, 12, 24, 60, 120, 240] : [1, 2, 5, 10, 20, 50, 100, 200]) { step = k; if (span / k <= most * 2) break }
+  if (!f.major) for (const k of unit === 'days' ? [1, 2, 7, 14, 28, 56, 91, 182, 364, 728, 1820, 3640] : unit === 'months' ? [1, 2, 3, 6, 12, 24, 60, 120, 240] : [1, 2, 5, 10, 20, 50, 100, 200]) { step = k; if (span / k <= (unit === 'days' ? most * 2 : Math.max(most, len / (size * 1.6)))) break }
   const out: { u: number; text: string }[] = []
   if (unit === s.base) for (let u = 0; u < s.slots && out.length < 2000; u += step) out.push({ u, text: text(serialOf(s.first + u, s.base)) })
   else {
