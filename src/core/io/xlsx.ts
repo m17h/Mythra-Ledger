@@ -17,6 +17,7 @@ import { readCentralDirectory } from './fast/zipReader'
 import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { mapNativeNames, mergeCharts, readChartSheets, readSheetCharts, writeSheetCharts, type NativeChart } from './chartsXml'
 import { setChartTheme } from '../charts/colors'
+import { themeForCharts } from './chartTheme'
 import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFrom, outlineRowSignature, snapshotCells, writeSheetData, type CellSnapshot, type NativeRow } from './sheetWriter'
 import type { RichTexts } from './preserve/richTexts'
 import { StyleSource, markRich } from './preserve/styles'
@@ -893,6 +894,8 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   }
   const finalStyles = addDxfs(nativeStyles, filterDxfs).replace(/(<fonts\b[^>]*>\s*)<font>[\s\S]*?<\/font>/, `$1<font><sz val="${wb.props.defaultFont.size}"/><name val="${escapeXml(wb.props.defaultFont.name)}"/><family val="2"/></font>`)
   output.zip.file(stylesPath, finalStyles)
+  const themePath = 'xl/theme/theme1.xml', theme = await output.zip.file(themePath)?.async('string')
+  if (theme) output.zip.file(themePath, themeForCharts(wb, theme))
   const finalTables = (await Promise.all(output.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
   let hasDynamic = false
   const nativeNames = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}>${escapeXml(excelFormula(n.formula))}</definedName>`).join('')

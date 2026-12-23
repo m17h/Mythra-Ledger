@@ -33,6 +33,7 @@ import { newChartSheet, writeSheetCharts } from '../chartsXml'
 import { REL_CHARTSHEET } from '../chartSheetXml'
 import { writeSparklinesXml } from '../sparklinesXml'
 import { excelPageSetup, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
+import { themeForCharts } from '../chartTheme'
 import { THEME1_XML } from './theme1'
 import { HEAD, MAIN, StyleSheetWriter, argb } from './styleXml'
 import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
@@ -462,7 +463,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   ]
   const rootRels: typeof wbRels = [{ id: 'rId1', type: `${REL}/officeDocument`, target: 'xl/workbook.xml' }, { id: 'rId2', type: `${PKG_REL}/metadata/core-properties`, target: 'docProps/core.xml' }, { id: 'rId3', type: `${REL}/extended-properties`, target: 'docProps/app.xml' }]
   let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
-  let theme: { xml: string | Uint8Array; rels: typeof wbRels } = { xml: THEME1_XML, rels: [] }
+  let theme: { xml: string | Uint8Array; rels: typeof wbRels } = { xml: themeForCharts(wb, THEME1_XML), rels: [] }
   if (keep) {
     const book = await keep.workbook({ sheets: tabs, names: allNames, calc, rels: wbRels, pivotCaches: pivots?.bookEntries() })
     workbook = HEAD + book.xml

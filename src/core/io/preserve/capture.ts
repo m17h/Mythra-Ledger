@@ -12,6 +12,7 @@ import { unescapeXml, unprefixMain } from '../ooxml'
 import { entryData, inflateText, readCentralDirectory, relsPathOf, resolveTarget, type ZipEntry } from '../fast/zipReader'
 import { relationships } from '../fast/scanPackage'
 import { decodeXString } from '../strings'
+import { sameButColors } from '../chartTheme'
 import { THEME1_XML } from '../save/theme1'
 import { cfBlockXml, mergedElements, pictureAnchor } from '../save/leanPackage'
 import { tableXml } from '../tableXml'
@@ -399,7 +400,7 @@ export class Capture {
     if (rootRels.some((r) => relKind(r.type) === 'origin')) this.lose({ kind: 'signature', message: 'The digital signature (it is only valid for the unchanged file)' })
     out.rootRels = this.keepRels(rootRels.filter((r) => !CLAIMED.root.has(relKind(r.type)) && relKind(r.type) !== 'thumbnail'))
     const theme = this.texts.get('xl/theme/theme1.xml')
-    if (theme && theme.replace(/\s+/g, '') !== THEME1_XML.replace(/\s+/g, '') && this.keep('xl/theme/theme1.xml')) { out.theme = 'xl/theme/theme1.xml'; this.significant = true }
+    if (theme && !sameButColors(theme, THEME1_XML) && this.keep('xl/theme/theme1.xml')) { out.theme = 'xl/theme/theme1.xml'; this.significant = true }
     out.core = kidsOfProps(this.texts.get('docProps/core.xml'), (t) => !['title', 'creator', 'modified', 'lastModifiedBy'].includes(t))
     out.app = kidsOfProps(this.texts.get('docProps/app.xml'), (t) => ['Company', 'Manager', 'HyperlinkBase'].includes(t))
     if (out.app.length || out.core.some((x) => !/^<dcterms:created\b/.test(x))) this.significant = true

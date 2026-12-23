@@ -464,7 +464,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
             if (many && !f) {
               const key = Math.round(q[0]) * 100_000 + Math.round(q[1])
               if (!seen.has(key)) { seen.add(key); dots += `M${r1(q[0]) - 1.5} ${r1(q[1])}h3` }
-            } else p.marker(q[0], q[1], { size: d.marker || f?.marker ? 5 : scatter ? 5.25 : 4.5, ...d.marker, ...f?.marker, fill: { ...d.marker?.fill, ...f?.fill, ...f?.marker?.fill } }, sym, s.color)
+            } else p.marker(q[0], q[1], { size: 5, ...d.marker, ...f?.marker, fill: { ...d.marker?.fill, ...f?.fill, ...f?.marker?.fill } }, sym, s.color)
           }
         }
         if (lab.any && count <= 2000) {
