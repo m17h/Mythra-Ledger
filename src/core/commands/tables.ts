@@ -15,7 +15,7 @@ import type { Sheet } from '../model/sheet'
 import { commitHooks, newId, type ChangeSet, type Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
 import { DEFAULT_TABLE_STYLE, tableCellStyle, tableStyle } from '../model/tableStyles'
-import { escapeColumn } from '../engine/structured'
+import { escapeColumn, localStructured, qualifyStructured } from '../engine/structured'
 import type { CmdOpts } from './index'
 import { assertWholeArrays } from './arrays'
 import { hasContent, shiftCells } from './shiftCells'
@@ -511,7 +511,7 @@ export function setTotalsFunction(wb: Workbook, id: string, column: string | num
     delete col.totalsLabel
     if (fn === 'none') delete col.totalsFunction
     else col.totalsFunction = fn
-    if (fn === 'custom') col.totalsFormula = formula!.replace(/^\s*=/, '')
+    if (fn === 'custom') col.totalsFormula = qualifyStructured(formula!.replace(/^\s*=/, ''), t.name)
     put(wb, sheet, id, { ...t, columns: t.columns.map((c, k) => (k === i ? col : c)) })
     writeTotalsCell(wb, sheet, t.range.end.row, t.range.start.col + i, col, firstDataRow(t))
   }, o(opts))
@@ -827,7 +827,7 @@ function fillCalculated(wb: Workbook, sheet: Sheet, t: TableDef, edited: RangeAd
     const i = col - t.range.start.col
     const now = need(wb, t.id).table
     const calc = now.columns[i].calculatedFormula
-    const formula = cell.formula
+    const formula = qualifyStructured(cell.formula, t.name)
     let ok = true
     for (let r = d1; ok && r <= d2; r++) {
       if (r === r1) continue
@@ -875,6 +875,7 @@ function syncTables(wb: Workbook, cs: ChangeSet): void {
     for (const { id } of [...sheet.props.tables]) {
       const t = sheet.props.tables.find((x) => x.id === id)!
       const c0 = t.range.start.col
+      qualifyCells(wb, sheet, t, keys)
       if (t.headerRow) {
         const hit = t.columns.map((_, i) => i).filter((i) => keys.has(cellKey(t.range.start.row, c0 + i)))
         const names = new Map<number, string>()
@@ -898,7 +899,7 @@ function syncTables(wb: Workbook, cs: ChangeSet): void {
         let changed = false
         const columns = now.columns.map((c, i) => {
           if (!keys.has(cellKey(row, c0 + i))) return c
-          const next = readTotals(sheet, row, c0 + i, c)
+          const next = readTotals(sheet, row, c0 + i, c, now.name)
           if (JSON.stringify(next) !== JSON.stringify(c)) changed = true
           return next
         })
@@ -909,13 +910,29 @@ function syncTables(wb: Workbook, cs: ChangeSet): void {
 }
 commitHooks.push(syncTables)
 
+/** Formulas entered in the table get its name in references written without it ([@Qty]). */
+function qualifyCells(wb: Workbook, sheet: Sheet, t: TableDef, keys: ReadonlySet<number>): void {
+  const { start, end } = t.range
+  const fix = (key: number) => {
+    const c = sheet.cells.peek(key)
+    if (c?.formula === undefined || !c.formula.includes('[')) return
+    const formula = qualifyStructured(c.formula, t.name)
+    if (formula !== c.formula) wb.setCell(sheet.id, Math.floor(key / MAX_COLS), key % MAX_COLS, { value: null, formula, ...(c.styleId ? { styleId: c.styleId } : {}), ...(c.arrayRange ? { arrayRange: c.arrayRange } : {}) })
+  }
+  if ((end.row - start.row + 1) * (end.col - start.col + 1) <= keys.size) {
+    for (let r = start.row; r <= end.row; r++) for (let c = start.col; c <= end.col; c++) if (keys.has(cellKey(r, c))) fix(cellKey(r, c))
+    return
+  }
+  for (const key of [...keys]) if (rangeContains(t.range, { row: Math.floor(key / MAX_COLS), col: key % MAX_COLS })) fix(key)
+}
+
 /** The column's totals settings as its cell in the total row says. */
-function readTotals(sheet: Sheet, row: number, col: number, c: TableColumn): TableColumn {
+function readTotals(sheet: Sheet, row: number, col: number, c: TableColumn, tableName: string): TableColumn {
   const { totalsFunction, totalsFormula: _f, totalsLabel: _l, ...rest } = c
   const cell = sheet.cells.peek(cellKey(row, col))
   if (!cell || (cell.value === null && cell.formula === undefined)) return totalsFunction === 'none' ? { ...rest, totalsFunction } : rest
   if (cell.formula === undefined) return { ...rest, totalsLabel: typeof cell.value === 'string' ? cell.value : formatCellValue(cell.value).text }
-  const norm = (f: string) => f.replace(/\s+/g, '').toUpperCase()
+  const norm = (f: string) => localStructured(f, tableName).replace(/\s+/g, '').toUpperCase()
   const known = TOTALS_FUNCTIONS.find((f) => f.code !== undefined && norm(totalsFormulaText(f.id, c.name)!) === norm(cell.formula!))
   return known ? { ...rest, totalsFunction: known.id } : { ...rest, totalsFunction: 'custom', totalsFormula: cell.formula }
 }

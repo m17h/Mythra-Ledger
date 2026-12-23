@@ -39,6 +39,11 @@ export function testCustom(op: string, criterion: string, value: CellValue, text
   const cn = criterion.trim() !== '' && !isNaN(Number(criterion)) ? Number(criterion) : null
   const t = text.toLowerCase()
   const c = criterion.toLowerCase()
+  // "equals b*": wildcards as in Excel (~ escapes them)
+  if ((op === 'equals' || op === 'notEqual') && /[*?~]/.test(c)) {
+    const re = c.replace(/~([~*?])|([*?])|[\\^$.*+?()[\]{}|]/g, (m, lit: string | undefined, w: string | undefined) => (lit ? `\\${lit}` : w === '*' ? '[^]*' : w === '?' ? '[^]' : `\\${m}`))
+    return new RegExp(`^${re}$`).test(t) === (op === 'equals')
+  }
   switch (op) {
     case 'equals': return n !== null && cn !== null ? n === cn : t === c
     case 'notEqual': return n !== null && cn !== null ? n !== cn : t !== c

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as cmd from '.'
 import { createEngine } from '../engine'
-import { structuredRefFor, structuredToA1 } from '../engine/structured'
+import { fromFileFormula, toFileFormula } from '../engine/fileformat'
+import { localStructured, structuredRefFor, structuredToA1 } from '../engine/structured'
 import { parseRange, parseAddress } from '../model/address'
 import { tableStyle, tableCellStyle, TABLE_STYLE_GROUPS } from '../model/tableStyles'
 import { themeColor } from '../model/theme'
@@ -152,20 +153,20 @@ describe('header and total cells', () => {
     t.set('C6', 'below')
     undoable(t.wb, () => cmd.setTableOptions(t.wb, id, { totalsRow: true }))
     expect([t.v('B6'), t.v('C6'), t.v('D6'), t.v('C7')]).toEqual(['Total', null, 60, 'below'])
-    expect(t.f('D6')).toBe('SUBTOTAL(109,[Price])')
+    expect(t.f('D6')).toBe('SUBTOTAL(109,Table1[Price])')
     undoable(t.wb, () => cmd.setTotalsFunction(t.wb, id, 'Qty', 'average'))
-    expect(t.f('C6')).toBe('SUBTOTAL(101,[Qty])')
+    expect(t.f('C6')).toBe('SUBTOTAL(101,Table1[Qty])')
     expect(t.v('C6')).toBe(2)
     cmd.setTotalsFunction(t.wb, id, 'Item', 'custom', '=COUNTA([Item])*2')
     expect(t.v('B6')).toBe(6)
     t.set('D6', '=SUBTOTAL( 104, [Price])')
     expect(t.table().columns[2]).toEqual({ name: 'Price', totalsFunction: 'max' })
     t.set('D6', '=MIN([Price])')
-    expect(t.table().columns[2]).toEqual({ name: 'Price', totalsFunction: 'custom', totalsFormula: 'MIN([Price])' })
+    expect(t.table().columns[2]).toEqual({ name: 'Price', totalsFunction: 'custom', totalsFormula: 'MIN(Table1[Price])' })
     undoable(t.wb, () => cmd.setTableOptions(t.wb, id, { totalsRow: false }))
     expect([t.v('C6'), t.range()]).toEqual(['below', '1,1:4,3'])
     cmd.setTableOptions(t.wb, id, { totalsRow: true })
-    expect([t.f('C6'), t.f('D6')]).toEqual(['SUBTOTAL(101,[Qty])', 'MIN([Price])'])
+    expect([t.f('C6'), t.f('D6')]).toEqual(['SUBTOTAL(101,Table1[Qty])', 'MIN(Table1[Price])'])
   })
   it('header row off and on', () => {
     const t = book()
@@ -188,12 +189,12 @@ describe('rows and columns', () => {
     expect(t.range()).toBe('1,1:6,4')
     expect([t.v('G4'), t.v('B9'), t.v('C6'), t.v('C4')]).toEqual(['beside', 'below', 2, null])
     expect([t.f('H1'), t.f('H2'), t.f('H3')]).toEqual(['C6', 'SUM(C3:C7)', 'B9'])
-    expect([t.f('E4'), t.v('E4'), t.v('E6')]).toEqual(['[@Qty]*[@Price]', 0, 40])
+    expect([t.f('E4'), t.v('E4'), t.v('E6')]).toEqual(['Table1[@Qty]*Table1[@Price]', 0, 40])
     undoable(t.wb, () => cmd.deleteTableRows(t.wb, id, 3, 4))
     expect([t.f('H1'), t.f('H2'), t.f('H3'), t.range()]).toEqual(['C4', 'SUM(C3:C5)', 'B7', '1,1:4,4'])
     undoable(t.wb, () => cmd.deleteTableRows(t.wb, id, 0, 99))
     expect(t.range()).toBe('1,1:2,4')
-    expect([t.v('B3'), t.f('E3'), t.v('H1')]).toEqual([null, '[@Qty]*[@Price]', { kind: 'error', code: '#REF!' }].map((x) => (typeof x === 'object' && x ? expect.anything() : x)))
+    expect([t.v('B3'), t.f('E3'), t.v('H1')]).toEqual([null, 'Table1[@Qty]*Table1[@Price]', { kind: 'error', code: '#REF!' }].map((x) => (typeof x === 'object' && x ? expect.anything() : x)))
   })
   it('refuses to shift another table apart but moves one lying wholly below', () => {
     const t = book()
@@ -249,7 +250,7 @@ describe('sheet edits', () => {
     t.set('E3', '=[@Qty]*2')
     cmd.autoExpandTables(t.wb, t.id, R('E3:E3'))
     undoable(t.wb, () => cmd.insertRows(t.wb, t.id, 3, 1))
-    expect(t.f('E4')).toBe('[@Qty]*2')
+    expect(t.f('E4')).toBe('Table1[@Qty]*2')
     undoable(t.wb, () => cmd.deleteRows(t.wb, t.id, 1, 1))
     expect([t.table().headerRow, t.range()]).toEqual([false, '1,1:4,4'])
   })
@@ -282,7 +283,7 @@ describe('automatic growth', () => {
     const edited = snap(t.wb)
     expect(cmd.autoExpandTables(t.wb, t.id, R('C6:C6'))).toBe(true)
     expect(t.range()).toBe('1,1:5,4')
-    expect([t.f('E6'), t.v('E6')]).toEqual(['[@Qty]*[@Price]', 0])
+    expect([t.f('E6'), t.v('E6')]).toEqual(['Table1[@Qty]*Table1[@Price]', 0])
     expect(t.wb.styles.get(t.s.styleIdAt(5, 3)).numberFormat).toBe('0.00')
     expect(t.s.props.dataValidations[0].ranges).toEqual([R('C3:C6')])
     t.wb.undo(); expect(snap(t.wb)).toBe(edited)
@@ -361,6 +362,11 @@ describe('structured reference text', () => {
     ['C4:D4', 'F4', 'T[@[Qty]:[Price]]'], ['C2:C5', null, 'T[[#All],[Qty]]'], ['C3:C4', null, null], ['C3:E5', null, null]
   ])('%s from %s = %s', (r, at, want) => {
     expect(structuredRefFor(def, R(r.includes(':') ? r : `${r}:${r}`), at ? A(at) : null)).toBe(want)
+  })
+  it('files use the long form; the editor hides the name inside the table', () => {
+    expect(toFileFormula('T[@Qty]*T[@[Unit price]]+SUM(T[@])')).toBe('T[[#This Row],[Qty]]*T[[#This Row],[Unit price]]+SUM(T[#This Row])')
+    expect(fromFileFormula('T[[#This Row],[Qty]]*T[[#This Row],[Unit price]]+SUM(T[#This Row])')).toBe('T[@Qty]*T[@[Unit price]]+SUM(T[@])')
+    expect(localStructured('T[@Qty]*SUM(T[Qty],Other[Qty],T)', 'T')).toBe('[@Qty]*SUM([Qty],Other[Qty],T)')
   })
   it('turns references into cells', () => {
     expect(structuredToA1(def, { specials: ['#This Row'], col1: 'Qty' }, 3, undefined)).toBe('$C4')

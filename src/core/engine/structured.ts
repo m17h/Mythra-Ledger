@@ -132,3 +132,18 @@ export function structuredToA1(t: TableDef, spec: StructSpec, row: number | null
   const text = r1 === r2 && c1 === c2 ? cell(r1, c1) : `${cell(r1, c1)}:${cell(r2, c2)}`
   return sheetName === undefined ? text : `${quoteSheetName(sheetName)}!${text}`
 }
+
+/**
+ * Inside a table people write [@Qty]; the model (like files) always keeps the table's name, so that the
+ * formula means the same wherever it is copied. `qualifyStructured` adds it, `localStructured` hides it
+ * for the formula bar and the cell editor.
+ */
+export function qualifyStructured(formula: string, tableName: string): string {
+  return mapStructured(formula, (spec) => (spec.table === undefined ? formatStructured({ ...spec, table: tableName }) : null))
+}
+
+export function localStructured(formula: string, tableName: string): string {
+  if (!formula.includes('[')) return formula
+  const up = tableName.toUpperCase()
+  return mapStructured(formula, (spec) => (spec.table?.toUpperCase() === up && (spec.col1 !== undefined || spec.specials.length > 0) ? formatStructured({ ...spec, table: undefined }) : null))
+}
