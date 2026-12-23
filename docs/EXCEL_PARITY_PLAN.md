@@ -1,0 +1,68 @@
+# Excel parity plan
+
+Goal: people can move real Excel workbooks to Mythra Ledger without losing anything, and find the
+tools they expect. Integration branch: `excel-parity`. The lead merges; agents work in worktrees.
+
+Out of scope for now (user decision, 2026-12-23): running VBA macros (they must still be *preserved*
+in files), OLAP/CUBE connections, real-time co-editing, cloud sharing, web and mobile versions.
+
+## Rules for every agent
+1. Read `docs/ARCHITECTURE.md` first. Mutate only through `src/core/commands` / `wb.transact`; one
+   command = one undo step. Core stays pure TS (no DOM, no Node). Works on Windows and macOS.
+2. **Two document modes.** Every feature must work with the DocumentHost flag off AND on (the UI
+   thread then has only a partial replica). Follow `host/cmd.ts`, `runDocOp`, `docQuery`, `docCall`.
+   New SheetProps / WorkbookProps / cell data must reach the replica, undo, AutoRecover, sheet
+   duplicate, structural edits (insert/delete rows and columns, sheet rename/delete) and both xlsx
+   import paths (`xlsx.ts` classic, `fastImport.ts`) and both export paths (`xlsx.ts`,
+   `save/leanPackage.ts`).
+3. **Native first.** Anything Excel can represent is written as real OOXML, not only in the
+   `_Cellar_Metadata` sidecar. Where the app cannot model something from a file, it is preserved
+   (see "Preservation"), never silently dropped.
+4. `src/reference/v1` is a frozen reference: never edit it.
+5. Every feature is usable: ribbon/menu entry, keyboard shortcut where Excel has one, dialog that
+   matches the existing ones (`dialogs/Modal.tsx`), dark mode, disabled/error states. No stubs, no
+   dead buttons, no "coming soon".
+6. Tests for behaviour: commands + undo/redo, xlsx round trip, error cases. Do not weaken, skip or
+   delete existing tests to get green. If one is truly wrong, say so in your report.
+7. No new npm dependency without a strong reason; report any you add (licence, size). Dependencies
+   live in the main checkout: `node_modules` in a worktree is a junction to it. Never delete or
+   reinstall it.
+8. Commit to your own branch in small commits. Never push, never touch another branch or worktree.
+9. Record gaps honestly in your final report: what is done, what is not, how you verified it.
+
+## Resource limits (this is the user's daily PC; it froze once)
+- vitest: at most 4 workers in total per agent. No sub-agents of your own. No 1M-row benchmarks, no
+  long differential tier, no Electron runs unless your brief says so.
+- Make slow commands finish sooner without skipping any check. Iterate on the touched test files.
+  Run independent checks at the same time in one tool call (typecheck, touched tests). For the full
+  suite, start shards together within the worker limit, for example two parallel commands
+  `CELLAR_TEST_WORKERS=2 npx vitest run --shard=1/2` and `--shard=2/2`. Scripts you write to check
+  or measure something should finish in about a minute unless a reliable answer needs longer.
+- Still run every test and check you normally would, slow ones included. Never save time in a way
+  that overloads the PC, damages the project or makes results less reliable.
+- Before deleting something you did not create, look at what it contains; if it holds anything
+  unexpected, leave it and report it. Scratch files go in `.tmp/<your-name>/` in your worktree.
+
+## Preservation (contract, owned by wave 1 "fidelity")
+Opening a file keeps every part the model does not represent, with its relationships and content
+type, and saving writes it back. Features that later gain a real model take over their part from the
+preserved set. The save warning lists only what would still be lost or could go stale, so it
+disappears by itself as coverage grows.
+
+## Waves (two agents at a time)
+| Wave | Agent A | Agent B |
+|---|---|---|
+| 1 | fidelity: preservation, save warning, macro-enabled and template files | tables, grouping/outline, Subtotal |
+| 2 | native PivotTables in files, calculated fields, date/number grouping | auditing, circular/iterative UI, Go To Special, Paste Special, colour sort/filter, Advanced Filter |
+| 3 | rich text in cells, themes, custom cell styles, gradient fills | charts: trendlines, error bars, axis formatting, new chart types, PivotCharts |
+| 4 | shapes, text boxes, checkboxes, threaded comments | Solver, scenarios, data tables, Forecast Sheet, Consolidate |
+| 5 | Get Data (repeatable import and clean-up steps), workbook links, online functions | protection passwords, encrypted files, .xls/.xlsb/.ods |
+| 6 | slicers, timelines, split panes, second window, regional input formats | saved Claude actions, version history, Claude tools for the new features |
+
+After each wave the lead merges, runs typecheck, both test configs and the build, and fixes seams.
+
+## Committing
+No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
+the identity the repo already uses, e.g.
+`git -c user.name=m17h -c user.email=75085279+m17h@users.noreply.github.com commit -m "..."`, and end
+the message with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
