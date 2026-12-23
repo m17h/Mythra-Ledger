@@ -8,6 +8,8 @@ import { useUi } from '../state/ui'
 import { useDoc } from '../state/doc'
 import { autocompletePrefix, coloredRefs, functionAtCaret } from '../formula/tokens'
 import { editorKeyDown, type AutocompleteHandle } from '../commands/keyboard'
+import { structuredCompletion, structuredRefs, tableNames, withStructured } from '../tables/structuredEdit'
+import type { Workbook } from '@core/model/workbook'
 import { FormulaPopup } from './FormulaPopup'
 
 let fnCache: FunctionInfo[] | null = null
@@ -48,8 +50,8 @@ interface Props {
   ariaLabel: string
 }
 
-function renderColored(text: string): React.ReactNode[] {
-  const refs = coloredRefs(text)
+function renderColored(text: string, wb: Workbook, at: { sheetId: string; row: number; col: number } | null): React.ReactNode[] {
+  const refs = at ? withStructured(coloredRefs(text), structuredRefs(wb, text, at)) : coloredRefs(text)
   const out: React.ReactNode[] = []
   let i = 0
   refs.forEach((r, k) => {
@@ -68,6 +70,7 @@ function renderColored(text: string): React.ReactNode[] {
 
 export function FormulaInput({ source, className, style, onMeasure, ariaLabel }: Props): React.JSX.Element {
   const editing = useUi((s) => s.editing)
+  const wb = useDoc((s) => s.workbook)
   const names = useDoc((s) => s.workbook.names)
   const ta = useRef<HTMLTextAreaElement>(null)
   const mirrorText = useRef<HTMLDivElement>(null)
@@ -86,14 +89,21 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
   // autocomplete candidates
   const ac = useMemo(() => {
     if (!editing || !focused) return null
+    // Inside brackets: the table's columns and items.
+    const st = structuredCompletion(wb, text, caret, editing)
+    if (st) {
+      if (acDismissed === `${st.start}:${st.prefix}`) return null
+      return { start: st.start, prefix: st.prefix, items: st.items.map((i) => ({ name: i.name, signature: i.name, description: i.description, category: 'Column', insert: i.insert })) }
+    }
     const p = autocompletePrefix(text, caret)
     if (!p || acDismissed === `${p.start}:${p.prefix}`) return null
     const up = p.prefix.toUpperCase()
     const fns = functions().filter((f) => f.name.toUpperCase().startsWith(up)).slice(0, 40)
     const nm = names.filter((n) => n.name.toUpperCase().startsWith(up)).map((n) => ({ name: n.name, signature: n.name, description: n.comment ?? 'Defined name', category: 'Name' }))
-    const items = [...nm, ...fns].slice(0, 40)
+    const tb = tableNames(wb, p.prefix).map((t) => ({ name: t.name, signature: t.name, description: t.description, category: 'Table' }))
+    const items: { name: string; signature: string; description: string; category: string; insert?: string }[] = [...tb, ...nm, ...fns].slice(0, 40)
     return items.length ? { ...p, items } : null
-  }, [editing, focused, text, caret, names, acDismissed])
+  }, [editing, focused, text, caret, names, wb, acDismissed])
 
   const sig = useMemo(() => {
     if (!editing || !focused || !text.startsWith('=')) return null
@@ -133,7 +143,7 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
     if (!ac || !editing) return false
     const item = ac.items[index]
     if (!item) return false
-    const insert = item.name + (item.category !== 'Name' ? '(' : '')
+    const insert = ('insert' in item ? item.insert : undefined) ?? item.name + (item.category === 'Name' || item.category === 'Table' ? '' : '(')
     const t = editing.text.slice(0, ac.start) + insert + editing.text.slice(caret)
     const c = ac.start + insert.length
     useUi.getState().patchEditing({ text: t, selStart: c, selEnd: c, point: null })
@@ -188,7 +198,7 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
     <>
       <div className={`fx-input ${className ?? ''}`} style={style}>
         <div className="fx-mirror" aria-hidden="true">
-          <div ref={mirrorText}>{renderColored(text)}</div>
+          <div ref={mirrorText}>{renderColored(text, wb, editing)}</div>
         </div>
         <textarea
           ref={ta}

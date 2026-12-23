@@ -13,6 +13,7 @@ import { docCall, docQuery } from '../host/route'
 import { filterCmd } from '../host/cmd'
 const { applyAutoFilter } = filterCmd
 import { focusGrid } from '../grid/controller'
+import { findTable, tableAutoFilter } from '@core/model/tables'
 import { trapTabKey } from '../dialogs/focus'
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
 import type { FilterMenuState } from '../state/ui'
@@ -22,7 +23,7 @@ export function FilterMenu(): React.JSX.Element | null {
   // Keep the last menu on screen while it animates out; a menu for another column remounts.
   const { value: fm, closing } = usePresentValue(live, MOTION.fast)
   if (!fm) return null
-  return <FilterMenuBody key={`${fm.sheetId}:${fm.col}:${fm.x},${fm.y}`} fm={fm} closing={closing} />
+  return <FilterMenuBody key={`${fm.sheetId}:${fm.tableId ?? ''}:${fm.col}:${fm.x},${fm.y}`} fm={fm} closing={closing} />
 }
 
 function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean }): React.JSX.Element | null {
@@ -30,7 +31,9 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
   useDoc((s) => s.version)
   const ref = useRef<HTMLDivElement>(null)
   const sheet = fm ? wb.getSheet(fm.sheetId) : undefined
-  const af = sheet?.props.autoFilter
+  const table = fm.tableId ? findTable(wb, fm.tableId)?.table : undefined
+  // A table's filter looks like a sheet filter over the table (without its total row).
+  const af = useMemo(() => (fm.tableId ? table && tableAutoFilter(table) : sheet?.props.autoFilter), [fm.tableId, table, sheet?.props.autoFilter])
   const current: ColumnFilter | undefined = fm && af ? af.columns[fm.col] : undefined
   // Distinct values of the whole filter column (the replica only holds the visible rows).
   const { value: values } = useDocValue(() => (fm && sheet && af ? docCall(wb, 'filter', 'distinctValues', distinctValues, [sheet, af.range, fm.col], true) : []), [fm, sheet, af, wb], [] as ReturnType<typeof distinctValues>)
@@ -85,13 +88,14 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
     const columns = { ...af.columns }
     if (f) columns[fm.col] = f
     else delete columns[fm.col]
-    applyAutoFilter(wb, sheet.id, { ...af, columns })
+    applyAutoFilter(wb, sheet.id, { ...af, columns }, 'Filter', fm.tableId)
     close()
   }
   const sort = (descending: boolean) => {
     wb.transact('Sort', () => {
       cmd.sortRange(wb, sheet.id, af.range, [{ col: fm.col, descending }], true)
-      wb.setSheetProp(sheet.id, 'autoFilter', { ...af, sort: [{ col: fm.col, descending }] })
+      // Rows moved: the filter hides by row, so it is applied again with the sort noted in it.
+      applyAutoFilter(wb, sheet.id, { ...af, sort: [{ col: fm.col, descending }] }, 'Sort', fm.tableId)
     })
     close()
   }

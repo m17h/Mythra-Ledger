@@ -197,15 +197,15 @@ button { cursor: default; }
 .fx-signature { padding: 3px 8px; background: #fffff0; border: 1px solid #c9c9a3; border-radius: 3px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12); font: 12px var(--mono); overflow-wrap: anywhere; overflow: auto; max-height: inherit; }
 
 /* ---------------- Grid ---------------- */
-.grid-wrap { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 14px; grid-template-rows: 1fr 14px; }
-.grid-host { position: relative; overflow: hidden; grid-column: 1; grid-row: 1; }
+.grid-wrap { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) 14px; grid-template-rows: auto minmax(0, 1fr) 14px; background: var(--header-bg); }
+.grid-host { position: relative; overflow: hidden; grid-column: 2; grid-row: 2; }
 .grid-canvas { position: absolute; left: 0; top: 0; display: block; }
 .grid-overlay { touch-action: none; }
 .grid-focus-sink { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; resize: none; border: 0; padding: 0; }
 .scrollbar { display: flex; background: var(--surface-2); }
-.scrollbar-vertical { grid-column: 2; grid-row: 1; flex-direction: column; border-left: 1px solid var(--border); }
-.scrollbar-horizontal { grid-column: 1; grid-row: 2; border-top: 1px solid var(--border); }
-.scroll-corner { grid-column: 2; grid-row: 2; background: var(--surface-2); border-left: 1px solid var(--border); border-top: 1px solid var(--border); }
+.scrollbar-vertical { grid-column: 3; grid-row: 2; flex-direction: column; border-left: 1px solid var(--border); }
+.scrollbar-horizontal { grid-column: 2; grid-row: 3; border-top: 1px solid var(--border); }
+.scroll-corner { grid-column: 3; grid-row: 3; background: var(--surface-2); border-left: 1px solid var(--border); border-top: 1px solid var(--border); }
 .scrollbar-btn { flex: none; width: 13px; height: 13px; border: 0; background: transparent; color: var(--text-muted); font-size: 9px; padding: 0; line-height: 1; }
 .scrollbar-btn:hover { background: var(--hover); }
 .scrollbar-track { position: relative; flex: 1; }

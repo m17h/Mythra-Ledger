@@ -22,6 +22,8 @@ import { ClaudeLogo } from '../claude/ClaudeLogo'
 import { PageLayoutTab, ReviewTab } from './FeatureTabs'
 import { ContextualTabBody, ContextualTabs, InsertObjectGroups, type RibbonTabId } from '../objects/ObjectTabs'
 import { FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
+import { filterButtonsOn } from '../grid/tableLook'
+import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
 import { SeparatorHorizontal } from 'lucide-react'
 
 const FONTS = ['Calibri', 'Aptos', 'Arial', 'Arial Black', 'Cambria', 'Candara', 'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Helvetica', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana']
@@ -242,7 +244,7 @@ function HomeTab(): React.JSX.Element {
       <RGroup label="Styles" icon={Paintbrush}>
         <RStack>
           <RDropdown icon={Highlighter} label="Conditional Formatting" showLabel items={cfMenu} />
-          <RDropdown icon={Table} label="Format as Table" showLabel items={() => [m('Format as Table', 'insert.table')]} />
+          <FormatAsTableButton />
           <RDropdown icon={Paintbrush} label="Cell Styles" showLabel items={cellStylesMenu} />
         </RStack>
       </RGroup>
@@ -320,7 +322,7 @@ function FormulasTab(): React.JSX.Element {
 }
 
 function DataTab(): React.JSX.Element {
-  const af = useDoc((s) => !!selectedSheet(s).props.autoFilter)
+  const af = useDoc((s) => filterButtonsOn(selectedSheet(s), s.selection.active))
   return (
     <>
       <QueriesGroup />
@@ -343,6 +345,7 @@ function DataTab(): React.JSX.Element {
         <RButton icon={ShieldCheck} label="Data Validation" command="data.validation" large />
       </RGroup>
       <ForecastGroup />
+      <OutlineGroup />
     </>
   )
 }
@@ -413,6 +416,7 @@ function RibbonBody({ tab }: { tab: RibbonTabId }): React.JSX.Element {
         {tab === 'view' && <ViewTab />}
         <ContextualTabBody tab={tab} />
         <PivotTabBody tab={tab} />
+        <TableTabBody tab={tab} />
       </AdaptiveRibbon>
     </div>
   )
@@ -439,6 +443,7 @@ export function Ribbon(): React.JSX.Element {
         ))}
         <ContextualTabs tab={tab} collapsed={collapsed} />
         <PivotContextualTab tab={tab} collapsed={collapsed} />
+        <TableContextualTab tab={tab} collapsed={collapsed} />
         <span className="ribbon-tabs-spacer" />
         <button className="icon-btn ribbon-collapse" aria-label={collapsed ? 'Pin the ribbon' : 'Collapse the ribbon'} title={collapsed ? 'Pin the Ribbon' : 'Collapse the Ribbon'} onClick={() => useUi.getState().set({ ribbonCollapsed: !collapsed })}>
           {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}

@@ -1,5 +1,6 @@
 import type { DocState } from './doc'
 import * as cmd from '@core/commands'
+import { shownText } from '../tables/tableModel'
 import { formatAddress, formatRange, quoteSheetName, cellKey } from '@core/model/address'
 
 export function selectedSheet(s: DocState) {
@@ -22,7 +23,7 @@ export function formulaDisplay(s: DocState): string {
   const at = sheet.mergeAt(a.row, a.col)?.start ?? a
   const style = s.workbook.styles.get(sheet.styleIdAt(at.row, at.col))
   if (sheet.props.protection?.enabled && style.protection?.hidden) return ''
-  return cmd.editText(sheet.cells.peek(cellKey(at.row, at.col)), style.numberFormat)
+  return shownText(sheet, at.row, at.col, cmd.editText(sheet.cells.peek(cellKey(at.row, at.col)), style.numberFormat))
 }
 
 export function sheetTabDisplay(s: DocState): string {

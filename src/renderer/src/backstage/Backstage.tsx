@@ -195,6 +195,12 @@ function OptionsPage(): React.JSX.Element {
         </label>
       </section>
       <section className="bs-card bs-options">
+        <h3>Tables</h3>
+        <Toggle label="Include new rows and columns in tables" hint="A table grows when you type or paste directly below or beside it. Undo takes the growth back and keeps what you typed." checked={settings.tableAutoExpand} onChange={(v) => settings.update({ tableAutoExpand: v })} />
+        <Toggle label="Fill formulas in tables to create calculated columns" hint="A formula entered in one cell of a table column fills the whole column." checked={settings.tableAutoFill} onChange={(v) => settings.update({ tableAutoFill: v })} />
+        <Toggle label="Use table names in formulas" hint="Pointing at table cells while writing a formula inserts names such as Table1[Sales] instead of B2:B20." checked={settings.tableNamesInFormulas} onChange={(v) => settings.update({ tableNamesInFormulas: v })} />
+      </section>
+      <section className="bs-card bs-options">
         <h3>Save</h3>
         <Toggle label="Save AutoRecover information" hint="While a workbook has unsaved changes, Mythra Ledger keeps a recovery copy in its own data folder (never over your file). After a crash you can reopen it from Document Recovery." checked={settings.autoRecover} onChange={(v) => settings.update({ autoRecover: v })} />
         <label className="bs-option bs-option-row">

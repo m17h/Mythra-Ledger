@@ -1098,7 +1098,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
    * may read formula text or ask formulaCellsReferencing); the recalculation waits for onChange.
    */
   adjustCellFormulas(change: StructuralChange): boolean {
-    if (change.kind === 'renameSheet' || change.kind === 'deleteSheet') {
+    if (change.kind === 'renameSheet' || change.kind === 'deleteSheet' || change.kind === 'shiftCells') {
       // formulas reading that sheet are rewritten as text by commands: groups reading it dissolve
       // (their cells become ordinary formulas at the rebuild that follows)
       const ts = this.states.get(change.sheetId)
@@ -3336,6 +3336,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           // only merges changed: re-check spills on this sheet
           this.sheetSig.set(id, sig)
           for (const n of ss.nodes.values()) if (n.spill || n.blockedArea) seeds.add(n)
+        } else if (prev && prev.split('\u0001')[0] === sig.split('\u0001')[0]) {
+          // tables changed: only formulas that name a table (or a name that may now be one) can change
+          this.sheetSig.set(id, sig)
+          this.buildTables()
+          for (const n of new Set([...this.tableUsers, ...this.nameUsers])) seeds.add(this.recollect(n))
+          for (const n of ss.nodes.values()) if (n.spill || n.blockedArea) seeds.add(n)
         } else {
           this.rebuildNow()
           return
@@ -4146,7 +4152,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   // =========================================================================
 
   private signature(sheet: Sheet): string {
-    return `${sheet.name}\u0001${JSON.stringify(sheet.props.tables)}\u0001${JSON.stringify(sheet.props.merges)}`
+    // only what formulas can see of a table: styles, filters and totals settings do not matter here
+    const tables = sheet.props.tables.map((t) => [t.name, t.range, t.headerRow, t.totalsRow, t.columns.map((c) => c.name)])
+    return `${sheet.name}\u0001${JSON.stringify(tables)}\u0001${JSON.stringify(sheet.props.merges)}`
   }
 
   private buildNames(): void {
