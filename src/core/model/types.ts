@@ -1,5 +1,6 @@
 import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
+import type { ChartOptions, SeriesOptions } from '../charts/types'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -336,8 +337,18 @@ export type ChartType =
   | 'radar'
   | 'stock'
   | 'combo'
+  | 'pieOfPie'
+  | 'barOfPie'
+  | 'surface'
+  | 'histogram'
+  | 'pareto'
+  | 'boxWhisker'
+  | 'waterfall'
+  | 'treemap'
+  | 'sunburst'
+  | 'funnel'
 
-export interface ChartSeries {
+export interface ChartSeries extends SeriesOptions {
   name?: string
   /** Formula references without "=", e.g. "Sheet1!$B$2:$B$10" */
   values: string
@@ -350,7 +361,7 @@ export interface ChartSeries {
   secondaryAxis?: boolean
 }
 
-export interface ChartDef {
+export interface ChartDef extends ChartOptions {
   id: string
   type: ChartType
   title?: string
@@ -490,6 +501,8 @@ export interface SheetProps {
   autoFilter?: AutoFilter
   tables: TableDef[]
   charts: ChartDef[]
+  /** A chart sheet: the tab shows its (only) chart and has no cells. */
+  chartSheet?: boolean
   images: ImageDef[]
   /** In-cell sparklines (Insert › Sparklines). Absent = none. */
   sparklines?: SparklineGroup[]

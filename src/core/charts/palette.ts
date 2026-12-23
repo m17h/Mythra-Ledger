@@ -1,6 +1,8 @@
 /**
  * Chart colour palettes (Chart Design › Change Colors). Office "Colorful" is the default.
  */
+import { accentColor } from './colors'
+import type { ChartColor } from './types'
 
 export interface Palette {
   id: string
@@ -20,6 +22,11 @@ export const PALETTES: Palette[] = [
 export function paletteColors(id: string | undefined): string[] {
   return (PALETTES.find((p) => p.id === id) ?? PALETTES[0]).colors
 }
+
+/** The automatic colours follow the workbook's theme; the other palettes are fixed. */
+export const isThemePalette = (id: string | undefined): boolean => !id || id === 'office'
+/** Automatic colour `i` as it is stored in files and painted: a theme colour, or the palette's own. */
+export const autoColor = (i: number, id?: string): ChartColor => (isThemePalette(id) ? accentColor(i) : seriesColor(i, id))
 
 /** Colour of series/point `i`: cycles the palette, darkening on each further lap like Office. */
 export function seriesColor(i: number, paletteId?: string): string {

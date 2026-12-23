@@ -265,7 +265,17 @@ export const CHART_TYPE_LABELS: Record<ChartType, string> = {
   bubble: 'Bubble',
   radar: 'Radar',
   stock: 'Stock',
-  combo: 'Combo'
+  combo: 'Combo',
+  pieOfPie: 'Pie of Pie',
+  barOfPie: 'Bar of Pie',
+  surface: 'Surface (Contour)',
+  histogram: 'Histogram',
+  pareto: 'Pareto',
+  boxWhisker: 'Box & Whisker',
+  waterfall: 'Waterfall',
+  treemap: 'Treemap',
+  sunburst: 'Sunburst',
+  funnel: 'Funnel'
 }
 
 /** Chart › Change Chart Type submenu items. */
