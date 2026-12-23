@@ -9,6 +9,7 @@ import { assertNoPivots } from './pivotGuard'
 import { applyAutoFilter } from './filter'
 import { iconMatches, LookReader, sameColor } from './filterCriteria'
 import { clearRange, collectKeyed, type CmdOpts } from './index'
+import { assertPermitted, assertUnlocked } from '../model/protection'
 
 const isBlank = (v: CellValue) => v === null || v === ''
 
@@ -153,6 +154,9 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
   const body: RangeAddress = hasHeader ? { start: { ...range.start, [axis]: range.start[axis] + 1 }, end: range.end } : range
   if (body.end[axis] <= body.start[axis]) return
   assertNoPivots(sheet, body)
+  // Sorting a protected sheet takes the permission and unlocked cells, as in Excel.
+  assertPermitted(wb, sheetId, 'allowSort')
+  assertUnlocked(wb, sheetId, body)
   const top = body.start[axis]
   const n = body.end[axis] - top + 1
   const perm = sortOrder(wb, sheet, body, keys, opts)
@@ -161,7 +165,7 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
   const notes = collectKeyed(sheet, body)
   const destOf = new Map<number, number>()
   for (let i = 0; i < n; i++) destOf.set(top + perm[i], top + i)
-  wb.transact(opts?.label ?? 'Sort', () => {
+  wb.transact(opts?.label ?? 'Sort', () => wb.unguarded(() => {
     // Comments and hyperlinks move with their lines.
     if (notes.length) {
       clearRange(wb, sheetId, body, 'comments')
@@ -178,7 +182,7 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
     const own = engine?.sortTranslator?.(sheetId, top, body.start.col, body.end.col, perm)
     wb.permuteRows(sheetId, top, body.start.col, body.end.col, perm,
       own ?? (engine ? (f, from, to, col) => engine.translateFormula(f, { row: from, col }, { row: to, col }) : undefined))
-  }, opts?.origin ?? 'user')
+  }), opts?.origin ?? 'user')
 }
 
 /** Move whole columns of a block: cell by cell, as wide blocks are rare. */
@@ -221,6 +225,8 @@ export function sortList(wb: Workbook, sheetId: string, a: SortListArg, opts?: C
     sortRange(wb, sheetId, a.range, a.keys, a.header, { ...opts, label, caseSensitive: a.caseSensitive, leftToRight: a.leftToRight, keepHidden: true })
     const table = a.tableId === undefined ? undefined : findTable(wb, a.tableId)?.table
     const cs = a.caseSensitive ? { sortCaseSensitive: true } : {}
+    // Remembering the sort is part of it.
+    wb.unguarded(() => {
     if (table) {
       if (table.headerRow) {
         const { sortCaseSensitive: _cs, ...af } = tableAutoFilter(table)
@@ -235,5 +241,6 @@ export function sortList(wb: Workbook, sheetId: string, a: SortListArg, opts?: C
       wb.setSheetProp(sheetId, 'autoFilter', { ...rest, sort: a.keys, ...cs })
       if (sheet.props.sortState) wb.setSheetProp(sheetId, 'sortState', undefined)
     } else wb.setSheetProp(sheetId, 'sortState', { range: a.range, keys: a.keys, ...(a.caseSensitive ? { caseSensitive: true } : {}), ...(a.leftToRight ? { leftToRight: true } : {}) })
+    })
   }, opts?.origin ?? 'user')
 }

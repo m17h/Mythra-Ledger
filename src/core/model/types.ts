@@ -458,15 +458,63 @@ export interface SparklineGroup {
   rightToLeft?: boolean
 }
 
+/**
+ * What a file keeps of a password: enough to check one, never the password. Kept exactly as in the
+ * file until the user changes it. `legacy` is Excel 2010's 16-bit hash (4 hex digits).
+ */
+export type PasswordCheck =
+  | { algorithm: string; hash: string; salt?: string; spin?: number }
+  | { legacy: string }
+
+/** Review > Protect Sheet. `allow...`: what may still be done; absent = not allowed (selecting: allowed). */
 export interface SheetProtection {
   enabled: boolean
-  passwordHash?: string
+  password?: PasswordCheck
+  allowSelectLockedCells?: boolean
+  allowSelectUnlockedCells?: boolean
   allowFormatCells?: boolean
+  allowFormatColumns?: boolean
+  allowFormatRows?: boolean
+  allowInsertColumns?: boolean
   allowInsertRows?: boolean
+  allowInsertHyperlinks?: boolean
+  allowDeleteColumns?: boolean
   allowDeleteRows?: boolean
   allowSort?: boolean
   allowAutoFilter?: boolean
-  allowSelectLockedCells?: boolean
+  allowPivotTables?: boolean
+  allowEditObjects?: boolean
+  allowEditScenarios?: boolean
+  /** The hash as older versions of the app stored it (also in files they wrote); `password` replaces it. */
+  passwordHash?: string
+}
+
+/** Review > Allow Edit Ranges: cells that may be edited while the sheet is protected. */
+export interface ProtectedRange {
+  id: string
+  name: string
+  ranges: RangeAddress[]
+  /** Asked for once per session; without one everybody may edit the cells. */
+  password?: PasswordCheck
+  /** Windows permissions of the file (SDDL), written back; not evaluated here. */
+  securityDescriptor?: string
+}
+
+/** Review > Protect Workbook: sheets cannot be added, deleted, renamed, moved, hidden or unhidden. */
+export interface WorkbookProtection {
+  structure: boolean
+  windows?: boolean
+  password?: PasswordCheck
+  /** Further attributes of the file (shared workbooks), written back as they are. */
+  extra?: Record<string, string>
+}
+
+/** Save options that only matter when the file is opened. */
+export interface FileSharing {
+  readOnlyRecommended?: boolean
+  /** Needed to save over the file; anybody can open it read-only. */
+  password?: PasswordCheck
+  userName?: string
 }
 
 export interface PrintSettings {
@@ -536,6 +584,8 @@ export interface SheetProps {
   /** In-cell sparklines (Insert › Sparklines). Absent = none. */
   sparklines?: SparklineGroup[]
   protection?: SheetProtection
+  /** Cells that can be edited while the sheet is protected. Absent = none. */
+  protectedRanges?: ProtectedRange[]
   print?: PrintSettings
   /** Outline groups, nested: a line at level 2 is inside a level-1 and a level-2 group (see commands/outline.ts). */
   rowGroups: RowColGroup[]
@@ -593,6 +643,11 @@ export interface WorkbookProps {
   theme?: WorkbookTheme
   /** Named cell styles this workbook has; the built-in ones need no entry until they are used or changed. */
   cellStyles?: NamedStyle[]
+  /** Absent: the sheets can be rearranged freely. */
+  protection?: WorkbookProtection
+  fileSharing?: FileSharing
+  /** Marked as final: editing starts with "Edit Anyway" (the _MarkAsFinal property of the file). */
+  final?: boolean
 }
 
 /** Kinds of formatting a cell style can include, as in Excel's Style dialog. */

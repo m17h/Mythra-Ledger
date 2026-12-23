@@ -22,6 +22,7 @@ import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/wo
 import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, ConditionalFormat, DataValidation, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
+import { assertBandAllowed, assertPermitted, assertStructure, assertUnlocked, assertUnprotected, isFormulaHidden, permits, protectionOf } from '../model/protection'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, dropPivotsIn, duplicatePivots } from './pivot'
 import { assertBandKeepsPivots } from './pivotGuard'
 import { renamePivotCell } from './pivotActions'
@@ -67,6 +68,7 @@ export * from './consolidate'
 export * from './analysisTools'
 export * from './quickAnalysis'
 export * from './whatifForms'
+export * from './protection'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -163,7 +165,11 @@ export function clearRange(wb: Workbook, sheetId: string, range: RangeAddress, w
   if (what === 'formats' && !isFullCols(range) && !isFullRows(range) && lineFormatPositions(sheet, range) > CLEAR_FORMATS_LIMIT)
     throw new Error('This range is too large to clear formats inside formatted rows or columns. Select whole rows or columns to clear their formats.')
   // Clearing the contents of part of a legacy array is refused (Excel); formats, notes and links are not contents.
-  if (what === 'contents' || what === 'all') assertWholeArrays(sheet, range)
+  if (what === 'contents' || what === 'all') {
+    assertWholeArrays(sheet, range)
+    assertUnlocked(wb, sheetId, range)
+  }
+  if (what === 'formats' || what === 'all') assertPermitted(wb, sheetId, 'allowFormatCells')
   wb.transact(
     opts?.label ?? 'Clear',
     () => {
@@ -804,11 +810,12 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
   }
   assertBandKeepsArrays(sheet, axis, at, count, insert)
   assertBandKeepsPivots(sheet, axis, at, count, insert)
+  assertBandAllowed(wb, sheet, axis, at, count, insert)
   // Fresh line ids (compacting them first when the id space ran out and nothing holds old ones).
   wb.reserveIds(sheetId, axis, count)
   wb.transact(
     opts?.label ?? `${insert ? 'Insert' : 'Delete'} ${what}`,
-    () => {
+    () => wb.unguarded(() => {
       if (!insert && axis === 'col' && tableUpkeep) dropTableColumnRefs(wb, sheetId, at, count)
       if (!insert) reanchorRelativeRules(wb, sheet, axis, at, count)
       // the recorded change (with its line ids) is what the engine keys formula references on
@@ -820,7 +827,7 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
       adjustAllFormulas(wb, band ?? ({ kind, sheetId, at, count } as StructuralChange))
       adjustPivotsForBand(wb, { kind, sheetId, at, count } as StructuralChange, (r) => adjustRangeForBand(r, axis, at, count, insert))
       if (insert && axis === 'row' && tableUpkeep) dressInsertedRows(wb, sheetId, at, count)
-    },
+    }),
     o(opts)
   )
 }
@@ -856,6 +863,7 @@ export function moveLines(wb: Workbook, sheetId: string, axis: 'row' | 'col', fr
   if (count <= 0 || (to >= from && to <= from + count)) return
   if (from < 0 || from + count > max || to < 0 || to > max) throw new Error(`Invalid ${axis} move.`)
   const what = axis === 'row' ? 'rows' : 'columns'
+  assertUnprotected(wb, sheetId)
   wb.reserveIds(sheetId, axis, 2 * count)
   wb.transact(opts?.label ?? `Move ${what}`, () => {
     // Table columns dragged to another place in their table keep their names (and their references).
@@ -958,7 +966,8 @@ export function renameSheet(wb: Workbook, sheetId: string, name: string, opts?: 
   if (err) throw new Error(err)
   const oldName = sheet.name
   if (oldName === name) return
-  wb.transact(opts?.label ?? 'Rename sheet', () => {
+  assertStructure(wb)
+  wb.transact(opts?.label ?? 'Rename sheet', () => wb.unguarded(() => {
     wb.setSheetProp(sheetId, 'name', name)
     const change: StructuralChange = { kind: 'renameSheet', sheetId, oldName, newName: name }
     wb.noteStructural(change)
@@ -970,7 +979,7 @@ export function renameSheet(wb: Workbook, sheetId: string, name: string, opts?: 
         if (target !== null) wb.setHyperlink(s.id, Math.floor(key / MAX_COLS), key % MAX_COLS, { ...link, target })
       }
     }
-  }, o(opts))
+  }), o(opts))
 }
 
 /** Split an internal hyperlink target "#Sheet!Ref" / "#'My Sheet'!Ref" into its sheet name and the rest. */
@@ -1009,7 +1018,8 @@ function renameLinkTarget(target: string, oldName: string, newName: string): str
 export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void {
   const sheet = wb.getSheet(sheetId)!
   if (wb.sheets.filter((s) => !s.props.hidden).length <= 1 && !sheet.props.hidden) throw new Error('A workbook must contain at least one visible sheet.')
-  wb.transact(opts?.label ?? 'Delete sheet', () => {
+  assertStructure(wb)
+  wb.transact(opts?.label ?? 'Delete sheet', () => wb.unguarded(() => {
     const change: StructuralChange = { kind: 'deleteSheet', sheetId, name: sheet.name }
     adjustAllFormulas(wb, change)
     breakPivotSources(wb, sheetId)
@@ -1019,7 +1029,7 @@ export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void
     // plain text, so it simply stops resolving (and works again if a sheet of that name comes back).
     wb.removeSheet(sheetId)
     wb.noteStructural(change)
-  }, o(opts))
+  }), o(opts))
 }
 
 export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): Sheet {
@@ -1044,7 +1054,8 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   for (const [k, v] of src.colStyles) copy.colStyles.set(k, v)
   for (const [k, v] of src.comments) copy.comments.set(k, structuredClone(v))
   for (const [k, v] of src.hyperlinks) copy.hyperlinks.set(k, { ...v })
-  wb.transact(opts?.label ?? 'Duplicate sheet', () => {
+  assertStructure(wb)
+  wb.transact(opts?.label ?? 'Duplicate sheet', () => wb.unguarded(() => {
     wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
     wb.noteCopy(sheetId, copy.id)
     retargetTables(wb, copy, tableNames)
@@ -1056,7 +1067,7 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
       const copies = local.map((n) => ({ ...n, scopeSheetId: copy.id, formula: engine ? engine.adjustFormula(n.formula, copy.id, repoint) : n.formula }))
       wb.setNames([...wb.names, ...copies])
     }
-  }, o(opts))
+  }), o(opts))
   return copy
 }
 
@@ -1121,7 +1132,8 @@ export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress
       if (!c) row.push(null)
       else {
         // The effective format (own, else row / column style): a paste reproduces how the cell looks.
-        const formula = !toMove && tableBox(c) ? undefined : c.formula
+        // A hidden formula stays behind: its result is copied.
+        const formula = !toMove && (tableBox(c) || (c.formula !== undefined && isFormulaHidden(wb, sheet, r, col))) ? undefined : c.formula
         const cc: ClipboardCell = { value: c.value, formula, styleId: sheet.styleIdAt(r, col) || undefined }
         if (c.arrayRange && formula !== undefined) cc.arrayRange = structuredClone(c.arrayRange)
         row.push(cc)
@@ -1192,6 +1204,8 @@ export function pasteRange(
   // Only a paste that changes contents is refused over part of a legacy array: formats may change
   // on any part of one, as in Excel.
   if (mode !== 'formats') assertWholeArrays(sheet, covered)
+  // Onto a protected sheet only what may be there: contents and formats of unlocked cells.
+  const guard = wb.guards ? protectionOf(sheet) : null
   /** A copied cell's array range at its paste position, when its whole array was copied (not transposed) and fits. */
   const pastedArray = (ar: RangeAddress | undefined, dr: number, dc: number): RangeAddress | undefined => {
     if (!ar || transpose || clip.rows || clip.cols || !rangeInside(ar, clip.source)) return undefined
@@ -1246,7 +1260,7 @@ export function pasteRange(
             wb.setCell(sheetId, row, col, data)
           }
         }
-        if (mode === 'all' || mode === 'formats') {
+        if (!guard && (mode === 'all' || mode === 'formats')) {
           // The pasted block replaces the merge layout of the area it covers.
           const tile: RangeAddress = {
             start: { row: dest.start.row + tr * h, col: dest.start.col + tc * w },
@@ -1268,14 +1282,15 @@ export function pasteRange(
           const top = dest.start.row + tr * h
           const left = dest.start.col + tc * w
           const tile: RangeAddress = { start: { row: top, col: left }, end: { row: Math.min(MAX_ROWS - 1, top + h - 1), col: Math.min(MAX_COLS - 1, left + w - 1) } }
-          clearRange(wb, sheetId, tile, 'comments')
-          clearRange(wb, sheetId, tile, 'hyperlinks')
+          const comments = permits(guard, 'allowEditObjects'), links = permits(guard, 'allowInsertHyperlinks')
+          if (comments) clearRange(wb, sheetId, tile, 'comments')
+          if (links) clearRange(wb, sheetId, tile, 'hyperlinks')
           for (const n of clip.notes) {
             const row = top + (transpose ? n.col : n.row)
             const col = left + (transpose ? n.row : n.col)
             if (row >= MAX_ROWS || col >= MAX_COLS) continue
-            if (n.comment) wb.setComment(sheetId, row, col, structuredClone(n.comment))
-            if (n.link) wb.setHyperlink(sheetId, row, col, { ...n.link })
+            if (n.comment && comments) wb.setComment(sheetId, row, col, structuredClone(n.comment))
+            if (n.link && links) wb.setHyperlink(sheetId, row, col, { ...n.link })
           }
         }
       }
@@ -1347,8 +1362,10 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   assertWholeArrays(wb.getSheet(toSheetId)!, dest, fromSheetId === toSheetId ? from : undefined)
   assertTablesMovable(wb, fromSheetId, from, toSheetId, dest)
   if (fromSheetId !== toSheetId) assertDataTablesStay(wb, fromSheetId, from)
+  assertUnlocked(wb, fromSheetId, from)
+  assertUnlocked(wb, toSheetId, dest)
   const notes = collectKeyed(wb.getSheet(fromSheetId)!, from)
-  wb.transact(opts?.label ?? 'Move cells', () => {
+  wb.transact(opts?.label ?? 'Move cells', () => wb.unguarded(() => {
     const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []
     const rowStyles = isFullRows(from) ? [...fromSheetStyles(wb, fromSheetId, 'row', from.start.row, from.end.row)] : []
     const pivots = dropPivotsIn(wb, fromSheetId, from)
@@ -1391,7 +1408,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)
     adjustPivotsForMove(wb, change, pivots)
-  }, o(opts))
+  }), o(opts))
 }
 
 // ---------------------------------------------------------------------------

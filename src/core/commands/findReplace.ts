@@ -7,6 +7,7 @@ import type { Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
 import { editText, setCellInput, type CmdOpts } from './index'
 import { assertCellEditable } from './arrays'
+import { isFormulaHidden } from '../model/protection'
 import { cellRuns, runsAfterEdits, setCellRich } from './richText'
 
 export interface FindOptions {
@@ -75,6 +76,7 @@ export function findAll(wb: Workbook, query: string, opts: FindOptions): FindMat
       const row = Math.floor(key / MAX_COLS)
       const col = key % MAX_COLS
       if (!inRanges(restrict, row, col)) continue
+      if (lookIn === 'formulas' && cell.formula !== undefined && isFormulaHidden(wb, sheet, row, col)) continue
       const text = cellText(wb, sheet.id, cell, lookIn)
       if (!text) continue
       re.lastIndex = 0

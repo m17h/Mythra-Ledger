@@ -20,6 +20,7 @@ import type { CmdOpts } from './index'
 import { assertWholeArrays } from './arrays'
 import { hasContent, shiftCells } from './shiftCells'
 import { renameColumnRefs, renameTableRefs, tableRefsToA1 } from './tableRefs'
+import { protectionOf } from '../model/protection'
 
 const o = (opts?: CmdOpts) => opts?.origin ?? 'user'
 
@@ -758,6 +759,8 @@ export interface AutoTableOptions extends CmdOpts {
 export function autoExpandTables(wb: Workbook, sheetId: string, edited: RangeAddress, opts: AutoTableOptions = {}): boolean {
   let changed = false
   if (!wb.getSheet(sheetId)?.props.tables.some((t) => near(t, edited))) return false
+  // Tables do not grow on a protected sheet.
+  if (protectionOf(wb.getSheet(sheetId))) return false
   wb.transact(opts.label ?? 'AutoExpand table', () => {
     const sheet = wb.getSheet(sheetId)!
     if (opts.expand !== false) {

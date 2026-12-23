@@ -14,6 +14,7 @@ import { formatAddress } from '../model/address'
 import type { CellData, CellValue } from '../model/types'
 import { toCellData, type Workbook } from '../model/workbook'
 import type { CmdOpts } from './index'
+import { isCellLocked, PROTECTED_CELL } from '../model/protection'
 
 export interface GoalSeekRequest {
   sheetId: string
@@ -51,6 +52,7 @@ export function validateGoalSeek(wb: Workbook, req: GoalSeekRequest): string | n
   const ch = csheet.getCell(req.changingCell.row, req.changingCell.col)
   if (ch?.formula !== undefined) return 'Cell must contain a value.'
   if (ch?.spillParent) return 'Cell must contain a value.'
+  if (wb.guards && isCellLocked(wb, csheet, req.changingCell.row, req.changingCell.col)) return PROTECTED_CELL
   if (!Number.isFinite(req.target)) return 'Invalid value: To value must be a number.'
   if (req.sheetId === (req.changingSheetId ?? req.sheetId) && req.setCell.row === req.changingCell.row && req.setCell.col === req.changingCell.col) return 'Cell must contain a value.'
   return null

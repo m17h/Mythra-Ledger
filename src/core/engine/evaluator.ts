@@ -60,6 +60,8 @@ export interface EngineHost {
   /** Area covered by the spill anchored at a cell, or #REF!. */
   spillArea(sheetId: string, row: number, col: number): Area | ErrorValue
   getFormula(sheetId: string, row: number, col: number): string | undefined
+  /** Marked Hidden on a protected sheet: its text is not to be shown. */
+  formulaHidden(sheetId: string, row: number, col: number): boolean
   isRowHidden(sheetId: string, row: number): boolean
   /**
    * Exact match in a single row/column area (cells up to the sheet's used bounds): the first (or

@@ -297,6 +297,7 @@ export class Substitution implements EngineHost {
   findTable(name: string): TableHit | undefined { return this.base.findTable(name) }
   tableAt(sheetId: string, row: number, col: number): TableHit | undefined { return this.base.tableAt(sheetId, row, col) }
   getFormula(sheetId: string, row: number, col: number): string | undefined { return this.base.getFormula(sheetId, row, col) }
+  formulaHidden(sheetId: string, row: number, col: number): boolean { return this.base.formulaHidden(sheetId, row, col) }
   isRowHidden(sheetId: string, row: number): boolean { return this.base.isRowHidden(sheetId, row) }
   now(): number { return this.base.now() }
   random(): number { return this.base.random() }

@@ -13,7 +13,11 @@ export function setIgnoredErrors(wb: Workbook, sheetId: string, list: IgnoredErr
 
 /** After rows / columns were inserted or deleted. `range` / `line` give new positions, null when gone. */
 export function adjustSheetState(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', range: (r: RangeAddress) => RangeAddress | null, line: (i: number) => number | null): void {
-  const { ignoredErrors, sortState, advancedFilter, watches, scenarios } = sheet.props
+  const { ignoredErrors, sortState, advancedFilter, watches, scenarios, protectedRanges } = sheet.props
+  if (protectedRanges) {
+    const left = protectedRanges.map((p) => ({ ...p, ranges: p.ranges.map(range).filter((r): r is RangeAddress => !!r) })).filter((p) => p.ranges.length)
+    wb.setSheetProp(sheet.id, 'protectedRanges', left.length ? left : undefined)
+  }
   if (scenarios) wb.setSheetProp(sheet.id, 'scenarios', movedScenarios(scenarios, (c) => { const at = line(c[axis]); return at === null ? null : { ...c, [axis]: at } }))
   if (watches) {
     const left = watches.flatMap((w) => { const at = line(w[axis]); return at === null ? [] : [{ ...w, [axis]: at }] })

@@ -13,6 +13,7 @@ import { readPivotSource, resolvePivotSource } from '../pivot/source'
 import type { PivotDef } from '../pivot/types'
 import type { CmdOpts } from './index'
 import { conflictArea, renderPivot as render, settlePivot } from './pivotRender'
+import { assertPermitted, permits, protectionOf } from '../model/protection'
 
 export { PivotError } from '../pivot/compute'
 export { PivotConflictError } from './pivotRender'
@@ -134,20 +135,29 @@ export function createPivot(wb: Workbook, input: CreatePivotInput, opts?: CmdOpt
 /** What PivotTables on one cache have in common. */
 const SHARED = ['source', 'groups', 'calcFields', 'calcItems'] as const
 
+/** Write a report and its definition; the permission for PivotTables covers its locked cells. */
+function write(wb: Workbook, sheetId: string, def: PivotDef, force: boolean): PivotDef {
+  assertPermitted(wb, sheetId, 'allowPivotTables')
+  return wb.unguarded(() => {
+    const next = render(wb, sheetId, def, force)
+    savePivot(wb, sheetId, next)
+    return next
+  })
+}
+
 /** Change a pivot's fields/options and re-render. `patch` is shallow-merged into the definition. */
 export function updatePivot(wb: Workbook, sheetId: string, id: string, patch: Partial<Omit<PivotDef, 'id' | 'output'>>, opts?: CmdOpts & { force?: boolean }): PivotDef {
   const sheet = wb.getSheet(sheetId)
   const cur = sheet?.props.pivots?.find((p) => p.id === id)
   if (!cur) throw new PivotError('PivotTable not found.')
   return wb.transact(opts?.label ?? 'Change PivotTable', () => {
-    const next = render(wb, sheetId, { ...cur, ...patch, id: cur.id, output: cur.output }, opts?.force ?? false)
-    savePivot(wb, sheetId, next)
+    const next = write(wb, sheetId, { ...cur, ...patch, id: cur.id, output: cur.output }, opts?.force ?? false)
     // PivotTables on one cache have the same data, groups and calculated fields.
     const shared = SHARED.filter((k) => k in patch)
     if (cur.cache !== undefined && (shared.length || !Object.keys(patch).length)) {
       for (const p of allPivots(wb)) {
         if (p.pivot.id === id || p.pivot.cache !== cur.cache || p.pivot.readOnly) continue
-        savePivot(wb, p.sheetId, render(wb, p.sheetId, { ...p.pivot, ...Object.fromEntries(shared.map((k) => [k, next[k]])) }, opts?.force ?? false))
+        write(wb, p.sheetId, { ...p.pivot, ...Object.fromEntries(shared.map((k) => [k, next[k]])) }, opts?.force ?? false)
       }
     }
     return next
@@ -184,7 +194,7 @@ export function refreshAllPivots(wb: Workbook, opts?: CmdOpts & { force?: boolea
   wb.transact(opts?.label ?? 'Refresh All', () => {
     for (const { sheetId, pivot } of all) {
       try {
-        savePivot(wb, sheetId, render(wb, sheetId, pivot, opts?.force ?? false))
+        write(wb, sheetId, pivot, opts?.force ?? false)
       } catch (e) {
         if (e instanceof PivotError) errors[pivot.name] = e.message
         else throw e
@@ -201,7 +211,7 @@ export function refreshAllPivots(wb: Workbook, opts?: CmdOpts & { force?: boolea
  */
 export function autoRefreshPivots(wb: Workbook, token: object, ids: { sheetId: string; id: string }[]): Record<string, string> {
   const problems: Record<string, string> = {}
-  const live = ids.filter(({ sheetId, id }) => wb.getSheet(sheetId)?.props.pivots?.some((p) => p.id === id))
+  const live = ids.filter(({ sheetId, id }) => permits(protectionOf(wb.getSheet(sheetId)), 'allowPivotTables') && wb.getSheet(sheetId)?.props.pivots?.some((p) => p.id === id))
   if (!live.length) return problems
   wb.transactInto(token, 'Refresh PivotTable', () => {
     for (const { sheetId, id } of live) {
@@ -278,8 +288,11 @@ export function deletePivot(wb: Workbook, sheetId: string, id: string, opts?: Cm
   const cur = sheet?.props.pivots?.find((p) => p.id === id)
   if (!sheet || !cur) throw new PivotError('PivotTable not found.')
   wb.transact(opts?.label ?? 'Delete PivotTable', () => {
+    assertPermitted(wb, sheetId, 'allowPivotTables')
+    wb.unguarded(() => {
     if (!opts?.keepValues) for (const area of isModern(cur) ? pivotAreas(cur) : cur.output ? [cur.output] : []) for (const [addr] of [...sheet.cellsInRange(area)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
     wb.setSheetProp(sheetId, 'pivots', (sheet.props.pivots ?? []).filter((p) => p.id !== id))
+    })
   }, o(opts))
 }
 

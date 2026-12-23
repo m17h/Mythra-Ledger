@@ -3,6 +3,7 @@
  * Values always come from the formula's own text (never from the text shown in between), so the last
  * step equals the cell. The state is plain data: it travels between the document host and the dialog.
  */
+import { isFormulaHidden } from '../model/protection'
 import { formatAddress, quoteSheetName, type CellAddress } from '../model/address'
 import { isError, type CellValue } from '../model/types'
 import type { Workbook } from '../model/workbook'
@@ -167,14 +168,15 @@ function intoCell(wb: Workbook, f: EvalFrame, n: FormulaNode): { sheetId: string
 
 function frame(wb: Workbook, sheetId: string, row: number, col: number): EvalFrame {
   const sheet = wb.getSheet(sheetId)!
-  const cell = sheet.getCell(row, col)
-  const f: EvalFrame = { sheetId, row, col, reference: `${quoteSheetName(sheet.name)}!${formatAddress({ row, col }, true, true)}`, formula: cell?.formula ?? null, done: [], next: null }
-  return cell?.formula === undefined ? { ...f, result: valueText(cell?.value ?? null) } : refresh(wb, f)
+  const cell = sheet.getCell(row, col), hidden = isFormulaHidden(wb, sheet, row, col)
+  const f: EvalFrame = { sheetId, row, col, reference: `${quoteSheetName(sheet.name)}!${formatAddress({ row, col }, true, true)}`, formula: hidden ? null : cell?.formula ?? null, done: [], next: null }
+  return hidden || cell?.formula === undefined ? { ...f, result: valueText(cell?.value ?? null) } : refresh(wb, f)
 }
 
 /** Start with the formula of a cell; null when it has none. */
 export function evaluateStart(wb: Workbook, sheetId: string, row: number, col: number): EvalState | null {
-  if (wb.getSheet(sheetId)?.getCell(row, col)?.formula === undefined) return null
+  const sheet = wb.getSheet(sheetId)
+  if (sheet?.getCell(row, col)?.formula === undefined || isFormulaHidden(wb, sheet, row, col)) return null
   return { frames: [frame(wb, sheetId, row, col)] }
 }
 
