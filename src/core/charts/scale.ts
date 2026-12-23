@@ -100,7 +100,8 @@ function ticksFrom(min: number, max: number, step: number): number[] {
   for (let i = 0; out.length < TICK_CAP; i++) {
     const v = min + i * step
     if (v > max + step * 1e-6) break
-    out.push(cleanNumber(v, step))
+    // Only binary noise goes: the lower bound need not be a multiple of the unit.
+    out.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(12)))
   }
   return out
 }

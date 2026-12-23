@@ -60,7 +60,7 @@ export const WATERFALL_NAMES = ['Increase', 'Decrease', 'Total']
 
 export function drawWaterfall(p: Painter, box: Box): Drawn {
   const { def, data } = p, s = data.series[0], w = waterfallSteps(s.values, def.series[0]?.subtotals)
-  const colors = w.kind.map((k) => (k === 'up' ? (def.series[0]?.color ? s.color : auto(p, 0)) : auto(p, k === 'down' ? 1 : 2)))
+  const colors = w.kind.map((k) => (def.series[0]?.color ? s.color : auto(p, k === 'up' ? 0 : k === 'down' ? 1 : 2)))
   const over: Overrides = { stack: { lo: [w.lo], hi: [w.hi] }, colors, tip: (_k, i) => `${categoryName(data, i)}: ${fmtNum(s.values[i] ?? w.hi[i]!, s.format ?? data.valueFormat)}${w.kind[i] === 'total' ? '' : `\nTotal so far: ${fmtNum(w.hi[i]!, s.format ?? data.valueFormat)}`}` }
   // The label of a total is its height, also when the cell is empty.
   const values = s.values.map((v, i) => (w.kind[i] === 'total' ? w.hi[i] : v))
@@ -85,13 +85,13 @@ export function drawBox(p: Painter, box: Box): Drawn {
       p.marks.push(m)
       p.as(`series:${k}`, () => stats[k].forEach((b, c) => {
         if (!b) return
-        const x0 = x(c) - (n * w) / 2 + k * w + w * 0.08, bw = w * 0.84, mid = x0 + bw / 2, line = p.line(d?.line, 'text')
+        const x0 = x(c) - (n * w) / 2 + k * w + w * 0.08, bw = w * 0.84, mid = x0 + bw / 2, line = p.line(d?.line, s.color), mark = p.line(d?.line, 'text')
         const whisk = (from: number, to: number) => (from === to ? '' : `M${r1(mid)} ${r1(y(from))}V${r1(y(to))}M${r1(mid - bw / 4)} ${r1(y(to))}h${r1(bw / 2)}`)
         const path = whisk(b.q1, b.low) + whisk(b.q3, b.high)
         if (path) p.add({ t: 'path', d: path, ...line })
         const top = Math.min(y(b.q1), y(b.q3)), h = Math.abs(y(b.q3) - y(b.q1))
         p.add({ t: 'rect', x: r1(x0), y: r1(top), w: r1(bw), h: r1(Math.max(1, h)), ...p.fill({ ...d?.fill, color: undefined }, s.color), ...line })
-        p.add({ t: 'path', d: `M${r1(x0)} ${r1(y(b.median))}h${r1(bw)}`, ...line })
+        p.add({ t: 'path', d: `M${r1(x0)} ${r1(y(b.median))}h${r1(bw)}`, ...mark })
         if (opts.innerPoints) for (const v of b.inner.slice(0, 500)) p.add({ t: 'circle', cx: r1(mid), cy: r1(y(v)), r: 2, fill: s.color, stroke: 'text', sw: 0.5 })
         for (const v of b.outliers.slice(0, 500)) p.add({ t: 'circle', cx: r1(mid), cy: r1(y(v)), r: 2.5, fill: s.color, ...(d?.line?.color ? line : {}) })
         if (opts.mean !== false) p.add({ t: 'path', d: `M${r1(mid - 3.5)} ${r1(y(b.mean) - 3.5)}l7 7m0 -7l-7 7`, stroke: 'text', sw: 1.25 })
@@ -191,13 +191,16 @@ export function squarify(values: number[], box: Box): Box[] {
 
 const hierarchyTip = (p: Painter, node: TreeNode, root: TreeNode, path: string) => `${path}: ${fmtNum(node.value, p.data.series[0].format ?? p.data.valueFormat)} (${fmtNum(node.value / root.value, '0.0%')})`
 
+/** A colour of the series is the colour of everything, as in Excel. */
+export const oneColor = (def: ChartDef): boolean => def.varyColors === false || !!def.series[0]?.color
+
 export function drawTreemap(p: Painter, box: Box): Drawn {
   const { def, data } = p, root = categoryTree(data), lab = new SeriesLabels(p, 0), own = pointFormats(def, 0), tips: string[] = []
   const l = def.plotLayout, plot: Box = l ? { x: l.x * p.width, y: l.y * p.height, w: l.w * p.width, h: l.h * p.height } : box
   p.element('plot', 'Plot area', plot)
   const m: SceneMarks = { series: 0, index: [], x: [], y: [], w: [], h: [], tip: (j) => tips[j] }
   p.marks.push(m)
-  const single = def.varyColors === false
+  const single = oneColor(def)
   const texts: (() => void)[] = []
   const walk = (node: TreeNode, b: Box, depth: number, path: string) => {
     if (b.w < 0.5 || b.h < 0.5) return
@@ -240,7 +243,7 @@ export function drawSunburst(p: Painter, box: Box): Drawn {
   const walk = (node: TreeNode, a0: number, a1: number, d: number, path: string) => {
     if (d) {
       const r0 = hole + (d - 1) * ring, rr = r0 + ring, pt = node.index >= 0 ? own.get(node.index) : undefined
-      const fill = p.fill({ ...def.series[0]?.fill, ...pt?.fill }, def.varyColors === false ? data.series[0].color : auto(p, node.top))
+      const fill = p.fill({ ...def.series[0]?.fill, ...pt?.fill }, oneColor(def) ? data.series[0].color : auto(p, node.top))
       p.add({ t: 'path', d: arcPath(cx, cy, rr, r0, a0, a1), ...fill, ...p.line({ ...def.series[0]?.line, ...pt?.line }, 'bg', 1.5) })
       m.index.push(node.index); m.x.push(cx + ((r0 + rr) / 2) * Math.cos((a0 + a1) / 2)); m.y.push(cy + ((r0 + rr) / 2) * Math.sin((a0 + a1) / 2)); m.arcs!.push({ cx, cy, r0, r1: rr, a0, a1 })
       tips.push(hierarchyTip(p, node, root, path))

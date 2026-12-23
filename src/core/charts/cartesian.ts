@@ -113,7 +113,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
     return { id, f, runsX, slots: 1, between: true, marks: [], outer: [], st: p.text(f.text, LABEL_SIZE), rot: 0, wrapped: null, shown: !f.hidden, labelled: !f.hidden && f.labels !== 'none', a: 0, b: 0, room: 0, ...(title ? { title } : {}) }
   }
   const len = { x: Math.max(40, box.w - 40), y: Math.max(30, box.h - LABEL_SIZE * 2) }
-  const ticks = (runsX: boolean) => Math.max(2, Math.floor((runsX ? len.x / 40 : len.y / 17) * (LABEL_SIZE / Math.max(6, p.text(ax[runsX === horizontal ? 'val' : 'cat']?.text, LABEL_SIZE).size))))
+  const ticks = (runsX: boolean) => Math.max(2, Math.min(10, Math.floor((runsX ? len.x / 40 : len.y / 17) * (LABEL_SIZE / Math.max(6, p.text(ax[runsX === horizontal ? 'val' : 'cat']?.text, LABEL_SIZE).size)))))
   const wantsMinor = (f: AxisFormat) => !!f.minorGrid || (!!f.minorTick && f.minorTick !== 'none')
   let dates: DateSlots | null = null
   const shift = xy ? 0 : Math.ceil(backward)
@@ -131,9 +131,10 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
       valueMarks(x, data.xFormat)
       return x
     }
-    x.between = ax[id === 'cat' ? 'val' : 'val2']?.between ?? (autoBetween(def) && !only('area'))
+    x.between = ax[id === 'cat' ? 'val' : 'val2']?.between ?? (!!data.levels || (autoBetween(def) && !only('area')))
     if (data.dates && x.f.type !== 'text' && !data.levels) dates = dateSlots(data.dates, x.f)
     x.slots = Math.max(1, (dates ? dates.slots : n) + shift + Math.ceil(forward))
+    if (dates) x.days = true
     if (dates) x.marks = dateMarks(dates, x.f, data.categoryFormat, horizontal ? len.y : len.x, x.st.size).map((m) => ({ ...m, u: m.u + shift }))
     else {
       const flat = data.levels && x.f.multiLevel === false

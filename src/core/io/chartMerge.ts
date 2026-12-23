@@ -39,9 +39,26 @@ const ORDER: Record<string, readonly string[]> = {
 }
 const FILLS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'])
 /** One choice each: replaced as a whole when changed. */
-const ATOMIC = new Set([...FILLS, 'rich', 'cat', 'val', 'xVal', 'yVal', 'bubbleSize', 'tx', 'plus', 'minus', 'custSplit', 'datalabelsRange', 'layout', 'subtotals', 'binning', 'strDim', 'numDim'])
+const LOOSE = new Set([...FILLS, 'cat', 'val', 'xVal', 'yVal', 'bubbleSize', 'plus', 'minus', 'custSplit', 'datalabelsRange', 'layout', 'subtotals', 'binning', 'strDim', 'numDim'])
+const ATOMIC = new Set([...LOOSE, 'tx'])
 
-const groupIds = (g: El) => kidsNamed(g, 'axId').map((a) => attr(a, 'val')).join()
+/** The same for the newer charts (cx:). */
+const CX_AXIS = ['catScaling', 'valScaling', 'title', 'units', 'majorGridlines', 'minorGridlines', 'majorTickMarks', 'minorTickMarks', 'tickLabels', 'numFmt', 'spPr', 'txPr', 'extLst']
+const CX_LABELS = ['numFmt', 'spPr', 'txPr', 'visibility', 'separator', 'dataLabel', 'dataLabelHidden', 'extLst']
+const ORDER_CX: Record<string, readonly string[]> = {
+  spPr: ORDER.spPr, ln: ORDER.ln, defRPr: ORDER.defRPr,
+  chartSpace: ['chartData', 'chart', 'spPr', 'txPr', 'clrMapOvr', 'fmtOvrs', 'printSettings', 'extLst'],
+  chart: ['title', 'plotArea', 'legend', 'extLst'],
+  title: ['tx', 'spPr', 'txPr', 'extLst'], legend: ['spPr', 'txPr', 'extLst'],
+  data: ['strDim', 'numDim', 'extLst'],
+  plotArea: ['plotAreaRegion', 'axis', 'spPr', 'extLst'], plotAreaRegion: ['plotSurface', 'series', 'extLst'],
+  series: ['tx', 'spPr', 'valueColors', 'valueColorPositions', 'dataPt', 'dataLabels', 'dataId', 'layoutPr', 'axisId', 'extLst'],
+  layoutPr: ['parentLabelLayout', 'regionLabelLayout', 'visibility', 'aggregation', 'binning', 'geography', 'statistics', 'subtotals', 'extLst'],
+  dataLabels: CX_LABELS, dataLabel: CX_LABELS, axis: CX_AXIS
+}
+
+// The third axis of a 3-D chart is not one of ours.
+const groupIds = (g: El) => kidsNamed(g, 'axId').slice(0, 2).map((a) => attr(a, 'val')).join()
 
 /** Give every element its identity among its siblings. */
 function identify(root: El, keys: WeakMap<El, string>): void {
@@ -145,7 +162,10 @@ export function mergeChartXml(m: MergeInput): string | null {
   }
   const keys = new WeakMap<El, string>()
   for (const t of [raw, W, N]) identify(t, keys)
-  const opts = { key: (el: El) => keys.get(el) ?? local(el.name), order: ORDER, atomic: ATOMIC }
+  // A text in one piece keeps its settings; one of several formatted pieces is replaced whole.
+  let pieces = false
+  walk(raw, (el) => { const rich = local(el.name) === 'title' ? kid(kid(el, 'tx'), 'rich') : undefined; if (rich && (kidsNamed(rich, 'p').length !== 1 || kidsNamed(kid(rich, 'p')!, 'r').length !== 1)) pieces = true })
+  const opts = { key: (el: El) => keys.get(el) ?? local(el.name), order: ex ? ORDER_CX : ORDER, atomic: pieces ? ATOMIC : LOOSE }
   if (!ex) keepSeries(raw, W, N, keys, opts)
   const out = merge3(raw, W, N, opts)
   if (!ex) {
@@ -154,7 +174,9 @@ export function mergeChartXml(m: MergeInput): string | null {
     if (chart && !elementsOf(plot).some((g) => /3DChart$/.test(local(g.name)))) chart.kids = elementsOf(chart).filter((k) => !['view3D', 'floor', 'sideWall', 'backWall'].includes(local(k.name)))
     if (!plot || !elementsOf(plot).some((g) => GROUPS.includes(local(g.name)))) return null
     // Axes come after the groups and before the table.
-    sortKids(plot.kids as El[], plotOrder(plot))
+    const rank = (k: El) => { const n = local(k.name); return n === 'layout' ? 0 : GROUPS.includes(n) ? 1 : /Ax$/.test(n) ? 2 : n === 'dTable' ? 3 : n === 'spPr' ? 4 : 5 }
+    // Stable: the first pair of axes is the primary one for Excel.
+    plot.kids = elementsOf(plot).sort((a, b) => rank(a) - rank(b))
   }
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${serialize(out)}`
 }
@@ -193,12 +215,6 @@ export function chartDetails(xml: string): string[] {
     ...(/<(?:[\w.-]+:)?(?:effectLst|scene3d|sp3d)\b[^>]*[^/]>/.test(xml) ? ['effects'] : []),
     ...(has('userShapes') ? ['shapes drawn inside'] : [])
   ]
-}
-
-/** Local names of the plot area's children with groups and axes kept in the order they have. */
-function plotOrder(plot: El): string[] {
-  const names = elementsOf(plot).map((k) => local(k.name)), uniq = (l: string[]) => [...new Set(l)]
-  return ['layout', ...uniq(names.filter((n) => GROUPS.includes(n))), ...uniq(names.filter((n) => /Ax$/.test(n))), 'dTable', 'spPr', 'extLst']
 }
 
 /** A series that moves to another axis (a new group for the file) takes its details along. */

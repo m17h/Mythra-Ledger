@@ -18,7 +18,7 @@ import { drawPie, sliceColor } from './pie'
 import { drawRadar } from './radar'
 import type { AxisScale } from './scale'
 import { ellipsize, LABEL_SIZE, maxOf, Painter, r1, textWidth, TITLE_SIZE, wrap, type Box, type SceneElement, type SceneMarks, type Shape } from './shapes'
-import { categoryTree, drawBox, drawFunnel, drawHistogram, drawSunburst, drawSurface, drawTreemap, drawWaterfall, surfaceBands, WATERFALL_NAMES } from './special'
+import { categoryTree, drawBox, drawFunnel, drawHistogram, drawSunburst, drawSurface, drawTreemap, drawWaterfall, oneColor, surfaceBands, WATERFALL_NAMES } from './special'
 import { trendlineName } from './stats'
 
 export { TITLE_SIZE, LABEL_SIZE, textWidth, linePath } from './shapes'
@@ -80,9 +80,9 @@ function legendEntries(p: Painter): LegendEntry[] {
   if (perPoint(def, data)) {
     const own = pointFormats(def, 0)
     data.categories.forEach((_, i) => { const f = own.get(i)?.fill; box(categoryName(data, i), f?.color ? chartColor(f.color, p.theme) : isPie(def) ? sliceColor(p, i) : chartColor(autoColor(i, def.palette), p.theme)) })
-  } else if (def.type === 'waterfall') WATERFALL_NAMES.forEach((n, i) => box(n, chartColor(i === 0 && def.series[0]?.color ? def.series[0].color : autoColor(i, def.palette), p.theme)))
+  } else if (def.type === 'waterfall') WATERFALL_NAMES.forEach((n, i) => box(n, chartColor(def.series[0]?.color ?? autoColor(i, def.palette), p.theme)))
   else if (def.type === 'surface') surfaceBands(p).bands.forEach((b) => box(b.label, b.color))
-  else if (def.type === 'treemap' || def.type === 'sunburst') categoryTree(data).children.forEach((c, i) => box(c.name, chartColor(autoColor(i, def.palette), p.theme)))
+  else if (def.type === 'treemap' || def.type === 'sunburst') categoryTree(data).children.forEach((c, i) => box(c.name, chartColor(oneColor(def) ? def.series[0]?.color ?? autoColor(0, def.palette) : autoColor(i, def.palette), p.theme)))
   else {
     data.series.forEach((s, k) => out.push({ label: s.name, at: out.length, line: isLine(def, s.type), draw: (x, cy, w) => legendKey(p, k, x, cy, w) }))
     data.series.forEach((s, k) => def.series[k]?.trendlines?.forEach((t) => out.push({ label: trendlineName(t, s.name), at: out.length, line: true, draw: (x, cy, w) => p.add({ t: 'path', d: `M${r1(x)} ${r1(cy)}h${w}`, ...p.line({ dash: 'sysDot', ...t.line }, s.color, 2) }) })))

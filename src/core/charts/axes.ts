@@ -32,6 +32,8 @@ export interface Axis {
   st: TextStyle
   rot: number
   wrapped: string[][] | null
+  /** A date axis: its ticks stand where the labels are, not at every slot. */
+  days?: boolean
   shown: boolean
   labelled: boolean
   /** Pixels of its first and last value (swapped when reversed). */
@@ -206,6 +208,7 @@ export function place(x: Axis, plot: Box): void {
 
 /** Slot edges between categories, thinned out when there are very many. */
 function slotEdges(x: Axis): number[] {
+  if (x.days && !x.f.tickInterval) return x.marks.map((m) => px(x, x.between ? m.u - 0.5 : m.u))
   const every = Math.max(1, x.f.tickInterval ?? 1, Math.ceil((x.slots * 3) / Math.max(1, Math.abs(x.b - x.a))))
   const out: number[] = []
   const last = x.between ? x.slots : x.slots - 1
@@ -237,9 +240,10 @@ export function drawAxis(p: Painter, x: Axis, other: Axis, plot: Box, auto: Pain
       const tick = (list: number[], [inside, outside]: [number, number], k = 1) => list.map((v) => (x.runsX ? `M${r1(v) + 0.5} ${r1(at - out * inside * k)}V${r1(at + out * outside * k)}` : `M${r1(at - out * inside * k)} ${r1(v) + 0.5}H${r1(at + out * outside * k)}`)).join('')
       const lo = Math.min(x.a, x.b), hi = Math.max(x.a, x.b)
       let d = line.stroke ? (x.runsX ? `M${r1(lo)} ${r1(at) + 0.5}H${r1(hi)}` : `M${r1(at) + 0.5} ${r1(lo)}V${r1(hi)}`) : ''
-      if (x.f.majorTick && x.f.majorTick !== 'none') d += tick(x.scale ? x.scale.ticks.map((t) => px(x, t)) : slotEdges(x), TICK[x.f.majorTick])
-      if (x.f.minorTick && x.f.minorTick !== 'none') d += tick(x.scale ? (x.scale.minor ?? []).map((t) => px(x, t)) : slotEdges(x), TICK[x.f.minorTick], 0.6)
-      if (d) p.add({ t: 'path', d, ...(line.stroke ? line : { stroke: 'axis', sw: 1 }) })
+      // Tick marks belong to the line: an axis without one has none.
+      if (line.stroke && x.f.majorTick && x.f.majorTick !== 'none') d += tick(x.scale ? x.scale.ticks.map((t) => px(x, t)) : slotEdges(x), TICK[x.f.majorTick])
+      if (line.stroke && x.f.minorTick && x.f.minorTick !== 'none') d += tick(x.scale ? (x.scale.minor ?? []).map((t) => px(x, t)) : slotEdges(x), TICK[x.f.minorTick], 0.6)
+      if (d) p.add({ t: 'path', d, ...line })
     }
     if (x.labelled && withLabels) {
       const tick = Math.max(...(['majorTick', 'minorTick'] as const).map((k) => TICK[x.f[k] ?? 'none'][1]))
