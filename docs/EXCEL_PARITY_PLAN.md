@@ -73,6 +73,7 @@ instance and close only that one:
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/excel/make-fixture.ps1 out.xlsx` writes
   a workbook with a table, PivotTable, slicer, rich text, shapes, comments, trendline, waterfall chart...
 - `... -File scripts/excel/check.ps1 a.xlsx b.xlsx` opens files and reports errors, repairs and counts.
+- `make-charts.ps1 out.xlsx` and `check-charts.ps1 file.xlsx [-Png folder]` do the same for charts, one line per chart.
 Any change to file output must be checked this way: open a real Excel file, save it with our writer,
 and have Excel accept the result. Run one Excel script at a time, with a time limit (Start-Process +
 WaitForExit); if it hangs, stop only the EXCEL process the script started. Extend the fixture script

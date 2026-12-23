@@ -77,6 +77,28 @@ src/renderer/src/    React UI
 - Check changes to the files with `scripts/excel/make-pivots.ps1` (makes varied ones in Excel) and
   `check-pivots.ps1` (opens, refreshes and compares).
 
+## Charts
+- `SheetProps.charts` holds `ChartDef`s: type, series and place, plus everything of `charts/types.ts`
+  (`ChartOptions`, `SeriesOptions`). A missing field means automatic, as in a new Excel chart.
+- One way to a picture, for the window, print, PDF and Copy as Picture: `resolveChartData` (cells, names,
+  colours; host query `chartData`) -> `buildScene` (shapes, elements, marks for tooltips) -> `svg.ts`.
+  New elements belong in the scene, never in a component. `condense.ts` joins the shapes of huge charts.
+- Every part has an element id (`title`, `axis:val`, `series:0`, `point:0:3`, `trend:0:0` ...). `charts/edit.ts`
+  says what can be done with an element; the Format pane, the + button, the menus and Delete use it.
+- Subtypes are in `charts/variants.ts`; layouts, styles and templates in `charts/presets.ts`.
+- Colours are "#RRGGBB" or theme colours ("accent1 lumMod:75000"); only `charts/colors.ts` resolves them, and
+  `chartTheme(wb)` is the only place that knows a workbook's theme colours.
+- A sheet with `props.chartSheet` is a chart sheet: one chart, no cells (`Workbook` refuses them). Commands
+  for cells are off there (`allowedOnChartSheet`).
+- A PivotChart has `pivot.id`; its series are made from the report's map (`charts/pivotChart.ts`), so it follows
+  the PivotTable by itself. Deleting the table leaves an ordinary chart.
+- Files: `io/chartWrite.ts` / `chartRead.ts` (classic parts), `chartexXml.ts` (histogram, Pareto, box and whisker,
+  waterfall, treemap, sunburst, funnel). A chart of an opened file keeps its part; an edit is merged into it
+  (`chartMerge.ts`), so what the model does not know stays. 3-D charts are drawn flat (`from3d`) and stay 3-D
+  in the file until their type changes.
+- Check changes to the files with `scripts/excel/make-charts.ps1` (makes varied ones in Excel) and
+  `check-charts.ps1` (reads back types, series, trendlines and axes; `-Png` saves Excel's own pictures).
+
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.
    Where it lives inside the renderer depends on the DocumentHost flag (docs/PERFORMANCE_PLAN.md,

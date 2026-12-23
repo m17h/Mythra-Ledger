@@ -72,7 +72,8 @@ What later work replaces:
 | Slicers, timelines | parts below sheets and the workbook, `extLst`; `syncSlicer` in `save.ts` keeps them connected to live PivotTables and their items up to date | claim the parts and let `../pivot/save.ts` ask the model instead of `slicerFields` / `slicerItems` |
 | PivotTables of an outside source or the Data Model | the raw parts; `SheetProps.pivots` has a `readOnly` definition with the reason | nothing planned |
 | Shapes, text boxes | `opaque` drawing anchors | `claimDrawingObjects` |
-| Chart details, new chart types | the chart part, used while the chart's definition is unchanged; `chartex` anchors | extend `ChartDef` and `chartsXml.ts`; shorten the list of `details` in `capture.ts` |
+| Charts: what `ChartDef` does not say (effects, gradients, 3-D rotation, shapes inside) | the chart part; an edited chart is merged into it (`../chartMerge.ts`) | extend `ChartDef`, `chartRead.ts` and `chartWrite.ts`; shorten `chartDetails` |
+| Map charts | the `chartex` part and its anchor, not shown | nothing planned |
 | Rich text | `CellStyle.rich` + `preserved.rich` | real runs in the cell; remove `rich`, `richTexts.ts`, `richSst.ts` |
 | Theme colours, gradients, named styles | `CellStyle.native`, `preserved.styles`, `preserved.theme` | real fields in `CellStyle`; drop them from `native` |
 | Threaded comments | `threadedComment` / `person` parts + `PreservedNote.thread` | claim the parts, drop `PreservedNote` |
@@ -80,7 +81,7 @@ What later work replaces:
 
 ## What is not kept
 
-Each of these produces a line in the warning before the save: details of a chart that was edited here, a comment thread
+Each of these produces a line in the warning before the save: what a chart part cannot keep when the type of the chart changes (3-D view, effects), a comment thread
 that was edited here (it becomes a note), PivotTables cut by an edit and slicers without their
 source, digital signatures, change history of legacy shared workbooks, linked data types and
 pictures in cells, pictures no Excel file can hold, macros when saving as .xlsx, and everything in
