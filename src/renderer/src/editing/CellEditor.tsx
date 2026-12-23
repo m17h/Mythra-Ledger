@@ -8,7 +8,7 @@ import { useUi } from '../state/ui'
 import { useDoc } from '../state/doc'
 import { gridCtl, subscribeViewport, viewportTick } from '../grid/controller'
 import { cellRect } from '../grid/layout'
-import { fontCss, mergeRect } from '../grid/render'
+import { fontCss, mergeRect, shownInk } from '../grid/render'
 import { isDark, mainColor } from '../grid/fills'
 import { canFormatText } from './editState'
 import { FormulaInput } from './FormulaInput'
@@ -41,16 +41,18 @@ export function CellEditor(): React.JSX.Element | null {
   }, [])
 
   const cellFont = editing?.cellFont
+  const gridText = document.documentElement.dataset.theme === 'dark' ? '#FFFFFF' : '#000000'
+  const cell = editing ? wb.getSheet(editing.sheetId)?.styleIdAt(editing.row, editing.col) : 0
   const look = useCallback((font: DeepReadonly<FontStyle> | undefined): Partial<CSSStyleDeclaration> => {
     const f = font ?? cellFont ?? {}
     return {
       font: fontCss(f, wb, zoom).font,
       lineHeight: '1.25',
-      color: wb.color(f.color) ?? 'var(--auto-ink)',
+      color: f.color ? shownInk(wb.color(f.color), wb.shownStyle(cell ?? 0), wb, { text: gridText }) : 'var(--auto-ink)',
       textDecoration: lines(f) || 'none',
       verticalAlign: f.vertAlign === 'superscript' ? 'super' : f.vertAlign === 'subscript' ? 'sub' : 'baseline'
     }
-  }, [wb, zoom, cellFont])
+  }, [wb, zoom, cellFont, cell, gridText])
 
   if (!editing || !vp) return null
   const sheet = wb.getSheet(editing.sheetId)
@@ -66,6 +68,7 @@ export function CellEditor(): React.JSX.Element | null {
   const fill = mainColor(st.fill)
   // Explicit cell colours are kept; "automatic" ones follow the grid theme (light text in dark mode).
   const auto = fill && !isDark(fill) ? '#000000' : 'var(--grid-text)'
+  const ink = st.font?.color ? shownInk(st.font.color, st, wb, { text: gridText }) : auto
   const style: React.CSSProperties = {
     left: rc.x - 1,
     top: rc.y - 1,
@@ -73,9 +76,9 @@ export function CellEditor(): React.JSX.Element | null {
     height: Math.max(height, 18),
     font,
     lineHeight: 1.25,
-    color: st.font?.color ?? auto,
+    color: ink,
     background: fill ?? 'var(--grid-bg)',
-    ['--cell-ink' as string]: st.font?.color ?? auto,
+    ['--cell-ink' as string]: ink,
     ['--auto-ink' as string]: auto,
     textDecoration: (st.font && lines(st.font)) || undefined,
     whiteSpace: wrap ? 'pre-wrap' : 'pre'

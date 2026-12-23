@@ -15,7 +15,7 @@ import { overTable, tableLook, type TableLook } from './tableLook'
 import { drawPaint, isDark, mainColor, paintOf, type Paint } from './fills'
 import { layoutRuns, type RichBlock } from './richLayout'
 import { runsOf, type Runs } from '@core/model/richText'
-import { fontNameOf } from '@core/model/theme'
+import { fontNameOf, tintColor } from '@core/model/theme'
 import type { DeepReadonly } from '@core/model/styles'
 import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, paneRangeRect, visibleRangeBounds, rangeRect, type Pane, type Rect, type Viewport } from './layout'
 
@@ -159,6 +159,16 @@ export function autoInk(st: DeepReadonly<CellStyle>, wb: Workbook, theme: Pick<T
   if (own && own.toUpperCase() !== '#000000') return own
   const fill = cfFill ?? mainColor(st.fill)
   return fill && /^#[0-9a-f]{6}/i.test(fill) && theme.text.toUpperCase() !== '#000000' && !isDark(fill) ? '#000000' : theme.text
+}
+
+/**
+ * A text colour as shown: the theme's two dark text colours stand for "text on the sheet", so on the
+ * dark grid, without a fill behind them, they are drawn light. Every other colour is kept.
+ */
+export function shownInk(color: string, st: DeepReadonly<CellStyle>, wb: Workbook, theme: Pick<Theme, 'text'>, cfFill?: string): string {
+  if (theme.text.toUpperCase() === '#000000' || cfFill || mainColor(st.fill)) return color
+  const { dk1, dk2 } = wb.theme.colors, c = color.toUpperCase()
+  return c === dk2.toUpperCase() ? (isDark(dk2) ? tintColor(dk2, 0.6) : color) : c === dk1.toUpperCase() ? theme.text : color
 }
 
 const wrapCache = new Map<string, string[]>()
@@ -694,7 +704,7 @@ function drawCellText(
   if (res?.hideValue) text = ''
   const pad = Math.max(2, Math.round(3 * zoom))
   const isLink = sheet.hyperlinks.has(cellKey(row, col))
-  const color = fv.color ?? st.font?.color ?? (isLink ? theme.link : autoInk(st, wb, theme, res?.fill))
+  const color = fv.color ?? (st.font?.color && shownInk(st.font.color, st, wb, theme, res?.fill)) ?? (isLink ? theme.link : autoInk(st, wb, theme, res?.fill))
   // Formatting inside the text, unless a number format shows something else than the text.
   const runs = st.rich && text === cell.value ? runsOf(st, cell.value, cell.formula) : undefined
   const underline = st.font?.underline ?? (isLink ? 'single' : undefined)
@@ -738,7 +748,7 @@ function drawCellText(
   ctx.textBaseline = 'alphabetic'
 
   if (runs) {
-    drawRuns(ctx, p, { row, st, runs, text, rc, ink: isLink ? theme.link : autoInk(st, wb, theme, res?.fill), halign, valign, wrap, rotation, indent, pad, iconW, availW, isMerge, visible, fill: h === 'fill', link: isLink, spill })
+    drawRuns(ctx, p, { row, st, runs, text, rc, ink: isLink ? theme.link : autoInk(st, wb, theme, res?.fill), cfFill: res?.fill, halign, valign, wrap, rotation, indent, pad, iconW, availW, isMerge, visible, fill: h === 'fill', link: isLink, spill })
     return
   }
 
@@ -886,7 +896,7 @@ function drawCellText(
 }
 
 interface RunsJob {
-  row: number; st: CellStyle; runs: Runs; text: string; rc: Rect; /** Colour of text without one. */ ink: string; halign: 'left' | 'right' | 'center'; valign: string
+  row: number; st: CellStyle; runs: Runs; text: string; rc: Rect; /** Colour of text without one. */ ink: string; cfFill?: string; halign: 'left' | 'right' | 'center'; valign: string
   wrap: boolean; rotation: number; indent: number; pad: number; iconW: number; availW: number; isMerge: boolean; visible: boolean; fill: boolean; link: boolean
   spill: (tw: number) => [number, number]
 }
@@ -899,7 +909,7 @@ function drawRuns(ctx: CanvasRenderingContext2D, p: RenderParams, j: RunsJob): v
   if (st.alignment?.shrinkToFit && !j.wrap && block.w > j.availW && block.w > 0) block = lay(null, Math.max(0.3, j.availW / block.w))
   const drawLine = (line: RichBlock['lines'][number], x: number, y: number) => {
     for (const s of line.pieces) {
-      const c = s.look.color ?? j.ink
+      const c = s.look.color ? shownInk(s.look.color, st, wb, theme, j.cfFill) : j.ink
       ctx.font = s.font
       ctx.fillStyle = c
       const dy = s.look.vertAlign === 'superscript' ? -s.full * 0.33 : s.look.vertAlign === 'subscript' ? s.full * 0.14 : 0
@@ -920,7 +930,7 @@ function drawRuns(ctx: CanvasRenderingContext2D, p: RenderParams, j: RunsJob): v
       ctx.textAlign = 'center'
       for (const { ch, s } of chars) {
         ctx.font = s.font
-        ctx.fillStyle = s.look.color ?? j.ink
+        ctx.fillStyle = s.look.color ? shownInk(s.look.color, st, wb, theme, j.cfFill) : j.ink
         ctx.fillText(ch, rc.x + rc.w / 2, y + s.full)
         y += s.full * 1.15
       }
