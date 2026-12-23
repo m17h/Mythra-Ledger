@@ -14,7 +14,8 @@ import { parseSheetRange } from '../model/address'
 import type { ChartDef, ChartSeries, ChartType } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { readRef, seriesName, effectiveType } from '../charts/data'
-import { seriesColor } from '../charts/palette'
+import { seriesColorRef } from '../charts/palette'
+import { drawingColor, schemeColor } from './colorXml'
 import { escapeXml } from './ooxml'
 import { child, children, findAll, local, parseXml, path, type XNode } from './xmlTree'
 
@@ -41,9 +42,8 @@ export function chartFingerprint(s: string): string {
 
 const ref = (f: string) => escapeXml(f.replace(/^=/, ''))
 const isCellRef = (s: string | undefined) => !!s && (/!/.test(s) || /^\$?[A-Z]{1,3}\$?\d+$/.test(s)) && !!parseSheetRange(s.replace(/^=/, ''))
-const hex = (c: string) => c.replace('#', '').slice(-6).toUpperCase()
-const solid = (c: string) => `<c:spPr><a:solidFill><a:srgbClr val="${hex(c)}"/></a:solidFill></c:spPr>`
-const line = (c: string, w = 28575) => `<c:spPr><a:ln w="${w}" cap="rnd"><a:solidFill><a:srgbClr val="${hex(c)}"/></a:solidFill><a:round/></a:ln></c:spPr>`
+const solid = (c: string) => `<c:spPr><a:solidFill>${drawingColor(c)}</a:solidFill></c:spPr>`
+const line = (c: string, w = 28575) => `<c:spPr><a:ln w="${w}" cap="rnd"><a:solidFill>${drawingColor(c)}</a:solidFill><a:round/></a:ln></c:spPr>`
 
 function rich(text: string, size = 1400): string {
   return `<c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0"/></a:pPr><a:r><a:rPr lang="en-US" sz="${size}" b="0"/><a:t>${escapeXml(text)}</a:t></a:r></a:p></c:rich></c:tx>`
@@ -82,14 +82,14 @@ function seriesTx(ctx: Ctx, s: ChartSeries, i: number): string {
 type Group = 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter' | 'bubble' | 'radar' | 'stock'
 
 function serXml(ctx: Ctx, def: ChartDef, s: ChartSeries, i: number, group: Group, labels: boolean): string {
-  const color = s.color ?? seriesColor(i, def.palette)
+  const color = s.color ?? seriesColorRef(i, def.palette, ctx.wb.theme.colors)
   let x = `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${seriesTx(ctx, s, i)}`
   if (group === 'line' || group === 'radar') x += line(color) + `<c:marker><c:symbol val="${def.style?.markers === true || group === 'radar' ? 'circle' : 'none'}"/></c:marker>`
   else if (group === 'scatter') x += (def.style?.lines === true ? line(color, 19050) : '<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr>') + `<c:marker><c:symbol val="circle"/><c:size val="5"/>${solid(color)}</c:marker>`
   else if (group === 'stock') x += '<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="none"/></c:marker>'
   else if (group === 'pie' || group === 'doughnut') {
     const n = readRef(ctx.wb, ctx.sheetId, s.values)?.values.length ?? 0
-    for (let k = 0; k < n; k++) x += `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/>${solid(seriesColor(k, def.palette))}</c:dPt>`
+    for (let k = 0; k < n; k++) x += `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/>${solid(seriesColorRef(k, def.palette, ctx.wb.theme.colors))}</c:dPt>`
   } else x += solid(color)
   if (group === 'bar') x += '<c:invertIfNegative val="0"/>'
   if (labels) x += `<c:dLbls><c:showLegendKey val="0"/><c:showVal val="${group === 'pie' || group === 'doughnut' ? 0 : 1}"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${group === 'pie' || group === 'doughnut' ? 1 : 0}"/><c:showBubbleSize val="0"/></c:dLbls>`
@@ -313,7 +313,7 @@ const val = (n: XNode | undefined, name: string) => child(n, name)?.attrs.val
 const textOf = (n: XNode | undefined): string =>
   n ? findAll(n, 't').map((t) => t.text).join('') : ''
 
-function seriesFrom(ser: XNode, kind: string): ChartSeries {
+function seriesFrom(ser: XNode, kind: string, index: number): ChartSeries {
   const s: ChartSeries = { values: '' }
   const tx = child(ser, 'tx')
   const txRef = path(tx, 'strRef', 'f')?.text
@@ -331,8 +331,12 @@ function seriesFrom(ser: XNode, kind: string): ChartSeries {
     const c = fOf(child(ser, 'cat'))
     if (c) s.categories = c
   }
-  const fill = path(ser, 'spPr', 'solidFill', 'srgbClr')?.attrs.val ?? path(ser, 'spPr', 'ln', 'solidFill', 'srgbClr')?.attrs.val
-  if (fill && kind !== 'pie' && kind !== 'doughnut') s.color = '#' + fill.toUpperCase()
+  if (kind !== 'pie' && kind !== 'doughnut') {
+    const fill = path(ser, 'spPr', 'solidFill') ?? path(ser, 'spPr', 'ln', 'solidFill'), rgb = child(fill, 'srgbClr')?.attrs.val, scheme = child(fill, 'schemeClr')
+    const color = rgb ? '#' + rgb.toUpperCase() : scheme && schemeColor(scheme.attrs.val ?? '', scheme.children.map((m) => ({ name: local(m.name), val: Number(m.attrs.val) })))
+    // The colour the series would get by itself is no choice of the user's.
+    if (color && color !== seriesColorRef(index)) s.color = color
+  }
   return s
 }
 
@@ -362,7 +366,7 @@ export function chartFromXml(xml: string): Omit<ChartDef, 'id' | 'anchor'> | nul
     if (grouping === 'stacked') stacked = 'stacked'
     if (grouping === 'percentStacked') stacked = 'percent'
     for (const ser of children(g, 'ser')) {
-      const s = seriesFrom(ser, KINDS[kind])
+      const s = seriesFrom(ser, KINDS[kind], series.length)
       if (!s.values) continue
       if (groups.length > 1) {
         s.chartType = type

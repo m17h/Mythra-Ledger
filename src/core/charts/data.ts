@@ -11,6 +11,7 @@ import { isError } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
 import { seriesColor } from './palette'
+import type { ThemeColors } from '../model/theme'
 
 /** Hard cap on points read per reference (keeps huge accidental ranges responsive). */
 export const MAX_POINTS = 100_000
@@ -40,6 +41,8 @@ export interface ChartData {
   xFormat?: string
   /** True when categories are numbers/dates (used only for label formatting). */
   numericCategories: boolean
+  /** Colours of the workbook's theme (point colours of pie charts come from them). */
+  colors?: ThemeColors
 }
 
 function clipToUsed(sheet: Sheet, r: RangeAddress): RangeAddress {
@@ -135,6 +138,7 @@ export function resolveChartData(wb: Workbook, hostSheetId: string, chart: Chart
   let xFormat: string | undefined
   let categories: string[] | null = null
   let numericCategories = false
+  const colors = wb.theme.colors
   const series: SeriesData[] = chart.series.map((s, i) => {
     const vals = readRef(wb, hostSheetId, s.values)
     const values = (vals?.values ?? []).map(toNumber)
@@ -152,7 +156,7 @@ export function resolveChartData(wb: Workbook, hostSheetId: string, chart: Chart
     const out: SeriesData = {
       name: seriesName(wb, hostSheetId, s.name, i),
       values,
-      color: s.color ?? seriesColor(i, chart.palette),
+      color: s.color ? wb.color(s.color)! : seriesColor(i, chart.palette, colors),
       type: effectiveType(chart, i),
       secondary: !!s.secondaryAxis && chart.type === 'combo'
     }
@@ -173,5 +177,5 @@ export function resolveChartData(wb: Workbook, hostSheetId: string, chart: Chart
   const n = Math.max(0, ...series.map((s) => s.values.length))
   const cats: string[] = categories ?? []
   const filled = Array.from({ length: n }, (_, i) => cats[i] ?? String(i + 1))
-  return { categories: filled, series, valueFormat, xFormat, numericCategories }
+  return { categories: filled, series, valueFormat, xFormat, numericCategories, colors }
 }
