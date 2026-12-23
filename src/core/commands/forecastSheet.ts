@@ -42,6 +42,8 @@ interface Points {
   next(t: number, n: number): number
   /** The two references without headers. */
   refs: [string, string]
+  /** The timeline is in order in the sheet, without empty lines. */
+  sorted: boolean
 }
 
 const cellsOf = (r: RangeAddress): CellAddress[] => {
@@ -80,13 +82,14 @@ function readPoints(wb: Workbook, sheetId: string, timeline: string, values: str
     if (v !== null && typeof v !== 'number') throw new Error('The values must be numbers.')
     points.push({ t, v })
   })
+  const sorted = points.length === ca.length && points.every((x, i) => i === 0 || points[i - 1].t <= x.t)
   points.sort((x, y) => x.t - y.t)
   const times = [...new Set(points.map((p) => p.t))]
   if (times.length < 2) throw new Error('A forecast needs at least two points in time.')
   const fmt = (s: typeof sa, c: CellAddress | undefined) => (c ? wb.styles.get(s.styleIdAt(c.row, c.col)).numberFormat : undefined)
   const formats: Points['formats'] = [fmt(sa, ca[0]), fmt(sb, cb[0])]
   const isDate = isDateFormat(formats[0])
-  return { names, points, isDate, formats, refs, next: stepper(times, isDate) }
+  return { names, points, isDate, formats, refs, sorted, next: stepper(times, isDate) }
 }
 
 /** The n-th time after t: whole months when the timeline is monthly, quarterly or yearly, else the constant step. */
@@ -155,11 +158,10 @@ export function forecastFacts(wb: Workbook, sheetId: string, timeline: string, v
 
 const MAX_FORECAST = 10_000
 
-/** Returns the new sheet's id. */
-export function createForecastSheet(wb: Workbook, sheetId: string, f: ForecastOptions, opts?: CmdOpts): string {
+/** Check the options: where the forecast starts and ends, and the arguments its formulas share. */
+function planForecast(wb: Workbook, sheetId: string, f: ForecastOptions, p: Points): { level: number | null; base: number; start: number; extra: number[]; flag: string } {
   if (!wb.engine) throw new Error('Formulas are not available.')
-  const p = readPoints(wb, sheetId, f.timeline, f.values)
-  const { points, names } = p, lastTime = points[points.length - 1].t
+  const { points } = p, lastTime = points[points.length - 1].t
   const level = f.confidence === undefined ? 0.95 : f.confidence
   if (level !== null && !(level > 0 && level < 1)) throw new Error('The confidence level must be between 0% and 100%.')
   const season = f.season === undefined || f.season === 'auto' ? 1 : f.season
@@ -186,6 +188,14 @@ export function createForecastSheet(wb: Workbook, sheetId: string, f: ForecastOp
   const flag = `${season},${f.missing === 'zeros' ? 0 : 1}${how === 1 ? '' : `,${how}`}`
   const probe = wb.engine.evaluate(`FORECAST.ETS(${p.next(lastTime, 1)},${p.refs[1]},${p.refs[0]},${flag})`, sheetId, { row: 0, col: 0 })
   if (typeof probe !== 'number') throw new Error('No forecast can be made from these values. The timeline needs an even step, with less than a third of its points missing.')
+  return { level, base, start, extra, flag }
+}
+
+/** Returns the new sheet's id. */
+export function createForecastSheet(wb: Workbook, sheetId: string, f: ForecastOptions, opts?: CmdOpts): string {
+  if (!wb.engine) throw new Error('Formulas are not available.')
+  const p = readPoints(wb, sheetId, f.timeline, f.values)
+  const { points, names } = p, { level, base, start, extra, flag } = planForecast(wb, sheetId, f, p)
 
   let id = ''
   wb.transact(opts?.label ?? 'Forecast sheet', () => {
@@ -231,4 +241,27 @@ export function createForecastSheet(wb: Workbook, sheetId: string, f: ForecastOp
     addChart(wb, id, chart)
   }, opts?.origin ?? 'user')
   return id
+}
+
+export interface ForecastPreview { times: number[]; values: (number | null)[]; forecast: (number | null)[]; lower: (number | null)[]; upper: (number | null)[] }
+
+/** The lines of the dialog's little chart; a long history shows its last part. Throws what the sheet would not be made for. */
+export function forecastPreview(wb: Workbook, sheetId: string, f: ForecastOptions): ForecastPreview {
+  const p = readPoints(wb, sheetId, f.timeline, f.values), plan = planForecast(wb, sheetId, f, p)
+  const sorted = p.sorted && plan.base < p.points.length - 1, at = (text: string) => { const r = onePlace(wb, sheetId, text).range, long = r.end.row > r.start.row; return long ? { start: r.start, end: { row: r.start.row + plan.base, col: r.end.col } } : { start: r.start, end: { row: r.end.row, col: r.start.col + plan.base } } }
+  const part = (text: string) => { const s = onePlace(wb, sheetId, text); return absoluteRef(wb, s.sheetId, at(text)) }
+  const [time, vals] = sorted ? [part(p.refs[0]), part(p.refs[1])] : p.refs
+  const all = [...p.points.slice(plan.base + 1).map((x) => x.t), ...plan.extra].slice(0, 120)
+  const ask = (fn: string): (number | null)[] => {
+    const r = wb.engine!.evaluate(fn, sheetId, { row: 0, col: 0 })
+    return (Array.isArray(r) ? r.flat() : [r]).map((v) => (typeof v === 'number' ? v : null))
+  }
+  const target = `{${all.join(';')}}`, mid = ask(`FORECAST.ETS(${target},${vals},${time},${plan.flag})`)
+  const half = plan.level === null ? [] : ask(`FORECAST.ETS.CONFINT(${target},${vals},${time},${plan.level},${plan.flag})`)
+  const history = p.points.slice(Math.max(0, plan.base - 200), plan.base + 1), later = p.points.slice(plan.base + 1), v0 = history[history.length - 1]?.v
+  const out: ForecastPreview = { times: [], values: [], forecast: [], lower: [], upper: [] }
+  const join = typeof v0 === 'number' ? v0 : null
+  history.forEach((h, i) => { const last = i === history.length - 1; out.times.push(h.t); out.values.push(typeof h.v === 'number' ? h.v : null); out.forecast.push(last ? join : null); out.lower.push(last && plan.level !== null ? join : null); out.upper.push(last && plan.level !== null ? join : null) })
+  all.forEach((t, i) => { const m = mid[i] ?? null, h = half[i] ?? null, v = later[i]?.v; out.times.push(t); out.values.push(typeof v === 'number' ? v : null); out.forecast.push(m); out.lower.push(m !== null && h !== null ? m - h : null); out.upper.push(m !== null && h !== null ? m + h : null) })
+  return out
 }

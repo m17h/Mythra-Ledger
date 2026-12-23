@@ -66,6 +66,7 @@ export * from './forecastSheet'
 export * from './consolidate'
 export * from './analysisTools'
 export * from './quickAnalysis'
+export * from './whatifForms'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
