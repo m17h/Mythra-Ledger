@@ -9,6 +9,12 @@ const stripIds = (v: Json): Json => {
   return v
 }
 
+/** PivotTables on a table hold its (new) id: compare the table they mean. */
+function namedTables(wb: Workbook, props: Json): Json {
+  for (const p of props.pivots ?? []) if (p.source.table) p.source.table = wb.sheets.flatMap(s => s.props.tables).find(t => t.id === p.source.table)?.name
+  return props
+}
+
 export function workbookSnapshot(wb: Workbook): Json {
   const style = (id: number | undefined) => JSON.stringify(wb.styles.get(id ?? 0))
   return {
@@ -16,7 +22,7 @@ export function workbookSnapshot(wb: Workbook): Json {
     names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })),
     sheets: wb.sheets.map(s => ({
       name: s.name,
-      props: stripIds(JSON.parse(JSON.stringify(s.props))),
+      props: stripIds(namedTables(wb, JSON.parse(JSON.stringify(s.props)))),
       cells: Object.fromEntries([...s.cells].sort((a, b) => a[0] - b[0]).map(([k, c]) => {
         const a = keyToAddress(k)
         return [`${a.row},${a.col}`, { value: c.value, formula: c.formula, arrayRange: c.arrayRange, spillParent: c.spillParent, style: style(c.styleId) }]

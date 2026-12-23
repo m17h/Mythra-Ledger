@@ -16,7 +16,7 @@ import { calcFieldNames, type PivotAxisInfo, type PivotLine } from '../../pivot/
 import { orderedItems, type PivotFieldData, type PivotItem } from '../../pivot/fields'
 import { resolvePivotSource } from '../../pivot/source'
 import { DATE_PERIODS } from '../../pivot/filters'
-import { pivotCellKey, PivotError, pivotPathKey } from '../../pivot/items'
+import { pivotCellKey, PivotError, pivotPathKey, valueFieldName } from '../../pivot/items'
 import type { PivotAxisField, PivotDef, PivotFilterOp, PivotLabelFilter, PivotLayout, PivotOptions, PivotReportMap, PivotValueField, PivotValueFilter } from '../../pivot/types'
 import { keptParts, keptRels, keptText, relKind } from '../preserve'
 import type { StyleSource } from '../preserve/styles'
@@ -153,7 +153,10 @@ export function readPivot(ctx: ReadContext, sheetId: string, part: string, cache
     const fld = num(d, 'fld') ?? 0
     const field = names[fld] ?? damaged('a value field is missing')
     const agg = AGG_NAMES.find((a) => AGGS[a].file === (attr(d, 'subtotal') ?? 'sum')) ?? 'sum'
-    const v: PivotValueField = { field, agg, name: str(d, 'name') }
+    const v: PivotValueField = { field, agg }
+    // The name Excel gives is left to change with the function.
+    const name = str(d, 'name')
+    if (name !== undefined && name !== valueFieldName(v)) v.name = name
     const ext = kidsNamed(kid(d, 'extLst'), 'ext').flatMap(elementsOf)
     if (ext.some((x) => attr(x, 'isCountDistinct') === '1')) unsupported('it counts distinct items, which needs the Data Model')
     const show = ext.map((x) => attr(x, 'pivotShowAs')).find(Boolean) ?? attr(d, 'showDataAs')
