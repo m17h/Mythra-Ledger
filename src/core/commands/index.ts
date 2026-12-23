@@ -991,7 +991,13 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   const { tables, names: tableNames } = duplicateTables(wb, copy.props.tables)
   copy.props.tables = tables
   copy.props.pivots = duplicatePivots(wb, copy.props.pivots) // fresh ids, unique names
-  for (const [k, c] of src.cells) copy.cells.set(k, { ...c, value: c.value, spillParent: undefined })
+  for (const [k, c] of src.cells) {
+    // Cells showing part of a dynamic array keep only their style: the copied anchor spills again.
+    // Copying the values would block that spill (#SPILL!).
+    if (c.spillParent && c.formula === undefined && !c.arrayRange) {
+      if (c.styleId) copy.cells.set(k, { value: null, styleId: c.styleId })
+    } else copy.cells.set(k, { ...c, value: c.value, spillParent: undefined })
+  }
   for (const [k, v] of src.rowHeights) copy.rowHeights.set(k, v)
   for (const [k, v] of src.colWidths) copy.colWidths.set(k, v)
   for (const v of src.hiddenRows) copy.hiddenRows.add(v)

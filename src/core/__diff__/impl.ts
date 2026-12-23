@@ -45,11 +45,27 @@ export const LIVE: Impl = {
   obj: liveObj
 }
 
+/**
+ * v1 bug, corrected in the live core: duplicating a sheet copied dynamic-array results as plain
+ * values, which blocked the copy's own spill (#SPILL!). The frozen v1 command is run here on a
+ * source whose spill cells hold no value; its insertSheet rebuild spills source and copy again, so
+ * both cores must then agree exactly. Nothing is excused.
+ */
+const refDuplicateSheet: typeof liveCmd.duplicateSheet = (wb, sheetId, opts) => {
+  const cells = wb.getSheet(sheetId)!.cells
+  for (const [k, c] of [...cells]) {
+    if (!c.spillParent || c.formula !== undefined || c.arrayRange) continue
+    if (c.styleId) cells.set(k, { value: null, styleId: c.styleId })
+    else cells.delete(k)
+  }
+  return (refCmd as unknown as typeof liveCmd).duplicateSheet(wb, sheetId, opts)
+}
+
 export const REF: Impl = {
   name: 'ref',
   Workbook: refModel.Workbook,
   createEngine: refEngine.createEngine,
-  cmd: refCmd,
+  cmd: { ...refCmd, duplicateSheet: refDuplicateSheet },
   fill: refFill,
   spark: refSpark,
   obj: refObj
