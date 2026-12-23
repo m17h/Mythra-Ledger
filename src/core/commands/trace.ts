@@ -92,7 +92,7 @@ export function traceArrows(wb: Workbook, sheetId: string, at: CellAddress, kind
   return { arrows, levels: reached, more }
 }
 
-/** Trace Error: from a cell with an error back to where the errors come from. */
+/** Trace Error: from a cell with an error back to where it comes from, and (as Excel) what that cell reads. */
 export function traceError(wb: Workbook, sheetId: string, at: CellAddress): TraceArrow[] {
   const engine = getEngine(wb)
   if (!engine || !isError(wb.getSheet(sheetId)?.getValue(at.row, at.col))) return []
@@ -101,19 +101,23 @@ export function traceError(wb: Workbook, sheetId: string, at: CellAddress): Trac
   let front: { sheetId: string; at: CellAddress }[] = [{ sheetId, at }]
   for (let level = 1; front.length && arrows.length < MAX_ARROWS; level++) {
     const next: typeof front = []
-    for (const n of front) for (const p of engine.getPrecedents(n.sheetId, n.at.row, n.at.col)) {
-      const s = wb.getSheet(p.sheetId)
-      if (!s || !hasError(s, p.range)) continue
-      const used = s.usedRange()!
-      for (let row = p.range.start.row; row <= Math.min(p.range.end.row, used.end.row); row++) for (let col = p.range.start.col; col <= Math.min(p.range.end.col, used.end.col); col++) {
-        if (!isError(s.getValue(row, col))) continue
-        arrows.push({ from: { sheetId: p.sheetId, range: one({ row, col }) }, to: { sheetId: n.sheetId, ...n.at }, error: true, level })
-        const key = `${p.sheetId}:${row * MAX_COLS + col}`
-        // One error is enough to follow: Excel shows one trail.
-        if (!seen.has(key)) next.push({ sheetId: p.sheetId, at: { row, col } })
-        seen.add(key)
-        col = MAX_COLS
-        row = p.range.end.row
+    for (const n of front) {
+      const reads = engine.getPrecedents(n.sheetId, n.at.row, n.at.col)
+      const bad = reads.filter((p) => hasError(wb.getSheet(p.sheetId), p.range))
+      if (!bad.length) for (const p of reads) arrows.push({ from: { sheetId: p.sheetId, range: p.range }, to: { sheetId: n.sheetId, ...n.at }, error: false, level })
+      for (const p of bad) {
+        const s = wb.getSheet(p.sheetId)!
+        const used = s.usedRange()!
+        for (let row = p.range.start.row; row <= Math.min(p.range.end.row, used.end.row); row++) for (let col = p.range.start.col; col <= Math.min(p.range.end.col, used.end.col); col++) {
+          if (!isError(s.getValue(row, col))) continue
+          arrows.push({ from: { sheetId: p.sheetId, range: one({ row, col }) }, to: { sheetId: n.sheetId, ...n.at }, error: true, level })
+          const key = `${p.sheetId}:${row * MAX_COLS + col}`
+          // One error is enough to follow: Excel shows one trail.
+          if (!seen.has(key)) next.push({ sheetId: p.sheetId, at: { row, col } })
+          seen.add(key)
+          col = MAX_COLS
+          row = p.range.end.row
+        }
       }
     }
     front = next

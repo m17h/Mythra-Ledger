@@ -121,7 +121,7 @@ describe('tracing', () => {
     expect([two.levels, show(two)[2]]).toEqual([2, 'Sheet1!A1>Sheet1!B12'])
     expect(show(traceArrows(wb, s.id, A('C1'), 'dependents')).sort()).toEqual(['Sheet1!C1>Sheet1!D1!1', 'Sheet1!C1>Two!A1!1'])
     expect(traceArrows(wb, s.id, A('F9'), 'precedents')).toEqual({ arrows: [], levels: 0, more: false })
-    expect(traceError(wb, s.id, A('D1')).map((a) => `${formatRange(a.from.range)}>${formatAddress(a.to)}`)).toEqual(['B1>D1'])
+    expect(traceError(wb, s.id, A('D1')).map((a) => `${formatRange(a.from.range)}>${formatAddress(a.to)}`)).toEqual(['B1>D1', 'A1>B1'])
   })
   it('circular references, sheet at hand first', () => {
     const { wb, s } = book({ B2: '=C2', C2: '=B2' })

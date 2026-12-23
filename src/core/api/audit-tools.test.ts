@@ -34,7 +34,7 @@ describe('trace_formula', () => {
     expect(up).toMatchObject({ cell: 'Sheet1!C1', formula: '=B1+1', count: 2 })
     expect(up.links).toEqual([{ from: 'Sheet1!B1', to: 'Sheet1!C1', level: 1 }, { from: 'Sheet1!A1', to: 'Sheet1!B1', level: 2 }])
     expect(call('trace_formula', { sheet: s.name, cell: 'A1', direction: 'dependents', levels: 9 }).links).toMatchObject([{ to: 'Sheet1!B1' }, { to: 'Sheet1!C1' }, { to: "'Other one'!A1", level: 3 }])
-    expect(call('trace_formula', { sheet: s.name, cell: 'C2', direction: 'error' }).links).toEqual([{ from: 'Sheet1!B2', to: 'Sheet1!C2', level: 1, error: true }])
+    expect(call('trace_formula', { sheet: s.name, cell: 'C2', direction: 'error' }).links).toEqual([{ from: 'Sheet1!B2', to: 'Sheet1!C2', level: 1, error: true }, { from: 'Sheet1!A2', to: 'Sheet1!B2', level: 2 }])
     expect(wb.undoLabel).toBe(undo)
     call('write_range', { sheet: 'Sheet1', range: 'E1', values: [['=F1', '=E1']] })
     expect(call('trace_formula', { direction: 'circular' })).toMatchObject({ count: 2, cells: [{ cell: 'Sheet1!E1', formula: '=F1' }, { cell: 'Sheet1!F1' }] })
