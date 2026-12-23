@@ -11,6 +11,7 @@ import { mergeStyle } from '@core/model/styles'
 import type { Selection } from '../state/doc'
 import type { CfEvaluator, CfResult } from './cf'
 import { drawSparklines } from './sparklines'
+import { overTable, tableLook, type TableLook } from './tableLook'
 import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, paneRangeRect, visibleRangeBounds, rangeRect, type Pane, type Rect, type Viewport } from './layout'
 
 export interface Theme {
@@ -54,6 +55,8 @@ export interface FilterButtons {
   first: number
   last: number
   filtered: Set<number>
+  /** Sorted columns (true = descending): the button shows an arrow. */
+  sorted?: Map<number, boolean>
 }
 
 export interface RenderParams {
@@ -70,7 +73,8 @@ export interface RenderParams {
   editingCell: CellAddress | null
   cf: CfEvaluator
   now: number
-  filterButtons: FilterButtons | null
+  /** One entry per filter on the sheet (its own and each table's). */
+  filterButtons: FilterButtons | FilterButtons[] | null
   /** View › Page Break Preview: first row/column of each new printed page (dashed lines). */
   pageBreaks?: { rows: number[]; cols: number[]; manualRows?: number[]; manualCols?: number[] } | null
 }
@@ -176,8 +180,9 @@ export function wrapLines(ctx: CanvasRenderingContext2D, font: string, text: str
 // helpers
 // ---------------------------------------------------------------------------
 
-export function effectiveStyle(wb: Workbook, sheet: Sheet, row: number, col: number, cf: CfResult | null): CellStyle {
-  const base = wb.styles.get(sheet.styleIdAt(row, col))
+export function effectiveStyle(wb: Workbook, sheet: Sheet, row: number, col: number, cf: CfResult | null, look: TableLook | null = null): CellStyle {
+  const own = wb.styles.get(sheet.styleIdAt(row, col))
+  const base = look ? overTable(look(row, col), own) : own
   return cf?.style ? mergeStyle(base, cf.style) : base
 }
 
@@ -357,6 +362,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
 
   const window: RangeAddress = { start: { row: r0, col: c0 }, end: { row: r1, col: c1 } }
   const useCf = !cf.empty && cf.relevant(window)
+  const look = tableLook(sheet, window, g.rows)
   const cfAt = (r: number, c: number) => (useCf ? cf.evaluate(r, c) : null)
 
   // merges in view
@@ -395,7 +401,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
     for (const c of cols) {
       if (inMerge(r, c)) continue
       const res = cfFor(r, c)
-      const st = effectiveStyle(wb, sheet, r, c, res)
+      const st = effectiveStyle(wb, sheet, r, c, res, look)
       const fill = res?.fill ?? st.fill?.color
       if (fill) {
         ctx.fillStyle = fill
@@ -425,7 +431,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
       for (const c of cols) {
         if (inMerge(r, c)) continue
         const res = cfFor(r, c)
-        const st = effectiveStyle(wb, sheet, r, c, res)
+        const st = effectiveStyle(wb, sheet, r, c, res, look)
         const fill = res?.fill ?? st.fill?.color
         if (fill) {
           ctx.fillStyle = fill
@@ -467,10 +473,10 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
       if (!visible && sheet.props.merges.length && sheet.mergeAt(r, c)) continue
       if (p.editingCell && p.editingCell.row === r && p.editingCell.col === c) continue
       const res = visible ? cfFor(r, c) : null
-      const st = effectiveStyle(wb, sheet, r, c, res)
+      const st = effectiveStyle(wb, sheet, r, c, res, look)
       const x = colX(vp, c)
       const w = g.cols.size(c)
-      drawCellText(ctx, p, r, c, cell, st, res, { x, y, w, h }, visible, textCols, ci, inMerge)
+      drawCellText(ctx, p, r, c, cell, st, res, { x, y, w, h }, visible, textCols, ci, inMerge, false, look)
     }
   }
   for (const m of merges) {
@@ -490,6 +496,22 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
   const bCols = [...cols]
   if (c0 > 0) bCols.unshift(c0 - 1)
   if (c1 < MAX_COLS - 1) bCols.push(c1 + 1)
+  // The table styles' lines first, so that a cell's own borders stay on top.
+  if (look) for (const r of bRows) {
+    const h = g.rows.size(r)
+    if (h <= 0) continue
+    const y = rowY(vp, r)
+    for (const c of bCols) {
+      const b = look(r, c)?.border
+      const w = g.cols.size(c)
+      if (!b || w <= 0) continue
+      const x = colX(vp, c)
+      if (b.top) strokeEdge(ctx, b.top, x - 1, y - 1, x + w, y - 1, zoom)
+      if (b.bottom) strokeEdge(ctx, b.bottom, x - 1, y + h - 1, x + w, y + h - 1, zoom)
+      if (b.left) strokeEdge(ctx, b.left, x - 1, y - 1, x - 1, y + h, zoom)
+      if (b.right) strokeEdge(ctx, b.right, x + w - 1, y - 1, x + w - 1, y + h, zoom)
+    }
+  }
   for (const r of bRows) {
     const h = g.rows.size(r)
     if (h <= 0) continue
@@ -537,11 +559,11 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
       ctx.fill()
     }
   }
-  const fb = p.filterButtons
-  if (fb && fb.row >= r0 && fb.row <= r1 && g.rows.size(fb.row) > 0) {
+  for (const fb of p.filterButtons ? [p.filterButtons].flat() : []) {
+    if (fb.row < r0 || fb.row > r1 || g.rows.size(fb.row) <= 0) continue
     for (let c = Math.max(fb.first, c0); c <= Math.min(fb.last, c1); c++) {
       if (g.cols.size(c) <= 0) continue
-      drawFilterButton(ctx, filterButtonRect(cellRect(vp, fb.row, c), zoom), fb.filtered.has(c), theme)
+      drawFilterButton(ctx, filterButtonRect(cellRect(vp, fb.row, c), zoom), fb.filtered.has(c), theme, fb.sorted?.get(c))
     }
   }
   ctx.restore()
@@ -551,7 +573,7 @@ export function mergeRect(vp: Viewport, m: RangeAddress, pane?: Pane): Rect {
   return pane ? paneRangeRect(vp, m, pane) : visibleRangeBounds(vp, m) ?? rangeRect(vp, m)
 }
 
-function drawFilterButton(ctx: CanvasRenderingContext2D, r: Rect, filtered: boolean, theme: Theme): void {
+function drawFilterButton(ctx: CanvasRenderingContext2D, r: Rect, filtered: boolean, theme: Theme, descending?: boolean): void {
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(r.x, r.y, r.w, r.h)
   ctx.strokeStyle = '#9aa0a6'
@@ -571,12 +593,25 @@ function drawFilterButton(ctx: CanvasRenderingContext2D, r: Rect, filtered: bool
     ctx.lineTo(cx - s * 0.3, cy + s * 0.8)
     ctx.lineTo(cx - s * 0.3, cy + s * 0.1)
   } else {
-    ctx.moveTo(cx - s, cy - s / 2)
-    ctx.lineTo(cx + s, cy - s / 2)
-    ctx.lineTo(cx, cy + s / 1.5)
+    const ax = descending === undefined ? cx : cx - s * 0.7
+    ctx.moveTo(ax - s, cy - s / 2)
+    ctx.lineTo(ax + s, cy - s / 2)
+    ctx.lineTo(ax, cy + s / 1.5)
   }
   ctx.closePath()
   ctx.fill()
+  if (descending !== undefined) {
+    // sorted: a small arrow, up for ascending
+    const x = Math.round(cx + s * 1.2), top = Math.round(r.y + r.h * 0.25), bottom = Math.round(r.y + r.h * 0.75)
+    const tip = descending ? bottom : top, back = descending ? -1 : 1
+    ctx.fillRect(x, top, 1, bottom - top)
+    ctx.beginPath()
+    ctx.moveTo(x + 0.5, tip)
+    ctx.lineTo(x + 0.5 - s * 0.6, tip + back * s * 0.8)
+    ctx.lineTo(x + 0.5 + s * 0.6, tip + back * s * 0.8)
+    ctx.closePath()
+    ctx.fill()
+  }
 }
 
 /** Shrink a General-format number's display until it fits; returns '###' when impossible. */
@@ -613,7 +648,8 @@ function drawCellText(
   textCols: number[],
   ci: number,
   inMerge: (r: number, c: number) => MergeInfo | undefined,
-  isMerge = false
+  isMerge = false,
+  look: TableLook | null = null
 ): void {
   const { wb, sheet, vp, theme } = p
   const g = vp.geom
@@ -777,7 +813,7 @@ function drawCellText(
         const cx = colX(vp, c)
         const cw = g.cols.size(c)
         if (c === col || cx + cw <= left || cx >= right) continue
-        const nst = effectiveStyle(wb, sheet, row, c, null)
+        const nst = effectiveStyle(wb, sheet, row, c, null, look)
         ctx.fillStyle = nst.fill?.color ?? theme.bg
         // cover the vertical gridline to the left of this neighbour
         if (cx > left) ctx.fillRect(cx - 1, rc.y, 1, rc.h - 1)

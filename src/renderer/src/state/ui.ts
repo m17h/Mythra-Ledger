@@ -91,6 +91,8 @@ export interface ClipState {
 
 export interface FilterMenuState {
   sheetId: string
+  /** The table whose filter it is; absent for the sheet's own AutoFilter. */
+  tableId?: string
   col: number
   x: number
   y: number

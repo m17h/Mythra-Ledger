@@ -14,6 +14,7 @@ import { pageBreaksFor } from '../print/pageBreaks'
 import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, visibleRangeBounds, onRangeBorder, type Viewport, type Hit } from './layout'
 import { drawGrid, drawHeaders, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
+import { filterButtonsAt, sheetFilterButtons } from './tableLook'
 import { CfEvaluator } from './cf'
 import { hostFor } from '../host/session'
 import { after, docOp, docQuery } from '../host/route'
@@ -169,7 +170,6 @@ export function Grid(): React.JSX.Element {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       const cfKey = `${st.sheet.id}:${useDoc.getState().version}`
       if (!cfRef.current || cfRef.current.key !== cfKey) cfRef.current = { key: cfKey, ev: host ? tileCfEvaluator(host, st.sheet) : new CfEvaluator(st.wb, st.sheet) }
-      const af = st.sheet.props.autoFilter
       const now = performance.now()
       drawGrid(ctx, {
         wb: st.wb,
@@ -184,14 +184,7 @@ export function Grid(): React.JSX.Element {
         cf: cfRef.current.ev,
         pageBreaks: pageBreaksFor(st.sheet, useDoc.getState().version),
         now,
-        filterButtons: af
-          ? {
-              row: af.range.start.row,
-              first: af.range.start.col,
-              last: af.range.end.col,
-              filtered: new Set(Object.entries(af.columns).filter(([, f]) => f && (f.values || f.custom?.length || f.top10)).map(([k]) => +k))
-            }
-          : null
+        filterButtons: sheetFilterButtons(st.sheet)
       })
     }
     if (p.flash && flashRef.current) {
@@ -602,8 +595,8 @@ export function Grid(): React.JSX.Element {
       return
     }
     // filter dropdown button
-    const af = sheet.props.autoFilter
-    if (af && hit.row === af.range.start.row && hit.col >= af.range.start.col && hit.col <= af.range.end.col) {
+    const buttons = filterButtonsAt(sheet, hit.row, hit.col)
+    if (buttons) {
       const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
       if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) {
         // The menu mounts during pointerdown. Suppress the compatibility
@@ -611,7 +604,7 @@ export function Grid(): React.JSX.Element {
         // the new menu, and the grid steals focus from its search field.
         e.preventDefault()
         const b = overRef.current!.getBoundingClientRect()
-        useUi.getState().set({ filterMenu: { sheetId: sheet.id, col: hit.col, x: b.left + br.x, y: b.top + br.y + br.h + 2 } })
+        useUi.getState().set({ filterMenu: { sheetId: sheet.id, tableId: buttons.tableId, col: hit.col, x: b.left + br.x, y: b.top + br.y + br.h + 2 } })
         drag.current = null
         return
       }
@@ -671,8 +664,7 @@ export function Grid(): React.JSX.Element {
       else if (!useUi.getState().editing && sel.ranges.length === 1 && onSelectionBorder(vp, sel.ranges[0], x, y)) c = 'move'
       else if (ctrl && sheet.hyperlinks.has(hit.row * MAX_COLS + hit.col)) c = 'pointer'
       else {
-        const af = sheet.props.autoFilter
-        if (af && hit.row === af.range.start.row && hit.col >= af.range.start.col && hit.col <= af.range.end.col) {
+        if (filterButtonsAt(sheet, hit.row, hit.col)) {
           const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
           if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) c = 'pointer'
         }
