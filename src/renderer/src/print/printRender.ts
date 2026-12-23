@@ -10,7 +10,7 @@
 import { colToLetters, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
 import type { Workbook } from '@core/model/workbook'
-import type { BorderEdge, Cell, CellStyle, PrintSettings } from '@core/model/types'
+import type { BorderEdge, Cell, CellStyle, ChartDef, PrintSettings } from '@core/model/types'
 import { formatHeaderFooter, type HfRun, type HfSections } from '@core/print/headerFooter'
 import { pageAt, paginate, type PageDef, type PageLayout, type PaginateOptions } from '@core/print/pagination'
 import { paperOf } from '@core/print/paper'
@@ -18,6 +18,10 @@ import { mergeStyle } from '@core/model/styles'
 import { formatted, fontFamily } from '../grid/render'
 import { CfEvaluator } from '../grid/cf'
 import { overTable, tableLook } from '../grid/tableLook'
+import { sheetObjects } from '@core/commands/objects'
+import { resolveChartData, type ChartData } from '@core/charts/data'
+import { buildScene } from '@core/charts/scene'
+import { chartSvg } from '@core/charts/svg'
 import { hostFor } from '../host/current'
 import { tileCfEvaluator } from '../host/tileCf'
 
@@ -27,10 +31,18 @@ export interface PrintJobOptions {
   /** 1-based inclusive page range over the whole job. */
   from?: number
   to?: number
+  /** Print Selection with a chart selected: that chart, on a page of its own. */
+  chartId?: string
 }
+
+/** Page setup of a sheet. A chart sheet is landscape unless it says otherwise, as in Excel. */
+export const printOf = (sheet: Sheet): PrintSettings => (sheet.props.chartSheet ? { orientation: 'landscape', ...dropUnset(sheet.props.print) } : sheet.props.print ?? {})
+const dropUnset = (p: PrintSettings | undefined): PrintSettings => Object.fromEntries(Object.entries(p ?? {}).filter(([, v]) => v !== undefined))
 
 export interface JobPage {
   sheet: Sheet
+  /** The page is this chart, filling the margins. */
+  chart?: ChartDef
   layout: PageLayout
   page: PageDef
   /** Number printed by &P. */
@@ -41,6 +53,7 @@ export interface JobPage {
 
 export interface JobSheet {
   sheet: Sheet
+  chart?: ChartDef
   layout: PageLayout
   /** 0-based index of this sheet's first page within the job. */
   start: number
@@ -57,17 +70,24 @@ export interface PrintJob { sheets: JobSheet[]; total: number }
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const px = (n: number) => `${Math.round(n * 100) / 100}px`
 
+/** One page, whatever its cells are like. */
+function chartLayout(sheet: Sheet): PageLayout {
+  const { paper, margins, content, heading } = paginate(sheet, printOf(sheet), { areas: [] })
+  return { paper, margins, content, heading, scale: 1, areas: [], bands: [{ rows: [[0, 0]], cols: [[0, 0]] }], pageCount: 1, titleRows: null, titleCols: null, overThenDown: false }
+}
+
 /** Lay out the job (cheap: bands only, no page list and no HTML). */
 export function buildJob(wb: Workbook, activeSheetId: string, selection: RangeAddress[], opts: PrintJobOptions): PrintJob {
   const list = opts.what === 'workbook' ? wb.sheets.filter((s) => !s.props.hidden) : [wb.getSheet(activeSheetId) ?? wb.sheets[0]]
   const sheets: JobSheet[] = []
   let total = 0, next = 1
   for (const sheet of list) {
+    const chart = sheet.props.chartSheet ? sheet.props.charts[0] : opts.what === 'selection' && opts.chartId ? sheet.props.charts.find((c) => c.id === opts.chartId) : undefined
     const po: PaginateOptions = { ignorePrintArea: opts.ignorePrintArea }
     if (opts.what === 'selection') po.areas = selection
-    const layout = paginate(sheet, sheet.props.print, po)
+    const layout = chart ? chartLayout(sheet) : paginate(sheet, sheet.props.print, po)
     const firstNumber = sheet.props.print?.firstPageNumber ?? next
-    sheets.push({ sheet, layout, start: total, firstNumber })
+    sheets.push({ sheet, layout, start: total, firstNumber, ...(chart ? { chart } : {}) })
     total += layout.pageCount
     next = firstNumber + layout.pageCount
   }
@@ -81,7 +101,7 @@ export function jobPage(job: PrintJob, index: number): JobPage | null {
     const local = index - js.start
     if (local < 0 || local >= js.layout.pageCount) continue
     const page = pageAt(js.layout, local)
-    return page ? { sheet: js.sheet, layout: js.layout, page, number: js.firstNumber + local, firstOfSheet: local === 0 } : null
+    return page ? { sheet: js.sheet, layout: js.layout, page, number: js.firstNumber + local, firstOfSheet: local === 0, ...(js.chart ? { chart: js.chart } : {}) } : null
   }
   return null
 }
@@ -149,7 +169,7 @@ const isEmpty = (c: Cell | undefined) => !c || (c.formula === undefined && (c.va
 // blocks
 // ---------------------------------------------------------------------------
 
-interface BlockCtx { wb: Workbook; sheet: Sheet; print: PrintSettings; cf: CfEvaluator | null }
+interface BlockCtx { wb: Workbook; sheet: Sheet; print: PrintSettings; cf: CfEvaluator | null; charts?: ChartDataMap }
 
 function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, number], x: number, y: number): { html: string; w: number; h: number } {
   const { wb, sheet, print } = ctx
@@ -230,16 +250,36 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
       parts.push(textBox(ctx, cell, st, x0, y0, w, h, left, right, false))
     }
   }
-  // 5. pictures anchored in this block
-  for (const im of sheet.props.images) {
-    const a = im.anchor
-    if (a.to.row < rows[0] || a.from.row > rows[1] || a.to.col < cols[0] || a.from.col > cols[1]) continue
+  // 5. charts and pictures anchored in this block, from back to front
+  for (const { kind, obj } of sheetObjects(wb, sheet.id)) {
+    const a = obj.anchor
+    if (!touches(a, rows, cols)) continue
     const ix = offset(ca, a.from.col, cw) + (a.from.dx ?? 0), iy = offset(ra, a.from.row, rh) + (a.from.dy ?? 0)
     const ex = offset(ca, a.to.col, cw) + (a.to.dx ?? 0), ey = offset(ra, a.to.row, rh) + (a.to.dy ?? 0)
-    if (!/^data:image\//.test(im.src)) continue
-    parts.push(`<img class="pp-img" alt="" src="${esc(im.src)}" style="left:${px(ix)};top:${px(iy)};width:${px(Math.max(1, ex - ix))};height:${px(Math.max(1, ey - iy))}">`)
+    if (kind === 'chart') {
+      if (ex - ix >= 4 && ey - iy >= 4) parts.push(`<div class="pp-chart" style="left:${px(ix)};top:${px(iy)};width:${px(ex - ix)};height:${px(ey - iy)}">${chartPicture(ctx, obj, ex - ix, ey - iy)}</div>`)
+      continue
+    }
+    if (!/^data:image\//.test(obj.src)) continue
+    parts.push(`<img class="pp-img" alt="" src="${esc(obj.src)}" style="left:${px(ix)};top:${px(iy)};width:${px(Math.max(1, ex - ix))};height:${px(Math.max(1, ey - iy))}">`)
   }
   return { html: `<div class="pp-block" style="left:${px(x)};top:${px(y)};width:${px(ca.size)};height:${px(ra.size)}">${parts.join('')}</div>`, w: ca.size, h: ra.size }
+}
+
+const touches = (a: ChartDef['anchor'], rows: readonly [number, number], cols: readonly [number, number]) => a.to.row >= rows[0] && a.from.row <= rows[1] && a.to.col >= cols[0] && a.from.col <= cols[1]
+
+/** Data of charts by chart id, read beforehand where the cells live on the DocumentHost. */
+export type ChartDataMap = ReadonlyMap<string, ChartData>
+/** The same picture as on screen, in its light colours. */
+function chartPicture(ctx: Pick<BlockCtx, 'wb' | 'sheet' | 'charts'>, chart: ChartDef, w: number, h: number): string {
+  const data = ctx.charts?.get(chart.id) ?? (hostFor(ctx.wb) ? null : resolveChartData(ctx.wb, ctx.sheet.id, chart))
+  return data ? chartSvg(buildScene(chart, data, w, h)) : ''
+}
+/** Charts a page shows. */
+export function pageCharts(jp: JobPage): ChartDef[] {
+  if (jp.chart) return [jp.chart]
+  const { titleRows, titleCols, rows, cols } = jp.page
+  return jp.sheet.props.charts.filter((c) => [rows, titleRows].some((r) => r && [cols, titleCols].some((k) => k && touches(c.anchor, r, k))))
 }
 
 function bordersOf(st: CellStyle, x: number, y: number, w: number, h: number): string {
@@ -309,6 +349,7 @@ export interface RenderContext {
   filePath: string | null
   total: number
   now?: Date
+  charts?: ChartDataMap
   /** Document version (bumps on every edit/recalc); conditional-format results are cached per version. */
   version?: number
 }
@@ -329,6 +370,7 @@ function cfFor(wb: Workbook, sheet: Sheet, version: number | undefined): CfEvalu
 /** The cell blocks a printed page reads (body plus repeated title rows / columns). */
 export function pageRanges(jp: JobPage): RangeAddress[] {
   const { page } = jp
+  if (jp.chart) return []
   const colSegs: [number, number][] = [...(page.titleCols ? [page.titleCols] : []), page.cols]
   const rowSegs: [number, number][] = [...(page.titleRows ? [page.titleRows] : []), page.rows]
   const out: RangeAddress[] = []
@@ -342,18 +384,19 @@ const HF_FIXED_INSET = 0.7
 /** HTML for one printed page (a fixed-size .pp-page box). */
 export function renderPage(jp: JobPage, rc: RenderContext): string {
   const { sheet, layout, page } = jp
-  const print = sheet.props.print ?? {}
+  const print = printOf(sheet)
   const wb = rc.wb
   const m = layout.margins, P = 96
-  const ctx: BlockCtx = { wb, sheet, print, cf: cfFor(wb, sheet, rc.version) }
-  const s = layout.scale
-  const headW = print.headings ? layout.heading.width : 0, headH = print.headings ? layout.heading.height : 0
+  const ctx: BlockCtx = { wb, sheet, print, cf: cfFor(wb, sheet, rc.version), charts: rc.charts }
+  const s = layout.scale, headings = print.headings && !jp.chart
+  const headW = headings ? layout.heading.width : 0, headH = headings ? layout.heading.height : 0
   const colSegs: [number, number][] = [...(page.titleCols ? [page.titleCols] : []), page.cols]
   const rowSegs: [number, number][] = [...(page.titleRows ? [page.titleRows] : []), page.rows]
   const blocks: string[] = []
   let bodyW = 0, bodyH = 0
   let y = headH
-  for (const rs of rowSegs) {
+  if (jp.chart) blocks.push(`<div class="pp-chart" style="left:0;top:0">${chartPicture(ctx, jp.chart, layout.content.width, layout.content.height)}</div>`)
+  else for (const rs of rowSegs) {
     let x = headW, h = 0
     for (const cs of colSegs) {
       const b = renderBlock(ctx, rs, cs, x, y)
@@ -363,12 +406,13 @@ export function renderPage(jp: JobPage, rc: RenderContext): string {
     bodyW = x; y += h
   }
   bodyH = y
-  if (print.headings) {
+  if (headings) {
     blocks.push(headingsBlock('cols', sheet, colSegs, headW, 0, headH))
     blocks.push(headingsBlock('rows', sheet, rowSegs, 0, headH, headW))
     blocks.push(`<div class="pp-head" style="left:0;top:0;width:${px(headW)};height:${px(headH)}"></div>`)
   }
   const cw = layout.content.width, ch = layout.content.height
+  if (jp.chart) { bodyW = cw; bodyH = ch }
   const ox = print.centerHorizontally ? Math.max(0, (cw - bodyW * s) / 2) : 0
   const oy = print.centerVertically ? Math.max(0, (ch - bodyH * s) / 2) : 0
   const pick = (base?: string, first?: string, even?: string) => (print.differentFirst && jp.firstOfSheet ? first : print.differentOddEven && jp.number % 2 === 0 ? even : base)
@@ -392,8 +436,8 @@ export function renderPage(jp: JobPage, rc: RenderContext): string {
 export function pageSizes(pages: JobPage[]): { key: string; width: number; height: number }[] {
   const out = new Map<string, { key: string; width: number; height: number }>()
   for (const p of pages) {
-    const print = p.sheet.props.print
-    const key = `${paperOf(print).code}-${print?.orientation ?? 'portrait'}`
+    const print = printOf(p.sheet)
+    const key = `${paperOf(print).code}-${print.orientation ?? 'portrait'}`
     if (!out.has(key)) out.set(key, { key, width: p.layout.paper.width / 96, height: p.layout.paper.height / 96 })
   }
   return [...out.values()]

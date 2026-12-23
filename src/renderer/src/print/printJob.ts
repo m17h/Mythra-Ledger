@@ -9,8 +9,11 @@
  */
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
-import { buildJob, jobPage, pageRanges, pageSizes, rangeCount, renderPage, type JobPage, type PrintJob, type PrintJobOptions } from './printRender'
-import { isPromise, withRanges } from '../host/route'
+import type { ChartData } from '@core/charts/data'
+import { selectedObject } from '../objects/state'
+import { buildJob, jobPage, pageCharts, pageRanges, pageSizes, printOf, rangeCount, renderPage, type JobPage, type PrintJob, type PrintJobOptions } from './printRender'
+import { hostFor } from '../host/current'
+import { after, docQuery, isPromise, withRanges, type Maybe } from '../host/route'
 import { untitledName } from '../recovery/autorecover'
 import { paperOf } from '@core/print/paper'
 import '../styles/features.css'
@@ -37,7 +40,17 @@ export function renderContext(total: number): { wb: ReturnType<typeof useDoc.get
 
 export function currentJob(opts: PrintJobOptions): PrintJob {
   const st = useDoc.getState()
-  return buildJob(st.workbook, st.activeSheetId, st.selection.ranges, opts)
+  const chart = opts.what === 'selection' ? selectedObject() : null
+  return buildJob(st.workbook, st.activeSheetId, st.selection.ranges, chart?.kind === 'chart' ? { ...opts, chartId: chart.id } : opts)
+}
+
+/** DocumentHost: the data of the charts on a page, which may come from any sheet. `known` is filled. */
+export function chartsOf(p: JobPage, known = new Map<string, ChartData>()): Maybe<ReadonlyMap<string, ChartData> | undefined> {
+  const wb = useDoc.getState().workbook
+  if (!hostFor(wb)) return undefined
+  const list = pageCharts(p).filter((c) => !known.has(c.id))
+  if (!list.length) return known
+  return Promise.all(list.map(async (chart) => { known.set(chart.id, await docQuery<ChartData>('chartData', { sheetId: p.sheet.id, chart })) })).then(() => known)
 }
 
 const NAMED: Record<number, string> = { 1: 'Letter', 5: 'Legal', 3: 'Tabloid', 8: 'A3', 9: 'A4', 11: 'A5' }
@@ -66,7 +79,7 @@ export function checkJobSize(count: number): 'empty' | 'ok' | 'confirm' | 'tooBi
 /** Build the HTML for pages [from, to] (1-based) in batches that yield to the UI. */
 export async function buildPages(job: PrintJob, from: number, to: number, onProgress?: (done: number, total: number) => void): Promise<{ pages: JobPage[]; html: string }> {
   const rc = renderContext(job.total)
-  const pages: JobPage[] = [], html: string[] = []
+  const pages: JobPage[] = [], html: string[] = [], known = new Map<string, ChartData>()
   const count = to - from + 1
   for (let i = from - 1; i < to; i++) {
     if (cancelRequested) throw new PrintCancelled()
@@ -74,7 +87,7 @@ export async function buildPages(job: PrintJob, from: number, to: number, onProg
     if (!p) break
     pages.push(p)
     // DocumentHost: the page's cells are hydrated into the replica just for this render.
-    const page = withRanges(rc.wb, p.sheet.id, pageRanges(p), () => renderPage(p, rc))
+    const page: Maybe<string> = after(chartsOf(p, known), (charts) => withRanges(rc.wb, p.sheet.id, pageRanges(p), () => renderPage(p, { ...rc, charts }))) as Maybe<string>
     html.push(isPromise(page) ? await page : page)
     if (pages.length % 20 === 0) {
       onProgress?.(pages.length, count)
@@ -128,8 +141,8 @@ async function withPrintRoot<T>(opts: PrintJobOptions, work: (first: JobPage) =>
 
 function driverPage(p: JobPage | undefined): { pageSize?: string | { width: number; height: number }; landscape: boolean } {
   if (!p) return { landscape: false }
-  const print = p.sheet.props.print
-  const landscape = print?.orientation === 'landscape'
+  const print = printOf(p.sheet)
+  const landscape = print.orientation === 'landscape'
   const named = NAMED[paperOf(print).code]
   if (named) return { pageSize: named, landscape }
   const w = (landscape ? p.layout.paper.height : p.layout.paper.width) / 96 * 25400
