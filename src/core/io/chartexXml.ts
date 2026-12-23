@@ -190,7 +190,8 @@ export function readChartex(xml: string): Omit<ChartDef, 'id' | 'anchor'> | null
     const b: BoxOptions = {}
     if (yes(vis.meanLine)) b.meanLine = true
     if (vis.meanMarker !== undefined && !yes(vis.meanMarker)) b.mean = false
-    if (yes(vis.nonoutliers)) b.innerPoints = true
+    // Without the element Excel shows every point.
+    if (yes(vis.nonoutliers, !child(first, 'visibility'))) b.innerPoints = true
     if (vis.outliers !== undefined && !yes(vis.outliers)) b.outliers = false
     if (child(first, 'statistics')?.attrs.quartileMethod === 'inclusive') b.inclusive = true
     if (Object.keys(b).length) def.box = b

@@ -55,6 +55,8 @@ export function richXml(text: string, t: TextFormat | undefined, size: number, c
 
 const PRESET: Record<string, string> = { black: '#000000', white: '#FFFFFF', red: '#FF0000', green: '#008000', blue: '#0000FF', yellow: '#FFFF00', gray: '#808080', grey: '#808080', orange: '#FFA500', purple: '#800080' }
 const SCHEME = new Set(['tx1', 'tx2', 'bg1', 'bg2', 'dk1', 'dk2', 'lt1', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'])
+/** The theme colours a chart's own colour map gives other names (Excel writes both). */
+const SAME: Record<string, string> = { lt1: 'bg1', dk1: 'tx1', lt2: 'bg2', dk2: 'tx2' }
 const MODS = new Set(['lumMod', 'lumOff', 'satMod', 'satOff', 'shade', 'tint'])
 
 /** The colour in a fill (or any element holding one), with its transparency. */
@@ -64,7 +66,7 @@ export function colorOf(holder: XNode | undefined): { color: ChartColor; transpa
   const kind = local(c.name), v = c.attrs.val ?? ''
   let base: string | undefined
   if (kind === 'srgbClr' && /^[0-9a-f]{6}$/i.test(v)) base = '#' + v.toUpperCase()
-  else if (kind === 'schemeClr' && SCHEME.has(v)) base = v
+  else if (kind === 'schemeClr' && SCHEME.has(v)) base = SAME[v] ?? v
   else if (kind === 'sysClr') base = '#' + (c.attrs.lastClr ?? (v === 'window' ? 'FFFFFF' : '000000')).toUpperCase()
   else if (kind === 'prstClr') base = PRESET[v]
   else if (kind === 'scrgbClr') base = '#' + ['r', 'g', 'b'].map((k) => Math.max(0, Math.min(255, Math.round((parseFloat(c.attrs[k] ?? '0') / (c.attrs[k]?.endsWith('%') ? 100 : 100000)) * 255))).toString(16).padStart(2, '0')).join('').toUpperCase()

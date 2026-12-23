@@ -8,6 +8,7 @@ import * as fill from '@core/commands/fill'
 import * as print from '@core/commands/print'
 import * as findReplace from '@core/commands/findReplace'
 import * as objects from '@core/commands/objects'
+import * as charts from '@core/commands/charts'
 import * as sparklines from '@core/commands/sparklines'
 import * as filter from '../filter/logic'
 import { Sheet } from '@core/model/sheet'
@@ -25,7 +26,7 @@ const wbModule: Record<string, Fn> = {}
 for (const m of WB_METHODS) wbModule[m] = (Workbook.prototype as unknown as Record<string, Fn>)[m]
 
 export const HOST_MODULES: Record<string, Record<string, unknown>> = {
-  cmd: commands, fill, print, findReplace, objects, sparklines, filter, wb: wbModule
+  cmd: commands, fill, print, findReplace, objects, charts, sparklines, filter, wb: wbModule
 }
 
 /** Sheet arguments travel by id. */

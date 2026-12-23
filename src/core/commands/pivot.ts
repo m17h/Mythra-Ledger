@@ -13,6 +13,7 @@ import { readPivotSource, resolvePivotSource } from '../pivot/source'
 import type { PivotDef } from '../pivot/types'
 import type { CmdOpts } from './index'
 import { conflictArea, renderPivot as render, settlePivot } from './pivotRender'
+import { releasePivotCharts } from './charts'
 
 export { PivotError } from '../pivot/compute'
 export { PivotConflictError } from './pivotRender'
@@ -265,9 +266,11 @@ export function adjustPivotsForMove(wb: Workbook, change: StructuralChange, move
 }
 
 /** Take the pivots whose reports lie inside `range` off their sheet (their cells are the caller's). */
-export function dropPivotsIn(wb: Workbook, sheetId: string, range: RangeAddress): PivotDef[] {
+export function dropPivotsIn(wb: Workbook, sheetId: string, range: RangeAddress, moving = false): PivotDef[] {
   const list = wb.getSheet(sheetId)?.props.pivots ?? []
   const gone = list.filter((p) => isModern(p) && p.output && rangeContains(range, p.output.start) && rangeContains(range, p.output.end))
+  // Moved reports keep their charts.
+  if (!moving) releasePivotCharts(wb, gone)
   if (gone.length) wb.setSheetProp(sheetId, 'pivots', list.filter((p) => !gone.includes(p)))
   return gone
 }
@@ -278,6 +281,7 @@ export function deletePivot(wb: Workbook, sheetId: string, id: string, opts?: Cm
   const cur = sheet?.props.pivots?.find((p) => p.id === id)
   if (!sheet || !cur) throw new PivotError('PivotTable not found.')
   wb.transact(opts?.label ?? 'Delete PivotTable', () => {
+    releasePivotCharts(wb, [cur], opts?.keepValues)
     if (!opts?.keepValues) for (const area of isModern(cur) ? pivotAreas(cur) : cur.output ? [cur.output] : []) for (const [addr] of [...sheet.cellsInRange(area)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
     wb.setSheetProp(sheetId, 'pivots', (sheet.props.pivots ?? []).filter((p) => p.id !== id))
   }, o(opts))

@@ -26,6 +26,7 @@ import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, dropPivots
 import { assertBandKeepsPivots } from './pivotGuard'
 import { renamePivotCell } from './pivotActions'
 import { isModern, pivotAt } from '../pivot/getPivotData'
+import { releasePivotCharts } from './charts'
 import { isDateFormat } from './fill'
 import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, rangeInside } from './arrays'
 import { shiftBreaks } from './print'
@@ -787,6 +788,8 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
     () => {
       if (!insert && axis === 'col' && tableUpkeep) dropTableColumnRefs(wb, sheetId, at, count)
       if (!insert) reanchorRelativeRules(wb, sheet, axis, at, count)
+      // Reports deleted with their lines: their charts keep what they show.
+      if (!insert) releasePivotCharts(wb, (sheet.props.pivots ?? []).filter((p) => isModern(p) && p.output && !adjustRangeForBand(p.output, axis, at, count, false)))
       // the recorded change (with its line ids) is what the engine keys formula references on
       const band = insert ? wb.insertBand(sheetId, axis, at, count) : wb.deleteBand(sheetId, axis, at, count)
       adjustSheetGeometry(wb, sheet, axis, at, count, insert)
@@ -987,6 +990,7 @@ export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void
   if (wb.sheets.filter((s) => !s.props.hidden).length <= 1 && !sheet.props.hidden) throw new Error('A workbook must contain at least one visible sheet.')
   wb.transact(opts?.label ?? 'Delete sheet', () => {
     const change: StructuralChange = { kind: 'deleteSheet', sheetId, name: sheet.name }
+    releasePivotCharts(wb, sheet.props.pivots ?? [])
     adjustAllFormulas(wb, change)
     breakPivotSources(wb, sheetId)
     // Names scoped to the deleted sheet go with it (like Excel).
@@ -1005,6 +1009,9 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   const { tables, names: tableNames } = duplicateTables(wb, copy.props.tables)
   copy.props.tables = tables
   copy.props.pivots = duplicatePivots(wb, copy.props.pivots) // fresh ids, unique names
+  // PivotCharts beside their table show the copied one.
+  const pivotIds = new Map((src.props.pivots ?? []).map((p, i) => [p.id, copy.props.pivots![i].id]))
+  if (pivotIds.size) copy.props.charts = copy.props.charts.map((c) => (c.pivot && pivotIds.has(c.pivot.id) ? { ...c, pivot: { ...c.pivot, id: pivotIds.get(c.pivot.id)! } } : c))
   for (const [k, c] of src.cells) {
     // Cells showing part of a dynamic array keep only their style: the copied anchor spills again.
     // Copying the values would block that spill (#SPILL!).
@@ -1024,6 +1031,12 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
     wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
     wb.noteCopy(sheetId, copy.id)
     retargetTables(wb, copy, tableNames)
+    // Charts of the sheet's own data show the copy's.
+    if (wb.engine && copy.props.charts.length) {
+      const engine = wb.engine, to: StructuralChange = { kind: 'renameSheet', sheetId: copy.id, oldName: src.name, newName: copy.name }
+      const charts = copy.props.charts.map((c) => mapChartRefs(c, (f) => engine.adjustFormula(f, copy.id, to)))
+      if (charts.some((c, i) => c !== copy.props.charts[i])) wb.setSheetProp(copy.id, 'charts', charts)
+    }
     // Like Excel, sheet-scoped names are copied to the new sheet, re-pointed at the copy.
     const local = wb.names.filter((n) => n.scopeSheetId === sheetId)
     if (local.length) {
@@ -1322,7 +1335,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   wb.transact(opts?.label ?? 'Move cells', () => {
     const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []
     const rowStyles = isFullRows(from) ? [...fromSheetStyles(wb, fromSheetId, 'row', from.start.row, from.end.row)] : []
-    const pivots = dropPivotsIn(wb, fromSheetId, from)
+    const pivots = dropPivotsIn(wb, fromSheetId, from, true)
     clearRange(wb, fromSheetId, from, 'all')
     clearRange(wb, toSheetId, dest, 'comments')
     clearRange(wb, toSheetId, dest, 'hyperlinks')
