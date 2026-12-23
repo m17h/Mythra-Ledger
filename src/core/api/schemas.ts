@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { pivotRegistry } from './pivotSchemas'
 import { expandTables, filterColumns, tableRegistry } from './tableSchemas'
 
 // Browser-safe contracts: main registers these exact shapes with MCP; renderer validates again.
@@ -17,10 +18,6 @@ export const styleSchema = z.object({
   numberFormat: z.string().optional(), protection: z.object({ locked: z.boolean().optional(), hidden: z.boolean().optional() }).optional()
 })
 const op = z.enum(['add', 'update', 'remove', 'list'])
-const pivotAgg = z.enum(['sum', 'count', 'average', 'max', 'min', 'product', 'countNumbers', 'stdev', 'stdevp', 'var', 'varp'])
-const pivotShowAs = z.enum(['normal', 'percentOfGrandTotal', 'percentOfColumnTotal', 'percentOfRowTotal', 'percentOfParentRowTotal', 'percentOfParentColumnTotal'])
-const pivotAxis = z.union([z.string(), z.object({ field: z.string(), sort: z.enum(['asc', 'desc']).optional(), sortByValue: z.object({ value: z.number().int().min(0), order: z.enum(['asc', 'desc']) }).optional(), hidden: z.array(z.string()).optional(), subtotals: z.boolean().optional() })])
-const pivotValue = z.union([z.string(), z.object({ field: z.string(), agg: pivotAgg.optional(), name: z.string().optional(), showAs: pivotShowAs.optional(), numberFormat: z.string().optional() })])
 const record = z.record(z.string(), z.unknown())
 const registry = {
   get_workbook_overview: { description: 'List sheets, used ranges, defined names, tables, charts and current selection.', schema: z.object({}) },
@@ -55,7 +52,7 @@ const registry = {
   undo: { description: 'Undo only if the top undo step belongs to a Mythra Ledger Claude tool; never silently undoes the user\'s later edits.', schema: z.object({}) },
   redo: { description: 'Redo only if the top redo step belongs to a Mythra Ledger Claude tool.', schema: z.object({}) },
   create_new_workbook: { description: 'Replace an EMPTY or SAVED workbook only. Unsaved nonempty workbooks must be saved by user first. confirmed must be true after asking user.', schema: z.object({ confirmed: z.literal(true) }) },
-  pivot_table: { description: 'Create/update/refresh/delete/list PivotTables. create: source = A1 range whose first row holds field names (sheet prefix allowed); destination = "new" (new sheet, report at A3) or a top-left cell such as "Sheet2!F3". rows/cols: field names (or {field,sort,sortByValue,hidden,subtotals}); values: field names or {field,agg,showAs,name,numberFormat} (default agg: sum for numbers, count otherwise); filters: field names or {field,selected:[items]}. update/refresh/delete take id or name; update replaces only the arrays/options given. refresh_all refreshes every pivot. The report is written into cells (delete clears them); create, update, refresh and refresh_all never overwrite cells holding data unless overwrite is true (the user is asked to approve that).', schema: z.object({ action: z.enum(['create', 'update', 'refresh', 'refresh_all', 'delete', 'list']), id: z.string().optional(), name: z.string().optional(), source: z.string().optional(), destination: z.string().optional(), rows: z.array(pivotAxis).optional(), cols: z.array(pivotAxis).optional(), values: z.array(pivotValue).optional(), filters: z.array(z.union([z.string(), z.object({ field: z.string(), selected: z.array(z.string()).optional() })])).optional(), layout: z.enum(['compact', 'tabular']).optional(), subtotals: z.enum(['top', 'bottom', 'none']).optional(), rowGrandTotals: z.boolean().optional(), colGrandTotals: z.boolean().optional(), autoRefresh: z.boolean().optional(), overwrite: z.boolean().default(false) }) },
+  ...pivotRegistry,
   apply_operations: { description: 'Execute up to 50 mutating Mythra Ledger operations atomically in ONE undo step. No nested batches, undo/redo, selection/sheet activation, reads, recalculate or new workbook.', schema: z.object({ operations: z.array(z.object({ tool: z.string(), args: record })).min(1).max(50) }) }
 }
 export const toolRegistry = registry
