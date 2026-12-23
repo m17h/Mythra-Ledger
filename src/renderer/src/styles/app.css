@@ -80,7 +80,7 @@ button { cursor: default; }
 .rb-group { display: flex; flex-direction: column; padding: 0 4px; border-right: 1px solid var(--border); flex: none; }
 .rb-group-body { flex: 1; display: flex; align-items: flex-start; gap: 2px; }
 .rb-group-label { text-align: center; color: var(--text-muted); font-size: 11px; padding: 1px 0 3px; white-space: nowrap; }
-.rb-stack > .rb-btn { height: 22px; }
+.rb-stack > .rb-btn, .rb-stack > .rb-split { height: 22px; }
 .rb-stack { display: flex; flex-direction: column; gap: 2px; justify-content: flex-start; }
 .rb-row { display: flex; gap: 1px; align-items: center; }
 .rb-btn { display: inline-flex; align-items: center; gap: 4px; height: 26px; min-width: 26px; padding: 0 5px; border: 1px solid transparent; border-radius: 4px; background: transparent; white-space: nowrap; }

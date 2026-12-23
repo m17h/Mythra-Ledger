@@ -82,6 +82,13 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'group': return <GroupDialog ungroup={d.ungroup} />
     case 'outlineSettings': return <OutlineSettingsDialog />
     case 'subtotal': return <SubtotalDialog />
+    case 'errorChecking': return <ErrorCheckingDialog />
+    case 'evaluateFormula': return <EvaluateDialog />
+    case 'goToSpecial': return <GoToSpecialDialog />
+    case 'defineName': return <DefineNameDialog edit={d.edit} />
+    case 'createNames': return <CreateNamesDialog />
+    case 'pasteName': return <PasteNameDialog />
+    case 'advancedFilter': return <AdvancedFilterDialog />
     default: return null
   }
 }

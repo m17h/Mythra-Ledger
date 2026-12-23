@@ -9,7 +9,7 @@ import type { FilterChoices } from '@core/commands/filter'
 import { after, docOp, docQuery, isPromise } from '../host/route'
 import { useDocValue } from '../host/useDocValue'
 import { Field, Modal, closeDialog } from '../dialogs/Modal'
-import { useDoc } from '../state/doc'
+import { onDocChange, useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { activeSheetId, errorText, LookChip, parsePlace, rangeText, useRangePicker } from './parts'
 
@@ -197,7 +197,10 @@ function AdvancedBody({ setup }: { setup: AdvancedSetup }): React.JSX.Element {
         const { found, total } = r.value as AdvancedFilterResult
         if (r.activeSheetId) useDoc.getState().setActiveSheet(r.activeSheetId)
         if (r.selection) useDoc.getState().setSelection(r.selection)
-        useUi.getState().set({ status: `${found.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} records found.` })
+        const status = `${found.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} records found.`
+        useUi.getState().set({ status })
+        // It describes this filter: gone with the next change.
+        const off = onDocChange(() => { off(); if (useUi.getState().status === status) useUi.getState().set({ status: null }) })
       })
       if (isPromise(done)) done.catch((e: unknown) => setErr(errorText(e)))
     } catch (e) {

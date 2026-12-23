@@ -3,7 +3,7 @@
  * they take the workbook explicitly, so the flag-off path runs them locally and synchronously, and
  * the DocumentHost runs exactly the same code against its authoritative workbook.
  */
-import { MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '@core/model/address'
+import { MAX_COLS, MAX_ROWS, rangeContains, type CellAddress, type RangeAddress } from '@core/model/address'
 import * as cmd from '@core/commands'
 import { findAll, type FindOptions } from '@core/commands/findReplace'
 import { fillDown as fillDownImpl, fillRight as fillRightImpl } from '@core/commands/fill'
@@ -195,6 +195,9 @@ export function textToColumnsOp({ wb, sheet, sheetId, selection }: OpContext): O
 
 export function reapplyFilterOp(c: OpContext, clear: boolean): OpResult {
   const { wb, sheet, sheetId } = c
+  // An advanced filter over the active cell comes first, also when the list is a table.
+  const adv = sheet.props.advancedFilter
+  if (adv && rangeContains(adv.range, c.selection.active)) return advancedAgain(c, clear) ?? {}
   const inTable = reapplyTableFilterOp(c, clear)
   if (inTable) return inTable
   const af = sheet.props.autoFilter

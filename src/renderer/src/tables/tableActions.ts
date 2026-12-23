@@ -45,8 +45,8 @@ export function attempt(fn: () => void | Promise<void>): void {
 export function filterState(): { on: boolean; active: boolean } {
   const { sheet } = ctx()
   const t = activeTable()
-  if (t) return { on: t.headerRow && t.filterButton !== false, active: Object.keys(t.filter?.columns ?? {}).length > 0 || !!t.filter?.sort?.length }
-  return { on: !!sheet.props.autoFilter, active: !!sheet.props.autoFilter }
+  if (t) return { on: t.headerRow && t.filterButton !== false, active: Object.keys(t.filter?.columns ?? {}).length > 0 || !!t.filter?.sort?.length || !!sheet.props.advancedFilter }
+  return { on: !!sheet.props.autoFilter, active: !!sheet.props.autoFilter || !!sheet.props.advancedFilter }
 }
 
 const hasGroups = () => { const p = ctx().sheet.props; return p.rowGroups.length > 0 || p.colGroups.length > 0 }

@@ -70,7 +70,7 @@ function CircularHint(): React.JSX.Element | null {
   const sheetId = useDoc((s) => s.activeSheetId)
   const first = list.find((c) => c.sheetId === sheetId) ?? list[0]
   if (!first) return null
-  return <button className="status-circular" title="Go to the circular reference" onClick={() => run('formulas.circular', first)}>Circular References: {cellRefText(first)}</button>
+  return <button className="status-circular" title="Go to the circular reference" onClick={() => run('formulas.circular', first)}>Circular References: {cellRefText(first, false)}</button>
 }
 
 /** Only the statistics need a document-revision subscription; chrome does not. */

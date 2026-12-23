@@ -114,7 +114,7 @@ export function PasteSpecialDialog(): React.JSX.Element {
   // Closed first: a message about the paste must stay open.
   const ok = (link: boolean) => { closeDialog(); run(link); return false }
   return (
-    <Modal title="Paste Special" width={440} onOk={() => ok(false)} footer={<button className="btn" style={{ marginRight: 'auto' }} disabled={!canLink} onClick={() => ok(true)}>Paste Link</button>}>
+    <Modal title="Paste Special" width={490} onOk={() => ok(false)} footer={<button className="btn" style={{ marginRight: 'auto' }} disabled={!canLink} onClick={() => ok(true)}>Paste Link</button>}>
       <fieldset className="box">
         <legend>Paste</legend>
         <div className="grid2 ps-grid">

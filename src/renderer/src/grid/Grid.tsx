@@ -157,6 +157,10 @@ export function Grid(): React.JSX.Element {
   const cfRef = useRef<{ key: string; ev: CfEvaluator } | null>(null)
   const previewRef = useRef<{ fill: RangeAddress | null; move: RangeAddress | null; guide: { x?: number; y?: number } | null }>({ fill: null, move: null, guide: null })
 
+  // A frame can be waiting while React renders a newer layout: it must paint with the newest one,
+  // or cells keep the old row positions under new headers.
+  const drawRef = useRef<() => void>(() => {})
+  const frame = useCallback(() => drawRef.current(), [])
   const draw = useCallback(() => {
     const p = pending.current
     p.raf = 0
@@ -203,7 +207,7 @@ export function Grid(): React.JSX.Element {
       pruneFlash(now)
       if (drawFlash(ctx, vp, st.sheet.id, theme.claude, now)) {
         p.flash = true
-        if (!p.raf) p.raf = requestAnimationFrame(draw)
+        if (!p.raf) p.raf = requestAnimationFrame(frame)
       }
     }
     const previous = lastViewport.current
@@ -255,15 +259,17 @@ export function Grid(): React.JSX.Element {
         if (guide.y !== undefined) ctx.fillRect(0, Math.round(guide.y), vp.width, 1)
       }
     }
-  }, [computeViewport])
+  }, [computeViewport, frame])
+  drawRef.current = draw
 
   const invalidate = useCallback((base = true) => {
     const p = pending.current
     if (base) p.base = true
     p.over = true
     p.flash = true
-    if (!p.raf) p.raf = requestAnimationFrame(draw)
-  }, [draw])
+    if (!p.raf) p.raf = requestAnimationFrame(frame)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new draw means a new layout: repaint
+  }, [draw, frame])
 
   // Light/dark theme switch (File › Options › Office Theme): re-read the canvas colours and repaint.
   useEffect(() => {
@@ -325,8 +331,8 @@ export function Grid(): React.JSX.Element {
   useEffect(() => onFlash(() => {
     const p = pending.current
     p.flash = true
-    if (!p.raf) p.raf = requestAnimationFrame(draw)
-  }), [draw])
+    if (!p.raf) p.raf = requestAnimationFrame(frame)
+  }), [frame])
 
   // marching ants animation
   useEffect(() => {

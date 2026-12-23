@@ -35,9 +35,9 @@ export const NO_TRACE_ERROR = 'The Trace Error command requires that the active 
 const say = (message: string) => void useUi.getState().showMessage('Mythra Ledger', message)
 const sameItem = (a: TraceItem, b: Omit<TraceItem, 'levels'>) => a.sheetId === b.sheetId && a.row === b.row && a.col === b.col && a.kind === b.kind
 
-export function cellRefText(c: CellRef): string {
+export function cellRefText(c: CellRef, absolute = true): string {
   const doc = useDoc.getState()
-  const at = formatAddress(c, true, true)
+  const at = formatAddress(c, absolute, absolute)
   return c.sheetId === doc.activeSheetId ? at : `${quoteSheetName(doc.workbook.getSheet(c.sheetId)?.name ?? '')}!${at}`
 }
 
