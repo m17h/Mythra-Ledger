@@ -17,8 +17,10 @@ import type { PivotAxisField, PivotDateUnit, PivotDef, PivotFilterField, PivotVa
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem } from '../state/ui'
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
+import { useCharts } from '../charts/state'
+import { useObjects } from '../objects/state'
 import { useAnalysis } from './analysisActions'
-import { changePivot, editPivot, fieldsOf, inTurn, pivotOf, rememberPivot, usePivotMenu } from './pivotCalls'
+import { changePivot, editPivot, fieldsOf, inTurn, pivotOf, rememberPivot, useActivePivot, usePivotMenu } from './pivotCalls'
 import './analysis.css'
 import { placeChip, removeFrom, VALUES_CHIP, valuesChipAt, type Area } from './logic'
 
@@ -31,17 +33,11 @@ interface DragData {
   index: number
 }
 
-function usePivotForPane(): { sheetId: string; pivot: PivotDef } | null {
-  const wb = useDoc((s) => s.workbook)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  const sel = useDoc((s) => s.selection)
-  useDoc((s) => s.version)
-  const p = cmd.pivotAt(wb, sheetId, sel.active.row, sel.active.col)
-  return p ? { sheetId, pivot: p } : null
-}
-
 export function PivotFieldsPane(): React.JSX.Element | null {
-  const hit = usePivotForPane()
+  const active = useActivePivot()
+  // One pane at a time: the Format pane of the pivot's chart takes its place.
+  const format = useCharts((s) => s.pane), selected = useObjects((s) => s.selected)
+  const hit = format && selected?.kind === 'chart' ? null : active
   const hidden = useAnalysis((s) => s.fieldListHidden)
   useEffect(() => {
     if (hit) rememberPivot(hit.sheetId, hit.pivot.id)

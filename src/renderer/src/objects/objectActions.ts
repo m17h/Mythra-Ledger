@@ -4,7 +4,7 @@
  * old placeholder.
  */
 import type { RangeAddress } from '@core/model/address'
-import type { ChartDef, ChartType, ImageDef, SparklineGroup, SparklineType } from '@core/model/types'
+import type { ChartDef, ChartSeries, ChartType, ImageDef, SparklineGroup, SparklineType } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import type { Sheet } from '@core/model/sheet'
 import type { SeriesLayout } from '@core/charts/fromRange'
@@ -25,6 +25,14 @@ import { useUi, modKey, type MenuItem } from '../state/ui'
 import { dataRegion } from '../commands/actions'
 import { focusGrid, gridCtl, revealCell } from '../grid/controller'
 import { useObjects, selectedObject } from './state'
+import { deleteSelectedElement, dressed, editChart, insertPivotChart, openFormat, registerChartActions, stepElement } from '../charts/chartActions'
+import { keepLooks, plainVariant, retype } from '../charts/chartData'
+import { elementGroups } from '../charts/elementMenu'
+import { currentChart, selectElement, shownChart, useCharts } from '../charts/state'
+import { useTemplates } from '../charts/templates'
+import { cellPivot, type PivotHit } from '../analysis/pivotCalls'
+import { elementName, parseElement } from '@core/charts/edit'
+import { variantById, VARIANT_GROUPS, VARIANTS, type VariantGroup } from '@core/charts/variants'
 
 function doc() {
   const d = useDoc.getState()
@@ -66,7 +74,15 @@ export interface InsertChartOptions {
   stacked?: ChartDef['stacked']
   range?: RangeAddress | null
   extra?: Partial<ChartDef>
+  /** Subtype (core/charts/variants.ts) or saved template. */
+  variant?: string
+  template?: string
+  /** Combo: type and axis per series, where the user chose them. */
+  mix?: Record<number, Pick<ChartSeries, 'chartType' | 'secondaryAxis'>>
+  /** The PivotTable to show; without a range the one under the active cell. */
+  pivot?: PivotHit
 }
+const mixIn = (series: ChartSeries[], mix: InsertChartOptions['mix']): ChartSeries[] => (mix ? series.map((s, i) => (mix[i] ? { ...s, chartType: mix[i].chartType, secondaryAxis: mix[i].secondaryAxis || undefined } : s)) : series)
 
 /**
  * Series layout (and, without a type, the recommended type) for a block, from the WHOLE document:
@@ -77,24 +93,29 @@ export function chartDef(wb: Workbook, src: Sheet, range: RangeAddress, type?: C
   return docQuery<ReturnType<typeof chartFromRange>>('chartFromRange', { sheetId: src.id, range, type, opts })
 }
 
-/** Insert a chart from the selection (or its current region). Returns the chart id. */
-export function insertChart(opts: InsertChartOptions = {}): string {
+/** Insert a chart from the selection (or its current region), or of the PivotTable there. Returns the chart id, or null when it cannot be made. */
+export function insertChart(opts: InsertChartOptions = {}): string | null {
   const { wb, sheetId, sheet } = doc()
+  const hit = opts.pivot ?? (opts.range === undefined ? cellPivot() : null)
+  if (hit) return insertPivotChart(hit, opts)
+  const template = opts.template ? useTemplates.getState().list.find((t) => t.id === opts.template) : undefined
+  const type = opts.type ?? (opts.variant ? variantById(opts.variant)?.type : undefined) ?? template?.chart.type
   // The id is chosen here so it is known before the (possibly asynchronous) insert lands.
   const id = newId('chart')
   const place = (range: RangeAddress | null, def: ReturnType<typeof chartFromRange> | { type: ChartType; series: [] }) => {
     if (doc().wb !== wb) return // the document was replaced meanwhile
     const at = chartPlacement(range)
     const anchor = anchorFor(at.row, at.col, DEFAULT_CHART_W, DEFAULT_CHART_H)
-    objects.addChart(wb, sheetId, { ...def, ...(opts.stacked && opts.stacked !== 'none' ? { stacked: opts.stacked } : {}), ...opts.extra, anchor, id })
+    const made = dressed(def, opts)
+    objects.addChart(wb, sheetId, { ...made, series: mixIn(made.series, opts.mix), ...opts.extra, anchor, id })
     selectAndShow(sheetId, id, 'chart', 'chartDesign')
     revealCell(anchor.to)
     revealCell(anchor.from)
   }
   const range$ = opts.range !== undefined ? opts.range : hostFor(wb) ? docQuery<RangeAddress | null>('dataRegion') : dataRegion()
   void after(range$, (range) => range
-    ? after(chartDef(wb, sheet, range, opts.type), (def) => place(range, def))
-    : place(range, { type: opts.type ?? 'column', series: [] }))
+    ? after(chartDef(wb, sheet, range, type), (def) => place(range, def))
+    : place(range, { type: type ?? 'column', series: [] }))
   return id
 }
 
@@ -186,8 +207,8 @@ export async function insertPicture(): Promise<void> {
   selectAndShow(sheetId, id, 'image', 'pictureFormat')
 }
 
-export function openChartDialog(sheetId: string, chartId: string | undefined, page: 'type' | 'design' | 'data' = 'type'): void {
-  useUi.getState().openDialog({ type: 'chart', sheetId, chartId, page } as never)
+export function openChartDialog(sheetId: string, chartId: string | undefined, page: 'type' | 'data' = 'type'): void {
+  useUi.getState().openDialog({ type: 'chart', sheetId, chartId, page })
 }
 
 /** The selected chart (on the active sheet) or null. */
@@ -205,7 +226,6 @@ export function updateSelectedChart(patch: Partial<ChartDef>, label: string): vo
   withChart((sheetId, chart) => objects.updateChart(doc().wb, sheetId, chart.id, patch, { label }))
 }
 
-/** Rebuild a chart's series from a range ("Select Data", "Switch Row/Column"). */
 /**
  * A chart with its series rebuilt from a data-range reference (Select Data / Switch Row/Column).
  * Returns the error text when the range is unusable. Pure apart from reading the workbook.
@@ -220,8 +240,8 @@ export function chartWithRange(wb: ReturnType<typeof doc>['wb'], hostSheetId: st
 
 function withSeries(chart: ChartDef, def: ReturnType<typeof chartFromRange>): ChartDef | string {
   if (!def.series.length) return 'That range has no data to plot.'
-  // Keep per-series colours/types the user chose where the count matches.
-  const series = def.series.map((s, i) => ({ ...s, ...(chart.series[i]?.color ? { color: chart.series[i].color } : {}), ...(chart.type === 'combo' && chart.series[i]?.chartType ? { chartType: chart.series[i].chartType } : {}) }))
+  // The formatting of the series stays, by position.
+  const series = keepLooks(chart.series, def.series).map((s, i) => (chart.type === 'combo' && chart.series[i]?.chartType ? { ...s, chartType: chart.series[i].chartType, ...(chart.series[i].secondaryAxis ? { secondaryAxis: true } : {}) } : s))
   return { ...chart, series }
 }
 
@@ -278,52 +298,30 @@ export const CHART_TYPE_LABELS: Record<ChartType, string> = {
   funnel: 'Funnel'
 }
 
-/** Chart › Change Chart Type submenu items. */
-export function chartTypeMenu(apply: (type: ChartType, stacked?: ChartDef['stacked']) => void): MenuItem[] {
-  const v = (label: string, type: ChartType, stacked?: ChartDef['stacked']): MenuItem => ({ label, action: () => apply(type, stacked) })
-  return [
-    { label: 'Column', submenu: [v('Clustered Column', 'column', 'none'), v('Stacked Column', 'column', 'stacked'), v('100% Stacked Column', 'column', 'percent')] },
-    { label: 'Bar', submenu: [v('Clustered Bar', 'bar', 'none'), v('Stacked Bar', 'bar', 'stacked'), v('100% Stacked Bar', 'bar', 'percent')] },
-    { label: 'Line', submenu: [v('Line', 'line', 'none'), v('Stacked Line', 'line', 'stacked'), v('100% Stacked Line', 'line', 'percent')] },
-    { label: 'Area', submenu: [v('Area', 'area', 'none'), v('Stacked Area', 'area', 'stacked'), v('100% Stacked Area', 'area', 'percent')] },
-    v('Pie', 'pie'),
-    v('Doughnut', 'doughnut'),
-    v('X Y (Scatter)', 'scatter'),
-    v('Bubble', 'bubble'),
-    v('Radar', 'radar'),
-    v('Stock (High-Low-Close)', 'stock'),
-    v('Combo (Column – Line)', 'combo')
-  ]
+/** Every subtype by group, as menu items. */
+export function chartTypeMenu(apply: (variant: string) => void, groups: readonly VariantGroup[] = VARIANT_GROUPS, refused?: ReadonlySet<ChartType>): MenuItem[] {
+  return groups.flatMap((g): MenuItem[] => {
+    const list = VARIANTS.filter((v) => v.group === g && !refused?.has(v.type)).map((v): MenuItem => ({ label: v.label, action: () => apply(v.id) }))
+    return !list.length ? [] : list.length === 1 ? list : [{ label: g, submenu: list }]
+  })
 }
 
-function applyType(sheetId: string, chart: ChartDef, type: ChartType, stacked?: ChartDef['stacked']): void {
+function applyVariant(sheetId: string, chart: ChartDef, v: ReturnType<typeof plainVariant>): void {
   const { wb } = doc()
-  const patch: Partial<ChartDef> = { type, stacked: stacked ?? 'none' }
-  const wasXY = chart.type === 'scatter' || chart.type === 'bubble'
-  const isXY = type === 'scatter' || type === 'bubble'
-  const range = chartDataRange(chart)
-  // Scatter/bubble read their data differently (X column); rebuild series from the same block.
-  const src = range ? (range.sheet ? wb.getSheetByName(range.sheet) : wb.getSheet(sheetId)) : undefined
-  const commit = () => { if (doc().wb === wb) objects.updateChart(wb, sheetId, chart.id, patch, { label: 'Change chart type' }) }
-  if ((wasXY !== isXY || type === 'combo' || type === 'bubble') && range) {
-    if (!src) return commit()
-    // Series rebuilt from the whole block (on the host when it runs), never a hydrated sample.
-    void after(chartDef(wb, src, range.range, type, { byColumns: seriesByColumns(chart) }), (def) => { patch.series = def.series; commit() })
-    return
-  }
-  if (type !== 'combo') patch.series = chart.series.map((s) => ({ ...s, chartType: undefined }))
-  commit()
+  // Series that are laid out differently are rebuilt from the whole block (on the host when it runs), never a hydrated sample.
+  void after(retype(wb, sheetId, chart, v), (patch) => { if (doc().wb === wb) objects.updateChart(wb, sheetId, chart.id, patch, { label: 'Change chart type' }) })
 }
 
 export function changeSelectedChartType(type: ChartType, stacked?: ChartDef['stacked']): void {
-  withChart((sheetId, chart) => applyType(sheetId, chart, type, stacked))
+  withChart((sheetId, chart) => applyVariant(sheetId, chart, plainVariant(type, stacked)))
 }
 
 /** Right-click menu for a chart / picture. */
 export function objectMenu(sheetId: string, id: string, kind: 'chart' | 'image'): MenuItem[] {
   const { wb } = doc()
   const ord = (label: string, action: objectTypes.ZOrderAction): MenuItem => ({ label, action: () => objects.reorderObject(wb, sheetId, id, action) })
-  const items: MenuItem[] = [
+  const onSheet = !wb.getSheet(sheetId)?.props.chartSheet
+  const items: MenuItem[] = !onSheet ? [] : [
     { label: 'Cut', shortcut: 'Mod+X', action: () => copyObject(sheetId, id, true) },
     { label: 'Copy', shortcut: 'Mod+C', action: () => copyObject(sheetId, id, false) },
     { label: 'Duplicate', shortcut: 'Mod+D', action: () => duplicate(sheetId, id) },
@@ -337,12 +335,26 @@ export function objectMenu(sheetId: string, id: string, kind: 'chart' | 'image')
   if (kind === 'chart') {
     const chart = wb.getSheet(sheetId)?.props.charts.find((c) => c.id === id)
     if (chart) {
-      items.push(
-        { separator: true },
-        { label: 'Change Chart Type', submenu: chartTypeMenu((t, s) => applyType(sheetId, chart, t, s)) },
+      const cur = currentChart(), el = cur?.chart.id === id ? cur.element : 'area', shown = shownChart(id), e = parseElement(el)
+      const name = el === 'area' ? 'Chart Area' : elementName(chart, el, shown?.data)
+      const series = ['series', 'point', 'labels', 'label', 'trend', 'error'].includes(e.kind) ? e.series : undefined
+      const more: MenuItem[] = [
+        ...(el !== 'area' ? [{ label: `Delete ${name}`, command: 'chart.deleteElement' }, { label: 'Reset to Match Style', command: 'chart.reset' }] : []),
+        ...(el === 'title' || e.kind === 'axisTitle' ? [{ label: 'Edit Text', action: () => useCharts.setState({ typing: el }) }] : []),
+        { label: series === undefined ? 'Add Chart Element' : 'Add to Series', submenu: elementGroups(chart, shown, series, editChart, openFormat).filter((g) => series === undefined || ['labels', 'error', 'trend'].includes(g.id)).map((g) => ({ label: g.label, submenu: g.items })) },
+        { label: 'Change Chart Type…', action: () => openChartDialog(sheetId, id, 'type') },
         { label: 'Select Data…', action: () => openChartDialog(sheetId, id, 'data') },
-        { label: 'Format Chart…', action: () => openChartDialog(sheetId, id, 'design') }
-      )
+        { separator: true },
+        { label: 'Move Chart…', command: 'chart.move' },
+        { label: 'Copy as Picture', command: 'chart.copyPicture' },
+        { label: 'Save as Picture…', command: 'chart.savePicture' },
+        { label: 'Save as Template…', command: 'chart.saveTemplate' },
+        { separator: true },
+        { label: `Format ${name}…`, shortcut: 'Mod+1', action: () => openFormat(el) }
+      ]
+      // An element of the chart was clicked: what can be done with it comes first.
+      if (el !== 'area') items.unshift(...more, { separator: true })
+      else items.push(...(items.length ? [{ separator: true } as MenuItem] : []), ...more)
     }
   } else {
     items.push({ separator: true }, { label: 'Reset Picture Size', action: () => void resetPictureSize(sheetId, id) })
@@ -459,20 +471,27 @@ export function objectKeyDown(e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlK
     e.preventDefault()
     e.stopPropagation()
   }
+  const cur = kind === 'chart' ? currentChart() : null, inside = !!cur && cur.element !== 'area'
+  const chartSheet = !!wb.getSheet(sheetId)?.props.chartSheet
   if (e.key === 'Delete' || e.key === 'Backspace') {
     stop()
+    if (inside) { deleteSelectedElement(); return true }
+    if (chartSheet) return true
     objects.deleteObjects(wb, sheetId, [id])
     focusGrid()
     return false
   }
   if (e.key === 'Escape') {
     stop()
+    if (inside) { selectElement('area'); return true }
+    if (chartSheet) return true
     useObjects.getState().select(null)
     focusGrid()
     return false
   }
   if (e.key.startsWith('Arrow')) {
     stop()
+    if (cur && (inside || chartSheet)) { if (!inside) selectElement('plot'); else stepElement(e.key as 'ArrowUp'); return true }
     const step = mod ? 1 : 8
     const d = { ArrowUp: [0, -step], ArrowDown: [0, step], ArrowLeft: [-step, 0], ArrowRight: [step, 0] }[e.key] ?? [0, 0]
     const anchor = offsetAnchor(sheetId, id, d[0], d[1])
@@ -480,6 +499,15 @@ export function objectKeyDown(e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlK
     return true
   }
   const k = e.key.toLowerCase()
+  if (cur && mod && !e.altKey && !e.shiftKey && k === '1') {
+    stop()
+    openFormat()
+    return true
+  }
+  if (chartSheet && (e.key === 'Tab' || (mod && !e.altKey && (k === 'd' || k === 'x' || k === 'v')))) {
+    stop()
+    return true
+  }
   if (mod && !e.altKey && k === 'd') {
     stop()
     duplicate(sheetId, id)
@@ -503,7 +531,9 @@ export function objectKeyDown(e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlK
   }
   if (e.key === 'Enter' && kind === 'chart') {
     stop()
-    openChartDialog(sheetId, id, 'design')
+    const el = cur?.element ?? 'area'
+    if (el === 'title' || parseElement(el).kind === 'axisTitle') useCharts.setState({ typing: el })
+    else openFormat()
     return false
   }
   if (e.key === 'Tab') {
@@ -544,26 +574,25 @@ export function registerObjectActions(): void {
   const hasSpark = () => selectedSparklineGroups().length > 0
   const sel = () => selectedObject()
   register([
-    { id: 'insert.chart', label: 'Insert Chart…', run: () => useUi.getState().openDialog({ type: 'chart', sheetId: doc().sheetId, page: 'type' } as never), shortcut: 'Alt+F1' },
+    { id: 'insert.chart', label: 'Insert Chart…', run: () => openChartDialog(doc().sheetId, undefined) },
     {
       id: 'insert.chartType',
       label: 'Insert Chart',
       run: (arg) => {
-        const a = (typeof arg === 'string' ? { type: arg } : arg ?? {}) as { type?: ChartType; stacked?: ChartDef['stacked'] }
-        insertChart({ type: a.type, stacked: a.stacked })
+        const a = (typeof arg === 'string' ? { type: arg } : arg ?? {}) as Pick<InsertChartOptions, 'type' | 'stacked' | 'variant' | 'template'>
+        insertChart({ type: a.type, stacked: a.stacked, variant: a.variant, template: a.template })
       }
     },
-    { id: 'insert.recommendedChart', label: 'Recommended Charts', run: () => void insertChart({}) },
+    { id: 'insert.recommendedChart', label: 'Recommended Charts', run: () => void insertChart({}), shortcut: 'Alt+F1' },
     { id: 'insert.picture', label: 'Pictures', run: () => insertPicture() },
     { id: 'insert.sparkline', label: 'Sparklines', run: (arg) => useUi.getState().openDialog({ type: 'sparklines', sparkType: (arg as SparklineType) ?? 'line' } as never) },
     // chart design
     { id: 'chart.changeType', label: 'Change Chart Type', run: () => withChart((sid, c) => openChartDialog(sid, c.id, 'type')), enabled: hasChart },
     { id: 'chart.selectData', label: 'Select Data', run: () => withChart((sid, c) => openChartDialog(sid, c.id, 'data')), enabled: hasChart },
-    { id: 'chart.format', label: 'Format Chart', run: () => withChart((sid, c) => openChartDialog(sid, c.id, 'design')), enabled: hasChart },
     {
       id: 'chart.switchRowCol',
       label: 'Switch Row/Column',
-      enabled: hasChart,
+      enabled: () => !!selectedChart() && !selectedChart()!.chart.pivot,
       run: () =>
         withChart((sid, c) => {
           const text = chartRangeText(c)
@@ -583,8 +612,8 @@ export function registerObjectActions(): void {
     { id: 'chart.palette', label: 'Change Colors', enabled: hasChart, run: (arg) => withChart((_s, c) => updateSelectedChart({ palette: String(arg), series: c.series.map((s) => ({ ...s, color: undefined })) }, 'Change colors')) },
     { id: 'chart.type', label: 'Chart Type', enabled: hasChart, run: (arg) => { const a = arg as { type: ChartType; stacked?: ChartDef['stacked'] }; changeSelectedChartType(a.type, a.stacked) } },
     // objects
-    { id: 'object.delete', label: 'Delete', enabled: hasObject, run: () => { const s = sel(); if (s) objects.deleteObjects(doc().wb, s.sheetId, [s.id]); focusGrid() } },
-    { id: 'object.duplicate', label: 'Duplicate', enabled: hasObject, run: () => { const s = sel(); if (s) duplicate(s.sheetId, s.id) } },
+    { id: 'object.delete', label: 'Delete', enabled: () => hasObject() && !doc().sheet.props.chartSheet, run: () => { const s = sel(); if (s) objects.deleteObjects(doc().wb, s.sheetId, [s.id]); focusGrid() } },
+    { id: 'object.duplicate', label: 'Duplicate', enabled: () => hasObject() && !doc().sheet.props.chartSheet, run: () => { const s = sel(); if (s) duplicate(s.sheetId, s.id) } },
     { id: 'object.order', label: 'Arrange', enabled: hasObject, run: (arg) => { const s = sel(); if (s) objects.reorderObject(doc().wb, s.sheetId, s.id, arg as objectTypes.ZOrderAction) } },
     { id: 'picture.resetSize', label: 'Reset Picture Size', enabled: () => sel()?.kind === 'image', run: () => { const s = sel(); if (s) void resetPictureSize(s.sheetId, s.id) } },
     // sparklines
@@ -595,6 +624,7 @@ export function registerObjectActions(): void {
     { id: 'sparkline.axis', label: 'Axis', enabled: hasSpark, run: (arg) => sparkPatch(arg === 'group' ? { minAxis: 'group', maxAxis: 'group' } : { minAxis: 'individual', maxAxis: 'individual' }, 'Sparkline axis') },
     { id: 'sparkline.clear', label: 'Clear Sparklines', enabled: hasSpark, run: (arg) => { const { wb, sheetId, sel: s } = doc(); wb.transact('Clear sparklines', () => { for (const r of s.ranges) clearSparklines(wb, sheetId, r, arg === 'group') }) } }
   ])
+  registerChartActions()
   // Shared edit commands (keyboard, ribbon, context menus, native menu incl. macOS menu-consumed
   // shortcuts) act on the selected object / object clipboard first, then fall back to cells.
   const wrap = (id: string, handle: (arg: unknown) => boolean | Promise<boolean>, active: () => boolean) => {
@@ -615,6 +645,6 @@ export function registerObjectActions(): void {
   wrap('edit.copy', () => { const o = sel1(); return !!o && copyObject(o.sheetId, o.id, false) }, () => !!sel1())
   wrap('edit.cut', () => { const o = sel1(); if (!o) return false; const ok = copyObject(o.sheetId, o.id, true); focusGrid(); return ok }, () => !!sel1())
   wrap('edit.paste', async () => (await objectClipboardCurrent()) && pasteObject(), () => !!useObjects.getState().clipboard)
-  wrap('edit.delete', () => { const o = sel1(); if (!o) return false; objects.deleteObjects(doc().wb, o.sheetId, [o.id]); focusGrid(); return true }, () => !!sel1())
+  wrap('edit.delete', () => { const o = sel1(); if (!o) return false; if (deleteSelectedElement()) return true; objects.deleteObjects(doc().wb, o.sheetId, [o.id]); focusGrid(); return true }, () => !!sel1())
   wrap('edit.fillDown', () => { const o = sel1(); if (!o) return false; duplicate(o.sheetId, o.id); return true }, () => !!sel1())
 }

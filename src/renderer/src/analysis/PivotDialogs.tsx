@@ -4,7 +4,9 @@
  */
 import { useMemo, useState } from 'react'
 import { formatRange, parseSheetRange, quoteSheetName, type RangeAddress } from '@core/model/address'
-import { cmd } from '../host/cmd'
+import { chartsCmd, cmd } from '../host/cmd'
+import { newId } from '@core/model/workbook'
+import { useObjects } from '../objects/state'
 import { after, docCall, docQuery, type Maybe } from '../host/route'
 import type * as cmdTypes from '@core/commands'
 import { AGG_LABELS, valueFieldName } from '@core/pivot/compute'
@@ -65,7 +67,7 @@ function parseRef(text: string): { sheetId: string; range: RangeAddress } | null
   return sheet ? { sheetId: sheet.id, range: p.range } : null
 }
 
-export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.Element {
+export function PivotCreateDialog({ pivotId, chart }: { pivotId?: string; chart?: boolean }): React.JSX.Element {
   const editing = pivotId ? cmd.findPivot(useDoc.getState().workbook, pivotId) : null
   const { value: guess, pending } = useDocValue(() => (editing ? sourceText(editing.pivot.source) : defaultSource()), [], '')
   const [typed, setSource] = useState<string | null>(null)
@@ -106,20 +108,22 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
       }
     }
     try {
-      const made = await docCall(wb, 'cmd', 'createPivot', cmd.createPivot, [input])
+      const chartId = newId('chart')
+      const made = chart ? await docCall(wb, 'charts', 'createPivotChart', chartsCmd.createPivotChart, [input, { id: chartId }]) : await docCall(wb, 'cmd', 'createPivot', cmd.createPivot, [input])
       rememberPivot(made.sheetId, made.pivot.id)
       useDoc.getState().setActiveSheet(made.sheetId)
       const at = made.pivot.location
       selectRange({ start: at, end: at }, at)
       useAnalysis.setState({ fieldListHidden: false })
       useUi.getState().set({ ribbonTab: 'pivotAnalyze' })
+      if (chart) useObjects.getState().select({ sheetId: made.sheetId, id: chartId, kind: 'chart' })
     } catch (e) {
       void ui.showMessage('Mythra Ledger', e instanceof Error ? e.message : String(e))
     }
   }
   return (
     <Modal
-      title={editing ? 'Change PivotTable Data Source' : 'Create PivotTable'}
+      title={editing ? 'Change PivotTable Data Source' : chart ? 'Create PivotChart' : 'Create PivotTable'}
       width={470}
       onOk={() => {
         void ok()
@@ -133,7 +137,7 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
         </Field>
         {!editing && (
           <>
-            <div className="pv-section">Choose where you want the PivotTable to be placed</div>
+            <div className="pv-section">Choose where you want the PivotTable {chart ? 'and its chart ' : ''}to be placed</div>
             <label className="check">
               <input type="radio" name="pv-where" checked={where === 'new'} onChange={() => setWhere('new')} /> New Worksheet
             </label>

@@ -52,6 +52,10 @@ const signed = (f: Record<string, string | Uint8Array>) => {
   f['_xmlsignatures/origin.sigs'] = ''
 }
 
+const in3d = (f: Record<string, string | Uint8Array>) => {
+  f['xl/charts/chart1.xml'] = (f['xl/charts/chart1.xml'] as string).replace('<c:plotArea>', '<c:view3D><c:rotX val="15"/><c:rotY val="20"/></c:view3D><c:plotArea>').replaceAll('c:barChart>', 'c:bar3DChart>')
+}
+
 beforeEach(() => {
   files.clear()
   written = 0
@@ -91,7 +95,7 @@ describe('files with preserved content', { timeout: 60_000 }, () => {
   })
 
   it('asks before the first save that removes something, and not again', async () => {
-    await open('/x/Book.xlsx', await fixture())
+    await open('/x/Book.xlsx', await fixture({ edit: in3d }))
     await change(() => cmd.deleteSheet(useDoc.getState().workbook, sheetId('Report')))
     command('file.save')
     const d = await answer('Cancel')
@@ -114,12 +118,21 @@ describe('files with preserved content', { timeout: 60_000 }, () => {
     await until(() => saves() === 2, 'second save')
     expect(dialog()).toBeNull()
 
-    // Another kind of loss is news.
+    // An edited chart keeps its details, the 3-D view included: no question.
     const wb = useDoc.getState().workbook, chart = wb.getSheetByName('Data')!.props.charts[0]
     await change(() => objectsCmd.updateChart(wb, sheetId('Data'), chart.id, { title: 'Changed' }))
     command('file.save')
-    expect((await answer('Save Anyway')).message).not.toContain('Slicers')
     await until(() => saves() === 3, 'third save')
+    expect(dialog()).toBeNull()
+    expect([...(await Package.open(files.get('/x/Book - Copy.xlsx')!)).text.values()].filter((x) => /Changed.*view3D.*bar3DChart/s.test(x))).toHaveLength(1)
+
+    // Another kind of loss is news.
+    await change(() => objectsCmd.updateChart(wb, sheetId('Data'), chart.id, { type: 'doughnut' }))
+    command('file.save')
+    const lost = (await answer('Save Anyway')).message
+    expect(lost).toContain('3-D view')
+    expect(lost).not.toContain('Slicers')
+    await until(() => saves() === 4, 'fourth save')
   })
 
   it('shows a notice for a file that cannot be kept whole', async () => {

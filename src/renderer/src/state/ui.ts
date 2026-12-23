@@ -49,7 +49,9 @@ export type DialogState =
   | { type: 'unhideSheet' }
   | { type: 'message'; title: string; message: string; buttons?: string[]; onResult?: (button: string) => void }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }
-  | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'design' | 'data' }
+  | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'data' }
+  | { type: 'moveChart'; sheetId: string; chartId: string }
+  | { type: 'chartTemplate'; sheetId: string; chartId: string }
   | { type: 'sparklines'; sparkType: 'line' | 'column' | 'winLoss' }
   | { type: 'pageSetup'; tab?: 'page' | 'margins' | 'headerFooter' | 'sheet' }
   | { type: 'spelling' }
@@ -68,7 +70,7 @@ export type DialogState =
   | { type: 'createNames' }
   | { type: 'pasteName' }
   | { type: 'advancedFilter' }
-  | { type: 'pivotCreate'; pivotId?: string }
+  | { type: 'pivotCreate'; pivotId?: string; chart?: boolean }
   | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number; showAs?: string }
   | { type: 'pivot'; what: 'options' | 'field' | 'group' | 'calcField' | 'calcItem' | 'labelFilter' | 'valueFilter' | 'top10' | 'move' | 'pages'; sheetId: string; pivotId: string; field?: string }
 
@@ -130,7 +132,7 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'pictureFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
   /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
   hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */

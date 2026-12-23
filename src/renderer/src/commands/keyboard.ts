@@ -89,6 +89,8 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'F3', shift: true, command: 'insert.function' },
   { key: 'F3', mod: true, command: 'formulas.names' },
   { key: 'F11', shift: true, command: 'insert.sheet' },
+  { key: 'F11', command: 'insert.chartSheet' },
+  { key: 'F1', alt: true, command: 'insert.recommendedChart' },
   { key: 'F2', shift: true, command: 'insert.comment' },
   { key: 'PageDown', mod: true, command: 'sheet.next' },
   { key: 'PageUp', mod: true, command: 'sheet.prev' },

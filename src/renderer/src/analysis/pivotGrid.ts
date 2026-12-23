@@ -11,7 +11,7 @@ import { foldAt, foldRect, pivotButtonAt } from '../grid/pivotMarks'
 import { useDoc } from '../state/doc'
 import type { MenuItem } from '../state/ui'
 import { run } from '../commands/registry'
-import { activePivot, editPivot, placeAt, tryPivot, usePivotMenu } from './pivotCalls'
+import { cellPivot, editPivot, placeAt, tryPivot, usePivotMenu } from './pivotCalls'
 import { SHOW_AS } from './logic'
 
 const inRect = (r: { x: number; y: number; w: number; h: number }, x: number, y: number, m = 0) => x >= r.x - m && x <= r.x + r.w + m && y >= r.y - m && y <= r.y + r.h + m
@@ -72,7 +72,7 @@ export function pivotPart(p: PivotDef, row: number, col: number): Part {
 
 /** Double-click: show the rows behind a value, open or close a group. */
 export function pivotDoubleClick(sheet: Sheet, row: number, col: number): boolean {
-  const hit = activePivot()
+  const hit = cellPivot()
   if (!hit || !isModern(hit.pivot)) return false
   if (foldAt(sheet, row, col)) {
     toggle(sheet, row, col)
@@ -106,7 +106,7 @@ const AGG_MENU: PivotAggregation[] = ['sum', 'count', 'average', 'max', 'min', '
 
 /** Context menu of a report cell; null outside PivotTables the app can change. */
 export function pivotCellMenu(): MenuItem[] | null {
-  const hit = activePivot()
+  const hit = cellPivot()
   if (!hit) return null
   const p = hit.pivot
   const { active } = useDoc.getState().selection

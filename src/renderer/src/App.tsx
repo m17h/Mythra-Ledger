@@ -27,6 +27,7 @@ import { registerTableActions } from './tables/tableActions'
 import { registerAuditActions } from './audit/auditActions'
 import { installAuditTracking } from './audit/state'
 import { WatchWindow } from './audit/WatchWindow'
+import { ChartFormatPane } from './charts/FormatPane'
 import { PivotFieldsPane } from './analysis/PivotPane'
 import { RecoveryPane } from './recovery/RecoveryPane'
 import { getCommand, run, setErrorReporter } from './commands/registry'
@@ -204,6 +205,7 @@ export function App(): React.JSX.Element {
           <SheetTabs />
           <WatchWindow />
         </div>
+        <ChartFormatPane />
         <PivotFieldsPane />
         {claudeMounted && <ClaudeDock open={showClaude} />}
       </div>

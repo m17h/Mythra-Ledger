@@ -9,6 +9,7 @@ import { newId, type Workbook } from '../model/workbook'
 import type { Anchor } from '../charts/anchor'
 import { isNameRef, mapChartRefs } from '../charts/refs'
 import { followPivot, pivotPlot } from '../charts/pivotChart'
+import { variantById, variantPatch } from '../charts/variants'
 import type { PivotDef } from '../pivot/types'
 import type { CmdOpts } from './index'
 import { addChart } from './objects'
@@ -77,24 +78,38 @@ export function moveChart(wb: Workbook, sheetId: string, id: string, to: ChartDe
 /** What a chart type cannot show from a PivotTable, as in Excel. */
 export const PIVOT_CHART_TYPES_REFUSED: ReadonlySet<ChartDef['type']> = new Set(['scatter', 'bubble', 'stock', 'histogram', 'pareto', 'boxWhisker', 'waterfall', 'treemap', 'sunburst', 'funnel'])
 
+/** A new PivotChart: its type or subtype (charts/variants.ts), and any formatting. */
+export type PivotChartInput = Partial<Omit<ChartDef, 'series' | 'anchor' | 'pivot'>> & { variant?: string }
+
 /** Insert a chart that shows a PivotTable and follows its layout and filters. */
-export function addPivotChart(wb: Workbook, pivotSheetId: string, pivotId: string, chart: { type?: ChartDef['type']; stacked?: ChartDef['stacked']; title?: string; id?: string }, at: { sheetId: string; anchor: Anchor }, opts?: CmdOpts): string {
+export function addPivotChart(wb: Workbook, pivotSheetId: string, pivotId: string, chart: PivotChartInput, at: { sheetId: string; anchor: Anchor }, opts?: CmdOpts): string {
+  return addChart(wb, at.sheetId, { ...pivotChartDef(wb, pivotSheetId, pivotId, chart), id: chart.id, anchor: at.anchor }, { ...opts, label: opts?.label ?? 'Insert PivotChart' })
+}
+
+/** The definition of a chart of a PivotTable, without a place. */
+export function pivotChartDef(wb: Workbook, pivotSheetId: string, pivotId: string, chart: PivotChartInput): Omit<ChartDef, 'id' | 'anchor'> {
   const pivot = wb.getSheet(pivotSheetId)?.props.pivots?.find((p) => p.id === pivotId)
   if (!pivot) throw new Error('PivotTable not found.')
   const type = chart.type ?? 'column'
   if (PIVOT_CHART_TYPES_REFUSED.has(type)) throw new Error('This chart type cannot show a PivotTable. Choose a column, bar, line, area, pie, doughnut, radar or combo chart.')
-  const def = followPivot(wb, { id: '', anchor: at.anchor, type, series: [], pivot: { id: pivotId }, ...(chart.stacked && chart.stacked !== 'none' ? { stacked: chart.stacked } : {}), ...(chart.title !== undefined ? { title: chart.title } : {}) })
-  return addChart(wb, at.sheetId, { ...def, id: chart.id }, { ...opts, label: opts?.label ?? 'Insert PivotChart' })
+  const { variant, id: _id, ...own } = chart, look = variant && variantById(variant)
+  void _id
+  let def = followPivot(wb, { ...own, id: '', anchor: SHEET_ANCHOR, type, series: [], pivot: { id: pivotId } })
+  if (look && look.type === type) def = { ...def, ...variantPatch(look, def) }
+  const { id: _none, anchor: _at, ...rest } = def
+  void _none; void _at
+  return rest
 }
 
 /** Insert › PivotChart: an empty PivotTable (or one with fields) and its chart, one step. */
-export function createPivotChart(wb: Workbook, input: CreatePivotInput, chart: { type?: ChartDef['type']; stacked?: ChartDef['stacked']; id?: string; anchor?: Anchor }, opts?: CmdOpts): PivotLocation & { chartId: string } {
+export function createPivotChart(wb: Workbook, input: CreatePivotInput, chart: PivotChartInput & { anchor?: Anchor }, opts?: CmdOpts): PivotLocation & { chartId: string } {
   return wb.transact(opts?.label ?? 'Insert PivotChart', () => {
     const made = createPivot(wb, input)
     const at = made.pivot.location
     // Beside the table, as Excel does, with room for a few columns.
-    const anchor = chart.anchor ?? { from: { row: at.row, col: at.col + 5, dx: 0, dy: 0 }, to: { row: at.row + 15, col: at.col + 13, dx: 0, dy: 0 } }
-    return { ...made, chartId: addPivotChart(wb, made.sheetId, made.pivot.id, chart, { sheetId: made.sheetId, anchor }) }
+    const { anchor: wanted, ...look } = chart
+    const anchor = wanted ?? { from: { row: at.row, col: at.col + 5, dx: 0, dy: 0 }, to: { row: at.row + 15, col: at.col + 13, dx: 0, dy: 0 } }
+    return { ...made, chartId: addPivotChart(wb, made.sheetId, made.pivot.id, look, { sheetId: made.sheetId, anchor }) }
   }, o(opts))
 }
 

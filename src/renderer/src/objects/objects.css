@@ -1,16 +1,5 @@
-/* Drawing objects (charts, pictures) and in-cell sparklines. Colours come from theme variables
-   defined here on the layer itself, so any [data-theme] ancestor (dark mode) restyles them. */
-.objects-layer,
-.chart-preview,
-.chart-thumb {
-  --chart-bg: var(--grid-bg, #ffffff);
-  --chart-text: var(--grid-text, #000000);
-  --chart-muted: color-mix(in srgb, var(--grid-text, #000000) 68%, var(--grid-bg, #ffffff));
-  --chart-grid: color-mix(in srgb, var(--grid-text, #000000) 14%, var(--grid-bg, #ffffff));
-  --chart-axis: color-mix(in srgb, var(--grid-text, #000000) 32%, var(--grid-bg, #ffffff));
-  --chart-border: color-mix(in srgb, var(--grid-text, #000000) 22%, var(--grid-bg, #ffffff));
-}
-
+/* Drawing objects (charts, pictures) and in-cell sparklines. Charts and their colour
+   variables are styled in charts/charts.css. */
 .objects-layer { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
 .obj-pane { position: absolute; overflow: hidden; pointer-events: none; }
 .obj { position: absolute; pointer-events: auto; cursor: default; touch-action: none; }
@@ -39,25 +28,6 @@
 .h-w { left: 0; top: 50%; cursor: ew-resize; }
 .obj:not(.selected):hover { outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 
-/* Insert / Format Chart dialog */
-.chart-dialog { display: grid; grid-template-columns: 168px 1fr; gap: 12px; min-height: 360px; }
-.chart-types { display: flex; flex-direction: column; gap: 1px; overflow: auto; max-height: 420px; border-right: 1px solid var(--border); padding-right: 8px; }
-.chart-types button { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 0; border-radius: 4px; background: none; text-align: left; }
-.chart-types button:hover { background: var(--hover); }
-.chart-types button.active { background: var(--pressed); color: var(--accent-strong); font-weight: 600; }
-.chart-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.chart-variants { display: flex; gap: 6px; flex-wrap: wrap; }
-.chart-variant { padding: 2px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
-.chart-variant.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.chart-variant span { display: block; font-size: 11px; text-align: center; color: var(--text-muted); padding: 2px 0; }
-.chart-preview { border: 1px solid var(--border); border-radius: 4px; overflow: hidden; align-self: start; }
-.chart-thumb { display: block; pointer-events: none; }
-.chart-options { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; }
-.chart-options .wide { grid-column: 1 / -1; }
-.chart-dialog-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
-.chart-dialog-tabs button { padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
-.chart-dialog-tabs button.active { border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
-.chart-error { color: var(--danger); font-size: 12px; }
 .spark-dialog { display: flex; flex-direction: column; gap: 10px; }
 .ribbon-tab.contextual { color: var(--accent-strong); font-weight: 600; position: relative; }
 .ribbon-tab.contextual::before { content: ''; position: absolute; left: 4px; right: 4px; top: 0; height: 3px; border-radius: 0 0 2px 2px; background: var(--accent); opacity: 0.55; }

@@ -41,6 +41,7 @@ import { followArrow } from '../audit/auditActions'
 import { TotalsButton } from '../tables/TableTab'
 import { structuredRefs, withStructured } from '../tables/structuredEdit'
 import { growTables } from '../tables/growTables'
+import { ChartSheetView } from '../charts/ChartSheetView'
 import { ObjectLayer } from '../objects/ObjectLayer'
 import { Exit } from '../motion/Exit'
 import { Scrollbar } from './Scrollbar'
@@ -1027,6 +1028,7 @@ export function Grid(): React.JSX.Element {
       <Scrollbar orientation="vertical" size={paneH} extent={ext.maxY + paneH} pos={scrollState.y} onScroll={(p) => setScroll(scroll.current.x, p)} />
       <Scrollbar orientation="horizontal" size={paneW} extent={ext.maxX + paneW} pos={scrollState.x} onScroll={(p) => setScroll(p, scroll.current.y)} />
       <div className="scroll-corner" />
+      <ChartSheetView />
     </div>
   )
 }

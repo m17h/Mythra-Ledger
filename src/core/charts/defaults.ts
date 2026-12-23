@@ -30,3 +30,6 @@ export const PIE_TYPES: ReadonlySet<ChartType> = new Set(['pie', 'doughnut', 'pi
 export const WHITE_LABELS: ReadonlySet<ChartType> = new Set(['treemap', 'sunburst', 'funnel'])
 /** Types with a category (or x) and a value axis. */
 export const hasAxes = (t: ChartType): boolean => !PIE_TYPES.has(t) && t !== 'treemap' && t !== 'sunburst'
+/** Size of a chart that is a sheet of its own (pixels), as Excel makes it for a landscape page. */
+export const CHART_SHEET_W = 911
+export const CHART_SHEET_H = 660

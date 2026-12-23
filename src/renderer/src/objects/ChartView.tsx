@@ -3,11 +3,11 @@
  * SVG for screen, print and pictures (core/charts/svg.ts). Theme tokens map to CSS variables here
  * (styles in objects.css), so charts follow light/dark mode without re-rendering.
  */
-import { memo, useMemo } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import type { ChartDef } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import { resolveChartData, type ChartData } from '@core/charts/data'
-import { buildScene } from '@core/charts/scene'
+import { buildScene, type ChartScene } from '@core/charts/scene'
 import { shapesSvg } from '@core/charts/svg'
 import { useDocValue } from '../host/useDocValue'
 import { docQuery } from '../host/route'
@@ -29,6 +29,8 @@ export interface ChartViewProps {
   version: number
   /** Pre-resolved data (Insert Chart previews). */
   data?: ChartData
+  /** Called with every new picture (selection and tooltips need to know what is where). */
+  onScene?: (scene: ChartScene, data: ChartData) => void
 }
 
 export const ChartView = memo(function ChartView(p: ChartViewProps): React.JSX.Element {
@@ -39,6 +41,9 @@ export const ChartView = memo(function ChartView(p: ChartViewProps): React.JSX.E
     EMPTY_DATA
   )
   const scene = useMemo(() => buildScene(p.chart, data, Math.max(40, p.width), Math.max(30, p.height)), [p.chart, data, p.width, p.height])
+  const tell = useRef(p.onScene)
+  tell.current = p.onScene
+  useLayoutEffect(() => tell.current?.(scene, data), [scene]) // eslint-disable-line react-hooks/exhaustive-deps
   const inner = useMemo(() => ({ __html: shapesSvg(scene, true) }), [scene])
   return (
     <svg

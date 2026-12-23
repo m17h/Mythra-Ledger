@@ -13,6 +13,7 @@ import * as fillModule from '@core/commands/fill'
 import * as printModule from '@core/commands/print'
 import * as findModule from '@core/commands/findReplace'
 import * as objectsModule from '@core/commands/objects'
+import * as chartsModule from '@core/commands/charts'
 import * as sparklinesModule from '@core/commands/sparklines'
 import * as filterModule from '../filter/logic'
 import { PROBE, ViewWorkbook } from './viewWorkbook'
@@ -66,5 +67,6 @@ export const fillCmd = hostable('fill', fillModule)
 export const printCmd = hostable('print', printModule)
 export const findCmd = hostable('findReplace', findModule)
 export const objectsCmd = hostable('objects', objectsModule)
+export const chartsCmd = hostable('charts', chartsModule)
 export const sparklinesCmd = hostable('sparklines', sparklinesModule)
 export const filterCmd = hostable('filter', filterModule)

@@ -9,7 +9,7 @@ import { effectiveType, SECONDARY_TYPES, type ChartData } from './data'
 import { CHARTEX, hasAxes, isXY, PIE_TYPES } from './defaults'
 import { seriesLabels } from './labels'
 import type { ChartScene } from './scene'
-import type { AxisFormat, AxisId, ChartOptions, DataLabels, FillFormat, LayoutPoint, LineFormat, PointFormat, PointLabel, ShapeFormat, TextFormat } from './types'
+import type { AxisFormat, AxisId, ChartOptions, DataLabels, FillFormat, LabelPosition, LayoutPoint, LineFormat, PointFormat, PointLabel, ShapeFormat, TextFormat } from './types'
 
 export type ChartPatch = Partial<ChartDef>
 
@@ -341,4 +341,49 @@ export function resetElement(def: ChartDef, id: string): ChartPatch {
   const out: Record<string, unknown> = {}
   for (const k of Object.keys(next) as (keyof ChartDef)[]) if (next[k] !== def[k]) out[k] = next[k]
   return out
+}
+
+/** Where labels of a series can stand, in the order of Excel's list; empty = only one place. */
+export function labelPositions(def: ChartDef, k: number): LabelPosition[] {
+  const t = effectiveType(def, k), stacked = !!def.stacked && def.stacked !== 'none'
+  if (t === 'column' || t === 'bar') return stacked ? ['center', 'insideEnd', 'insideBase'] : ['center', 'insideEnd', 'insideBase', 'outsideEnd']
+  if (t === 'line' || t === 'scatter' || t === 'bubble' || t === 'stock') return ['above', 'below', 'left', 'right', 'center']
+  if (t === 'pie' || t === 'pieOfPie' || t === 'barOfPie') return ['bestFit', 'center', 'insideEnd', 'outsideEnd']
+  if (t === 'waterfall') return ['outsideEnd', 'insideEnd', 'center']
+  return []
+}
+
+/** Every element the chart has now, for the element box of the Format pane and tab. */
+export function listElements(def: ChartDef, scene: Pick<ChartScene, 'elements'> | undefined): string[] {
+  const has = new Set(scene?.elements.map((e) => e.id)), can = abilities(def), out = ['area', 'plot']
+  for (const id of ['title', 'legend']) if (has.has(id)) out.push(id)
+  for (const a of can.axes) {
+    const f = def.axes?.[a]
+    if (has.has(`axis:${a}`)) out.push(`axis:${a}`)
+    if (has.has(`axisTitle:${a}`)) out.push(`axisTitle:${a}`)
+    if (can.gridlines && !f?.hidden && (a === 'val' ? def.gridlines !== false : f?.majorGrid)) out.push(`grid:${a}`)
+    if (f?.minorGrid) out.push(`minorGrid:${a}`)
+  }
+  if (def.type === 'surface' && def.gridlines !== false) out.push('grid:val')
+  def.series.forEach((s, k) => {
+    out.push(`series:${k}`)
+    if (can.labels && seriesLabels(def, k)) out.push(`labels:${k}`)
+    if (can.trendlines) s.trendlines?.forEach((_, j) => out.push(`trend:${k}:${j}`))
+    if (can.errorBars) s.errorBars?.forEach((_, j) => out.push(`error:${k}:${j}`))
+  })
+  if (can.dropLines && def.dropLines) out.push('drop')
+  if (can.highLowLines && def.highLowLines) out.push('hilo')
+  if (can.upDownBars && def.upDownBars) out.push('upBars', 'downBars')
+  if (can.dataTable && def.dataTable) out.push('table')
+  return out
+}
+/** Is this element (still) part of the chart? */
+export function elementExists(def: ChartDef, id: string, scene: Pick<ChartScene, 'elements'> | undefined): boolean {
+  const e = parseElement(id), s = def.series[e.series ?? -1]
+  if (e.kind === 'point') return !!s
+  if (e.kind === 'label') return !!s && !pointOf(def, e.series!, e.index!)?.label?.hidden && (!!seriesLabels(def, e.series!) || !!pointOf(def, e.series!, e.index!)?.label)
+  if (e.kind === 'legendEntry') return listElements(def, scene).includes('legend') && !def.legendHidden?.includes(e.index!)
+  if (e.kind === 'trendLabel') return !!(s?.trendlines?.[e.index!]?.equation || s?.trendlines?.[e.index!]?.r2)
+  if (e.kind === 'units') return !!def.axes?.[e.axis!]?.displayUnits && def.axes[e.axis!]!.unitsLabel !== false
+  return listElements(def, scene).includes(id)
 }
