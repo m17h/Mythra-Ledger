@@ -62,6 +62,7 @@ export * from './dataTable'
 export * from './scenarios'
 export * from './places'
 export * from './solver'
+export * from './forecastSheet'
 
 export interface CmdOpts {
   origin?: ChangeOrigin

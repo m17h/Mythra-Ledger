@@ -1,0 +1,163 @@
+/** Data > Consolidate: one table out of several, by position or by the labels of rows and columns. */
+import { formatAddress, quoteSheetName, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
+import { isError, type CellValue } from '../model/types'
+import type { Sheet, Workbook } from '../model/workbook'
+import { average, product, stdev, sum } from '../engine/functions/stats'
+import { assertWholeArrays } from './arrays'
+import type { CmdOpts } from './index'
+import { hiddenOf, outlineLevels, setGroupCollapsed, setOutlineLevels } from './outline'
+import { parsePlaces, type Place } from './places'
+import { Report } from './report'
+import { SUBTOTAL_FUNCTIONS } from './subtotal'
+
+export interface ConsolidateOptions {
+  /** One of SUBTOTAL_FUNCTIONS' ids. */
+  fn: string
+  /** References, also to other sheets. */
+  refs: string[]
+  topLabels?: boolean
+  leftLabels?: boolean
+  /** Formulas that point at the sources, in outline groups, instead of values. */
+  link?: boolean
+}
+
+/** Worksheet functions for the linked results. */
+const FORMULA: Record<string, string> = { sum: 'SUM', count: 'COUNTA', average: 'AVERAGE', max: 'MAX', min: 'MIN', product: 'PRODUCT', countNums: 'COUNT', stdDev: 'STDEV', stdDevp: 'STDEVP', var: 'VAR', varp: 'VARP' }
+
+function total(fn: string, all: CellValue[]): CellValue {
+  const bad = all.find(isError)
+  if (fn === 'count') return all.filter((v) => v !== null).length || null
+  if (bad) return bad
+  const n = all.filter((v): v is number => typeof v === 'number')
+  if (!n.length) return null
+  const div: CellValue = { type: 'error', code: '#DIV/0!' }
+  switch (fn) {
+    case 'sum': return sum(n)
+    case 'countNums': return n.length
+    case 'average': return average(n)
+    case 'max': return n.reduce((a, b) => Math.max(a, b))
+    case 'min': return n.reduce((a, b) => Math.min(a, b))
+    case 'product': return product(n)
+    case 'stdDevp': return stdev(n, false)
+    case 'varp': return stdev(n, false) ** 2
+    default: return n.length < 2 ? div : fn === 'stdDev' ? stdev(n, true) : stdev(n, true) ** 2
+  }
+}
+
+interface Source {
+  sheet: Sheet
+  data: RangeAddress
+  /** Label (or position) of every data row and column. */
+  rows: string[]
+  cols: string[]
+}
+
+const MAX_CELLS = 2_000_000
+
+/** Puts the result at `at` and returns the range it fills. */
+export function consolidate(wb: Workbook, sheetId: string, at: CellAddress, o: ConsolidateOptions, opts?: CmdOpts): RangeAddress {
+  const sheet = wb.getSheet(sheetId)
+  if (!sheet) throw new Error('That sheet no longer exists.')
+  if (!FORMULA[o.fn] || !SUBTOTAL_FUNCTIONS.some((f) => f.id === o.fn)) throw new Error('Choose a function.')
+  const places: Place[] = []
+  for (const text of o.refs) {
+    const p = parsePlaces(wb, sheetId, text)
+    if (!p) throw new Error(`"${text}" is not a valid reference.`)
+    places.push(...p)
+  }
+  if (!places.length) throw new Error('Add at least one reference to consolidate.')
+
+  // Labels in order of first appearance; upper and lower case are the same.
+  const labels = { rows: new Map<string, CellValue>(), cols: new Map<string, CellValue>() }
+  const formats = new Map<string, string>()
+  const left = !!o.leftLabels, top = !!o.topLabels
+  let cells = 0
+  const sources = places.map((p): Source => {
+    const s = wb.getSheet(p.sheetId)!, used = s.cells.bounds()
+    const r = { start: { ...p.range.start }, end: { row: Math.min(p.range.end.row, Math.max(p.range.start.row, used?.end.row ?? 0)), col: Math.min(p.range.end.col, Math.max(p.range.start.col, used?.end.col ?? 0)) } }
+    const data = { start: { row: r.start.row + (top ? 1 : 0), col: r.start.col + (left ? 1 : 0) }, end: r.end }
+    if (data.start.row > data.end.row || data.start.col > data.end.col) throw new Error('A reference is too small: it needs data next to its labels.')
+    const size = rangeSize(data)
+    cells += size.rows * size.cols
+    if (cells > MAX_CELLS) throw new Error('That is too much data to consolidate at once.')
+    const take = (map: Map<string, CellValue>, v: CellValue | undefined, i: number) => {
+      const key = v === undefined ? `#${i}` : v === null ? '' : typeof v === 'object' ? v.code : String(v).trim().toLowerCase()
+      if (key !== '' && !map.has(key)) map.set(key, v ?? null)
+      return key
+    }
+    return {
+      sheet: s, data,
+      rows: Array.from({ length: size.rows }, (_, i) => take(labels.rows, left ? s.getValue(data.start.row + i, r.start.col) : undefined, i)),
+      cols: Array.from({ length: size.cols }, (_, i) => take(labels.cols, top ? s.getValue(r.start.row, data.start.col + i) : undefined, i))
+    }
+  })
+  const rowKeys = [...labels.rows.keys()], colKeys = [...labels.cols.keys()]
+  if (!rowKeys.length || !colKeys.length) throw new Error('No labels were found in the references.')
+
+  const sheetOf = (p: Place) => p.sheetId === sheetId
+  if (o.link && places.some(sheetOf)) throw new Error('Links to source data need the result on another sheet than the sources. Choose another sheet, or turn the links off.')
+
+  // Every source cell belongs to a row label and a column label.
+  const found = new Map<string, { src: Source; row: number; col: number }[]>()
+  for (const src of sources) src.rows.forEach((rk, i) => {
+    if (rk === '') return
+    src.cols.forEach((ck, j) => {
+      if (ck === '') return
+      const key = `${rk}\n${ck}`, row = src.data.start.row + i, col = src.data.start.col + j
+      const v = src.sheet.getValue(row, col)
+      if (v === null && !o.link) return
+      const f = wb.styles.get(src.sheet.styleIdAt(row, col)).numberFormat
+      if (f && f !== 'General' && !formats.has(ck)) formats.set(ck, f)
+      const l = found.get(key)
+      if (l) l.push({ src, row, col })
+      else found.set(key, [{ src, row, col }])
+    })
+  })
+
+  // With links: under each label the rows it comes from, then the line that sums them up.
+  const lead = (left ? 1 : 0) + (o.link && left ? 1 : 0)
+  const details = o.link ? rowKeys.map((rk) => sources.flatMap((src) => src.rows.flatMap((k, i) => (k === rk ? [{ src, row: src.data.start.row + i }] : [])))) : []
+  const height = (top ? 1 : 0) + rowKeys.length + details.reduce((n, d) => n + d.length, 0), width = lead + colKeys.length
+  const out: RangeAddress = { start: { ...at }, end: { row: at.row + height - 1, col: at.col + width - 1 } }
+  if (out.end.row >= 1_048_576 || out.end.col >= 16_384) throw new Error('The result does not fit on the sheet there.')
+  if (places.some((p) => p.sheetId === sheetId && rangesIntersect(p.range, out))) throw new Error('The result would overlap a source. Choose another place for it.')
+  assertWholeArrays(sheet, out)
+
+  wb.transact(opts?.label ?? 'Consolidate', () => {
+    const w = new Report(wb, sheetId, at)
+    if (top) colKeys.forEach((k, j) => w.put(0, lead + j, labels.cols.get(k) ?? null))
+    const levels = outlineLevels(sheet.props.rowGroups), groups: [number, number][] = []
+    let row = top ? 1 : 0
+    rowKeys.forEach((rk, i) => {
+      const first = row
+      for (const d of details[i] ?? []) {
+        if (left) w.put(row, 1, d.src.sheet.name)
+        colKeys.forEach((ck, j) => {
+          const cols = d.src.cols.flatMap((k, c) => (k === ck ? [d.src.data.start.col + c] : [])), name = quoteSheetName(d.src.sheet.name)
+          const f = formats.get(ck)
+          if (cols.length) w.put(row, lead + j, { formula: cols.map((c) => `${name}!${formatAddress({ row: d.row, col: c }, true, true)}`).join('+') }, f ? { numberFormat: f } : undefined, false)
+        })
+        levels.set(at.row + row, (levels.get(at.row + row) ?? 0) + 1)
+        row++
+      }
+      if (o.link) groups.push([at.row + first, at.row + row - 1])
+      if (left) w.put(row, 0, labels.rows.get(rk) ?? null)
+      colKeys.forEach((ck, j) => {
+        const f = formats.get(ck), style = f ? { numberFormat: f } : undefined, hits = found.get(`${rk}\n${ck}`)
+        if (!o.link) { w.put(row, lead + j, total(o.fn, (hits ?? []).map((h) => h.src.sheet.getValue(h.row, h.col))), style); return }
+        if (!hits) return
+        const col = at.col + lead + j, a = formatAddress({ row: at.row + first, col }), b = formatAddress({ row: at.row + row - 1, col })
+        w.put(row, lead + j, { formula: `${FORMULA[o.fn]}(${a === b ? a : `${a}:${b}`})` }, style)
+      })
+      row++
+    })
+    if (o.link) {
+      if (sheet.props.summaryAbove) wb.setSheetProp(sheetId, 'summaryAbove', undefined)
+      setOutlineLevels(wb, sheet, 'row', levels)
+      const wanted = new Set(groups.map(([a, b]) => `${a}:${b}`))
+      for (const g of [...(sheet.props.rowGroups ?? [])]) if (wanted.has(`${g.start}:${g.end}`) && !hiddenOf(sheet, 'row').has(g.start)) setGroupCollapsed(wb, sheetId, 'row', g, true, opts)
+    }
+    w.fit()
+  }, opts?.origin ?? 'user')
+  return out
+}
