@@ -15,6 +15,7 @@ import { exportLeanPackage } from './save/prepare'
 import { colorAttrs, drawingColor, schemeColor } from './colorXml'
 import { isPlainTheme, themeFromXml, themeToXml } from './themeXml'
 import { THEME1_XML } from './save/theme1'
+import { readCellStyles } from './readCellStyles'
 
 const lean = async (wb: Workbook): Promise<Uint8Array> => {
   const zip = new JSZip()
@@ -131,6 +132,16 @@ describe('formatting in files', { timeout: 60_000 }, () => {
       // Changing the theme here changes the file's own part, not the rest of it.
       expect(back.theme.name).toBe(DEFAULT_THEME.name)
     }
+  })
+
+  it('reads only the cell styles of a file, to merge them', async () => {
+    const wb = new Workbook()
+    cmd.createCellStyle(wb, { name: 'Mine', style: { font: { bold: true }, fill: { color: 'theme:accent3' } }, parts: ['font', 'fill'] })
+    const list = await readCellStyles(await lean(wb))
+    expect(list.find((s) => s.name === 'Mine')).toMatchObject({ style: { font: { bold: true }, fill: { color: 'theme:accent3' } }, parts: ['font', 'fill'] })
+    const other = new Workbook()
+    expect(cmd.mergeCellStyles(other, { cellStyles: list }, false)).toBe(1)
+    await expect(readCellStyles(new Uint8Array([1, 2, 3]))).rejects.toThrow('not an Excel workbook')
   })
 
   it('charts follow the theme', async () => {
