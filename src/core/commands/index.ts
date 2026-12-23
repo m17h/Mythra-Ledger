@@ -36,6 +36,8 @@ export * from './pivot'
 export * from './goalSeek'
 export * from './flashFill'
 export * from './tables'
+export * from './outline'
+export * from './subtotal'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
