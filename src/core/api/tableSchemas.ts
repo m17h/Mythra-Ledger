@@ -1,15 +1,11 @@
 /** Schemas of Claude's tools for tables, outlines and subtotals (spread into the registry in schemas.ts). */
 import { z } from 'zod'
+import { filterColumns } from './auditSchemas'
 
 const sheet = z.string().optional().describe('Sheet name; default active sheet')
 const range = z.string().describe('A1 range, optionally Sheet!A1:B2')
 const line = z.union([z.number().int().positive(), z.string()])
 
-export const filterColumns = z.record(z.string(), z.object({
-  values: z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
-  custom: z.array(z.object({ operator: z.string(), value: z.string() })).optional(),
-  top10: z.object({ top: z.boolean(), percent: z.boolean(), value: z.number() }).optional()
-}))
 /** On the write tools: take cells beside a table into it and fill calculated columns, as typing does. */
 export const expandTables = z.boolean().default(true)
 

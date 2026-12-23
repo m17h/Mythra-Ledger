@@ -8,6 +8,7 @@ import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { chartSchema, ruleSchema, validationSchema } from './definitions'
 import type { PivotDef } from '../pivot/types'
 import { applyAutoFilter } from '../commands/filter'
+import { advancedFilterTool, errorsTool, goToTool, pasteTool, sortKeysFrom, traceTool } from './auditTools'
 import { outlineTool, subtotalTool, tableTool } from './tableTools'
 
 export interface ToolContext {
@@ -22,8 +23,8 @@ export interface ToolContext {
 export type ToolResult = Record<string, unknown>
 const opts = { origin: 'claude' as const }
 const labels = new WeakMap<Workbook, Set<string>>()
-const reads = new Set(['get_workbook_overview', 'get_selection', 'read_range', 'find', 'evaluate_formula'])
-const outside = new Set([...reads, 'undo', 'redo', 'create_new_workbook', 'select_range', 'recalculate'])
+const reads = new Set(['get_workbook_overview', 'get_selection', 'read_range', 'find', 'evaluate_formula', 'trace_formula'])
+const outside = new Set([...reads, 'undo', 'redo', 'create_new_workbook', 'select_range', 'go_to_special', 'recalculate'])
 const CAP = 10000
 export function sheetFor(ctx: ToolContext, name?: string): Sheet {
   const s = name ? ctx.wb.getSheet(name) ?? ctx.wb.getSheetByName(name) : ctx.wb.getSheet(ctx.activeSheetId)
@@ -227,7 +228,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       return { message: `${a.action}: ${s.name}`, sheet: s.name }
     }
     case 'select_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (s.props.hidden) throw new Error('Unhide sheet first.'); ctx.setActiveSheet(s.id); ctx.setSelection({ active: r.start, ranges: [r] }); return { message: 'Selected range', sheet: s.name, range: formatRange(r) } }
-    case 'sort_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); const keys = a.keys.map(k => ({ col: index(k.column, 'col'), descending: k.descending })); if (keys.some(k => k.col < r.start.col || k.col > r.end.col)) throw new Error('Sort columns must lie within range.'); cmd.sortRange(wb, s.id, r, keys, a.hasHeader, opts); return { message: 'Sorted range', sheet: s.name, range: formatRange(r) } }
+    case 'sort_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); cmd.sortRange(wb, s.id, r, sortKeysFrom(r, a.keys, a.leftToRight), a.hasHeader, { ...opts, caseSensitive: a.caseSensitive, leftToRight: a.leftToRight, keepHidden: true }); return { message: 'Sorted range', sheet: s.name, range: formatRange(r) } }
     case 'set_autofilter': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([k, v]) => { const i = index(k, 'col'); if (i < r.start.col || i > r.end.col) throw new Error('Filter column outside range.'); return [i, v] })); if (a.enabled && s.props.tables.some(t => rangesIntersect(t.range, r))) throw new Error('This range belongs to a table: use the table tool with action filter.'); applyAutoFilter(wb, s.id, a.enabled ? { range: r, columns } : undefined, 'Filter', undefined, 'claude'); return { message: 'Updated autofilter' } }
     case 'find': case 'replace': {
       const a = name === 'find' ? toolRegistry.find.schema.parse(raw) : toolRegistry.replace.schema.parse(raw); const s0 = sheetFor(ctx, a.sheet)
@@ -263,6 +264,11 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'table': return tableTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'outline': return outlineTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'subtotal': return subtotalTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'trace_formula': return traceTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'check_errors': return errorsTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'go_to_special': return goToTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'paste_special': return pasteTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'advanced_filter': return advancedFilterTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'data_validation': case 'chart': {
       const a = toolRegistry[name].schema.parse(raw)
       const dest = 'range' in a && typeof a.range === 'string' ? target(ctx, a.range, a.sheet) : { s: sheetFor(ctx, a.sheet), r: undefined }
@@ -281,11 +287,21 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'defined_name': {
       const a = toolRegistry[name].schema.parse(raw); const scopeSheetId = a.sheetScoped ? sheetFor(ctx, a.sheet).id : undefined
       if (a.action === 'list') return { items: wb.names }
-      const n = need(a.name, 'name'); if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(n) || parseAddress(n) || /^[RC]$/i.test(n)) throw new Error('Invalid defined name.')
-      const existing = wb.names.find(x => x.name.toLowerCase() === n.toLowerCase() && x.scopeSheetId === scopeSheetId)
-      if (a.action === 'add' && existing) throw new Error('Name already exists.'); if (a.action !== 'add' && !existing) throw new Error('Name not found.')
-      const rest = wb.names.filter(x => x !== existing)
-      wb.setNames(a.action === 'remove' ? rest : [...rest, { name: n, formula: validateFormula(wb, need(a.formula, 'formula')), scopeSheetId }]); return { message: `${a.action}: ${n}` }
+      if (a.action === 'create_from_selection') {
+        const { s, r } = target(ctx, need(a.range, 'range'), a.sheet)
+        const from = a.from ? Object.fromEntries(a.from.map(e => [e, true])) : cmd.guessNameEdges(wb, s.id, r)
+        const created = cmd.createNamesFromSelection(wb, s.id, r, from, opts)
+        if (!created.length) throw new Error('No labels were found to make names of. Say in from where they are.')
+        return { message: `Created ${created.length} name(s)`, names: created }
+      }
+      const n = need(a.name, 'name').trim(); const existing = wb.names.find(x => x.name.toLowerCase() === n.toLowerCase() && x.scopeSheetId === scopeSheetId)
+      if (a.action === 'add' && existing) throw new Error('Name already exists.')
+      if (a.action === 'remove') { if (!existing) throw new Error('Name not found.'); cmd.deleteNames(wb, [existing], opts); return { message: `remove: ${n}` } }
+      if (a.action === 'update' && !existing) throw new Error('Name not found.')
+      const problem = cmd.nameProblem(wb, n, scopeSheetId, existing); if (problem) throw new Error(`Invalid defined name. ${problem}`)
+      if (existing) cmd.deleteNames(wb, [existing], opts)
+      cmd.defineName(wb, { name: n, formula: validateFormula(wb, need(a.formula, 'formula')), scopeSheetId, comment: a.comment ?? existing?.comment }, undefined, opts)
+      return { message: `${a.action}: ${n}` }
     }
     case 'comment': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); wb.setComment(s.id, r.start.row, r.start.col, a.text === undefined ? undefined : { text: a.text, author: a.author ?? 'Claude' }); return { message: 'Updated comment' } }
     case 'hyperlink': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (a.target && !/^(https?:|mailto:|#)/i.test(a.target)) throw new Error('Only http(s), mailto or internal links are supported.'); wb.setHyperlink(s.id, r.start.row, r.start.col, a.target ? { target: a.target, tooltip: a.tooltip } : undefined); return { message: 'Updated hyperlink' } }
