@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react'
 import { formatRange, parseSheetRange, quoteSheetName, type RangeAddress } from '@core/model/address'
 import { cmd } from '../host/cmd'
-import { docCall } from '../host/route'
+import { after, docCall, docQuery, type Maybe } from '../host/route'
 import type * as cmdTypes from '@core/commands'
 import { AGG_LABELS, valueFieldName } from '@core/pivot/compute'
 import type { PivotFieldInfo } from '@core/commands'
@@ -15,7 +15,6 @@ import { findTable } from '@core/model/tables'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { Field, Modal, closeDialog } from '../dialogs/Modal'
-import { dataRegion } from '../commands/actions'
 import { selectRange } from '../commands/nav'
 import { useDocValue } from '../host/useDocValue'
 import { useAnalysis } from './analysisActions'
@@ -29,16 +28,14 @@ function refText(sheetName: string, r: RangeAddress): string {
 }
 
 /** Source range for a new pivot: the table under the active cell, else the current region. */
-function defaultSource(): string {
+function defaultSource(): Maybe<string> {
   const doc = useDoc.getState()
   const sheet = doc.workbook.getSheet(doc.activeSheetId)!
   const a = doc.selection.active
   const t = sheet.props.tables.find((x) => a.row >= x.range.start.row && a.row <= x.range.end.row && a.col >= x.range.start.col && a.col <= x.range.end.col)
   if (t) return t.name
-  const sel = doc.selection.ranges[doc.selection.ranges.length - 1]
-  const multi = sel && (sel.start.row !== sel.end.row || sel.start.col !== sel.end.col)
-  const r = multi ? sel : dataRegion()
-  return r ? refText(sheet.name, r) : ''
+  // Asked where the document lives: this window may hold only part of the data.
+  return after(docQuery<RangeAddress | null>('dataRegion'), (r) => (r ? refText(sheet.name, r) : ''))
 }
 
 /** A source as typed: a table or defined name, else a range. */
@@ -70,17 +67,16 @@ function parseRef(text: string): { sheetId: string; range: RangeAddress } | null
 
 export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.Element {
   const editing = pivotId ? cmd.findPivot(useDoc.getState().workbook, pivotId) : null
-  const [source, setSource] = useState(() => {
-    if (!editing) return defaultSource()
-    return sourceText(editing.pivot.source)
-  })
+  const { value: guess, pending } = useDocValue(() => (editing ? sourceText(editing.pivot.source) : defaultSource()), [], '')
+  const [typed, setSource] = useState<string | null>(null)
+  const source = typed ?? guess
   const [where, setWhere] = useState<'new' | 'existing'>('new')
   const [location, setLocation] = useState('')
   const [error, setError] = useState('')
   const ok = async (): Promise<void> => {
     const ui = useUi.getState()
     const wb = useDoc.getState().workbook
-    const src = parseSource(source)
+    const src = parseSource(typed === null && pending ? await defaultSource() : source)
     if (!src) return setError('The reference isn’t valid. Type a range of data with column headings, a table name or a defined name.')
     if (editing) {
       rememberPivot(editing.sheetId, editing.pivot.id)

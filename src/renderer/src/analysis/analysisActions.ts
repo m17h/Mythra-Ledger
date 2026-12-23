@@ -18,7 +18,7 @@ import { cellRect, filterButtonRect } from '../grid/layout'
 import { foldAt, pivotButtonAt } from '../grid/pivotMarks'
 import type { PivotAggregation, PivotShowAs, PivotStyleOptions } from '@core/pivot/types'
 import { valueFieldName } from '@core/pivot/items'
-import { activePivot, changePivot, editPivot, fieldsOf, placeAt, report, selectedItems, tryPivot } from './pivotCalls'
+import { activePivot, changePivot, editPivot, fieldsOf, inTurn, placeAt, report, selectedItems, tryPivot } from './pivotCalls'
 import { openPivotMenu } from './pivotGrid'
 import { SHOW_AS } from './logic'
 
@@ -145,7 +145,10 @@ const canShape = canEdit
 type Define = (id: string, label: string, fn: (arg?: unknown) => void | Promise<void>, shortcut?: string, enabled?: () => boolean) => Parameters<typeof register>[0][number]
 
 function pivotCommands(D: Define): ReturnType<Define>[] {
-  const E = (id: string, label: string, fn: (hit: { sheetId: string; pivot: PivotDef }, arg?: unknown) => unknown, enabled = canEdit) => D(id, label, async (arg) => { const hit = activePivot(); if (hit) await fn(hit, arg) }, undefined, enabled)
+  const E = (id: string, label: string, fn: (hit: { sheetId: string; pivot: PivotDef }, arg?: unknown) => unknown, enabled = canEdit) => D(id, label, (arg) => inTurn(() => {
+    const hit = activePivot()
+    return hit && fn(hit, arg)
+  }), undefined, enabled)
   const dialog = (what: Extract<Parameters<ReturnType<typeof useUi.getState>['openDialog']>[0], { type: 'pivot' }>['what'], hit: { sheetId: string; pivot: PivotDef }, field?: string) => useUi.getState().openDialog({ type: 'pivot', what, sheetId: hit.sheetId, pivotId: hit.pivot.id, field })
   /** The row or column field a command is about: that of the active cell, else the first one. */
   const fieldHere = async (hit: { pivot: PivotDef }): Promise<string | undefined> => (await placeAt())?.field ?? (hit.pivot.rows[0] ?? hit.pivot.cols[0])?.field

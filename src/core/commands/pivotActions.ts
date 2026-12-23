@@ -4,6 +4,7 @@
  * made from it (details, one per filter item, the list of formulas). Each is one undo step.
  */
 import { type CellAddress, type RangeAddress } from '../model/address'
+import { formatValue } from '../format'
 import { Sheet } from '../model/sheet'
 import type { CellValue } from '../model/types'
 import { newId, type Workbook } from '../model/workbook'
@@ -369,7 +370,15 @@ export function showPivotDetails(wb: Workbook, sheetId: string, row: number, col
         wb.setCell(sheet.id, i + 1, c, styleId ? { value, styleId } : { value })
       }
     })
-    for (let c = 0; c < width; c++) wb.setColWidth(sheet.id, c, Math.max(sheet.colWidth(c), from.colWidth(src.range.start.col + c)))
+    // Wide enough for the header and the first rows as they are shown.
+    source.headers.forEach((h, c) => {
+      let chars = h.length + 3
+      for (let r = 0; r < Math.min(list.length, 200); r++) {
+        const cell = sheet.getCell(r + 1, c)
+        if (cell) chars = Math.max(chars, formatValue(cell.value, wb.styles.get(cell.styleId ?? 0).numberFormat ?? 'General').length + 1)
+      }
+      wb.setColWidth(sheet.id, c, Math.max(sheet.colWidth(c), Math.min(320, Math.ceil(chars * 7 + 7))))
+    })
     createTable(wb, sheet.id, { start: { row: 0, col: 0 }, end: { row: Math.max(1, list.length), col: width - 1 } }, { origin: opts?.origin })
     return sheet.id
   }, o(opts))

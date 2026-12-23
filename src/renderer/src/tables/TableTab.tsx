@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, Columns3, FunctionSquare, Group, ListCollapse, ListTree, Maximize2, Palette, Settings2, Shrink, SquareMinus, SquarePlus, Table, Trash2, Ungroup } from 'lucide-react'
-import { TABLE_STYLE_GROUPS, tableCellStyle, tableStyle, tableStyleLabel } from '@core/model/tableStyles'
+import { TABLE_STYLE_GROUPS, tableCellStyle, tableStyle, tableStyleLabel, type TableCellStyle } from '@core/model/tableStyles'
 import { tableAt } from '@core/model/tables'
 import { TOTALS_FUNCTIONS } from '@core/commands'
 import type { TableDef } from '@core/model/types'
@@ -36,9 +36,15 @@ export function StyleThumb({ name, options = PLAIN }: { name: string; options?: 
     const t = { ...options, range: { start: { row: 0, col: 0 }, end: { row: 4, col: 4 } } }
     return Array.from({ length: 25 }, (_, i) => (def ? tableCellStyle(def, t, Math.floor(i / 5), i % 5) : null))
   }, [name, options])
-  const W = 11, H = 8
+  return <StylePicture cells={cells} />
+}
+
+/** Painted cells in rows of 5, as a small picture. */
+export function StylePicture({ cells }: { cells: (TableCellStyle | null)[] }): React.JSX.Element {
+  const n = cells.length / 5
+  const W = 11, H = n > 5 ? 6 : 8
   return (
-    <svg className="ts-thumb" width={5 * W + 1} height={5 * H + 1} viewBox={`0 0 ${5 * W + 1} ${5 * H + 1}`} aria-hidden="true">
+    <svg className="ts-thumb" width={5 * W + 1} height={n * H + 1} viewBox={`0 0 ${5 * W + 1} ${n * H + 1}`} aria-hidden="true">
       <rect width="100%" height="100%" fill="#ffffff" />
       {cells.map((c, i) => c?.fill && <rect key={i} x={(i % 5) * W} y={Math.floor(i / 5) * H} width={W + 1} height={H + 1} fill={c.fill} />)}
       {cells.map((c, i) => {
@@ -50,7 +56,7 @@ export function StyleThumb({ name, options = PLAIN }: { name: string; options?: 
             {line('b', x, y + H, x + W, y + H, c?.bottom)}
             {line('l', x, y, x, y + H, c?.left)}
             {line('r', x + W, y, x + W, y + H, c?.right)}
-            <rect x={x + 3} y={y + 4} width={W - 5} height={1} fill={c?.color ?? '#000000'} />
+            <rect x={x + 3} y={y + H / 2} width={W - 5} height={1} fill={c?.color ?? '#000000'} />
           </g>
         )
       })}
@@ -58,9 +64,20 @@ export function StyleThumb({ name, options = PLAIN }: { name: string; options?: 
   )
 }
 
-function Gallery({ current, options, onPick, onPlaced }: { current?: string; options?: LookOptions; onPick: (name: string | null) => void; onPlaced?: (el: HTMLDivElement) => void }): React.JSX.Element {
+interface GalleryProps {
+  /** What the styles are for: "Table styles". */
+  title: string
+  groups: { label: string; names: string[] }[]
+  /** The style in use; undefined = none to clear. */
+  current?: string
+  nameOf: (name: string) => string
+  thumb: (name: string) => React.ReactNode
+  clear: string
+  onPick: (name: string | null) => void
+}
+
+function Gallery({ title, groups, current, nameOf, thumb, clear, onPick }: GalleryProps): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (ref.current) onPlaced?.(ref.current) }, [onPlaced])
   // Arrow keys move through the swatches (they lie in rows of 7).
   const onKey = (e: React.KeyboardEvent) => {
     const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 7, ArrowUp: -7 }[e.key]
@@ -72,43 +89,47 @@ function Gallery({ current, options, onPick, onPlaced }: { current?: string; opt
     next?.scrollIntoView({ block: 'nearest' })
   }
   return (
-    <div className="ts-gallery" role="dialog" aria-label="Table styles" ref={ref} onKeyDown={onKey}>
-      {TABLE_STYLE_GROUPS.map((g) => (
+    <div className="ts-gallery" role="dialog" aria-label={title} ref={ref} onKeyDown={onKey}>
+      {groups.map((g) => (
         <div key={g.label}>
           <div className="ts-title">{g.label}</div>
           <div className="ts-grid">
             {g.names.map((n) => (
-              <button key={n} className={`ts-item ${n === current ? 'active' : ''}`} title={tableStyleLabel(n)} aria-label={tableStyleLabel(n)} aria-pressed={n === current} onClick={() => onPick(n)}>
-                <StyleThumb name={n} options={options} />
+              <button key={n} className={`ts-item ${n === current ? 'active' : ''}`} title={nameOf(n)} aria-label={nameOf(n)} aria-pressed={n === current} onClick={() => onPick(n)}>
+                {thumb(n)}
               </button>
             ))}
           </div>
         </div>
       ))}
-      {current !== undefined && <button className="ts-clear" onClick={() => onPick(null)}>Clear (no table style)</button>}
+      {current !== undefined && <button className="ts-clear" onClick={() => onPick(null)}>{clear}</button>}
     </div>
   )
 }
 
 /** Large ribbon button that opens the gallery. `command` gets the chosen style's name. */
-export function StyleGalleryButton({ label, large, table, onPick }: { label: string; large?: boolean; table?: TableDef; onPick: (name: string | null) => void }): React.JSX.Element {
+export function GalleryButton({ label, large, disabled, ...gallery }: GalleryProps & { label: string; large?: boolean; disabled?: boolean }): React.JSX.Element {
   const ref = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const presence = usePresence(open)
   return (
     <>
-      <button ref={ref} className={`rb-btn rb-dropdown ${large ? 'rb-large' : ''}`} aria-label={label} aria-haspopup="dialog" aria-expanded={open} title={label} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>
+      <button ref={ref} className={`rb-btn rb-dropdown ${large ? 'rb-large' : ''}`} aria-label={label} aria-haspopup="dialog" aria-expanded={open} title={label} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>
         {large ? <Palette size={22} strokeWidth={1.75} /> : <Table size={16} strokeWidth={1.75} />}
         <span className="rb-label">{label}</span>
         <ChevronDown size={10} className="rb-caret" />
       </button>
       {presence.mounted && (
         <FloatingLayer anchor={ref} onClose={() => setOpen(false)} maxHeight={460} closing={presence.closing} onPlaced={() => document.querySelector<HTMLElement>('.ts-gallery .ts-item.active, .ts-gallery .ts-item')?.focus({ preventScroll: true })}>
-          <Gallery current={table ? (table.styleName ?? '') : undefined} options={table} onPick={(n) => { setOpen(false); onPick(n); focusGrid() }} />
+          <Gallery {...gallery} onPick={(n) => { setOpen(false); gallery.onPick(n); focusGrid() }} />
         </FloatingLayer>
       )}
     </>
   )
+}
+
+export function StyleGalleryButton({ label, large, table, onPick }: { label: string; large?: boolean; table?: TableDef; onPick: (name: string | null) => void }): React.JSX.Element {
+  return <GalleryButton label={label} large={large} title="Table styles" groups={TABLE_STYLE_GROUPS} current={table ? (table.styleName ?? '') : undefined} nameOf={tableStyleLabel} thumb={(n) => <StyleThumb name={n} options={table} />} clear="Clear (no table style)" onPick={onPick} />
 }
 
 /** Home > Format as Table: pick a style; outside a table the Create Table dialog follows. */

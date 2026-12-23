@@ -1,5 +1,6 @@
 /** Writes a PivotTable's report into its sheet. */
 import { MAX_COLS, MAX_ROWS, formatRange, rangeContains, rangesIntersect, type RangeAddress } from '../model/address'
+import { formatValue } from '../format'
 import type { CellStyle, CellValue } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import type { Sheet } from '../model/sheet'
@@ -253,14 +254,25 @@ export function renderPivot(wb: Workbook, sheetId: string, def: PivotDef, force:
 function fitColumns(wb: Workbook, sheet: Sheet, def: PivotDef, res: PivotResult): void {
   const text = (v: CellValue): number => (typeof v === 'number' ? Math.min(12, String(Math.round(v * 100) / 100).length + 2) : String(typeof v === 'object' && v ? v.code : v).length)
   const buttons = isModern(def)
+  const folds = buttons && def.options?.showButtons !== false
   for (let c = 0; c < res.cols; c++) {
     let chars = 0
+    // Formatted numbers: the longest and the most negative one stand for all.
+    let format: string | undefined
+    let high = 0, low = 0
     for (let r = 0; r < res.rows; r++) {
       const v = res.cells[r][c]
       if (v === null) continue
       const info = res.info[r][c]
-      chars = Math.max(chars, text(v) + (info?.indent ?? 0) * 2 + (buttons && info?.button ? 3 : 0))
+      if (buttons && typeof v === 'number' && info?.numberFormat) {
+        format = info.numberFormat
+        high = Math.max(high, v)
+        low = Math.min(low, v)
+      }
+      const group = folds && c < res.report.labelCols && r >= res.bodyRow && 'gc'.includes(res.report.rows[(r - res.bodyRow) * 3])
+      chars = Math.max(chars, text(v) + (info?.indent ?? 0) * 2 + (buttons && info?.button ? 3 : 0) + (group ? 2 : 0))
     }
+    if (format !== undefined) for (const v of [high, low]) chars = Math.max(chars, formatValue(v, format).length + 1)
     const want = Math.min(320, Math.ceil(chars * 7 + 14))
     const col = def.location.col + c
     if (want > sheet.colWidth(col) && !sheet.hiddenCols.has(col)) wb.setColWidth(sheet.id, col, want)

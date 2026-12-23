@@ -52,6 +52,14 @@ export function report(e: unknown): void {
 // (errors of the document host arrive as plain messages)
 const isConflict = (e: unknown) => e instanceof Error && /already data in/.test(e.message)
 
+let queue: Promise<void> | null = null
+/** Run `fn` after the changes before it: on the document host they take a moment, and a change is made from the definition they leave. */
+export function inTurn(fn: () => unknown): Promise<void> {
+  const mine: Promise<void> = (queue ? queue.then(fn) : new Promise((ok) => ok(fn()))).then(() => {}, report)
+  queue = mine
+  return mine.finally(() => { if (queue === mine) queue = null })
+}
+
 /** Run a change; when the report would cover data, ask and run it again with `force`. */
 export async function tryPivot<T>(run: (force: boolean) => Maybe<T>): Promise<T | undefined> {
   try {

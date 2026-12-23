@@ -85,7 +85,8 @@ export function tableLook(sheet: Sheet, window: RangeAddress, owner: object): Ta
     }
     if (!s) for (const { p, els } of pivots) {
       const st = pivotCellStyle(els, p, row, col)
-      if (st) { s = toCellStyle(st); break }
+      // Fills are chosen for black ink, also where the style names no colour.
+      if (st) { s = toCellStyle(st.fill && !st.color ? { ...st, color: BLACK } : st); break }
     }
     memo.set(k, s)
     return s

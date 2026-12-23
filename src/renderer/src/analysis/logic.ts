@@ -108,6 +108,31 @@ export function previewText(v: CellValue | CellValue[][] | undefined): string {
   return one(v)
 }
 
+/** The chip that stands for the value fields as a group (as Excel names it). */
+export const VALUES_CHIP = 'Σ Values'
+/** Position of the Values chip among the fields of `area`; -1 = not there. */
+export function valuesChipAt(p: Pick<PivotDef, 'values' | 'rows' | 'cols' | 'valuesOn' | 'valuesAt'>, area: Area): number {
+  if (p.values.length < 2 || (p.valuesOn ?? 'cols') !== area) return -1
+  return Math.min(p[area as 'rows'].length, Math.max(0, p.valuesAt ?? Infinity))
+}
+
+/** Move a field, or the Values chip, to place `at` of an area; places count the chip too. */
+export function placeChip(p: PivotDef, field: string, to: Area, at: number, from: Area | null, fromIndex: number, agg?: PivotValueField['agg']): Partial<PivotDef> | null {
+  if (field === VALUES_CHIP) {
+    if (to !== 'rows' && to !== 'cols') return null
+    const now = valuesChipAt(p, to)
+    return { valuesOn: to, valuesAt: now >= 0 && now < at ? at - 1 : at }
+  }
+  const chip = valuesChipAt(p, to)
+  const patch = placeField(p, field, to, chip >= 0 && at > chip ? at - 1 : at, from, fromIndex, agg)
+  // Fields put in or taken out before the chip move it along; at the end it stays at the end.
+  const area = p.valuesOn ?? 'cols'
+  const was = valuesChipAt(p, area)
+  if (was < 0 || (p.valuesAt === undefined && !(to === area && at <= was))) return patch
+  const before = p[area].slice(0, was).filter((f) => patch[area]!.includes(f) && f.field.toLowerCase() !== field.toLowerCase()).length
+  return { ...patch, valuesAt: before + (to === area && at <= was ? 1 : 0) }
+}
+
 /** Pure helpers (exported for tests): move/add/remove fields between areas. */
 export function removeFrom(p: PivotDef, area: Area, index: number): Partial<PivotDef> {
   const list = [...(p[area] as unknown[])]
