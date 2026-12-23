@@ -96,21 +96,10 @@ export interface PreservedStyles {
   root: Record<string, string>
   /** Font 0 (what "Normal" text uses), and what our writer makes of it. */
   font?: { raw: string; was: string }
-  /** cellStyleXfs entries with their font / fill / border / number format (code or built-in id) spelled out. */
-  styleXfs: { attrs: Record<string, string>; font: string; fill: string; border: string; format: string | number; kids: string }[]
-  cellStyles: string[]
   dxfs: string[]
   tableStyles?: string
   colors?: string
   ext?: string
-}
-
-/** Formatting of parts of a text, by the text itself (see CellStyle.rich). */
-export interface RichVariant {
-  /** Content of the <is>/<si> element: runs, phonetic text. */
-  xml: string
-  /** Cell font the runs were written over, as our writer puts it. */
-  font: string
 }
 
 export interface PreservedLoss {
@@ -130,7 +119,6 @@ export interface PreservedPackage {
   book: PreservedBook
   sheets: Map<string, PreservedSheet>
   styles?: PreservedStyles
-  rich: Map<string, RichVariant[]>
   /** Children of docProps/core.xml and app.xml the model has no field for. */
   core: string[]
   app: string[]

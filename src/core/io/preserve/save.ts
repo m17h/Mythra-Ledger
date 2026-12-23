@@ -11,6 +11,7 @@ import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, Image
 import { sheetObjects } from '../../commands/objects'
 import { chartAnchorXml, chartFingerprint, chartSpaceXml, CT_CHART, CT_DRAWING } from '../chartsXml'
 import { escapeXml, unescapeXml, unprefixMain } from '../ooxml'
+import { themeToXml } from '../themeXml'
 import { ruleFormulaToFile } from '../xlsx'
 import { Adjuster, History } from './changes'
 import { chartKey, idAttr } from './capture'
@@ -411,7 +412,8 @@ export class Keeper {
     if (!part) return undefined
     const rels: OutRel[] = []
     for (const r of part.rels) { const o = await this.out.relate(r, r.id, 'xl/theme/theme1.xml', { sheetId: '', adj: new Adjuster([]), copy: false }); if (o) rels.push(o) }
-    return { xml: await this.out.bytes(part.name), rels }
+    const bytes = await this.out.bytes(part.name), raw = new TextDecoder().decode(bytes), xml = themeToXml(this.wb.theme, raw)
+    return { xml: xml === raw ? bytes : new TextEncoder().encode(xml), rels }
   }
 }
 

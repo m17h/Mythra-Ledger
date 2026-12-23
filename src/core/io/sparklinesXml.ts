@@ -5,6 +5,7 @@
 import { formatRange, parseRange } from '../model/address'
 import { newId } from '../model/workbook'
 import type { SparklineGroup } from '../model/types'
+import { colorAttrs } from './colorXml'
 import { elements, escapeXml, unescapeXml } from './ooxml'
 
 export const SPARKLINE_EXT_URI = '{05C60535-1F16-4fd2-B633-F4F36F0B64E0}'
@@ -71,7 +72,6 @@ export function sparklinesFromXml(sheetXml: string, resolveColor: ColorResolver)
   return out
 }
 
-const argb = (hex: string) => 'FF' + hex.replace('#', '').slice(-6).toUpperCase()
 
 /** The <ext> element holding a sheet's sparkline groups (empty string when none). */
 export function sparklinesToXml(groups: SparklineGroup[] | undefined): string {
@@ -100,7 +100,7 @@ export function sparklinesToXml(groups: SparklineGroup[] | undefined): string {
       if (mn) attrs.push(mn)
       const colors = COLOR_TAGS.map(([key, tag]) => {
         const c = g[key] as string | undefined
-        return `<x14:${tag} rgb="${argb(c ?? (key === 'color' ? '#376092' : '#D00000'))}"/>`
+        return `<x14:${tag} ${colorAttrs(c ?? (key === 'color' ? '#376092' : '#D00000'))}/>`
       })
       colors.splice(2, 0, '<x14:colorAxis rgb="FF000000"/>')
       // Data that was deleted: Excel leaves the reference out, and calls a file with #REF! here damaged.

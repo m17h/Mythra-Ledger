@@ -12,6 +12,7 @@ import type { Sheet } from '../model/sheet'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 import { attributes, elements, escapeXml, unescapeXml } from './ooxml'
 import { decodeXString, encodeXString } from './strings'
+import { colorAttrs } from './colorXml'
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -27,13 +28,12 @@ const on = (v: string | undefined, dflt = false) => (v === undefined ? dflt : v 
 export type AddDxf = (dxf: string) => number
 export type DxfColors = (id: number, what: 'cell' | 'font' | 'sortFont') => string | null | undefined
 
-const rgb = (c: string) => `FF${c.replace('#', '').toUpperCase()}`
 /** Excel keeps the colour of a filter (font colours too) in the fill's foreground; a font SORT uses the font. */
 const dxfFor = (what: 'cell' | 'font' | 'sortFont', color: string | undefined) =>
   what === 'sortFont'
-    ? `<dxf><font>${color ? `<color rgb="${rgb(color)}"/>` : '<color auto="1"/>'}</font></dxf>`
+    ? `<dxf><font>${color ? `<color ${colorAttrs(color)}/>` : '<color auto="1"/>'}</font></dxf>`
     : color
-      ? `<dxf><fill><patternFill patternType="solid"><fgColor rgb="${rgb(color)}"/><bgColor rgb="FFFFFFFF"/></patternFill></fill></dxf>`
+      ? `<dxf><fill><patternFill patternType="solid"><fgColor ${colorAttrs(color)}/><bgColor rgb="FFFFFFFF"/></patternFill></fill></dxf>`
       : what === 'font'
         ? '<dxf><fill><patternFill patternType="solid"><fgColor auto="1"/><bgColor indexed="65"/></patternFill></fill></dxf>'
         : '<dxf><fill><patternFill patternType="none"><fgColor indexed="64"/><bgColor indexed="65"/></patternFill></fill></dxf>'

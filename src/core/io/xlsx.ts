@@ -8,7 +8,7 @@ import { MAX_COLS, cellKey, keyToAddress, formatAddress, formatRange, parseRange
 import { jsDateToSerial } from '../model/dates'
 import { BUILTIN_FORMATS } from '../format'
 import { isError, type CellValue, type CellStyle, type ConditionalFormatRule, type RowColGroup, type SheetProps } from '../model/types'
-import { openXml, forExcelJS, elements, escapeXml, unescapeXml, attributes } from './ooxml'
+import { openXml, unprefixMain, forExcelJS, elements, escapeXml, unescapeXml, attributes } from './ooxml'
 import { fileError } from './fileErrors'
 import { encodeXString, decodeXString, splitString } from './strings'
 import { decodeText, parseSharedStrings, runText } from './fast/xmlText'
@@ -17,11 +17,15 @@ import { readCentralDirectory } from './fast/zipReader'
 import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { mergeCharts, readSheetCharts, writeSheetCharts, type NativeChart } from './chartsXml'
 import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFrom, outlineRowSignature, snapshotCells, writeSheetData, type CellSnapshot, type NativeRow } from './sheetWriter'
-import type { RichTexts } from './preserve/richTexts'
-import { StyleSource, markRich } from './preserve/styles'
+import type { RichTexts } from './save/richTexts'
+import { StyleSource } from './preserve/styles'
+import { NO_BASE, attrColor, cellFill, defaultFontFrom, diagonalFlags, modelColor, modelFont, richStyleId, type StyleBase } from './styleParts'
+import { argb } from './colorXml'
+import { defaultFontXml, fullFont, type FontBase } from './save/styleXml'
+import { isOldDefault, sameTheme, themeFromXml, themeToXml } from './themeXml'
+import { DEFAULT_THEME, THEME_SLOTS, parseThemeRef } from '../model/theme'
 import { richInline, richSharedStrings } from './preserve/richSst'
 import type { Capture } from './preserve/capture'
-import type { RichVariant } from './preserve/types'
 import { hasRuns } from './fast/xmlText'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 import { outlineLevels } from '../model/outline'
@@ -62,36 +66,33 @@ export function copyNativeExtras(from: Sheet, to: Sheet): void {
 const clone = <T>(v: T): T => v === undefined ? v : JSON.parse(JSON.stringify(v))
 export const charsToPixels = (n: number): number => Math.trunc(n * 7 + 5)
 export const pixelsToChars = (n: number): number => Math.max(0, (n - 5) / 7)
-const argb = (s: string) => ({ argb: `FF${s.replace('#', '').slice(-6).toUpperCase()}` })
-const themes = ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '0563C1', '954F72']
-const indexedColors = '000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCCC 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333'.split(' ')
-function color(c: Xml, palette = themes): string | undefined {
+const excelColor = (c: string | undefined): Xml => {
   if (!c) return undefined
-  const hex = c.argb?.slice(-6) ?? palette[c.theme] ?? indexedColors[c.indexed] ?? (c.indexed === 64 || c.auto ? '000000' : undefined)
-  if (!hex) return undefined
-  if (!c.tint) return '#' + hex
-  return '#' + [0, 2, 4].map(i => {
-    const n = parseInt(hex.slice(i, i + 2), 16)
-    return Math.round(c.tint < 0 ? n * (1 + c.tint) : n + (255 - n) * c.tint).toString(16).padStart(2, '0')
-  }).join('')
+  const ref = parseThemeRef(c)
+  return ref ? { theme: THEME_SLOTS.indexOf(ref.slot), ...(ref.tint ? { tint: ref.tint } : {}) } : { argb: argb(c) }
 }
 
-export function fromExcelStyle(s: Xml, palette = themes): CellStyle {
+/** `base`: the theme and default font of the file. Differential formats have no default font. */
+export function fromExcelStyle(s: Xml, base: StyleBase = NO_BASE): CellStyle {
   if (!s) return {}
   const out: CellStyle = {}
   if (s.font) {
-    const { name, size, bold, italic, strike, vertAlign, underline } = s.font
-    out.font = { name, size, bold, italic, strike, vertAlign, underline: underline === true ? 'single' : underline || undefined, color: color(s.font.color, palette) }
+    const { name, size, bold, italic, strike, vertAlign, underline, scheme } = s.font
+    out.font = modelFont({ name, scheme, size, bold, italic, strike, vertAlign, underline: underline === true ? 'single' : underline || undefined, color: modelColor(s.font.color) }, base)
   }
-  if (s.fill?.type === 'pattern') out.fill = { color: color(s.fill.fgColor, palette), pattern: s.fill.pattern, patternColor: color(s.fill.bgColor, palette) }
-  // The grid has no gradients: show the first colour (the gradient itself travels in `native`).
-  else if (s.fill?.type === 'gradient' && s.fill.stops?.length) out.fill = { color: color(s.fill.stops[0].color, palette), pattern: 'solid' }
+  // A cell without a fill says so in the file; only a differential format means something by it.
+  if (s.fill?.type === 'pattern' && (s.fill.pattern !== 'none' || !base.font.name)) out.fill = cellFill({ color: modelColor(s.fill.fgColor), pattern: s.fill.pattern, patternColor: modelColor(s.fill.bgColor) })
+  else if (s.fill?.type === 'gradient' && s.fill.stops?.length) {
+    const stops = s.fill.stops.map((x: Xml) => ({ position: x.position ?? 0, color: modelColor(x.color) ?? '#000000' })), c = s.fill.center
+    out.fill = { gradient: s.fill.gradient === 'path' ? { type: 'path', ...(c?.left ? { left: c.left, right: c.left } : {}), ...(c?.top ? { top: c.top, bottom: c.top } : {}), stops } : { type: 'linear', ...(s.fill.degree ? { degree: s.fill.degree } : {}), stops } }
+  }
   if (s.border) {
     out.border = {}
     for (const k of ['top', 'right', 'bottom', 'left', 'diagonal'] as const) {
       const edge = s.border[k]
-      if (edge?.style) out.border[k] = { style: edge.style, color: color(edge.color, palette) }
+      if (edge?.style) out.border[k] = { style: edge.style, color: modelColor(edge.color) }
     }
+    if (out.border.diagonal) Object.assign(out.border, diagonalFlags(s.border.diagonal.up, s.border.diagonal.down))
   }
   if (s.alignment) out.alignment = { ...s.alignment, textRotation: s.alignment.textRotation === 'vertical' ? 255 : s.alignment.textRotation }
   if (s.numFmt) out.numberFormat = s.numFmt
@@ -99,13 +100,18 @@ export function fromExcelStyle(s: Xml, palette = themes): CellStyle {
   return out
 }
 
-export function toExcelStyle(s: CellStyle): Xml {
+/** `base`: spell the whole font out (cells); without it only what the style says (differential formats). */
+export function toExcelStyle(s: CellStyle, base?: FontBase): Xml {
   const out: Xml = {}
-  if (s.font) out.font = { ...s.font, color: s.font.color ? argb(s.font.color) : undefined }
-  if (s.fill) out.fill = { type: 'pattern', pattern: s.fill.pattern ?? 'solid', fgColor: s.fill.color ? argb(s.fill.color) : undefined, bgColor: s.fill.patternColor ? argb(s.fill.patternColor) : undefined }
+  if (s.font) { const f = base ? fullFont(s.font, base) : s.font; out.font = { ...f, color: excelColor(f.color) } }
+  if (s.fill?.gradient) {
+    const g = s.fill.gradient, stops = g.stops.map(x => ({ position: x.position, color: excelColor(x.color) }))
+    out.fill = g.type === 'path' ? { type: 'gradient', gradient: 'path', center: { left: g.left ?? 0, top: g.top ?? 0 }, stops } : { type: 'gradient', gradient: 'angle', degree: g.degree ?? 0, stops }
+  } else if (s.fill) out.fill = { type: 'pattern', pattern: s.fill.pattern ?? 'solid', fgColor: excelColor(s.fill.color), bgColor: excelColor(s.fill.patternColor) }
   if (s.border) {
     out.border = {}
-    for (const [k, edge] of Object.entries(s.border)) if (edge) out.border[k] = { style: edge.style, color: edge.color ? argb(edge.color) : undefined, ...(k === 'diagonal' ? { up: true } : {}) }
+    const { diagonalUp, diagonalDown, ...edges } = s.border
+    for (const [k, edge] of Object.entries(edges)) if (edge) out.border[k] = { style: edge.style, color: excelColor(edge.color), ...(k === 'diagonal' ? { up: !!diagonalUp || !diagonalDown, down: !!diagonalDown } : {}) }
   }
   if (s.alignment) out.alignment = { ...s.alignment, horizontal: s.alignment.horizontal === 'general' ? undefined : s.alignment.horizontal, textRotation: s.alignment.textRotation === 255 ? 'vertical' : s.alignment.textRotation }
   if (s.numberFormat) out.numFmt = s.numberFormat
@@ -135,8 +141,8 @@ const ruleFormulaFromFile = (f: string) => keepEq(f, fromFileFormula)
 const ranges = (s: string) => s.split(/\s+/).map(parseRange).filter((r): r is NonNullable<typeof r> => !!r)
 const stopFromExcel = (s: Xml) => `${s.type}${s.value === undefined ? '' : ':' + s.value}`
 const stopToExcel = (s: string) => { const [type, value] = s.split(':'); return { type, ...(value === undefined ? {} : { value: Number(value) }) } }
-function ruleFromExcel(r: Xml, palette = themes): ConditionalFormatRule | undefined {
-  const style = fromExcelStyle(r.style, palette)
+function ruleFromExcel(r: Xml, base: StyleBase): ConditionalFormatRule | undefined {
+  const style = fromExcelStyle(r.style, { theme: base.theme, font: NO_BASE.font })
   // A differential (CF) solid fill keeps its colour in bgColor (Excel) or fgColor (older writers):
   // either one is the fill colour, not a pattern colour.
   if (style.fill && (style.fill.pattern ?? 'solid') === 'solid' && style.fill.patternColor !== undefined) {
@@ -155,8 +161,8 @@ function ruleFromExcel(r: Xml, palette = themes): ConditionalFormatRule | undefi
     case 'aboveAverage': return { type: 'aboveAverage', below: r.aboveAverage === false, style }
     case 'duplicateValues': case 'uniqueValues': return { type: 'duplicateValues', unique: r.type === 'uniqueValues', style }
     case 'containsBlanks': case 'notContainsBlanks': return { type: 'blanks', not: r.type === 'notContainsBlanks', style }
-    case 'colorScale': return { type: 'colorScale', colors: (r.color ?? []).map((c: Xml) => color(c, palette) ?? '#FFFFFF'), stops: (r.cfvo ?? []).map(stopFromExcel) }
-    case 'dataBar': return { type: 'dataBar', color: color(r.color, palette) ?? '#638EC6', gradient: r.gradient }
+    case 'colorScale': return { type: 'colorScale', colors: (r.color ?? []).map((c: Xml) => modelColor(c) ?? '#FFFFFF'), stops: (r.cfvo ?? []).map(stopFromExcel) }
+    case 'dataBar': return { type: 'dataBar', color: modelColor(r.color) ?? '#638EC6', gradient: r.gradient }
     case 'iconSet': return { type: 'iconSet', iconSet: r.iconSet ?? '3TrafficLights', reverse: r.reverse, showValue: r.showValue }
     default: return undefined
   }
@@ -177,8 +183,8 @@ function ruleToExcel(r: ConditionalFormatRule, ref = 'A1'): Xml {
     case 'aboveAverage': return { type: r.type, aboveAverage: !r.below, style }
     case 'duplicateValues': return { type: 'expression', formulae: [`COUNTIF(${ref.replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')},${ref.split(':')[0]})${r.unique ? '=1' : '>1'}`], style }
     case 'blanks': return { type: 'expression', formulae: [`LEN(TRIM(${ref.split(':')[0]}))${r.not ? '>0' : '=0'}`], style }
-    case 'colorScale': return { type: r.type, color: r.colors.map(argb), cfvo: r.stops.map(stopToExcel) }
-    case 'dataBar': return { type: r.type, color: argb(r.color), gradient: r.gradient, cfvo: [{ type: 'min' }, { type: 'max' }] }
+    case 'colorScale': return { type: r.type, color: r.colors.map(excelColor), cfvo: r.stops.map(stopToExcel) }
+    case 'dataBar': return { type: r.type, color: excelColor(r.color), gradient: r.gradient, cfvo: [{ type: 'min' }, { type: 'max' }] }
     case 'iconSet': {
       const count = Number(r.iconSet[0]) || 3
       return { ...r, cfvo: Array.from({ length: count }, (_, i) => ({ type: 'percent', value: i * 100 / count })) }
@@ -237,7 +243,9 @@ function metadata(x: Xml): Metadata | undefined {
 // and Text "@"). Excel stores these by id only, so declare them explicitly before ExcelJS
 // parses styles.xml; otherwise dates show as 01-05-24 and accounting cells become General.
 const PATCHED_BUILTIN_NUMFMTS = [5, 6, 7, 8, 14, 22, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]
-export function declareBuiltinNumFmts(styles: string): string {
+export function declareBuiltinNumFmts(xml: string): string {
+  // The library drops the backslashes of number formats (0\h would read as hours): it eats one of two.
+  const styles = xml.replace(/<(?:[\w.-]+:)?numFmt\b[^>]*>/g, m => m.replace(/\\/g, '\\\\'))
   const open = /<((?:[\w.-]+:)?)styleSheet\b[^>]*>/.exec(styles)
   if (!open) return styles
   const prefix = open[1]
@@ -245,7 +253,7 @@ export function declareBuiltinNumFmts(styles: string): string {
   const used = new Set([...styles.matchAll(/<(?:[\w.-]+:)?xf\b[^>]*?\bnumFmtId="(\d+)"/g)].map(m => Number(m[1])))
   const add = PATCHED_BUILTIN_NUMFMTS.filter(id => used.has(id) && !declared.has(id) && BUILTIN_FORMATS[id])
   if (!add.length) return styles
-  const entries = add.map(id => `<${prefix}numFmt numFmtId="${id}" formatCode="${escapeXml(BUILTIN_FORMATS[id])}"/>`).join('')
+  const entries = add.map(id => `<${prefix}numFmt numFmtId="${id}" formatCode="${escapeXml(BUILTIN_FORMATS[id].replace(/\\/g, '\\\\'))}"/>`).join('')
   const count = declared.size + add.length
   const empty = new RegExp(`<${prefix}numFmts\\b[^>]*/>`)
   if (empty.test(styles)) return styles.replace(empty, () => `<${prefix}numFmts count="${count}">${entries}</${prefix}numFmts>`)
@@ -280,7 +288,8 @@ export interface ImportContext {
   source: { zip: JSZip; workbook: string; sheets: { name: string; state?: string; path?: string }[] }
   stylesXml: string
   tableXml: string
-  palette: string[]
+  /** The file's theme and default font. */
+  base: StyleBase
   sheetXml: Map<string, string>
   sharedStrings: string[]
   wb: Workbook
@@ -289,26 +298,23 @@ export interface ImportContext {
   styleSource?: StyleSource
   /** cellXfs entries with formatting beyond the model, and the model style of every entry. */
   nativeStyles?: { ids: Set<number>; styleOf: ArrayLike<number> }
-  /** Texts with formatting inside them, by text. */
-  rich: Map<string, RichVariant[]>
 }
 
-/** Theme palette + table and sheet XML: the shared prelude of both import paths. */
+/** Theme + table and sheet XML: the shared prelude of both import paths. */
 export async function importContext(x: Xml, source: ImportContext['source'], stylesXml: string, wb: Workbook, sheetXmlOverride?: Map<string, string>): Promise<ImportContext> {
   const tableXml = (await Promise.all(source.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
   const themeXml = await source.zip.file('xl/theme/theme1.xml')?.async('string') ?? ''
-  const palette = themePalette(themeXml)
+  const base = styleBase(themeXml, stylesXml, source.workbook)
   const sheetXml = sheetXmlOverride ?? new Map(await Promise.all(source.sheets.filter(s => s.path).map(async s => [s.name, await source.zip.file(s.path!)!.async('string')] as const)))
   const sharedStrings = parseSharedStrings(await source.zip.file('xl/sharedStrings.xml')?.async('string') ?? '')
-  return { x, source, stylesXml, tableXml, palette, sheetXml, sharedStrings, wb, bytes: new Uint8Array(0), rich: new Map() }
+  return { x, source, stylesXml, tableXml, base, sheetXml, sharedStrings, wb, bytes: new Uint8Array(0) }
 }
 
-export function themePalette(themeXml: string): string[] {
-  const scheme = elements(themeXml, 'clrScheme')[0]?.body ?? ''
-  return ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'].map((tag, i) => {
-    const body = elements(scheme, tag)[0]?.body ?? ''
-    return elements(body, 'srgbClr')[0]?.attrs.val ?? elements(body, 'sysClr')[0]?.attrs.lastClr ?? themes[i]
-  })
+/** Theme and default font of a file. */
+export function styleBase(themeXml: string, stylesXml: string, workbookXml: string): StyleBase {
+  // Older versions of this app wrote one fixed theme part, whatever colours they showed.
+  const theme = isOldDefault(themeXml) && workbookXml.includes('_Cellar_Metadata') ? DEFAULT_THEME : themeFromXml(themeXml)
+  return { theme, font: defaultFontFrom(unprefixMain(stylesXml), theme) }
 }
 
 /**
@@ -349,16 +355,16 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
   ctx.styleSource = StyleSource.of(stylesXml)
   // Formatting beyond the model hangs on cellXfs entries, which ExcelJS does not tell us.
   if (ctx.styleSource.special()) {
-    const probed = await probeStyles(wb, { workbookXml: source.workbook, workbookRels: '', stylesXml, themeXml: await source.zip.file('xl/theme/theme1.xml')?.async('string') ?? '' }, ctx.palette, ctx.styleSource)
+    const probed = await probeStyles(wb, { workbookXml: source.workbook, workbookRels: '', stylesXml, themeXml: await source.zip.file('xl/theme/theme1.xml')?.async('string') ?? '' }, ctx.base, ctx.styleSource)
     ctx.nativeStyles = { ids: probed.native, styleOf: probed.styleOf }
   }
   const richStrings = richSharedStrings(await source.zip.file('xl/sharedStrings.xml')?.async('string') ?? '')
   // ExcelJS hands the same style model object to cells sharing an xf: convert + intern it once.
   const styleIds = new WeakMap<object, number>()
   const styleIdFor = (style: Xml): number => {
-    if (!style || typeof style !== 'object') return wb.styles.intern(fromExcelStyle(style, ctx.palette))
+    if (!style || typeof style !== 'object') return wb.styles.intern(fromExcelStyle(style, ctx.base))
     let id = styleIds.get(style)
-    if (id === undefined) styleIds.set(style, (id = wb.styles.intern(fromExcelStyle(style, ctx.palette))))
+    if (id === undefined) styleIds.set(style, (id = wb.styles.intern(fromExcelStyle(style, ctx.base))))
     return id
   }
   await buildImportedWorkbook(ctx, (ws: Xml) => exceljsCells(ws, ctx, styleIdFor, { richStrings, notes, links }))
@@ -374,7 +380,7 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
 /** Classic cell source: ExcelJS's parsed cells (one object per cell; fine for small files). */
 function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => number, side: { richStrings: Map<number, string>; notes: Map<string, { row: number; col: number; text: string; author?: string }[]>; links: Map<string, Map<string, string>> }): SheetCellSource {
   const { richStrings, notes } = side
-  const { x, wb, palette } = ctx
+  const { x, wb, base } = ctx
   const rawXml = ctx.sheetXml.get(ws.name) ?? ''
   // Raw <c> elements matter only for a few cases (date caches, "" formula results, array and
   // dynamic-array formulas). Index them lazily: regex-parsing every cell of a 4M-cell sheet up
@@ -424,7 +430,7 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
         const n = row.number
         if (row.height !== undefined) wb.setRowHeight(sheet.id, n - 1, row.height * 4 / 3)
         if (row.hidden) wb.setRowHidden(sheet.id, n - 1, true)
-        const sid = wb.styles.intern(fromExcelStyle(row.style, palette)); if (sid) wb.setRowStyle(sheet.id, n - 1, sid)
+        const sid = wb.styles.intern(fromExcelStyle(row.style, base)); if (sid) wb.setRowStyle(sheet.id, n - 1, sid)
         addGroup(p.rowGroups, n - 1, row.outlineLevel)
         row._cells.forEach((c: Xml) => {
           if (!c) return
@@ -482,7 +488,7 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
         const cell = sheet.getCell(at.row, at.col)
         let styleId = own ? native!.styleOf[Number(a.s)] : cell?.styleId ?? 0
         if (wb.styles.isExplicitDefault(styleId)) styleId = 0
-        if (runs && typeof cell?.value === 'string' && cell.formula === undefined) styleId = markRich(wb, ctx.rich, styleId, cell.value, runs)
+        if (runs && typeof cell?.value === 'string' && cell.formula === undefined) styleId = richStyleId(wb, styleId, cell.value, runs, base)
         if (styleId) wb.setCell(sheet.id, at.row, at.col, { value: null, ...cell, styleId })
       }
       // ExcelJS's row model drops empty <c> elements without a style; inside a formatted row or
@@ -505,10 +511,10 @@ async function openCapture(ctx: ImportContext): Promise<{ sheet(...a: Parameters
   const module = await import('./preserve/capture')
   let capture: Capture | null = null, failure: unknown
   const attempt = (fn: () => void) => { if (!failure) try { fn() } catch (e) { failure = e; console.warn('Could not keep all content of the opened file:', e) } }
-  try { capture = await module.Capture.open(ctx.bytes, ctx.source, ctx.styleSource ?? StyleSource.of(ctx.stylesXml), ctx.rich) } catch (e) { failure = e }
+  try { capture = await module.Capture.open(ctx.bytes, ctx.source, ctx.styleSource ?? StyleSource.of(ctx.stylesXml)) } catch (e) { failure = e }
   return {
     sheet: (...a) => attempt(() => capture!.sheet(...a)),
-    finish: () => { attempt(() => capture!.finish(ctx.wb)); if (failure) module.Capture.unreadable(ctx.wb, ctx.rich, failure) }
+    finish: () => { attempt(() => capture!.finish(ctx.wb)); if (failure) module.Capture.unreadable(ctx.wb, failure) }
   }
 }
 
@@ -517,13 +523,12 @@ async function openCapture(ctx: ImportContext): Promise<{ sheet(...a: Parameters
  * per worksheet. Shared by the classic importer and the fast/progressive one.
  */
 export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: Xml) => SheetCellSource): Promise<void> {
-  const { x, source, stylesXml, tableXml, palette, wb } = ctx
+  const { x, source, stylesXml, tableXml, base, wb } = ctx
   const keep = await openCapture(ctx)
-  const defaultFontXml = elements(stylesXml, 'fonts')[0]?.body ?? ''
-  const defaultFont = elements(defaultFontXml, 'font')[0]?.body ?? ''
+  const cellStyles = (ctx.styleSource ?? StyleSource.of(stylesXml)).cellStyles(base)
   const calc = elements(source.workbook, 'calcPr')[0]?.attrs ?? {}
   const meta = metadata(x)
-  const dxfs = dxfColors(stylesXml, a => color({ argb: a.rgb, theme: a.theme === undefined ? undefined : Number(a.theme), tint: a.tint ? Number(a.tint) : undefined, indexed: a.indexed === undefined ? undefined : Number(a.indexed) }, palette)?.toUpperCase())
+  const dxfs = dxfColors(stylesXml, a => attrColor(a))
   // Table parts by name (names are unique in a workbook).
   const tables = new Map(elements(tableXml, 'table').flatMap(t => { const def = tableFrom(t.source, dxfs); return def ? [[def.name.toLowerCase(), def] as const] : [] }))
   // Native charts (DrawingML) per sheet name; merged with the sidecar's chart definitions below.
@@ -533,7 +538,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   const pendingPivots: { sheet: Sheet; pivots: Xml[] }[] = []
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
-    wb.setWorkbookProps({ ...wb.props, title: x.title || undefined, author: x.creator || undefined, defaultFont: { name: elements(defaultFont, 'name')[0]?.attrs.val ?? 'Calibri', size: Number(elements(defaultFont, 'sz')[0]?.attrs.val ?? 11) }, calcMode: calc.calcMode === 'manual' ? 'manual' : 'automatic', ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
+    wb.setWorkbookProps({ ...wb.props, title: x.title || undefined, author: x.creator || undefined, defaultFont: base.font, ...(sameTheme(base.theme, DEFAULT_THEME) ? {} : { theme: base.theme }), ...(cellStyles.length ? { cellStyles } : {}), calcMode: calc.calcMode === 'manual' ? 'manual' : 'automatic', ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
     for (const ws of x.worksheets as Xml[]) {
       if (meta && ws.state === 'veryHidden' && ws.getCell('A1').value === META_MARKER) continue
       const extra = meta?.sheets[ws.name]
@@ -545,22 +550,24 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       nativeExtras.set(sheet, { protection: clone(ws.sheetProtection), protectionAttributes: elements(rawXml, 'sheetProtection')[0]?.attrs, state: ws.state, dynamic: dynamicCells.map(c => c.address), dynamicRanges: Object.fromEntries(dynamicCells.map(c => [c.address, c.ref])), ...(extra?.native ?? {}) })
       if (!cells.sheet) wb.insertSheet(sheet)
       const view = ws.views?.[0] ?? {}, p = sheet.props
-      p.hidden = ws.state !== 'visible'; p.tabColor = color(ws.properties.tabColor, palette)
+      p.hidden = ws.state !== 'visible'; p.tabColor = modelColor(ws.properties.tabColor)
       p.defaultColWidth = ws.properties.defaultColWidth ? charsToPixels(ws.properties.defaultColWidth) : 64
       p.defaultRowHeight = (ws.properties.defaultRowHeight ?? 15) * 4 / 3
       p.zoom = (view.zoomScale ?? 100) / 100
       p.showGridlines = view.showGridLines !== false; p.showHeaders = view.showRowColHeaders !== false; p.rightToLeft = view.rightToLeft
       if (view.state === 'frozen') p.freeze = { rows: view.ySplit ?? 0, cols: view.xSplit ?? 0 }
+      // Columns with formatting the library does not know get theirs below.
+      const special = ctx.nativeStyles?.ids.size ? elements(rawXml, 'col').filter(c => ctx.nativeStyles!.ids.has(Number(c.attrs.style))) : []
+      const isSpecial = (i: number) => special.some(c => i >= Number(c.attrs.min) - 1 && i < Number(c.attrs.max))
       for (const c of ws.columns ?? []) {
         const i = c.number - 1
         if (c.width !== undefined) wb.setColWidth(sheet.id, i, charsToPixels(c.width))
         if (c.hidden) wb.setColHidden(sheet.id, i, true)
-        const sid = wb.styles.intern(fromExcelStyle(c.style, palette)); if (sid) wb.setColStyle(sheet.id, i, sid)
+        const sid = special.length && isSpecial(i) ? 0 : wb.styles.intern(fromExcelStyle(c.style, base)); if (sid) wb.setColStyle(sheet.id, i, sid)
         addGroup(p.colGroups, i, c.outlineLevel)
       }
-      if (ctx.nativeStyles?.ids.size) for (const c of elements(rawXml, 'col')) {
-        const xf = Number(c.attrs.style)
-        if (ctx.nativeStyles.ids.has(xf)) for (let i = Number(c.attrs.min) - 1; i < Math.min(MAX_COLS, Number(c.attrs.max)); i++) wb.setColStyle(sheet.id, i, ctx.nativeStyles.styleOf[xf])
+      for (const c of special) {
+        for (let i = Number(c.attrs.min) - 1; i < Math.min(MAX_COLS, Number(c.attrs.max)); i++) wb.setColStyle(sheet.id, i, ctx.nativeStyles!.styleOf[Number(c.attrs.style)])
       }
       cells.loadCells(sheet)
       readOutline(sheet, rawXml, cells.markedRows)
@@ -589,12 +596,12 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
         if (target) for (const a of iterateRange(range)) wb.setHyperlink(sheet.id, a.row, a.col, { target, tooltip: link.attrs.tooltip })
       }
       p.merges = cells.merges ?? (ws.model.merges ?? []).map(parseRange).filter(Boolean)
-      p.conditionalFormats = (ws.conditionalFormattings ?? []).map((cf: Xml) => ({ id: newId('cf'), ranges: ranges(cf.ref), rules: cf.rules.map((r: Xml) => ruleFromExcel(r, palette)).filter(Boolean), priority: cf.rules[0]?.priority ?? 1, stopIfTrue: cf.rules[0]?.stopIfTrue }))
+      p.conditionalFormats = (ws.conditionalFormattings ?? []).map((cf: Xml) => ({ id: newId('cf'), ranges: ranges(cf.ref), rules: cf.rules.map((r: Xml) => ruleFromExcel(r, base)).filter(Boolean), priority: cf.rules[0]?.priority ?? 1, stopIfTrue: cf.rules[0]?.stopIfTrue }))
       const rawCF = elements(rawXml, 'conditionalFormatting')
       p.conditionalFormats.forEach((cf, i) => {
         const rules = rawCF[i] ? elements(rawCF[i].body, 'cfRule') : []
         cf.stopIfTrue = rules[0]?.attrs.stopIfTrue === '1'
-        if (!cf.rules.length) cf.rules = rules.map(r => ruleFromExcel(r.attrs, palette)).filter((r): r is ConditionalFormatRule => !!r)
+        if (!cf.rules.length) cf.rules = rules.map(r => ruleFromExcel(r.attrs, base)).filter((r): r is ConditionalFormatRule => !!r)
       })
       p.dataValidations = elements(rawXml, 'dataValidation').map(v => {
         const d = v.attrs
@@ -659,7 +666,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       const native = nativeCharts.get(ws.name) ?? []
       if (native.length || p.charts.some(c => (c as Xml).nativeName)) p.charts = mergeCharts(native, p.charts as Xml[], () => newId('chart'))
       // Sparklines: native x14 worksheet extension.
-      const sparks = sparklinesFromXml(rawXml, a => color({ argb: a.rgb, theme: a.theme === undefined ? undefined : Number(a.theme), tint: a.tint ? Number(a.tint) : undefined, indexed: a.indexed === undefined ? undefined : Number(a.indexed) }, palette))
+      const sparks = sparklinesFromXml(rawXml, attrColor)
       if (sparks.length) p.sparklines = sparks
       wb.setSheetProp(sheet.id, 'merges', [...p.merges])
       // mergeCharts puts the native ones last, in file order.
@@ -726,6 +733,15 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }
 
+/** Formatting the library cannot write. */
+const needsLean = (wb: Workbook): boolean => !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+
+/** Workbook settings for the sidecar: what the file holds natively stays out of it. */
+export function sidecarProps(props: Workbook['props']): Workbook['props'] {
+  const { theme: _t, cellStyles: _c, ...rest } = props
+  return clone(rest)
+}
+
 const STORED_MEDIA = /.(?:png|jpe?g|gif)$/i
 /**
  * The workbook as uncompressed package parts in zip order. The caller zips them (main process /
@@ -733,7 +749,7 @@ const STORED_MEDIA = /.(?:png|jpe?g|gif)$/i
  */
 export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptions; format?: 'xlsx' | 'xlsm' } = {}): Promise<XlsxPart[]> {
   // Only the lean writer can put back what the model does not hold, and write .xlsm.
-  if ((wb.preserved || opts.format === 'xlsm') && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
+  if ((wb.preserved || opts.format === 'xlsm' || needsLean(wb)) && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
   const host = opts.host
   const hostSet = new Set<Sheet>()
   const x: Xml = new ExcelJS.Workbook()
@@ -743,7 +759,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   const excelStyles = new Map<number, Xml>()
   const excelStyle = (id: number): Xml => {
     let st = excelStyles.get(id)
-    if (!st) excelStyles.set(id, (st = toExcelStyle(wb.styles.get(id))))
+    if (!st) excelStyles.set(id, (st = toExcelStyle(wb.styles.get(id), wb.props)))
     return st
   }
   x.creator = wb.props.author ?? 'Mythra Ledger'; x.title = wb.props.title ?? ''
@@ -753,17 +769,17 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   const chartCounter = { chart: 0, drawing: 100 }
   const exportCo = new Cooperative()
   const tableRefs = new Map<string, SheetProps['tables'][number]>()
-  const meta: Metadata = { props: clone(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
+  const meta: Metadata = { props: sidecarProps(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   for (const sheet of wb.sheets) {
     const p = sheet.props
-    const ws = x.addWorksheet(sheet.name, { state: p.hidden ? 'hidden' : 'visible', properties: { defaultRowHeight: p.defaultRowHeight * 3 / 4, defaultColWidth: pixelsToChars(p.defaultColWidth), tabColor: p.tabColor ? argb(p.tabColor) : undefined } })
+    const ws = x.addWorksheet(sheet.name, { state: p.hidden ? 'hidden' : 'visible', properties: { defaultRowHeight: p.defaultRowHeight * 3 / 4, defaultColWidth: pixelsToChars(p.defaultColWidth), tabColor: excelColor(p.tabColor) } })
     ws.views = [{ state: p.freeze ? 'frozen' : 'normal', xSplit: p.freeze?.cols, ySplit: p.freeze?.rows, zoomScale: Math.round(p.zoom * 100), showGridLines: p.showGridlines, showRowColHeaders: p.showHeaders, rightToLeft: p.rightToLeft }]
     for (const [i, width] of sheet.colWidths) ws.getColumn(i + 1).width = pixelsToChars(width)
     for (const [i, height] of sheet.rowHeights) ws.getRow(i + 1).height = height * 3 / 4
     for (const i of sheet.hiddenCols) ws.getColumn(i + 1).hidden = true
     for (const i of sheet.hiddenRows) ws.getRow(i + 1).hidden = true
-    for (const [i, sid] of sheet.colStyles) ws.getColumn(i + 1).style = toExcelStyle(wb.styles.get(sid))
-    for (const [i, sid] of sheet.rowStyles) ws.getRow(i + 1).style = toExcelStyle(wb.styles.get(sid))
+    for (const [i, sid] of sheet.colStyles) ws.getColumn(i + 1).style = toExcelStyle(wb.styles.get(sid), wb.props)
+    for (const [i, sid] of sheet.rowStyles) ws.getRow(i + 1).style = toExcelStyle(wb.styles.get(sid), wb.props)
     for (const [i, level] of outlineLevels(p.rowGroups)) ws.getRow(i + 1).outlineLevel = level
     for (const [i, level] of outlineLevels(p.colGroups)) ws.getColumn(i + 1).outlineLevel = level
     const outline = outlineToFile(sheet)
@@ -862,7 +878,8 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     const t = tableRefs.get(attrs.name ?? '')
     if (t) output.zip.file(file.name, tableXml(t, Number(attrs.id), dxf))
   }
-  const finalStyles = addDxfs(nativeStyles, filterDxfs).replace(/(<fonts\b[^>]*>\s*)<font>[\s\S]*?<\/font>/, `$1<font><sz val="${wb.props.defaultFont.size}"/><name val="${escapeXml(wb.props.defaultFont.name)}"/><family val="2"/></font>`)
+  const finalStyles = addDxfs(nativeStyles, filterDxfs).replace(/(<fonts\b[^>]*>\s*)<font>[\s\S]*?<\/font>/, (_m, open: string) => open + defaultFontXml(wb.props.defaultFont))
+  output.zip.file('xl/theme/theme1.xml', themeToXml(wb.theme))
   output.zip.file(stylesPath, finalStyles)
   const finalTables = (await Promise.all(output.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
   let hasDynamic = false
