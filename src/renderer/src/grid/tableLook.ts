@@ -9,6 +9,7 @@ import { hasCriterion } from '@core/commands/filterCriteria'
 import { mergeStyle } from '@core/model/styles'
 import { firstDataRow, lastDataRow, showsFilterButtons, tableAt } from '@core/model/tables'
 import { tableCellStyle, tableStyle, type TableCellStyle, type TableStyleDef } from '@core/model/tableStyles'
+import type { ThemeColors } from '@core/model/theme'
 import type { FilterButtons } from './render'
 
 /** The table style of a cell as a CellStyle, or null outside styled tables. */
@@ -59,12 +60,12 @@ function countBelow(sorted: number[], row: number): number {
 }
 
 /** Null when no styled table touches `window` (the usual case: nothing to pay). */
-export function tableLook(sheet: Sheet, window: RangeAddress, owner: object): TableLook | null {
+export function tableLook(sheet: Sheet, window: RangeAddress, owner: object, colors?: ThemeColors): TableLook | null {
   const near = { start: { row: window.start.row - 1, col: window.start.col - 1 }, end: { row: window.end.row + 1, col: window.end.col + 1 } }
   const list: { t: TableDef; def: TableStyleDef; hidden: number[]; first: number }[] = []
   for (const t of sheet.props.tables) {
     if (!t.styleName || !rangesIntersect(t.range, near)) continue
-    const def = tableStyle(t.styleName)
+    const def = tableStyle(t.styleName, colors)
     if (def) list.push({ t, def, hidden: t.showBandedRows ? hiddenIn(sheet, t, owner) : [], first: firstDataRow(t) })
   }
   if (!list.length) return null

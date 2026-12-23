@@ -328,16 +328,16 @@ export function autofitColumnTexts(wb: Workbook, sheet: Sheet, from: number, to:
 }
 const lineLen = (t: string) => Math.max(...t.split('\n').map((l) => l.length))
 
-/** Cells of rows [from, to] for AutoFit row height (text only where it wraps). */
-export function autofitRowCells(wb: Workbook, sheet: Sheet, from: number, to: number): { row: number; col: number; styleId: number; wrapText?: string }[] {
-  const out: { row: number; col: number; styleId: number; wrapText?: string }[] = []
+/** Cells of rows [from, to] for AutoFit row height (text only where it wraps or has formatting inside). */
+export function autofitRowCells(wb: Workbook, sheet: Sheet, from: number, to: number): { row: number; col: number; styleId: number; text?: string }[] {
+  const out: { row: number; col: number; styleId: number; text?: string }[] = []
   const used = sheet.usedRange()
   if (!used) return out
   for (const [a, cell] of sheet.cellsInRange({ start: { row: from, col: used.start.col }, end: { row: to, col: used.end.col } })) {
     const st = wb.styles.get(cell.styleId)
-    const e: { row: number; col: number; styleId: number; wrapText?: string } = { row: a.row, col: a.col, styleId: cell.styleId ?? 0 }
-    if (st.alignment?.wrapText && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(a.row, a.col)) {
-      try { e.wrapText = formatCellValue(cell.value, st.numberFormat).text } catch { e.wrapText = String(cell.value ?? '') }
+    const e: { row: number; col: number; styleId: number; text?: string } = { row: a.row, col: a.col, styleId: cell.styleId ?? 0 }
+    if ((st.alignment?.wrapText || st.rich) && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(a.row, a.col)) {
+      try { e.text = formatCellValue(cell.value, st.numberFormat).text } catch { e.text = String(cell.value ?? '') }
     }
     out.push(e)
   }

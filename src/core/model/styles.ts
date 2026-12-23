@@ -108,6 +108,11 @@ function mergePart(kind: string, prev: Record<string, unknown>, patch: Record<st
   } else if (kind === 'fill') {
     if (patch.gradient !== undefined) { delete merged.color; delete merged.pattern; delete merged.patternColor }
     else if ('color' in patch || 'pattern' in patch) delete merged.gradient
+    // The fill colour of a patterned cell is what shows between the lines, and no colour is no fill at all.
+    if ('color' in patch && !('pattern' in patch) && !('patternColor' in patch) && merged.pattern !== undefined && merged.pattern !== 'solid') {
+      if (patch.color === undefined) return {}
+      return { ...merged, patternColor: patch.color }
+    }
   } else if (kind === 'border' && 'diagonal' in patch) { delete merged.diagonalUp; delete merged.diagonalDown }
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) delete merged[k]

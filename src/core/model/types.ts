@@ -109,7 +109,10 @@ export interface FontStyle {
 }
 
 export interface GradientStop { position: number; color: string }
-/** `linear`: `degree` clockwise from left-to-right. `path`: from the edges towards the inner rectangle given as fractions of the cell. */
+/**
+ * `linear`: `degree` clockwise from left-to-right. `path`: from an inner rectangle to the edges; its sides are
+ * fractions of the cell counted from the left and top (all 0: the top left corner, all 0.5: the centre).
+ */
 export type GradientFill =
   | { type: 'linear'; degree?: number; stops: readonly GradientStop[] }
   | { type: 'path'; left?: number; right?: number; top?: number; bottom?: number; stops: readonly GradientStop[] }

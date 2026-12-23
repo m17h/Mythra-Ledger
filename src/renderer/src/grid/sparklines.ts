@@ -6,6 +6,7 @@ import { cellKey } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
 import type { SparklineGroup } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
+import { resolveColor, type ThemeColors } from '@core/model/theme'
 import { groupSparkValues, sparkBounds, sparkGeometry, valueRange, type SparkRange } from '@core/charts/sparkline'
 
 interface Entry {
@@ -14,6 +15,20 @@ interface Entry {
 }
 
 const indexCache = new WeakMap<SparklineGroup[], Map<number, Entry>>()
+
+const shownGroups = new WeakMap<ThemeColors, WeakMap<SparklineGroup, SparklineGroup>>()
+/** The group with real colours. */
+function shownGroup(g: SparklineGroup, theme: ThemeColors): SparklineGroup {
+  let cache = shownGroups.get(theme)
+  if (!cache) shownGroups.set(theme, (cache = new WeakMap()))
+  let out = cache.get(g)
+  if (!out) {
+    out = { ...g }
+    for (const k of ['color', 'negativeColor', 'markerColor', 'highColor', 'lowColor', 'firstColor', 'lastColor'] as const) if (g[k]) out[k] = resolveColor(g[k], theme)
+    cache.set(g, out)
+  }
+  return out
+}
 
 /** Precomputed sparkline data (the DocumentHost computes it per tile against the whole sheet). */
 export interface SparkSource {
@@ -88,14 +103,15 @@ export function drawSparklines(
       if (rset.has(l.row) && cset.has(l.col)) visible.push([l.row, l.col, e])
     }
   }
-  for (const [r, c, { group, index: i }] of visible) {
+  for (const [r, c, { group: own, index: i }] of visible) {
+    const group = shownGroup(own, wb.theme.colors)
     const x = xs.get(c)!
     const y = ys.get(r)!
     const w = colSize(c) - 1
     const h = rowSize(r) - 1
     if (w < 4 || h < 4) continue
     const values = ext ? ext.values(sheet.id, r, c) ?? [] : groupSparkValues(wb, sheet.id, group, i)
-    const bounds = sparkBounds(group, valueRange(values), ext ? ext.groupRange(sheet.id, r, c) : groupRange(group))
+    const bounds = sparkBounds(group, valueRange(values), ext ? ext.groupRange(sheet.id, r, c) : groupRange(own))
     const pad = Math.max(2, Math.round(2 * zoom))
     const geo = sparkGeometry(group, values, bounds, w, h, pad)
     ctx.save()

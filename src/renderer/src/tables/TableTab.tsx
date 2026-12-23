@@ -31,11 +31,12 @@ const PLAIN: LookOptions = { headerRow: true, totalsRow: false, showBandedRows: 
 
 /** A small picture of a style: 5 rows of 5 cells, with the table's own options (as Excel previews them). */
 export function StyleThumb({ name, options = PLAIN }: { name: string; options?: LookOptions }): React.JSX.Element {
+  const colors = useDoc((s) => s.workbook.theme.colors)
   const cells = useMemo(() => {
-    const def = name ? tableStyle(name) : undefined
+    const def = name ? tableStyle(name, colors) : undefined
     const t = { ...options, range: { start: { row: 0, col: 0 }, end: { row: 4, col: 4 } } }
     return Array.from({ length: 25 }, (_, i) => (def ? tableCellStyle(def, t, Math.floor(i / 5), i % 5) : null))
-  }, [name, options])
+  }, [name, options, colors])
   const W = 11, H = 8
   return (
     <svg className="ts-thumb" width={5 * W + 1} height={5 * H + 1} viewBox={`0 0 ${5 * W + 1} ${5 * H + 1}`} aria-hidden="true">

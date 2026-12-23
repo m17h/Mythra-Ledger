@@ -4,10 +4,10 @@
 import { MAX_COLS } from '@core/model/address'
 import { cmd } from '../host/cmd'
 import { useDoc } from '../state/doc'
-import { cssFont, formatted, wrapLines } from './render'
+import { formatted } from './render'
 import { hostFor } from '../host/current'
 import type { FitText } from '../host/docOps'
-import { measureColumnWidthsWith } from './measure'
+import { measureColumnWidthsWith, textHeight, textWidth } from './measure'
 
 let mctx: CanvasRenderingContext2D | null = null
 function measureCtx(): CanvasRenderingContext2D {
@@ -27,11 +27,7 @@ function measureCandidates(wb: ReturnType<typeof useDoc.getState>['workbook'], i
   const out = new Map<number, number>()
   for (const it of items) {
     const st = wb.styles.get(it.styleId)
-    const { font } = cssFont(st, wb, 1)
-    ctx.font = font
-    let w = 0
-    for (const line of it.text.split('\n')) w = Math.max(w, ctx.measureText(line).width)
-    w += 8 + (st.alignment?.indent ?? 0) * 9
+    const w = textWidth(ctx, wb, st, it.text)
     if (w > (out.get(it.col) ?? 0)) out.set(it.col, w)
   }
   return out
@@ -63,18 +59,15 @@ export function autofitRows(from: number, to: number, sheetId = useDoc.getState(
   const sheet = wb.getSheet(sheetId)!
   const ctx = measureCtx()
   const heights = new Map<number, number>()
-  const add = (row: number, col: number, styleId: number | undefined, wrapText: string | undefined) => {
-    const st = wb.styles.get(styleId)
-    const { font, px } = cssFont(st, wb, 1)
-    const lines = wrapText !== undefined ? wrapLines(ctx, font, wrapText, Math.max(4, sheet.colWidth(col) - 6)).length : 1
-    const h = Math.ceil(lines * px * 1.2 + 6)
+  const add = (row: number, col: number, styleId: number | undefined, text: string | undefined) => {
+    const h = textHeight(ctx, wb, wb.styles.get(styleId), text, sheet.colWidth(col))
     if (h > (heights.get(row) ?? 0)) heights.set(row, h)
   }
   const host = hostFor(wb)
   if (host) {
     const doc = useDoc.getState()
-    void host.query<{ row: number; col: number; styleId: number; wrapText?: string }[]>('autofitRows', { from, to }, { sheetId, selection: doc.selection }).then((cells) => {
-      for (const c of cells) add(c.row, c.col, c.styleId, c.wrapText)
+    void host.query<{ row: number; col: number; styleId: number; text?: string }[]>('autofitRows', { from, to }, { sheetId, selection: doc.selection }).then((cells) => {
+      for (const c of cells) add(c.row, c.col, c.styleId, c.text)
       applyHeights()
     })
     return
@@ -84,8 +77,8 @@ export function autofitRows(from: number, to: number, sheetId = useDoc.getState(
     if (row < from || row > to) continue
     const col = key % MAX_COLS
     const st = wb.styles.get(cell.styleId)
-    const wrap = st.alignment?.wrapText && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(row, col)
-    add(row, col, cell.styleId, wrap ? formatted(cell, st.numberFormat).text : undefined)
+    const read = (st.alignment?.wrapText || st.rich) && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(row, col)
+    add(row, col, cell.styleId, read ? formatted(cell, st.numberFormat).text : undefined)
   }
   applyHeights()
   function applyHeights(): void {
