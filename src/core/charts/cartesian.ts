@@ -343,7 +343,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
           const b = Math.floor(start), was = col.get(b)
           col.set(b, was ? [Math.min(was[0], q), Math.max(was[1], q + size)] : [q, q + size])
         } else if (single && !look.special) d += `M${r1(x)} ${r1(y)}h${r1(Math.max(horizontal ? 0.5 : 0, bw))}v${r1(Math.max(horizontal ? 0 : 0.5, bh))}h${-r1(Math.max(horizontal ? 0.5 : 0, bw))}Z`
-        else p.add({ t: 'rect', x: r1(x), y: r1(y), w: r1(Math.max(horizontal ? 0.5 : 0, bw)), h: r1(Math.max(horizontal ? 0 : 0.5, bh)), ...look.of(i) })
+        else p.add({ t: 'rect', x: r1(x), y: r1(y), w: r1(Math.max(0.5, bw)), h: r1(Math.max(0.5, bh)), ...look.of(i) })
         if (!flat && def.style?.seriesLines) connect.push([start, e, a])
         if (lab.any && n <= 2000) {
           const l = lab.of(i)

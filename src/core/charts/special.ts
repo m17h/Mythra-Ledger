@@ -12,7 +12,7 @@ import { pointFormats, SeriesLabels, categoryName } from './labels'
 import { autoColor } from './palette'
 import { arcPath } from './pie'
 import { niceScale, type AxisScale } from './scale'
-import { ellipsize, fmtNum, LABEL_SIZE, r1, textWidth, type Box, type Painter, type Paint, type SceneMarks } from './shapes'
+import { ellipsize, fmtNum, LABEL_SIZE, maxOf, r1, textWidth, type Box, type Painter, type Paint, type SceneMarks } from './shapes'
 import { boxStats, histogramBins, paretoTotals } from './stats'
 
 type Drawn = { plot: Box; valueScale?: AxisScale }
@@ -71,8 +71,12 @@ export function drawWaterfall(p: Painter, box: Box): Drawn {
 export function drawBox(p: Painter, box: Box): Drawn {
   const { def, data } = p, opts = def.box ?? {}
   const grouped = def.series.some((s) => s.categories), names = data.categories.map((_, i) => (grouped ? categoryName(data, i) : ''))
-  const cats = [...new Set(names)]
-  const stats = data.series.map((s) => cats.map((c) => boxStats(s.values.filter((_, i) => (names[i] ?? '') === c), opts)))
+  const cats = [...new Set(names)], place = new Map(cats.map((c, i) => [c, i]))
+  const stats = data.series.map((s) => {
+    const lists: number[][] = cats.map(() => [])
+    s.values.forEach((v, i) => { if (v !== null) lists[place.get(names[i] ?? '') ?? -1]?.push(v) })
+    return lists.map((l) => boxStats(l, opts))
+  })
   let lo = Infinity, hi = -Infinity
   for (const line of stats) for (const b of line) if (b) for (const v of [b.low, b.high, ...b.outliers]) { if (v < lo) lo = v; if (v > hi) hi = v }
   const n = data.series.length, gap = (def.gapWidth ?? autoGap(def)) / 100
@@ -109,14 +113,14 @@ export function drawBox(p: Painter, box: Box): Drawn {
 export function drawFunnel(p: Painter, box: Box): Drawn {
   const { def, data } = p, s = data.series[0], n = s.values.length, lab = new SeriesLabels(p, 0), own = pointFormats(def, 0), d = def.series[0]
   const f = def.axes?.cat ?? {}, named = !f.hidden && f.labels !== 'none', st = p.text(f.text, LABEL_SIZE)
-  const w0 = named ? Math.min(box.w * 0.35, Math.max(0, ...data.categories.map((c) => textWidth(c, st.size)))) + 8 : 0
+  const w0 = named ? Math.min(box.w * 0.35, maxOf([0, ...data.categories.map((c) => textWidth(c, st.size))])) + 8 : 0
   const l = def.plotLayout
   const plot: Box = l ? { x: l.x * p.width, y: l.y * p.height, w: l.w * p.width, h: l.h * p.height } : { x: box.x + w0, y: box.y, w: Math.max(10, box.w - w0), h: box.h }
   p.element('plot', 'Plot area', plot)
   p.as('plot', () => p.box(def.plotArea, plot))
   let most = 0
   for (const v of s.values) most = Math.max(most, Math.abs(v ?? 0))
-  const slot = plot.h / Math.max(1, n), h = slot / (1 + (def.gapWidth ?? autoGap(def)) / 100)
+  const slot = plot.h / Math.max(1, n), every = slot < 4 ? Math.ceil((st.size * 1.1) / slot) : 1, h = Math.max(0.5, slot / (1 + (def.gapWidth ?? autoGap(def)) / 100))
   const m: SceneMarks = { series: 0, index: [], x: [], y: [], w: [], h: [], tip: (j) => { const i = m.index[j]; return `${categoryName(data, i)}: ${fmtNum(s.values[i]!, s.format ?? data.valueFormat)}${s.values[0] ? ` (${fmtNum(s.values[i]! / s.values[0], '0%')})` : ''}` } }
   p.marks.push(m)
   s.values.forEach((v, i) => {
@@ -128,7 +132,7 @@ export function drawFunnel(p: Painter, box: Box): Drawn {
       const lb = lab.of(i)
       if (lb) { const t = lab.text(lb, i, { value: v }), out = textWidth(t, LABEL_SIZE) > w - 6; lab.draw(lb, i, t, out ? x + w + 5 : x + w / 2, y + h / 2, out ? 'start' : 'middle', 'middle', out ? undefined : fill.fill) }
     }
-    if (named) p.as('axis:cat', () => p.write(ellipsize(categoryName(data, i), st.size, Math.max(20, plot.x - box.x - 6)), plot.x - 6, y + h / 2, st, 'end', 'middle'))
+    if (named && i % every === 0) p.as('axis:cat', () => p.write(ellipsize(categoryName(data, i), st.size, Math.max(20, plot.x - box.x - 6)), plot.x - 6, y + h / 2, st, 'end', 'middle'))
   })
   if (named) p.element('axis:cat', 'Category axis', { x: plot.x - w0, y: plot.y, w: w0, h: plot.h })
   return { plot }
@@ -143,7 +147,7 @@ export interface TreeNode { name: string; value: number; /** Point of the series
 /** The categories as a tree: outer levels group what follows them until the next name. */
 export function categoryTree(data: ChartData): TreeNode {
   const root: TreeNode = { name: '', value: 0, index: -1, children: [], top: -1 }, s = data.series[0]
-  const now: string[] = []
+  const now: string[] = [], named = new Map<TreeNode, Map<string, TreeNode>>()
   s?.values.forEach((v, i) => {
     ;(data.levels ?? []).forEach((l, k) => { if (l[i]) { now[k] = l[i]; now.length = k + 1 } })
     if (v === null || !(v > 0)) return
@@ -151,8 +155,12 @@ export function categoryTree(data: ChartData): TreeNode {
     if (!path.length) path.push(String(i + 1))
     let node = root
     path.forEach((name, d) => {
-      let next = node.children.find((c) => c.name === name && (d < path.length - 1 || c.children.length > 0))
-      if (!next) { next = { name, value: 0, index: d === path.length - 1 ? i : -1, children: [], top: d ? node.top : root.children.length }; node.children.push(next) }
+      // The first child of a name is the one that branches out.
+      let known = named.get(node)
+      if (!known) named.set(node, (known = new Map()))
+      let next = known.get(name)
+      if (next && d === path.length - 1 && !next.children.length) next = undefined
+      if (!next) { next = { name, value: 0, index: d === path.length - 1 ? i : -1, children: [], top: d ? node.top : root.children.length }; node.children.push(next); if (!known.has(name)) known.set(name, next) }
       next.value += v
       node = next
     })
@@ -244,7 +252,7 @@ export function drawSunburst(p: Painter, box: Box): Drawn {
     if (d) {
       const r0 = hole + (d - 1) * ring, rr = r0 + ring, pt = node.index >= 0 ? own.get(node.index) : undefined
       const fill = p.fill({ ...def.series[0]?.fill, ...pt?.fill }, oneColor(def) ? data.series[0].color : auto(p, node.top))
-      p.add({ t: 'path', d: arcPath(cx, cy, rr, r0, a0, a1), ...fill, ...p.line({ ...def.series[0]?.line, ...pt?.line }, 'bg', 1.5) })
+      p.add({ t: 'path', d: arcPath(cx, cy, rr, r0, a0, a1), ...fill, ...p.line({ ...def.series[0]?.line, ...pt?.line }, (a1 - a0) * rr < 2 ? undefined : 'bg', 1.5) })
       m.index.push(node.index); m.x.push(cx + ((r0 + rr) / 2) * Math.cos((a0 + a1) / 2)); m.y.push(cy + ((r0 + rr) / 2) * Math.sin((a0 + a1) / 2)); m.arcs!.push({ cx, cy, r0, r1: rr, a0, a1 })
       tips.push(hierarchyTip(p, node, root, path))
       const lb = lab.any ? (node.index >= 0 ? lab.of(node.index) : def.dataLabels || def.series[0]?.labels ? {} : undefined) : undefined

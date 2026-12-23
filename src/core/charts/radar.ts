@@ -1,13 +1,13 @@
 /** Radar charts: plain, with markers, filled. */
 import { pointFormats, pointLabelAt, SeriesLabels } from './labels'
 import { axisScale, type AxisScale } from './scale'
-import { AUTO_SYMBOLS, ellipsize, fmtNum, LABEL_SIZE, r1, textWidth, type Box, type Painter, type SceneMarks } from './shapes'
+import { AUTO_SYMBOLS, ellipsize, fmtNum, LABEL_SIZE, maxOf, r1, textWidth, type Box, type Painter, type SceneMarks } from './shapes'
 import type { MarkerSymbol } from './types'
 
 export function drawRadar(p: Painter, box: Box): { plot: Box; valueScale: AxisScale } {
   const { def, data } = p, n = data.categories.length, f = def.axes?.val ?? {}, cf = def.axes?.cat ?? {}
   const st = p.text(cf.text, LABEL_SIZE), named = !cf.hidden && cf.labels !== 'none'
-  const labelW = named ? Math.min(box.w * 0.2, Math.max(0, ...data.categories.map((c) => textWidth(c, st.size)))) : 0
+  const labelW = named ? Math.min(box.w * 0.2, maxOf([0, ...data.categories.map((c) => textWidth(c, st.size))])) : 0
   const l = def.plotLayout, area: Box = l ? { x: l.x * p.width, y: l.y * p.height, w: l.w * p.width, h: l.h * p.height } : box
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2
   const r = l && !l.outer ? Math.min(area.w, area.h) / 2 : Math.max(10, Math.min(area.w / 2 - labelW - 8, area.h / 2 - (named ? st.size * 1.5 : 4)))
@@ -23,13 +23,16 @@ export function drawRadar(p: Painter, box: Box): { plot: Box; valueScale: AxisSc
   const plot = { x: cx - r, y: cy - r, w: r * 2, h: r * 2 }
   p.element('plot', 'Plot area', plot)
   p.as('plot', () => p.box(def.plotArea, plot))
+  // Hundreds of categories: only as many spokes and names as there is room for round the edge.
+  const room = Math.PI * 2 * r, spokes = Math.max(1, Math.ceil((n * 3) / room)), names = Math.max(1, Math.ceil((n * st.size) / room))
   if (def.gridlines !== false) p.as('grid:val', () => {
     let grid = ''
-    for (const t of scale.ticks) for (let i = 0; i <= n; i++) { const [x, y] = at(i % n, t); grid += `${i ? 'L' : 'M'}${r1(x)} ${r1(y)}` }
-    for (let i = 0; i < n; i++) grid += `M${r1(cx)} ${r1(cy)}L${r1(cx + r * Math.cos(ang(i)))} ${r1(cy + r * Math.sin(ang(i)))}`
+    for (const t of scale.ticks) for (let i = 0; i <= n; i = i < n ? Math.min(n, i + spokes) : i + 1) { const [x, y] = at(i % n, t); grid += `${i ? 'L' : 'M'}${r1(x)} ${r1(y)}` }
+    for (let i = 0; i < n; i += spokes) grid += `M${r1(cx)} ${r1(cy)}L${r1(cx + r * Math.cos(ang(i)))} ${r1(cy + r * Math.sin(ang(i)))}`
     p.add({ t: 'path', d: grid, ...p.line(f.majorGridLine, 'grid') })
   })
   if (named) p.as('axis:cat', () => data.categories.forEach((c, i) => {
+    if (i % names) return
     const a = ang(i), cos = Math.cos(a), sin = Math.sin(a)
     p.write(ellipsize(c, st.size, Math.max(20, labelW + 4)), cx + (r + 6) * cos, cy + (r + 6) * sin, st, Math.abs(cos) < 0.2 ? 'middle' : cos > 0 ? 'start' : 'end', sin < -0.9 ? 'bottom' : sin > 0.9 ? 'top' : 'middle')
   }))

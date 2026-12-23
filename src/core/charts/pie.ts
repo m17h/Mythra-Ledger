@@ -3,7 +3,7 @@ import type { ChartDef } from '../model/types'
 import { chartColor } from './colors'
 import { categoryName, pointFormats, SeriesLabels, seriesLabels } from './labels'
 import { autoColor } from './palette'
-import { fmtNum, LABEL_SIZE, r1, textWidth, type Box, type Paint, type Painter, type SceneMarks } from './shapes'
+import { fmtNum, LABEL_SIZE, maxOf, r1, textWidth, type Box, type Paint, type Painter, type SceneMarks } from './shapes'
 import type { PieSplit } from './types'
 
 export function arcPath(cx: number, cy: number, r: number, ri: number, a0: number, a1: number): string {
@@ -75,7 +75,7 @@ export function drawPie(p: Painter, box: Box): Box {
   let R = Math.max(4, Math.min(area.w, area.h) / 2)
   // Labels around the pie need room.
   const around = data.series.map((_, k) => new SeriesLabels(p, k, 'pie')).flatMap((lab, k) => (seriesLabels(def, k)?.position === 'outsideEnd' ? pieSlices(data.series[k].values).map((s) => { const t = lab.of(s.index); return t ? lab.size(lab.text(t, s.index, { value: s.value, percent: s.fraction }))[0] : 0 }) : []))
-  if (!l && around.length) R = Math.max(R * 0.65, Math.min(area.h / 2 - LABEL_SIZE * 1.8, area.w / 2 - Math.max(...around) - 6))
+  if (!l && around.length) R = Math.max(R * 0.65, Math.min(area.h / 2 - LABEL_SIZE * 1.8, area.w / 2 - maxOf(around) - 6))
   const plot = { x: cx - R, y: cy - R, w: R * 2, h: R * 2 }
   p.element('plot', 'Plot area', plot)
   p.as('plot', () => p.box(def.plotArea, l ? area : plot))
@@ -85,7 +85,7 @@ export function drawPie(p: Painter, box: Box): Box {
     const own = pointFormats(def, k), slices = pieSlices(data.series[k].values, start)
     const pull = (i: number) => Math.max(0, own.get(i)?.explosion ?? def.series[k]?.explosion ?? 0) / 100
     // Only the outer ring of a doughnut can come apart.
-    const outer = k === rings - 1, most = outer ? Math.max(0, ...slices.map((x) => pull(x.index))) : 0
+    const outer = k === rings - 1, most = outer ? maxOf([0, ...slices.map((x) => pull(x.index))]) : 0
     const r = R / (1 + most), step = (r - r * hole) / rings
     const ri = hole ? r * hole + step * k : 0, ro = hole ? ri + step : r
     ring(p, k, slices, (sl) => { const mid = (sl.a0 + sl.a1) / 2, d = outer ? pull(sl.index) * r : 0; return [cx + d * Math.cos(mid), cy + d * Math.sin(mid)] }, ro, ri, box)
@@ -102,7 +102,7 @@ function ring(p: Painter, k: number, slices: Slice[], centre: (s: Slice) => [num
     for (const [at, sl] of slices.entries()) {
       const f = own.get(sl.index), [cx, cy] = centre(sl), auto = name?.(sl.index) !== undefined ? sliceColor(p, data.categories.length) : sliceColor(p, sl.index)
       const fill = p.fill({ ...d?.fill, ...f?.fill }, auto)
-      p.add({ t: 'path', d: arcPath(cx, cy, r, ri, sl.a0, sl.a1), ...fill, ...p.line({ ...d?.line, ...f?.line }, 'bg', 1.5) })
+      p.add({ t: 'path', d: arcPath(cx, cy, r, ri, sl.a0, sl.a1), ...fill, ...p.line({ ...d?.line, ...f?.line }, (sl.a1 - sl.a0) * r < 2 ? undefined : 'bg', 1.5) })
       const label = name?.(sl.index) ?? categoryName(data, sl.index), mid = (sl.a0 + sl.a1) / 2, cos = Math.cos(mid), sin = Math.sin(mid)
       m.index.push(sl.index); m.x.push(cx + ((r + ri) / 2) * cos); m.y.push(cy + ((r + ri) / 2) * sin); m.arcs!.push({ cx, cy, r0: ri, r1: r, a0: sl.a0, a1: sl.a1 })
       tips.push(`${data.series.length > 1 ? s.name + '\n' : ''}${label}: ${fmtNum(sl.value, s.format ?? data.valueFormat)} (${fmtNum(sl.fraction, '0%')})`)

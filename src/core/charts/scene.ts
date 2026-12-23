@@ -10,6 +10,7 @@
  */
 import type { ChartDef } from '../model/types'
 import { drawAxesChart, legendKey } from './cartesian'
+import { condense } from './condense'
 import { chartColor } from './colors'
 import type { ChartData } from './data'
 import { categoryName, pointFormats } from './labels'
@@ -199,7 +200,7 @@ export function buildScene(def: ChartDef, data: ChartData, width: number, height
     return scene
   }
   const drawn = draw(p, box)
-  scene = { ...scene, ...drawn }
+  scene = { ...scene, ...drawn, shapes: condense(p.shapes) }
   return scene
 }
 
