@@ -213,7 +213,11 @@ export interface TableDef {
   /** Workbook-unique table name, e.g. "Table1" */
   name: string
   range: RangeAddress
-  columns: { name: string; totalsFunction?: string; totalsFormula?: string; calculatedFormula?: string }[]
+  /**
+   * `totalsFunction`: OOXML name (sum, average, count, countNums, max, min, stdDev, var, custom, none);
+   * `totalsFormula`: the formula of a 'custom' one; `totalsLabel`: text in the totals cell instead.
+   */
+  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string }[]
   headerRow: boolean
   totalsRow: boolean
   styleName?: string
@@ -221,6 +225,10 @@ export interface TableDef {
   showBandedColumns?: boolean
   showFirstColumn?: boolean
   showLastColumn?: boolean
+  /** Filter buttons in the header row. Absent = shown (when there is a header row). */
+  filterButton?: boolean
+  /** The table's own AutoFilter criteria. Columns are offsets from the table's first column (the file's colId). */
+  filter?: { columns: AutoFilter['columns']; sort?: SortKey[] }
 }
 
 export type ChartType =
@@ -394,8 +402,13 @@ export interface SheetProps {
   sparklines?: SparklineGroup[]
   protection?: SheetProtection
   print?: PrintSettings
+  /** Outline groups, nested: a line at level 2 is inside a level-1 and a level-2 group (see commands/outline.ts). */
   rowGroups: RowColGroup[]
   colGroups: RowColGroup[]
+  /** Outline summary rows sit above their detail rows (Excel's default is below). */
+  summaryAbove?: boolean
+  /** Outline summary columns sit left of their detail columns (Excel's default is right). */
+  summaryLeft?: boolean
   /** PivotTables whose report lives on this sheet (Insert › PivotTable). Absent = none. */
   pivots?: PivotDef[]
 }
@@ -434,5 +447,10 @@ export type StructuralChange =
   | { kind: 'deleteCols'; sheetId: string; at: number; count: number; ids?: Int32Array }
   /** Cells in `from` moved by (dRow, dCol) — cut/paste or drag-move. */
   | { kind: 'moveRange'; sheetId: string; from: RangeAddress; toSheetId: string; dRow: number; dCol: number }
+  /**
+   * Insert / delete cells: on lines `from`..`to` of the other axis only, everything at or after `at`
+   * moves by `count` (axis 'row' = down / up). Used for table rows and columns.
+   */
+  | { kind: 'shiftCells'; sheetId: string; axis: 'row' | 'col'; at: number; count: number; insert: boolean; from: number; to: number }
   | { kind: 'renameSheet'; sheetId: string; oldName: string; newName: string }
   | { kind: 'deleteSheet'; sheetId: string; name: string }

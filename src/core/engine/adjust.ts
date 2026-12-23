@@ -173,6 +173,18 @@ function adjustRef(
       if (next.r1 === info.r1 && next.r2 === info.r2 && next.c1 === info.c1 && next.c2 === info.c2) return null
       return render(next)
     }
+    case 'shiftCells': {
+      if (info.sheet2 !== undefined || sheetIdOf(info) !== change.sheetId) return null
+      const rows = change.axis === 'row'
+      if (info.kind === 'cols' || info.kind === 'rows') return null
+      // Only references lying wholly on the shifted lines move (Excel leaves wider ranges alone).
+      if (rows ? info.c1 < change.from || info.c2 > change.to : info.r1 < change.from || info.r2 > change.to) return null
+      const kind = change.insert ? (rows ? 'insertRows' : 'insertCols') : rows ? 'deleteRows' : 'deleteCols'
+      const next = bandChange(info, { kind, sheetId: change.sheetId, at: change.at, count: change.count })
+      if (!next) return prefixOf(info) + REF_ERR
+      if (next.r1 === info.r1 && next.r2 === info.r2 && next.c1 === info.c1 && next.c2 === info.c2) return null
+      return render(next)
+    }
     case 'moveRange': {
       if (info.sheet2 !== undefined) return null
       const target = sheetIdOf(info)

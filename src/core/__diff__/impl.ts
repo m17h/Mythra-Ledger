@@ -12,12 +12,18 @@ import * as liveCmd from '../commands'
 import * as liveFill from '../commands/fill'
 import * as liveSpark from '../commands/sparklines'
 import * as liveObj from '../commands/objects'
+import { tableUpkeep } from '../commands/tables'
 import * as refModel from '../../reference/v1/core/model'
 import * as refEngine from '../../reference/v1/core/engine'
 import * as refCmd from '../../reference/v1/core/commands'
 import * as refFill from '../../reference/v1/core/commands/fill'
 import * as refSpark from '../../reference/v1/core/commands/sparklines'
 import * as refObj from '../../reference/v1/core/commands/objects'
+
+// Tables following other edits (renamed headers, inserted / deleted table columns, moved and copied
+// tables) are newer than the frozen reference, which leaves them alone. They have their own tests
+// (commands/tables.test.ts); here the live core must behave like v1 around tables.
+tableUpkeep.on = false
 
 export interface Impl {
   name: 'live' | 'ref'
