@@ -19,6 +19,7 @@ import { CfEvaluator } from './cf'
 import { hostFor } from '../host/session'
 import { after, docOp, docQuery } from '../host/route'
 import { tileCfEvaluator } from '../host/tileCf'
+import { OutlineGutter } from './OutlineGutter'
 import { gridCtl, notifyViewport, sameViewport } from './controller'
 import { onFlash, pruneFlash } from '../state/flash'
 import { drawFlash } from './flashOverlay'
@@ -33,6 +34,7 @@ import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus
 import { CellEditor } from '../editing/CellEditor'
 import { GridOverlays } from './GridOverlays'
 import { TotalsButton } from '../tables/TableTab'
+import { structuredRefs, withStructured } from '../tables/structuredEdit'
 import { growTables } from '../tables/growTables'
 import { ObjectLayer } from '../objects/ObjectLayer'
 import { Exit } from '../motion/Exit'
@@ -214,8 +216,8 @@ export function Grid(): React.JSX.Element {
       const e = st.editing
       const refs: { range: RangeAddress; color: string; dashed?: boolean }[] = []
       if (e && e.text.startsWith('=')) {
-        for (const r of coloredRefs(e.text)) {
-          const onSheet = r.token.sheet ? st.wb.getSheetByName(r.token.sheet)?.id === st.sheet.id : e.sheetId === st.sheet.id
+        for (const r of withStructured(coloredRefs(e.text), structuredRefs(st.wb, e.text, e))) {
+          const onSheet = r.sheetId ? r.sheetId === st.sheet.id : r.token.sheet ? st.wb.getSheetByName(r.token.sheet)?.id === st.sheet.id : e.sheetId === st.sheet.id
           if (onSheet && r.token.range) refs.push({ range: r.token.range, color: r.color, dashed: !!e.point && r.token.start === e.point.start })
         }
       }
@@ -940,6 +942,8 @@ export function Grid(): React.JSX.Element {
 
   return (
     <div className="grid-wrap">
+      <OutlineGutter axis="col" sheet={sheet} vp={vp} />
+      <OutlineGutter axis="row" sheet={sheet} vp={vp} />
       <div className="grid-host" ref={hostRef} style={{ cursor }} role="grid" aria-label={`Spreadsheet grid — ${sheet.name}`} aria-rowcount={MAX_ROWS} aria-colcount={MAX_COLS} aria-multiselectable="true">
         <canvas ref={baseRef} className="grid-canvas" aria-hidden="true" />
         <canvas ref={flashRef} className="grid-canvas" style={{ pointerEvents: 'none' }} aria-hidden="true" />

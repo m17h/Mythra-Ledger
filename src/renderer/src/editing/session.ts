@@ -15,6 +15,8 @@ import { expandForMerges, stepAddr } from '../grid/selection'
 import { blockIfLoading } from '../files/loadingState'
 import { hostFor } from '../host/session'
 import { shownText } from '../tables/tableModel'
+import { pointText } from '../tables/structuredEdit'
+import { useSettings } from '../state/settings'
 import { growTables } from '../tables/growTables'
 
 export function isCellLocked(sheetId: string, row: number, col: number): boolean {
@@ -180,7 +182,7 @@ export function pointAt(addr: CellAddress, extend: boolean, sheetId = useDoc.get
   const active = e.point && e.selStart === e.point.end ? e.point : null
   const anchor = anchorOverride ?? (extend && active ? active.anchor : addr)
   const range = expandForMerges(sheet.props.merges, normalizeRange(anchor, addr))
-  const txt = refText(range, sheetId !== e.sheetId ? sheet.name : undefined)
+  const txt = (useSettings.getState().tableNamesInFormulas && pointText(sheet, range, e)) || refText(range, sheetId !== e.sheetId ? sheet.name : undefined)
   const start = active ? active.start : e.selStart
   const end = active ? active.end : e.selEnd
   const text = e.text.slice(0, start) + txt + e.text.slice(end)

@@ -109,7 +109,7 @@ export const useSettings = create<Settings & { update(patch: Partial<Settings>):
 // "Use system setting" follows OS changes live; other windows follow changes made in this one.
 if (typeof window !== 'undefined') {
   window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyToDocument(useSettings.getState()))
-  window.addEventListener('storage', (e) => {
+  window.addEventListener?.('storage', (e) => {
     if (e.key !== KEY) return
     const next = loadSettings()
     useSettings.setState(next)

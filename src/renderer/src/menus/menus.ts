@@ -5,6 +5,9 @@ import type { MenuItem } from '../state/ui'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
 import { isEnabled } from '../commands/registry'
+import { filterState } from '../tables/tableActions'
+import { tableAt } from '@core/model/tables'
+import { insertItems, tableItems } from '../tables/tableMenu'
 
 const sep: MenuItem = { separator: true }
 
@@ -28,21 +31,22 @@ export function cellMenu(): MenuItem[] {
   const key = a.row * 16384 + a.col
   const hasComment = sheet.comments.has(key)
   const hasLink = sheet.hyperlinks.has(key)
+  const table = tableAt(sheet, a.row, a.col)
+  const filter = filterState()
   return [
     { label: 'Cut', command: 'edit.cut', shortcut: 'Mod+X' },
     { label: 'Copy', command: 'edit.copy', shortcut: 'Mod+C' },
     { label: 'Paste Options', submenu: pasteItems() },
     sep,
-    { label: 'Insert…', command: 'insert.cells' },
-    { label: 'Delete…', command: 'delete.cells' },
+    ...(table ? insertItems(table) : [{ label: 'Insert…', command: 'insert.cells' }, { label: 'Delete…', command: 'delete.cells' }]),
     { label: 'Clear Contents', command: 'edit.clearContents' },
     sep,
     {
       label: 'Filter',
       submenu: [
-        { label: sheet.props.autoFilter ? 'Remove Filter' : 'Add Filter', command: 'data.filter' },
-        { label: 'Reapply', command: 'data.reapplyFilter', disabled: !sheet.props.autoFilter },
-        { label: 'Clear Filter', command: 'data.clearFilter', disabled: !sheet.props.autoFilter }
+        { label: filter.on ? 'Remove Filter' : 'Add Filter', command: 'data.filter' },
+        { label: 'Reapply', command: 'data.reapplyFilter', disabled: !filter.active },
+        { label: 'Clear Filter', command: 'data.clearFilter', disabled: !filter.active }
       ]
     },
     {
@@ -53,6 +57,7 @@ export function cellMenu(): MenuItem[] {
         { label: 'Custom Sort…', command: 'data.sortCustom' }
       ]
     },
+    ...(table ? [{ label: 'Table', submenu: tableItems(table) }] : []),
     sep,
     hasComment ? { label: 'Edit Comment', command: 'insert.comment' } : { label: 'New Comment', command: 'insert.comment' },
     ...(hasComment ? [{ label: 'Delete Comment', command: 'edit.deleteComment' }] : []),
@@ -82,6 +87,8 @@ export function colHeaderMenu(): MenuItem[] {
     { label: 'AutoFit Column Width', command: 'format.autofitCols' },
     { label: 'Hide', command: 'format.hideCols' },
     { label: 'Unhide', command: 'format.unhideCols' },
+    { label: 'Group', command: 'data.group' },
+    { label: 'Ungroup', command: 'data.ungroup' },
     sep,
     { label: 'Sort A to Z', command: 'data.sortAsc' },
     { label: 'Sort Z to A', command: 'data.sortDesc' }
@@ -102,7 +109,10 @@ export function rowHeaderMenu(): MenuItem[] {
     { label: 'Row Height…', command: 'format.rowHeight' },
     { label: 'AutoFit Row Height', command: 'format.autofitRows' },
     { label: 'Hide', command: 'format.hideRows' },
-    { label: 'Unhide', command: 'format.unhideRows' }
+    { label: 'Unhide', command: 'format.unhideRows' },
+    sep,
+    { label: 'Group', command: 'data.group' },
+    { label: 'Ungroup', command: 'data.ungroup' }
   ]
 }
 
