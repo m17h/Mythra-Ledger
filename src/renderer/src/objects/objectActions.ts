@@ -352,9 +352,9 @@ export function objectMenu(sheetId: string, id: string, kind: 'chart' | 'image')
         { separator: true },
         { label: `Format ${name}…`, shortcut: 'Mod+1', action: () => openFormat(el) }
       ]
-      // An element of the chart was clicked: what can be done with it comes first.
-      if (el !== 'area') items.unshift(...more, { separator: true })
-      else items.push(...(items.length ? [{ separator: true } as MenuItem] : []), ...more)
+      // An element of the chart was clicked: only what can be done with it.
+      if (el !== 'area') return more
+      items.push(...(items.length ? [{ separator: true } as MenuItem] : []), ...more)
     }
   } else {
     items.push({ separator: true }, { label: 'Reset Picture Size', action: () => void resetPictureSize(sheetId, id) })

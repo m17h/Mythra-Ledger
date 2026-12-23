@@ -14,6 +14,7 @@ import type { ChartDef } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import { focusGrid } from '../grid/controller'
 import { ChartView } from '../objects/LazyChartView'
+import { useObjects } from '../objects/state'
 import { editChart, openFieldButton, openFormat } from './chartActions'
 import { selectElement, setShownChart, shownChart, useCharts, type ShownChart } from './state'
 import './charts.css'
@@ -130,7 +131,13 @@ export function ChartObject(p: ChartObjectProps): React.JSX.Element {
   const onPointerDown = (e: React.PointerEvent) => {
     if (!shown || (e.button !== 0 && e.button !== 2)) return
     const [x, y] = local(e), hit = elementAt(root.current!, shown, x, y, e.clientX, e.clientY)
-    if (hit.startsWith('button:')) return
+    if (hit.startsWith('button:')) {
+      // Not a drag: with the pointer captured, the click would not reach the button.
+      e.stopPropagation()
+      e.preventDefault()
+      useObjects.getState().select({ sheetId: p.sheetId, id: chart.id, kind: 'chart' })
+      return
+    }
     // The first click selects the chart (ObjectLayer).
     if (!p.selected) return
     const h = parseElement(hit), cur = parseElement(element)

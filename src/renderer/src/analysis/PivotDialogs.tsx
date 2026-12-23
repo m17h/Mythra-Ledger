@@ -7,6 +7,7 @@ import { formatRange, parseSheetRange, quoteSheetName, type RangeAddress } from 
 import { chartsCmd, cmd } from '../host/cmd'
 import { newId } from '@core/model/workbook'
 import { useObjects } from '../objects/state'
+import { useCharts } from '../charts/state'
 import { after, docCall, docQuery, type Maybe } from '../host/route'
 import type * as cmdTypes from '@core/commands'
 import { AGG_LABELS, valueFieldName } from '@core/pivot/compute'
@@ -116,7 +117,11 @@ export function PivotCreateDialog({ pivotId, chart }: { pivotId?: string; chart?
       selectRange({ start: at, end: at }, at)
       useAnalysis.setState({ fieldListHidden: false })
       useUi.getState().set({ ribbonTab: 'pivotAnalyze' })
-      if (chart) useObjects.getState().select({ sheetId: made.sheetId, id: chartId, kind: 'chart' })
+      if (chart) {
+        // The field list shows first: the chart is empty without fields.
+        useCharts.setState({ pane: false })
+        useObjects.getState().select({ sheetId: made.sheetId, id: chartId, kind: 'chart' })
+      }
     } catch (e) {
       void ui.showMessage('Mythra Ledger', e instanceof Error ? e.message : String(e))
     }

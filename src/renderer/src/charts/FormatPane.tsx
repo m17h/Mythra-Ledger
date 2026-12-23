@@ -20,6 +20,9 @@ import { Check, Choice, ColorField, NumberField, Section, Slider, TextField } fr
 import { currentChart, selectElement, shownChart, useCharts, useCurrentChart } from './state'
 import './charts.css'
 
+/** What belongs to a series is named without it: the list below the title says whose it is. */
+const PANE_TITLES: Record<string, string> = { series: 'Data Series', point: 'Data Point', labels: 'Data Labels', label: 'Data Label', trend: 'Trendline', trendLabel: 'Trendline Label', error: 'Error Bars' }
+
 export function ChartFormatPane(): React.JSX.Element | null {
   const cur = useCurrentChart(), open = useCharts((s) => s.pane)
   const shown = usePresentValue(open ? cur : null, MOTION.base)
@@ -42,7 +45,7 @@ function Body({ chart: def, element: el }: { sheetId: string; chart: ChartDef; e
   const p: P = { def, el, data, set }, e = parseElement(el)
   return (
     <>
-      <div className="pv-pane-head"><span>Format {elementName(def, el, data).replace(/ “.*$/, '').replace(/^Series.*Point.*Label$/, 'Data Label')}</span><button className="icon-btn" aria-label="Close" title="Close" onClick={() => { useCharts.setState({ pane: false }); focusGrid() }}><X size={14} /></button></div>
+      <div className="pv-pane-head"><span>Format {PANE_TITLES[e.kind] ?? elementName(def, el, data)}</span><button className="icon-btn" aria-label="Close" title="Close" onClick={() => { useCharts.setState({ pane: false }); focusGrid() }}><X size={14} /></button></div>
       <div className="pv-pane-body chart-pane-body" key={`${def.id} ${el}`}>
         <select className="cf-element" aria-label="Chart element" value={el} onChange={(x) => selectElement(x.target.value)}>
           {[...list, ...(list.includes(el) ? [] : [el])].map((id) => <option key={id} value={id}>{elementName(def, id, data)}</option>)}

@@ -24,11 +24,12 @@
 .chart-side-btn.active { background: var(--pressed); color: var(--accent-strong); border-color: var(--accent); }
 
 /* chart sheet */
-.chart-sheet { grid-column: 1 / -1; grid-row: 1 / -1; position: relative; z-index: 20; overflow: auto; padding: 16px 56px 16px 16px; background: var(--surface-2); outline: none; }
+.chart-sheet { scrollbar-gutter: stable; box-sizing: border-box; min-height: 0; grid-column: 1 / -1; grid-row: 1 / -1; position: relative; z-index: 20; overflow: auto; padding: 16px 56px 16px 16px; background: var(--surface-2); outline: none; }
 .chart-sheet-page { position: relative; margin: 0 auto; background: var(--grid-bg, #fff); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); touch-action: none; }
 .chart-sheet-none { color: var(--text-muted); text-align: center; }
 
 /* popovers of the buttons */
+.floating-layer > .chart-elements, .floating-layer > .chart-styles-pop, .floating-layer > .chart-style-grid { overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .chart-elements, .chart-styles-pop { display: flex; flex-direction: column; gap: 2px; padding: 8px; min-width: 190px; }
 .chart-elements b, .chart-styles-pop b { padding: 2px 4px 4px; }
 .chart-element-row { display: flex; align-items: center; justify-content: space-between; border-radius: 4px; }
@@ -79,7 +80,6 @@
 .cf-color svg { margin-left: auto; }
 .cf-note { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.4; }
 .cf-body .btn { align-self: flex-start; }
-.mono { font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 12px; }
 
 /* dialogs */
 .chart-dialog { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 12px; min-height: 470px; }
