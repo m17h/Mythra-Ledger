@@ -1,0 +1,30 @@
+/* Tables: style gallery, Table Design tab, dialogs, outline gutters. */
+.ts-gallery { padding: 6px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: auto; max-height: inherit; }
+.ts-title { padding: 4px 2px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+.ts-grid { display: grid; grid-template-columns: repeat(7, auto); gap: 3px; justify-content: start; }
+.ts-item { padding: 3px; border: 1px solid transparent; border-radius: 4px; background: transparent; line-height: 0; }
+.ts-item:hover { border-color: var(--border-strong); background: var(--hover); }
+.ts-item.active { border-color: var(--accent); background: var(--accent-soft); }
+.ts-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.ts-thumb { display: block; }
+.ts-clear { display: block; width: 100%; margin-top: 6px; padding: 5px 4px; border: 0; border-top: 1px solid var(--border); background: transparent; text-align: left; font-size: 12px; color: var(--text); }
+.ts-clear:hover { background: var(--hover); }
+.ts-quick { display: flex; gap: 2px; align-items: center; height: 68px; }
+.rb-adaptive-group:is([data-reduction='compact'], [data-reduction='icons']) .ts-quick .ts-item:nth-child(n + 4) { display: none; }
+.tbl-name { width: 130px; height: 22px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font-size: 12px; user-select: text; }
+.tbl-name:focus { outline: 1px solid var(--focus); outline-offset: 0; }
+.tbl-name-label { height: 18px; padding: 2px 2px 0; font-size: 11.5px; color: var(--text-muted); }
+.tbl-list { max-height: 180px; padding: 4px 8px; margin: 6px 0; }
+
+/* Outline gutters: empty grid tracks have no size, so sheets without an outline are unchanged. */
+.outline-gutter { position: relative; overflow: hidden; background: var(--header-bg); user-select: none; }
+.outline-row { grid-column: 1; grid-row: 2; border-right: 1px solid var(--header-border); }
+.outline-col { grid-column: 2; grid-row: 1; border-bottom: 1px solid var(--header-border); }
+.outline-pane { position: absolute; overflow: hidden; }
+.outline-gutter .outline-btn { position: absolute; display: flex; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--border-strong); border-radius: 2px; background: var(--surface); color: var(--text); line-height: 1; font-family: var(--ui-font); }
+.outline-gutter .outline-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.outline-btn svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.outline-bar { position: absolute; cursor: pointer; }
+.outline-bar i { position: absolute; background: var(--text-muted); }
+.outline-bar:hover i { background: var(--accent); }
+.outline-dot { position: absolute; border-radius: 50%; background: var(--text-muted); }

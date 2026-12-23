@@ -17,6 +17,7 @@ import { paperOf } from '@core/print/paper'
 import { mergeStyle } from '@core/model/styles'
 import { formatted, fontFamily } from '../grid/render'
 import { CfEvaluator } from '../grid/cf'
+import { overTable, tableLook } from '../grid/tableLook'
 import { hostFor } from '../host/current'
 import { tileCfEvaluator } from '../host/tileCf'
 
@@ -157,8 +158,10 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
   const parts: string[] = []
   const merges = sheet.props.merges.filter((m) => m.start.row <= rows[1] && m.end.row >= rows[0] && m.start.col <= cols[1] && m.end.col >= cols[0])
   const mergeAt = (r: number, c: number) => merges.find((m) => r >= m.start.row && r <= m.end.row && c >= m.start.col && c <= m.end.col)
+  const look = tableLook(sheet, { start: { row: rows[0], col: cols[0] }, end: { row: rows[1], col: cols[1] } }, ctx)
   const styleAt = (r: number, c: number) => {
-    const base = wb.styles.get(sheet.styleIdAt(r, c))
+    const own = wb.styles.get(sheet.styleIdAt(r, c))
+    const base = look ? overTable(look(r, c), own) : own
     const res = ctx.cf?.evaluate(r, c) ?? null
     return { st: res?.style ? mergeStyle(base, res.style) : base, res }
   }

@@ -13,7 +13,8 @@ import { entryData, inflateText, readCentralDirectory, relsPathOf, resolveTarget
 import { relationships } from '../fast/scanPackage'
 import { decodeXString } from '../strings'
 import { THEME1_XML } from '../save/theme1'
-import { cfBlockXml, mergedElements, pictureAnchor, tableXml } from '../save/leanPackage'
+import { cfBlockXml, mergedElements, pictureAnchor } from '../save/leanPackage'
+import { tableXml } from '../tableXml'
 import { isGeneratedChart, type NativeChart } from '../chartsXml'
 import { CLAIMED, MERGED_SHEET_ELEMENTS, relKind } from './claims'
 import type { StyleSource } from './styles'
@@ -171,14 +172,14 @@ export class Capture {
     }
     for (const tag of Object.keys(generated)) if (!seen.has(tag)) out.merge.push({ tag, raw: '', was: generated[tag] })
     this.conditionalFormats(sheet, ws, out)
-    this.tables(sheet, rels, out)
+    if (this.tables(sheet, rels, out)) significant = true
     this.drawing(sheet, rels, out, src)
     // <legacyDrawing> is taken apart; the VML of header/footer pictures is a different part.
     const legacy = ws.kids.find((k) => k.tag === 'legacyDrawing')
     const legacyId = legacy && idAttr(parseEl(legacy.xml))
     this.legacyDrawing(sheet, rels, legacyId, out)
     out.rels = this.keepRels(rels.filter((r) => !CLAIMED.sheet.has(relKind(r.type)) && r.id !== legacyId))
-    if (out.rels.length || out.cf.length || out.tables.length || out.drawing || out.vml || out.notes.length) significant = true
+    if (out.rels.length || out.cf.length || out.drawing || out.vml || out.notes.length) significant = true
     if (significant) this.significant = true
     this.out.sheets.set(sheet.id, out)
   }
@@ -206,7 +207,9 @@ export class Capture {
     }
   }
 
-  private tables(sheet: Sheet, rels: PreservedRel[], out: PreservedSheet): void {
+  /** All tables, for slicers and PivotTables refer to them by id and name; true when one has more than the model. */
+  private tables(sheet: Sheet, rels: PreservedRel[], out: PreservedSheet): boolean {
+    let significant = false
     for (const r of rels) {
       if (relKind(r.type) !== 'table' || !r.part) continue
       const xml = this.texts.get(r.part)
@@ -215,10 +218,10 @@ export class Capture {
       const t: TableDef | undefined = sheet.props.tables.find((x) => x.name === name)
       if (!t) continue
       const was = tableXml(t, Number(attr(raw, 'id')) || 1)
-      const trimmed = (el: El) => adds(el, parseEl(was), new Set(['uid', 'name', 'displayName']))
-      if (!trimmed(raw) && !this.rels(r.part).length) continue
+      if (adds(raw, parseEl(was), new Set(['uid', 'name', 'displayName'])) || this.rels(r.part).length) significant = true
       out.tables.push({ id: t.id, xml: serialize(raw), was, rels: this.keepRels(this.rels(r.part)) })
     }
+    return significant
   }
 
   private drawing(sheet: Sheet, rels: PreservedRel[], out: PreservedSheet, src: SheetSource): void {

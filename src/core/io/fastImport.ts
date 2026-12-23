@@ -20,7 +20,8 @@ import { Sheet } from '../model/sheet'
 import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { jsDateToSerial } from '../model/dates'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
-import { buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, themePalette, type SheetCellSource } from './xlsx'
+import { hideTableFilters } from './tableXml'
+import { addGroup, buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, themePalette, type SheetCellSource } from './xlsx'
 import { forExcelJS, elements, openXml, unprefixMain } from './ooxml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { F_ARRAY, F_CM, F_FORMULA, F_STR_RESULT, K_BOOL, K_DATE, K_ERR, K_NUM, K_SST, K_STR, type Slab } from './fast/sheetScanner'
@@ -341,7 +342,10 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     source.zip.file('xl/workbook.xml', unprefixMain(source.workbook))
     if (aborted()) throw new ImportCancelled()
     const x: Xml = new ExcelJS.Workbook()
-    await x.xlsx.load(await (await forExcelJS(source.zip)).generateAsync({ type: 'uint8array', compression: 'STORE' }))
+    // A copy for the library; our own readers go on using source.zip.
+    const forLibrary = await forExcelJS(source.zip)
+    await hideTableFilters(forLibrary)
+    await x.xlsx.load(await forLibrary.generateAsync({ type: 'uint8array', compression: 'STORE' }))
     if (aborted()) throw new ImportCancelled()
     const ctx = await importContext(x, source, stylesXml, wb, sheetXml)
     for (const [index, ranges] of merges) {
@@ -370,9 +374,11 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
       const raw = sheetXml.get(ws.name) ?? ''
       const sheetLinks = links.get(i) ?? new Map<string, string>()
       const linkIds = new Map(elements(raw, 'hyperlink').filter(h => h.attrs['r:id']).map(h => [h.attrs.ref, h.attrs['r:id']]))
+      const markedRows = new Set<number>()
       return {
         sheet,
         rawXml: raw,
+        markedRows,
         dynamic: end?.dynamic ?? [],
         rowSignature: ws.state === 'veryHidden' ? undefined : end?.rowSignature,
         merges: merges.get(i),
@@ -380,11 +386,8 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
         loadCells: (s: Sheet) => {
           const { styleOf } = styles!
           const ra = end?.rowAttrs
-          const outlineLevelRow = ws.properties?.outlineLevelRow ?? 0
           if (ra) {
-            // Same rules as ExcelJS's row model: ht="0" means no height; collapsed derives from
-            // the sheet's outlineLevelRow.
-            const groups = s.props.rowGroups
+            // Same rule as ExcelJS's row model: ht="0" means no height.
             for (let k = 0; k < ra.rows.length; k++) {
               const r = ra.rows[k]
               if (ra.ht[k]) wb.setRowHeight(s.id, r, ra.ht[k] * 4 / 3)
@@ -392,13 +395,8 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
               const xfIndex = ra.xf[k]
               const sid = xfIndex >= 0 && xfIndex < styleOf.length ? styleOf[xfIndex] : 0
               if (sid) wb.setRowStyle(s.id, r, sid)
-              const level = ra.outline[k]
-              if (level) {
-                const collapsed = !!(level && level >= outlineLevelRow)
-                const prev = groups.at(-1)
-                if (prev && prev.end === r - 1 && prev.level === level && prev.collapsed === collapsed) prev.end = r
-                else groups.push({ start: r, end: r, level, collapsed })
-              }
+              addGroup(s.props.rowGroups, r, ra.outline[k])
+              if (ra.flags[k] & 2) markedRows.add(r)
             }
           }
           // Cell elements at default formatting inside a formatted row/column override the line

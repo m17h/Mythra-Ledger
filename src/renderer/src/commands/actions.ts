@@ -286,10 +286,6 @@ export function toggleFilter(): void {
   void runDocOp('toggleFilter')
 }
 
-function removeDuplicates(): void {
-  void runDocOp('removeDuplicates')
-}
-
 function textToColumns(): void {
   void runDocOp('textToColumns')
 }
@@ -545,7 +541,6 @@ export function registerActions(): void {
       const on = !sheet.props.protection?.enabled
       cmd.setSheetProps(wb, sheetId, { protection: on ? { enabled: true, allowFormatCells: false } : undefined }, { label: on ? 'Protect sheet' : 'Unprotect sheet' })
     }),
-    D('insert.table', 'Table', () => runDocOp('formatAsTable')),
     D('insert.comment', 'Comment', () => useUi.getState().openDialog({ type: 'comment' }), 'Shift+F2'),
     D('insert.hyperlink', 'Link', () => useUi.getState().openDialog({ type: 'hyperlink' }), 'Mod+K'),
     D('insert.function', 'Insert Function…', () => useUi.getState().openDialog({ type: 'insertFunction' }), 'Shift+F3'),
@@ -671,10 +666,7 @@ export function registerActions(): void {
     D('data.sortDesc', 'Sort Z to A', () => sortBy(true)),
     D('data.sortCustom', 'Custom Sort…', () => useUi.getState().openDialog({ type: 'sort' })),
     D('data.filter', 'Filter', () => toggleFilter(), 'Mod+Shift+L'),
-    D('data.clearFilter', 'Clear Filter', () => runDocOp('clearFilter'), undefined, () => !!ctx().sheet.props.autoFilter),
-    D('data.reapplyFilter', 'Reapply', () => runDocOp('reapplyFilter'), 'Mod+Alt+L', () => !!ctx().sheet.props.autoFilter),
     D('data.validation', 'Data Validation…', () => useUi.getState().openDialog({ type: 'validation' })),
-    D('data.removeDuplicates', 'Remove Duplicates', () => removeDuplicates()),
     D('data.textToColumns', 'Text to Columns', () => textToColumns()),
 
     // ----- formulas -----

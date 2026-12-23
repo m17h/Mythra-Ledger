@@ -10,7 +10,8 @@ const labels: Partial<Record<AppCommand, string>> = {
   'view.toggleClaude': 'Claude Panel', 'app.settings': 'Settings…', 'format.cells': 'Format Cells…', 'formulas.names': 'Name Manager…',
   'file.exportPdf': 'Export to PDF…', 'layout.pageSetup': 'Page Setup…', 'layout.setPrintArea': 'Set Print Area', 'layout.clearPrintArea': 'Clear Print Area',
   'layout.insertPageBreak': 'Insert Page Break', 'layout.removePageBreak': 'Remove Page Break', 'layout.resetPageBreaks': 'Reset All Page Breaks', 'layout.printTitles': 'Print Titles…',
-  'view.pageBreaks': 'Page Break Preview', 'review.spelling': 'Spelling…', 'review.newComment': 'New Note', 'review.deleteComment': 'Delete Note', 'review.protectSheet': 'Protect Sheet…'
+  'view.pageBreaks': 'Page Break Preview', 'review.spelling': 'Spelling…', 'review.newComment': 'New Note', 'review.deleteComment': 'Delete Note', 'review.protectSheet': 'Protect Sheet…',
+  'insert.table': 'Table…', 'data.reapplyFilter': 'Reapply Filter', 'data.group': 'Group…', 'data.ungroup': 'Ungroup…', 'data.subtotal': 'Subtotal…'
 }
 const accelerators: Partial<Record<AppCommand, string>> = {
   'file.new': 'CmdOrCtrl+N', 'file.open': 'CmdOrCtrl+O', 'file.save': 'CmdOrCtrl+S', 'file.saveAs': 'CmdOrCtrl+Shift+S', 'file.print': 'CmdOrCtrl+P', 'file.close': 'CmdOrCtrl+W',

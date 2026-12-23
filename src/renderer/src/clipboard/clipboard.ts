@@ -15,6 +15,7 @@ import { blockIfLoading } from '../files/loadingState'
 import { hostFor } from '../host/current'
 import { copyPayload, pasteClipOp, type PasteClipArg } from '../host/docOps'
 import { after, isPromise, type Maybe } from '../host/route'
+import { growTables } from '../tables/growTables'
 
 const normalize = (s: string) => s.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
 
@@ -163,7 +164,9 @@ export function pasteInternal(opts: PasteOptions = {}): void {
     : pasteClipOp({ wb, sheetId }, arg).value
   after(done, (r) => {
     const result = r as RangeAddress | undefined
-    if (result) selectRange(result, result.start)
+    if (!result) return
+    selectRange(result, result.start)
+    if (opts.mode !== 'formats') growTables(sheetId, [result])
   })
   if (isPromise(done)) done.catch((e: unknown) => void useUi.getState().showMessage('Mythra Ledger', e instanceof Error ? e.message : String(e)))
 }
@@ -223,7 +226,9 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
         cmd.mergeCells(wb, sheetId, { start: { row: dest.row + m.start.row, col: dest.col + m.start.col }, end: { row: dest.row + m.end.row, col: dest.col + m.end.col } })
     }
   })
-  selectRange({ start: dest, end: { row: dest.row + rows - 1, col: dest.col + cols - 1 } }, dest)
+  const pasted = { start: dest, end: { row: dest.row + rows - 1, col: dest.col + cols - 1 } }
+  selectRange(pasted, dest)
+  if (opts.mode !== 'formats') growTables(sheetId, [pasted])
 }
 
 export function clearClipboardMarquee(): void {

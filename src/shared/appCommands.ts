@@ -18,7 +18,9 @@ export const APP_COMMANDS = [
   'claude.newChat', 'claude.focus', 'app.settings',
   'file.exportPdf', 'layout.pageSetup', 'layout.setPrintArea', 'layout.clearPrintArea', 'layout.insertPageBreak',
   'layout.removePageBreak', 'layout.resetPageBreaks', 'layout.printTitles', 'view.pageBreaks',
-  'review.spelling', 'review.newComment', 'review.deleteComment', 'review.protectSheet'
+  'review.spelling', 'review.newComment', 'review.deleteComment', 'review.protectSheet',
+  'data.clearFilter', 'data.reapplyFilter', 'data.group', 'data.ungroup', 'data.autoOutline', 'data.clearOutline',
+  'data.showDetail', 'data.hideDetail', 'data.subtotal'
 ] as const
 
 export type AppCommand = (typeof APP_COMMANDS)[number]

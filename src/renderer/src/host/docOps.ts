@@ -22,6 +22,8 @@ import { resolveChartData } from '@core/charts/data'
 import { chartFromRange, recommendType, type SeriesLayout } from '@core/charts/fromRange'
 import { measureColumnWidthsWith, offscreenMeasure } from '../grid/measure'
 import type { ChartDef, ChartType } from '@core/model/types'
+import { tableAt, tableAutoFilter } from '@core/model/tables'
+import { reapplyTableFilterOp, sortTableOp, TABLE_OPS, TABLE_QUERIES, toggleTableFilterOp, type RemoveDuplicatesArg } from './tableOps'
 
 export interface DocSelection {
   active: CellAddress
@@ -95,7 +97,10 @@ export function guessSumRange(sheet: Sheet, at: CellAddress): RangeAddress | nul
   return null
 }
 
-export function sortByOp({ wb, sheet, sheetId, selection: sel }: OpContext, desc: boolean): OpResult {
+export function sortByOp(c: OpContext, desc: boolean): OpResult {
+  const { wb, sheet, sheetId, selection: sel } = c
+  const inTable = sortTableOp(c, desc)
+  if (inTable) return inTable
   const af = sheet.props.autoFilter
   let region = dataRegionOf(sheet, sel)
   let header: boolean
@@ -110,7 +115,10 @@ export function sortByOp({ wb, sheet, sheetId, selection: sel }: OpContext, desc
   return {}
 }
 
-export function toggleFilterOp({ wb, sheet, sheetId, selection }: OpContext): OpResult {
+export function toggleFilterOp(c: OpContext): OpResult {
+  const { wb, sheet, sheetId, selection } = c
+  const inTable = toggleTableFilterOp(c)
+  if (inTable) return inTable
   if (sheet.props.autoFilter) {
     applyAutoFilter(wb, sheetId, undefined, 'Remove filter')
     return {}
@@ -121,16 +129,19 @@ export function toggleFilterOp({ wb, sheet, sheetId, selection }: OpContext): Op
   return {}
 }
 
-export function removeDuplicatesOp({ wb, sheet, sheetId, selection }: OpContext): OpResult {
-  const region = dataRegionOf(sheet, selection)
+export function removeDuplicatesOp({ wb, sheet, sheetId, selection }: OpContext, arg: RemoveDuplicatesArg = {}): OpResult {
+  // Inside a table: its data rows, and the table gets shorter instead of keeping empty rows.
+  const table = tableAt(sheet, selection.active.row, selection.active.col)
+  const region = table ? tableAutoFilter(table).range : dataRegionOf(sheet, selection)
   if (!region) return { message: 'Select a range of data first.' }
-  const header = guessHeader(wb, sheet, region)
+  const header = table ? table.headerRow : (arg.header ?? guessHeader(wb, sheet, region))
+  const compare = arg.columns ?? Array.from({ length: region.end.col - region.start.col + 1 }, (_, i) => region.start.col + i)
   const start = region.start.row + (header ? 1 : 0)
   const seen = new Set<string>()
   const keep: number[] = []
   for (let r = start; r <= region.end.row; r++) {
-    const key = JSON.stringify(Array.from({ length: region.end.col - region.start.col + 1 }, (_, i) => {
-      const v = sheet.getValue(r, region.start.col + i)
+    const key = JSON.stringify(compare.map((c) => {
+      const v = sheet.getValue(r, c)
       return typeof v === 'string' ? v.toLowerCase() : v
     }))
     if (!seen.has(key)) {
@@ -154,7 +165,8 @@ export function removeDuplicatesOp({ wb, sheet, sheetId, selection }: OpContext)
         wb.setCell(sheetId, dest.row, dest.col, data)
       })
     )
-    cmd.clearRange(wb, sheetId, { start: { row: start + keep.length, col: region.start.col }, end: region.end }, 'all')
+    if (table) cmd.deleteTableRows(wb, table.id, start + keep.length, region.end.row)
+    else cmd.clearRange(wb, sheetId, { start: { row: start + keep.length, col: region.start.col }, end: region.end }, 'all')
   })
   return { message: `${removed} duplicate value${removed === 1 ? '' : 's'} found and removed; ${keep.length} unique value${keep.length === 1 ? '' : 's'} remain.` }
 }
@@ -180,20 +192,10 @@ export function textToColumnsOp({ wb, sheet, sheetId, selection }: OpContext): O
   return {}
 }
 
-export function formatAsTableOp({ wb, sheet, sheetId, selection }: OpContext): OpResult {
-  const region = dataRegionOf(sheet, selection)
-  if (!region) return { message: 'Select a range of data first.' }
-  wb.transact('Format as table', () => {
-    cmd.formatRange(wb, sheetId, { start: region.start, end: { row: region.start.row, col: region.end.col } }, { font: { bold: true, color: '#FFFFFF' }, fill: { color: '#1E7145' } })
-    for (let r = region.start.row + 1; r <= region.end.row; r++)
-      if ((r - region.start.row) % 2 === 0) cmd.formatRange(wb, sheetId, { start: { row: r, col: region.start.col }, end: { row: r, col: region.end.col } }, { fill: { color: '#E2EFDA' } })
-    cmd.setBorders(wb, sheetId, region, 'all', { style: 'thin', color: '#A9D08E' })
-    if (!sheet.props.autoFilter) applyAutoFilter(wb, sheetId, { range: region, columns: {} })
-  })
-  return {}
-}
-
-export function reapplyFilterOp({ wb, sheet, sheetId }: OpContext, clear: boolean): OpResult {
+export function reapplyFilterOp(c: OpContext, clear: boolean): OpResult {
+  const { wb, sheet, sheetId } = c
+  const inTable = reapplyTableFilterOp(c, clear)
+  if (inTable) return inTable
   const af = sheet.props.autoFilter
   if (!af) return {}
   if (clear) applyAutoFilter(wb, sheetId, { ...af, columns: {} }, 'Clear filter')
@@ -418,9 +420,9 @@ export const DOC_OPS: Record<string, DocOp> = {
   toggleFilter: { run: (c) => toggleFilterOp(c) },
   clearFilter: { run: (c) => reapplyFilterOp(c, true) },
   reapplyFilter: { run: (c) => reapplyFilterOp(c, false) },
-  removeDuplicates: { run: (c) => removeDuplicatesOp(c) },
+  removeDuplicates: { run: (c, arg) => removeDuplicatesOp(c, (arg ?? {}) as RemoveDuplicatesArg) },
   textToColumns: { run: (c) => textToColumnsOp(c) },
-  formatAsTable: { run: (c) => formatAsTableOp(c) },
+  ...TABLE_OPS,
   addSheet: { run: ({ wb }, arg) => {
     const a = (arg ?? {}) as { name?: string; index?: number }
     return { activeSheetId: cmd.addSheet(wb, a.name, a.index).id }
@@ -463,6 +465,7 @@ export const DOC_OPS: Record<string, DocOp> = {
 
 /** Read-only queries the UI runs by name on the host. */
 export const DOC_QUERIES: Record<string, (ctx: OpContext, arg: unknown) => unknown> = {
+  ...TABLE_QUERIES,
   edge: ({ sheet }, arg) => {
     const a = arg as { from: CellAddress; dRow: number; dCol: number }
     return findDataEdge(sheet, a.from, a.dRow, a.dCol, { rowHidden: (r) => sheet.hiddenRows.has(r), colHidden: (c) => sheet.hiddenCols.has(c) })
@@ -495,11 +498,12 @@ export const DOC_QUERIES: Record<string, (ctx: OpContext, arg: unknown) => unkno
     return out
   },
   sortSetup: ({ wb, sheet, selection }) => {
-    const region = dataRegionOf(sheet, selection)
+    const table = tableAt(sheet, selection.active.row, selection.active.col)
+    const region = table ? tableAutoFilter(table).range : dataRegionOf(sheet, selection)
     if (!region) return { region: null, header: false, headers: [] }
     const headers: CellValue[] = []
     for (let c = region.start.col; c <= region.end.col; c++) headers.push(sheet.getValue(region.start.row, c))
-    return { region, header: guessHeader(wb, sheet, region), headers }
+    return { region, header: table ? table.headerRow : guessHeader(wb, sheet, region), headers }
   },
   chartData: ({ wb, sheetId }, arg) => {
     const a = arg as { sheetId?: string; chart: ChartDef }

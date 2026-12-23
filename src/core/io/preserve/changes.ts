@@ -9,6 +9,7 @@ import type { StructuralChange } from '../../model/types'
 import type { Workbook } from '../../model/workbook'
 import { adjustFormulaText } from '../../engine/adjust'
 import { adjustRangeForBand, shiftIndex } from '../../commands'
+import { shiftRange, type CellShift } from '../../commands/shiftCells'
 
 interface Step {
   change: StructuralChange
@@ -45,6 +46,7 @@ export class Adjuster {
       const c = s.change
       const band = bandOf(c)
       if (band) { if (c.kind !== 'moveRange' && 'sheetId' in c && c.sheetId === s.sheet) cur = adjustRangeForBand(cur, band.axis, band.at, band.count, band.insert) }
+      else if (c.kind === 'shiftCells') cur = c.sheetId === s.sheet && onLines(cur, c) ? adjustRangeForBand(cur, c.axis, c.at, c.count, c.insert) : cur
       else if (c.kind === 'moveRange' && c.sheetId === s.sheet && inside(cur, c.from)) {
         cur = c.toSheetId === s.sheet ? shifted(cur, c.dRow, c.dCol) : null
       }
@@ -65,7 +67,18 @@ export class Adjuster {
   /** Space-separated list of references; null when nothing is left. */
   sqref(text: string): string | null {
     if (this.idle) return text
-    return text.trim().split(/\s+/).map((r) => this.ref(r)).filter((r): r is string => r !== null).join(' ') || null
+    if (!this.steps.some((s) => s.change.kind === 'shiftCells')) return text.trim().split(/\s+/).map((r) => this.ref(r)).filter((r): r is string => r !== null).join(' ') || null
+    // Cells inserted beside a range that reaches further split it, one step at a time.
+    let list = text.trim().split(/\s+/)
+    for (const s of this.steps) {
+      const c = s.change, one = new Adjuster([s])
+      list = list.flatMap((t) => {
+        const r = c.kind === 'shiftCells' && c.sheetId === s.sheet ? parseRange(t) : null
+        if (!r) return one.ref(t) ?? []
+        return shiftRange(r, c as CellShift).map((x) => (sameArea(x, r) ? t : x.start.row === x.end.row && x.start.col === x.end.col ? formatAddress(x.start) : formatRange(x)))
+      })
+    }
+    return list.join(' ') || null
   }
 
   /** Row / column of a drawing anchor: the same rule as for our own charts and pictures. */
@@ -97,6 +110,14 @@ export class Adjuster {
         const next = adjustRangeForBand(cur, band.axis, band.at, band.count, band.insert)
         if (!next) return 'gone'
         cur = next
+      } else if (c.kind === 'shiftCells') {
+        const x = c.axis === 'row' ? 'col' : 'row'
+        if (cur.end[x] < c.from || cur.start[x] > c.to || cur.end[c.axis] < c.at) continue
+        if (!onLines(cur, c) || cur.start[c.axis] < c.at) return 'broken'
+        const next = adjustRangeForBand(cur, c.axis, c.at, c.count, c.insert)
+        if (!next) return 'gone'
+        if (!c.insert && cur.start[c.axis] < c.at + c.count) return 'broken'
+        cur = next
       } else if (c.kind === 'moveRange' && overlaps(cur, c.from)) {
         if (!inside(cur, c.from)) return 'broken'
         if (c.toSheetId !== s.sheet) return 'gone'
@@ -107,6 +128,7 @@ export class Adjuster {
   }
 }
 
+const onLines = (r: RangeAddress, c: { axis: 'row' | 'col'; from: number; to: number }) => { const x = c.axis === 'row' ? 'col' : 'row'; return r.start[x] >= c.from && r.end[x] <= c.to }
 const inside = (r: RangeAddress, o: RangeAddress) => r.start.row >= o.start.row && r.end.row <= o.end.row && r.start.col >= o.start.col && r.end.col <= o.end.col
 const overlaps = (r: RangeAddress, o: RangeAddress) => r.start.row <= o.end.row && r.end.row >= o.start.row && r.start.col <= o.end.col && r.end.col >= o.start.col
 const shifted = (r: RangeAddress, dr: number, dc: number): RangeAddress => ({ start: { row: r.start.row + dr, col: r.start.col + dc }, end: { row: r.end.row + dr, col: r.end.col + dc } })

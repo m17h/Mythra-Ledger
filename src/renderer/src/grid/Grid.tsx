@@ -14,10 +14,12 @@ import { pageBreaksFor } from '../print/pageBreaks'
 import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, visibleRangeBounds, onRangeBorder, type Viewport, type Hit } from './layout'
 import { drawGrid, drawHeaders, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
+import { filterButtonsAt, sheetFilterButtons } from './tableLook'
 import { CfEvaluator } from './cf'
 import { hostFor } from '../host/session'
 import { after, docOp, docQuery } from '../host/route'
 import { tileCfEvaluator } from '../host/tileCf'
+import { OutlineGutter } from './OutlineGutter'
 import { gridCtl, notifyViewport, sameViewport } from './controller'
 import { onFlash, pruneFlash } from '../state/flash'
 import { drawFlash } from './flashOverlay'
@@ -31,6 +33,9 @@ import { autofitColumns, autofitRows } from './autofit'
 import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus'
 import { CellEditor } from '../editing/CellEditor'
 import { GridOverlays } from './GridOverlays'
+import { TotalsButton } from '../tables/TableTab'
+import { structuredRefs, withStructured } from '../tables/structuredEdit'
+import { growTables } from '../tables/growTables'
 import { ObjectLayer } from '../objects/ObjectLayer'
 import { Exit } from '../motion/Exit'
 import { Scrollbar } from './Scrollbar'
@@ -169,7 +174,6 @@ export function Grid(): React.JSX.Element {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       const cfKey = `${st.sheet.id}:${useDoc.getState().version}`
       if (!cfRef.current || cfRef.current.key !== cfKey) cfRef.current = { key: cfKey, ev: host ? tileCfEvaluator(host, st.sheet) : new CfEvaluator(st.wb, st.sheet) }
-      const af = st.sheet.props.autoFilter
       const now = performance.now()
       drawGrid(ctx, {
         wb: st.wb,
@@ -184,14 +188,7 @@ export function Grid(): React.JSX.Element {
         cf: cfRef.current.ev,
         pageBreaks: pageBreaksFor(st.sheet, useDoc.getState().version),
         now,
-        filterButtons: af
-          ? {
-              row: af.range.start.row,
-              first: af.range.start.col,
-              last: af.range.end.col,
-              filtered: new Set(Object.entries(af.columns).filter(([, f]) => f && (f.values || f.custom?.length || f.top10)).map(([k]) => +k))
-            }
-          : null
+        filterButtons: sheetFilterButtons(st.sheet)
       })
     }
     if (p.flash && flashRef.current) {
@@ -219,8 +216,8 @@ export function Grid(): React.JSX.Element {
       const e = st.editing
       const refs: { range: RangeAddress; color: string; dashed?: boolean }[] = []
       if (e && e.text.startsWith('=')) {
-        for (const r of coloredRefs(e.text)) {
-          const onSheet = r.token.sheet ? st.wb.getSheetByName(r.token.sheet)?.id === st.sheet.id : e.sheetId === st.sheet.id
+        for (const r of withStructured(coloredRefs(e.text), structuredRefs(st.wb, e.text, e))) {
+          const onSheet = r.sheetId ? r.sheetId === st.sheet.id : r.token.sheet ? st.wb.getSheetByName(r.token.sheet)?.id === st.sheet.id : e.sheetId === st.sheet.id
           if (onSheet && r.token.range) refs.push({ range: r.token.range, color: r.color, dashed: !!e.point && r.token.start === e.point.start })
         }
       }
@@ -602,8 +599,8 @@ export function Grid(): React.JSX.Element {
       return
     }
     // filter dropdown button
-    const af = sheet.props.autoFilter
-    if (af && hit.row === af.range.start.row && hit.col >= af.range.start.col && hit.col <= af.range.end.col) {
+    const buttons = filterButtonsAt(sheet, hit.row, hit.col)
+    if (buttons) {
       const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
       if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) {
         // The menu mounts during pointerdown. Suppress the compatibility
@@ -611,7 +608,7 @@ export function Grid(): React.JSX.Element {
         // the new menu, and the grid steals focus from its search field.
         e.preventDefault()
         const b = overRef.current!.getBoundingClientRect()
-        useUi.getState().set({ filterMenu: { sheetId: sheet.id, col: hit.col, x: b.left + br.x, y: b.top + br.y + br.h + 2 } })
+        useUi.getState().set({ filterMenu: { sheetId: sheet.id, tableId: buttons.tableId, col: hit.col, x: b.left + br.x, y: b.top + br.y + br.h + 2 } })
         drag.current = null
         return
       }
@@ -671,8 +668,7 @@ export function Grid(): React.JSX.Element {
       else if (!useUi.getState().editing && sel.ranges.length === 1 && onSelectionBorder(vp, sel.ranges[0], x, y)) c = 'move'
       else if (ctrl && sheet.hyperlinks.has(hit.row * MAX_COLS + hit.col)) c = 'pointer'
       else {
-        const af = sheet.props.autoFilter
-        if (af && hit.row === af.range.start.row && hit.col >= af.range.start.col && hit.col <= af.range.end.col) {
+        if (filterButtonsAt(sheet, hit.row, hit.col)) {
           const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
           if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) c = 'pointer'
         }
@@ -729,6 +725,7 @@ export function Grid(): React.JSX.Element {
         const numeric = single && typeof sheet.getValue(d.source.start.row, d.source.start.col) === 'number'
         const mode = ctrl ? (numeric ? 'series' : 'copy') : 'auto'
         autoFill(wb, sheet.id, d.source, d.target, { mode })
+        growTables(sheet.id, [d.target])
         const grown = d.target.end.row >= d.source.end.row && d.target.end.col >= d.source.end.col && d.target.start.row <= d.source.start.row && d.target.start.col <= d.source.start.col
         const finalSel = grown ? d.target : { start: d.source.start, end: d.target.end }
         st.setSelection({ active: st.selection.active, ranges: [finalSel] })
@@ -802,6 +799,7 @@ export function Grid(): React.JSX.Element {
       void after(docQuery<number>('fillExtent', S), (end) => {
         if (end > S.end.row) {
           autoFill(wb, sheet.id, S, { start: S.start, end: { row: end, col: S.end.col } })
+          growTables(sheet.id, [{ start: S.start, end: { row: end, col: S.end.col } }])
           st.setSelection({ active: sel.active, ranges: [{ start: S.start, end: { row: end, col: S.end.col } }] })
         }
       })
@@ -944,6 +942,8 @@ export function Grid(): React.JSX.Element {
 
   return (
     <div className="grid-wrap">
+      <OutlineGutter axis="col" sheet={sheet} vp={vp} />
+      <OutlineGutter axis="row" sheet={sheet} vp={vp} />
       <div className="grid-host" ref={hostRef} style={{ cursor }} role="grid" aria-label={`Spreadsheet grid — ${sheet.name}`} aria-rowcount={MAX_ROWS} aria-colcount={MAX_COLS} aria-multiselectable="true">
         <canvas ref={baseRef} className="grid-canvas" aria-hidden="true" />
         <canvas ref={flashRef} className="grid-canvas" style={{ pointerEvents: 'none' }} aria-hidden="true" />
@@ -988,6 +988,7 @@ export function Grid(): React.JSX.Element {
         {editing && editing.sheetId === sheet.id && <CellEditor />}
         <ObjectLayer />
         <GridOverlays />
+        <TotalsButton />
         <ResizeTip setter={resizeTip} />
         <Exit>{hoverTip && (
           <div className={`hover-tip hover-tip-${hoverTip.kind}`} style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }} data-motion="fade" data-state="open">

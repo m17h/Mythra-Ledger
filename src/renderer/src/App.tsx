@@ -22,6 +22,7 @@ import { registerObjectActions } from './objects/objectActions'
 import { installObjectSelectionTracking } from './objects/state'
 import { registerFeatureActions } from './commands/featureActions'
 import { registerAnalysisActions } from './analysis/analysisActions'
+import { registerTableActions } from './tables/tableActions'
 import { PivotFieldsPane } from './analysis/PivotPane'
 import { RecoveryPane } from './recovery/RecoveryPane'
 import { getCommand, run, setErrorReporter } from './commands/registry'
@@ -38,6 +39,7 @@ registerObjectActions()
 installObjectSelectionTracking()
 registerFeatureActions()
 registerAnalysisActions()
+registerTableActions()
 installFlashTracking()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))
 

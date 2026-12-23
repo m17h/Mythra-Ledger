@@ -306,6 +306,95 @@ describe('what a save would lose', { timeout: 60_000 }, () => {
   })
 })
 
+describe('tables of the file', { timeout: 60_000 }, () => {
+  const COLOUR = '<filterColumn colId="1"><colorFilter dxfId="1"/></filterColumn>'
+  const T = 'xl/tables/table1.xml', S = 'xl/worksheets/sheet1.xml'
+  const change = (part: string, a: string | RegExp, b: string) => (f: Record<string, string | Uint8Array>) => {
+    const next = (f[part] as string).replace(a, b)
+    expect(next).not.toBe(f[part])
+    f[part] = next
+  }
+  const coloured = () => open({ edit: change(T, '<autoFilter ref="E1:F3"/>', `<autoFilter ref="E1:F3">${COLOUR}</autoFilter>`) })
+  const tableOf = (p: Package) => p.find(/xl\/tables\/[^/]+\.xml$/)!
+
+  it('keep what the model has no field for through table commands', async () => {
+    const wb = await coloured(), data = wb.getSheetByName('Data')!, t = data.props.tables[0].id
+    cmd.insertTableRows(wb, t, 1, 2)
+    cmd.insertTableColumns(wb, t, 5, 1, { names: ['New'] })
+    const xml = tableOf(await saved(wb))
+    for (const s of ['tableType="queryTable"', 'headerRowDxfId=', 'ref="E1:G5"', '<filterColumn colId="2"><colorFilter', 'name="K" queryTableFieldId="1" dataDxfId=', '<tableColumn id="4" name="New" ', 'name="V" queryTableFieldId="2"']) expect(xml).toContain(s)
+    cmd.deleteTableColumns(wb, t, 6, 6)
+    expect(tableOf(await saved(wb))).not.toContain('filterColumn')
+  })
+
+  it('take the fields of their query along', async () => {
+    const wb = await open({ edit: change('xl/queryTables/queryTable1.xml', 'connectionId="1"/>', 'connectionId="1"><queryTableRefresh nextId="3"><queryTableFields count="2"><queryTableField id="1" name="K" tableColumnId="1"/><queryTableField id="2" name="V" tableColumnId="3"/></queryTableFields></queryTableRefresh></queryTable>') })
+    const t = wb.getSheetByName('Data')!.props.tables[0].id
+    const query = async () => (await saved(wb)).find(/queryTables\/[^/]+\.xml$/)!
+    expect(await query()).toContain('nextId="3"')
+    cmd.insertTableColumns(wb, t, 6, 1, { names: ['Extra'] })
+    expect(await query()).toMatch(/nextId="4" unboundColumnsRight="1"><queryTableFields count="3">.*<queryTableField id="3" dataBound="0" tableColumnId="4"\/><\/queryTableFields><\//)
+    expect(tableOf(await saved(wb))).toContain('<tableColumn id="4" name="Extra" uniqueName="4" queryTableFieldId="3"/>')
+    cmd.deleteTableColumns(wb, t, 4, 4)
+    expect(await query()).toContain('<queryTableField id="2" name="V" tableColumnId="3"/><queryTableField id="3" dataBound="0" tableColumnId="4"/></queryTableFields><queryTableDeletedFields count="1"><deletedField name="K"/></queryTableDeletedFields>')
+    cmd.setTableOptions(wb, t, { headerRow: false })
+    const p = await saved(wb)
+    expect(p.text.get('xl/workbook.xml')!.match(/ExternalData_1/g)).toHaveLength(1)
+    expect(p.text.get('xl/workbook.xml')).toContain('<definedName name="ExternalData_1" localSheetId="0" hidden="1">Data!$E$2:$E$3</definedName>')
+    expect(await query()).toMatch(/headers="0"><queryTableRefresh .*headersInLastRefresh="0"/)
+  })
+
+  it('lose a criterion the model cannot apply only when it is cleared or replaced', async () => {
+    const wb = await coloured(), data = wb.getSheetByName('Data')!, t = data.props.tables[0]
+    const set = (filter: typeof t.filter) => wb.transact('f', () => wb.setSheetProp(data.id, 'tables', [{ ...t, filter }]), 'user')
+    expect(tableOf(await saved(wb))).toMatch(/<filterColumn colId="1"><colorFilter dxfId="\d+"\/><\/filterColumn>/)
+    set({ columns: { ...t.filter!.columns, 0: { values: ['a'] } } })
+    expect(tableOf(await saved(wb))).toMatch(/<filterColumn colId="0"><filters><filter val="a"\/><\/filters><\/filterColumn><filterColumn colId="1"><colorFilter/)
+    set({ columns: { 1: { values: ['2'] } } })
+    expect(tableOf(await saved(wb))).toContain('<filterColumn colId="1"><filters><filter val="2"/></filters></filterColumn></autoFilter>')
+    set(undefined)
+    expect(tableOf(await saved(wb))).not.toContain('filterColumn')
+  })
+
+  it('stay tied to their slicer and to PivotTables that name them', async () => {
+    const wb = await open({ edit: (f) => {
+      // The plainest table there is: nothing in it is beyond the model.
+      f[T] = (f[T] as string).replace(/ tableType="queryTable"| headerRowDxfId="2"| queryTableFieldId="\d"| dataDxfId="1"/g, '').replace('"House"', '"TableStyleLight1"')
+      delete f['xl/tables/_rels/table1.xml.rels']
+      delete f['xl/queryTables/queryTable1.xml']
+      f['xl/slicerCaches/slicerCache1.xml'] = (f['xl/slicerCaches/slicerCache1.xml'] as string).replace(/<pivotTables>[\s\S]*<\/data>/, '<extLst><x:ext xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" uri="{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:tableSlicerCache tableId="4" column="1"/></x:ext></extLst>')
+      change('xl/pivotCache/pivotCacheDefinition1.xml', 'ref="A1:B6" sheet="Data"', 'name="Sales"')(f)
+    } })
+    const t = wb.getSheetByName('Data')!.props.tables[0].id
+    expect(await saveLosses(wb)).toEqual([])
+    cmd.renameTable(wb, t, 'Revenue')
+    const p = await saved(wb)
+    expect(tableOf(p)).toMatch(/ id="4" name="Revenue" displayName="Revenue"/)
+    expect(p.find(/slicerCaches/)).toContain('tableId="4"')
+    expect(p.find(/pivotCacheDefinition1.xml$/)).toContain('<worksheetSource name="Revenue"/>')
+    cmd.convertTableToRange(wb, t)
+    expect((await saveLosses(wb)).map(lossText)).toEqual(['Slicers and timelines whose PivotTable or table is gone (on “Data”)'])
+    expect((await saved(wb)).find(/slicerCaches/)).toBeUndefined()
+  })
+
+  it('push only the content below them', async () => {
+    const wb = await open({ edit: change(S, 'protectedRange sqref="B2:B6"', 'protectedRange sqref="B2:B6 E5:F8 D5:F8"') })
+    cmd.insertTableRows(wb, wb.getSheetByName('Data')!.props.tables[0].id, 1, 2)
+    expect((await saved(wb)).sheet('Data')).toContain('protectedRange sqref="B2:B6 E7:F10 D5:D8 E7:F10"')
+    cmd.deleteTableRows(wb, wb.getSheetByName('Data')!.props.tables[0].id, 1, 2)
+    expect((await saved(wb)).sheet('Data')).toContain('protectedRange sqref="B2:B6 E5:F8 D5:D8 E5:F8"')
+  })
+
+  it('and the filter of a sheet: criteria follow inserted columns', async () => {
+    const wb = await open()
+    const data = wb.getSheetByName('Data')!
+    cmd.insertCols(wb, data.id, 1, 1)
+    expect((await saved(wb)).sheet('Data')).toMatch(/<autoFilter ref="A1:D6"><filterColumn colId="2"><colorFilter dxfId="\d+"\/><\/filterColumn>/)
+    wb.transact('f', () => wb.setSheetProp(data.id, 'autoFilter', { ...data.props.autoFilter!, columns: {} }), 'user')
+    expect((await saved(wb)).sheet('Data')).not.toContain('colorFilter')
+  })
+})
+
 describe('claiming preserved content', { timeout: 60_000 }, () => {
   it('stops writing what the model has taken over', async () => {
     const wb = await open(), report = id(wb, 'Report'), data = id(wb, 'Data')

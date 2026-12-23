@@ -38,6 +38,17 @@ src/renderer/src/    React UI
   files/             Renderer side of open/save
 ```
 
+## Tables and outlines
+- Table formulas are stored with the table name (`Orders[@Qty]`); the editor hides it inside that table
+  (`tables/tableModel.ts shownText`). Renaming a column by editing its header is part of that edit's undo
+  step. Growth and calculated-column fill (`cmd.autoExpandTables`) are a separate undo step after it.
+- `model/theme.ts themeColor` is the only place that resolves theme colours; `model/tableStyles.ts` holds
+  the built-in styles. A table's look lies under the cells' own formatting, on the grid and in print.
+- Filters: `SheetProps.autoFilter` is the sheet's own, `TableDef.filter` one per table (columns relative to
+  the table). `model/tables.ts sheetFilters` lists them all.
+- Outline groups are nested, one entry per run and level (`model/outline.ts`); `grid/outlineLayout.ts`
+  places the gutter symbols.
+
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.
    Where it lives inside the renderer depends on the DocumentHost flag (docs/PERFORMANCE_PLAN.md,

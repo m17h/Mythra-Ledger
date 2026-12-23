@@ -21,6 +21,7 @@ import type { Sheet } from '../../model/sheet'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule, ImageDef, SheetProps } from '../../model/types'
 import { isError } from '../../model/types'
 import { colToLetters, formatAddress, formatRange, keyToAddress, parseAddress } from '../../model/address'
+import { autoFilterXml, outlinePrXml, outlineToFile, tableXml } from '../tableXml'
 import { toFileFormula } from '../../engine/fileformat'
 import { BUILTIN_FORMATS } from '../../format'
 import { escapeXml } from '../ooxml'
@@ -54,24 +55,11 @@ export function leanUnsupported(_wb: Workbook): string | null {
 /** styles.xml for every interned style plus the CF dxfs (see StyleSheetWriter). */
 export const stylesXml = (wb: Workbook, dxfStyles: CellStyle[] = []): string => new StyleSheetWriter(wb).xml(dxfStyles)
 
-/** Outline level per line from groups (the innermost / last group wins, as the classic writer). */
-function outlineLevels(groups: SheetProps['rowGroups']): { level: Map<number, number>; collapsed: Set<number>; max: number } {
-  const level = new Map<number, number>(), collapsed = new Set<number>()
-  let max = 0
-  for (const g of groups) for (let i = g.start; i <= g.end; i++) {
-    level.set(i, g.level)
-    if (g.collapsed) collapsed.add(i)
-    else collapsed.delete(i)
-    if (g.level > max) max = g.level
-  }
-  return { level, collapsed, max }
-}
-
 /** Row attributes the skeleton writes for rows with a height / hidden flag / style / outline (1-based). */
 function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number): Map<number, NativeRow> {
   const rows = new Map<number, NativeRow>()
-  const outline = outlineLevels(p.rowGroups)
-  const all = new Set<number>([...sheet.rowHeights.keys(), ...sheet.hiddenRows, ...sheet.rowStyles.keys(), ...outline.level.keys()])
+  const outline = outlineToFile(sheet).rows
+  const all = new Set<number>([...sheet.rowHeights.keys(), ...sheet.hiddenRows, ...sheet.rowStyles.keys(), ...outline.levels.keys(), ...outline.marked])
   for (const r of [...all].sort((a, b) => a - b)) {
     let attrs = ''
     const style = sheet.rowStyles.get(r)
@@ -80,10 +68,10 @@ function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number)
     const h = sheet.rowHeights.get(r) ?? p.defaultRowHeight
     attrs += ` ht="${h * 3 / 4}" customHeight="1"`
     if (sheet.hiddenRows.has(r)) attrs += ' hidden="1"'
-    const lvl = outline.level.get(r)
+    const lvl = outline.levels.get(r)
     const nr: NativeRow = { attrs }
     if (lvl) { nr.attrs += ` outlineLevel="${lvl}"`; nr.outlineLevel = String(lvl) }
-    if (outline.collapsed.has(r)) { nr.attrs += ' collapsed="1"'; nr.collapsed = '1' }
+    if (outline.marked.has(r)) { nr.attrs += ' collapsed="1"'; nr.collapsed = '1' }
     rows.set(r + 1, nr)
   }
   return rows
@@ -97,17 +85,17 @@ function sheetHead(sheet: Sheet, index: number, xf: (id: number) => number = (id
     const pane = rows && cols ? 'bottomRight' : rows ? 'bottomLeft' : 'topRight'
     views += `><pane${cols ? ` xSplit="${cols}"` : ''}${rows ? ` ySplit="${rows}"` : ''} topLeftCell="${formatAddress({ row: rows, col: cols })}" activePane="${pane}" state="frozen"/><selection pane="${pane}"/></sheetView>`
   } else views += '/>'
-  const outline = outlineLevels(p.colGroups)
-  const rowMax = outlineLevels(p.rowGroups).max
-  const cols = new Set<number>([...sheet.colWidths.keys(), ...sheet.hiddenCols, ...sheet.colStyles.keys(), ...outline.level.keys()])
+  const { rows: rowOutline, cols: outline } = outlineToFile(sheet)
+  const rowMax = rowOutline.max
+  const cols = new Set<number>([...sheet.colWidths.keys(), ...sheet.hiddenCols, ...sheet.colStyles.keys(), ...outline.levels.keys(), ...outline.marked])
   const colXml = [...cols].sort((a, b) => a - b).map(c => {
     const w = sheet.colWidths.get(c)
     const style = sheet.colStyles.get(c)
-    const lvl = outline.level.get(c)
-    return `<col min="${c + 1}" max="${c + 1}"${w !== undefined ? ` width="${pixelsToChars(w)}" customWidth="1"` : ' width="9"'}${style ? ` style="${xf(style)}"` : ''}${sheet.hiddenCols.has(c) ? ' hidden="1"' : ''}${lvl ? ` outlineLevel="${lvl}"` : ''}${outline.collapsed.has(c) ? ' collapsed="1"' : ''}/>`
+    const lvl = outline.levels.get(c)
+    return `<col min="${c + 1}" max="${c + 1}"${w !== undefined ? ` width="${pixelsToChars(w)}" customWidth="1"` : ' width="9"'}${style ? ` style="${xf(style)}"` : ''}${sheet.hiddenCols.has(c) ? ' hidden="1"' : ''}${lvl ? ` outlineLevel="${lvl}"` : ''}${outline.marked.has(c) ? ' collapsed="1"' : ''}/>`
   }).join('')
   const fit = p.print && (p.print.fitToWidth !== undefined || p.print.fitToHeight !== undefined)
-  const pr = (p.tabColor ? `<tabColor rgb="${argb(p.tabColor)}"/>` : '') + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')
+  const pr = (p.tabColor ? `<tabColor rgb="${argb(p.tabColor)}"/>` : '') + outlinePrXml(p) + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')
   return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr ? `<sheetPr>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
 }
 
@@ -128,12 +116,6 @@ function protectionXml(sheet: Sheet): string {
   return x + '/>'
 }
 
-function autoFilterXml(f: NonNullable<SheetProps['autoFilter']>): string {
-  // Same rendering as the classic exporter's autoFilter rewrite.
-  const columns = Object.entries(f.columns).map(([index, filter]) => `<filterColumn colId="${Number(index) - f.range.start.col}">${filter.values ? `<filters>${filter.values.map(v => `<filter val="${escapeXml(isError(v) ? v.code : v ?? '')}"/>`).join('')}</filters>` : ''}${filter.custom ? `<customFilters>${filter.custom.map(c => `<customFilter operator="${escapeXml(c.operator)}" val="${escapeXml(c.value)}"/>`).join('')}</customFilters>` : ''}${filter.top10 ? `<top10 top="${filter.top10.top ? 1 : 0}" percent="${filter.top10.percent ? 1 : 0}" val="${filter.top10.value}"/>` : ''}</filterColumn>`).join('')
-  const sort = f.sort?.length ? `<sortState ref="${formatRange(f.range)}">${f.sort.map(s => `<sortCondition ref="${formatRange({ start: { row: f.range.start.row, col: s.col }, end: { row: f.range.end.row, col: s.col } })}" descending="${s.descending ? 1 : 0}"/>`).join('')}</sortState>` : ''
-  return `<autoFilter ref="${formatRange(f.range)}">${columns}${sort}</autoFilter>`
-}
 
 /** <cfRule> for one model rule (formulas and transforms from the classic ruleToExcel). */
 function cfRuleXml(rule: ConditionalFormatRule, ref: string, priority: number, stopIfTrue: boolean, dxf: (s: CellStyle) => number): string {
@@ -245,22 +227,6 @@ function vmlXml(sheet: Sheet, idmap: number, keep?: SheetKeeper, other?: { root:
   const noteType = '<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>'
   const ids = [...(other?.idmaps ?? []), ...(shapes.length || !other ? [idmap] : [])].join(',')
   return `${other?.root ?? VML_ROOT}<o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="${ids}"/></o:shapelayout>${other?.shapes ?? ''}${(shapes.length || !other) && !other?.shapes.includes('id="_x0000_t202"') ? noteType : ''}${shapes.join('')}</xml>`
-}
-
-export function tableXml(t: SheetProps['tables'][number], id: number): string {
-  const filterRef = formatRange({ start: t.range.start, end: { row: t.range.end.row - (t.totalsRow ? 1 : 0), col: t.range.end.col } })
-  const cols = t.columns.map((c, i) => {
-    let a = ` id="${i + 1}" name="${escapeXml(c.name)}"`
-    let body = ''
-    if (c.totalsFormula) { a += ' totalsRowFunction="custom"'; body += `<totalsRowFormula>${escapeXml(toFileFormula(c.totalsFormula.replace(/^=/, '')))}</totalsRowFormula>` }
-    else if (c.totalsFunction && c.totalsFunction !== 'none') a += ` totalsRowFunction="${escapeXml(c.totalsFunction)}"`
-    if (c.calculatedFormula) body = `<calculatedColumnFormula>${escapeXml(toFileFormula(c.calculatedFormula.replace(/^=/, '')))}</calculatedColumnFormula>` + body
-    return `<tableColumn${a}${body ? `>${body}</tableColumn>` : '/>'}`
-  }).join('')
-  const style = `<tableStyleInfo name="${escapeXml(t.styleName ?? 'TableStyleMedium2')}" showFirstColumn="${t.showFirstColumn ? 1 : 0}" showLastColumn="${t.showLastColumn ? 1 : 0}" showRowStripes="${t.showBandedRows ? 1 : 0}" showColumnStripes="${t.showBandedColumns ? 1 : 0}"/>`
-  const head = ` headerRowCount="${t.headerRow === false ? 0 : 1}"`
-  const totals = t.totalsRow ? ' totalsRowCount="1"' : ' totalsRowShown="0"'
-  return `${HEAD}<table xmlns="${MAIN}" id="${id}" name="${escapeXml(t.name)}" displayName="${escapeXml(t.name)}" ref="${formatRange(t.range)}"${head}${totals}>${t.headerRow === false ? '' : `<autoFilter ref="${filterRef}"/>`}<tableColumns count="${t.columns.length}">${cols}</tableColumns>${style}</table>`
 }
 
 function base64Bytes(b64: string): Uint8Array {

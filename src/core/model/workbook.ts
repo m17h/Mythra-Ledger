@@ -155,6 +155,13 @@ export function newId(prefix = 'id'): string {
 // ---------------------------------------------------------------------------
 
 /**
+ * Run at the end of every outermost user / agent transaction, inside it: whatever a hook changes is
+ * part of the same undo step (keeping table column names in step with their header cells). Not run
+ * for imports, undo and redo.
+ */
+export const commitHooks: ((wb: Workbook, cs: ChangeSet) => void)[] = []
+
+/**
  * The single source of truth for a document.
  *
  * Rules:
@@ -324,6 +331,7 @@ export class Workbook {
     let result: T
     try {
       result = fn()
+      if (entry.ops.length && !this.suspendHistory && origin !== 'import') for (const hook of commitHooks) hook(this, cs)
     } catch (err) {
       this.current = null
       if (entry.dropped) {

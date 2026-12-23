@@ -1,4 +1,5 @@
 /** Math & Trig functions. */
+import { rowIsFiltered } from '../../model/tables'
 import type { Ctx } from '../evaluator'
 import { roundHalfAway } from '../values'
 import { define } from './registry'
@@ -190,12 +191,12 @@ function hiddenRow(ctx: Ctx) {
   return (sheetId: string, row: number) => ctx.host.isRowHidden(sheetId, row)
 }
 
-/** Rows hidden by an AutoFilter (hidden rows inside the filter's data range). */
+/** Rows hidden by an AutoFilter: hidden rows inside the data range of the sheet's or a table's filter. */
 function filteredRow(ctx: Ctx) {
   return (sheetId: string, row: number) => {
     if (!ctx.host.isRowHidden(sheetId, row)) return false
-    const af = ctx.host.workbook.getSheet(sheetId)?.props.autoFilter
-    return !!af && row > af.range.start.row && row <= af.range.end.row
+    const props = ctx.host.workbook.getSheet(sheetId)?.props
+    return !!props && rowIsFiltered(props, row)
   }
 }
 

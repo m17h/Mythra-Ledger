@@ -4,7 +4,7 @@
  * import, moved to where its cells are now (changes.ts). What can no longer be written correctly is
  * left out and reported as a loss, never written half right: Excel must not have to repair a file.
  */
-import { cellKey, formatAddress, keyToAddress, quoteSheetName, formatRange, parseSheetRange } from '../../model/address'
+import { cellKey, formatAddress, keyToAddress, quoteSheetName, formatRange, parseRange, parseSheetRange, type RangeAddress } from '../../model/address'
 import type { Sheet } from '../../model/sheet'
 import type { Workbook } from '../../model/workbook'
 import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
@@ -44,6 +44,8 @@ export class Keeper {
   private dxfs = new Map<string, number>()
   private sheets = new Map<string, SheetKeeper>()
   private tableIds = new Set<number>()
+  /** Tables filled by a query: the hidden name of the query's range, which Excel compares with the table. */
+  private queryNames: { name: string; from: string; to: string; range: string }[] = []
   private deadCaches = new Set<string>()
   private deadSlicers = new Set<string>()
   private deadParts = new Set<string>()
@@ -89,6 +91,8 @@ export class Keeper {
   /** A slicer whose PivotTables or table are gone would make Excel repair the file. */
   private async pruneSlicers(alive: Set<string>): Promise<void> {
     const deadNames = new Set<string>()
+    // id in the file -> table; tables keep that id in the file we write (see SheetKeeper.table).
+    const tableOf = new Map([...this.kept.sheets.values()].flatMap((s) => s.tables).map((t) => [attr(parseEl(t.xml), 'id'), t.id]))
     for (const rel of this.kept.book.rels) {
       const kind = relKind(rel.type)
       if ((kind !== 'slicerCache' && kind !== 'timelineCache') || !rel.part) continue
@@ -97,7 +101,7 @@ export class Keeper {
       let table: string | undefined
       walk(root, (e) => { if (local(e.name) === 'tableSlicerCache') table = attr(e, 'tableId') })
       const dead = table !== undefined
-        ? ![...this.sheets.values()].some((s) => !s.origin.copy && s.raw?.tables.some((t) => attr(parseEl(t.xml), 'id') === table && s.sheet.props.tables.some((x) => x.id === t.id)))
+        ? ![...this.sheets.values()].some((s) => s.sheet.props.tables.some((x) => x.id === tableOf.get(table!)))
         : pivots.length > 0 && !pivots.some((p) => alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`))
       if (dead) { this.deadParts.add(rel.part); deadNames.add(attr(root, 'name') ?? '') }
       else for (const p of pivots) if (!alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`)) this.deadParts.add(`${rel.part}#${attr(p, 'tabId')}|${attr(p, 'name')}`)
@@ -213,13 +217,34 @@ export class Keeper {
         this.fixDxfs(root)
         return prolog(root)
       },
+      queryTable: (xml, _p, ctx) => {
+        const root = parseEl(xml), table = ctx.table, name = attr(root, 'name')
+        if (!table) return xml
+        const changed = queryFields(root, table)
+        const range = parseRange(attr(table, 'ref')!)!
+        // The name covers what the query fills: not the totals, not columns added at either side.
+        const bound = elementsOf(kid(kid(root, 'queryTableRefresh'), 'queryTableFields')).map((f) => f.attrs.dataBound !== '0')
+        if (bound.includes(true)) range.end.col -= bound.length - 1 - bound.lastIndexOf(true)
+        if (bound.includes(true)) range.start.col += bound.indexOf(true)
+        if (Number(attr(table, 'totalsRowCount') ?? 0) > 0) range.end.row--
+        if (name) this.queryNames.push({ name, from: [...this.kept.sheets].find(([, s]) => s.tables.some((t) => attr(parseEl(t.xml), 'id') === attr(table, 'id')))?.[0] ?? ctx.sheetId, to: ctx.sheetId, range: absolute(range) })
+        return changed ? prolog(root) : xml
+      },
       pivotCacheDefinition: (xml) => {
         const adj = this.history.adjuster()
-        if (adj.idle) return xml
+        // A PivotTable on a table names it.
+        const renamed = new Map([...this.kept.sheets.values()].flatMap((s) => s.tables).flatMap((t) => {
+          const now = this.wb.sheets.flatMap((s) => s.props.tables).find((x) => x.id === t.id)?.name, was = attr(parseEl(t.xml), 'displayName')
+          return now && was && now !== was ? [[was.toLowerCase(), now] as const] : []
+        }))
+        if (adj.idle && !renamed.size) return xml
         // Records can be large, but the definition is small; still only touch the source element.
         return xml.replace(/<(?:[\w.-]+:)?worksheetSource\b[^>]*>/, (tag) => {
           const el = parseEl(tag.endsWith('/>') ? tag : tag.replace(/>$/, '/>')), sheet = attr(el, 'sheet'), ref = attr(el, 'ref')
-          if (!sheet || idAttr(el)) return tag
+          const table = !sheet && !ref ? renamed.get((attr(el, 'name') ?? '').toLowerCase()) : undefined
+          if (idAttr(el) || (!sheet && !table)) return tag
+          if (table) { setAttr(el, 'name', table); const next = serialize(el); return tag.endsWith('/>') ? next : next.replace(/\/>$/, '>') }
+          if (!sheet || adj.idle) return tag
           const f = adj.formula(`${quoteSheetName(sheet)}!${ref ?? 'A1'}`), at = parseSheetRange(f)
           if (!at?.sheet) return tag
           setAttr(el, 'sheet', at.sheet)
@@ -312,7 +337,13 @@ export class Keeper {
     }
     const position = (id: string | undefined) => tabs.findIndex((t) => t.id === id)
     // Names were written with the model's sheet index.
-    const defined = w.names.replace(/ localSheetId="(\d+)"/g, (_m, i: string) => ` localSheetId="${position(this.wb.sheets[Number(i)]?.id)}"`) +
+    const scoped = (id: string) => ` localSheetId="${this.wb.sheets.findIndex((s) => s.id === id)}"`
+    let ranges = w.names
+    for (const q of this.queryNames) {
+      const mine = new RegExp(`<definedName name="${escapeXml(q.name).replace(/[^\w]/g, '\\$&')}"(?:${scoped(q.from)}|${scoped(q.to)})(?=[ >])[^>]*>[^<]*</definedName>`, 'gi')
+      ranges = ranges.replace(mine, '') + `<definedName name="${escapeXml(q.name)}"${scoped(q.to)} hidden="1">${escapeXml(`${quoteSheetName(this.wb.getSheet(q.to)!.name)}!${q.range}`)}</definedName>`
+    }
+    const defined = ranges.replace(/ localSheetId="(\d+)"/g, (_m, i: string) => ` localSheetId="${position(this.wb.sheets[Number(i)]?.id)}"`) +
       book.builtinNames.flatMap((b) => {
         const scope = b.scope === undefined ? '' : this.wb.getSheet(b.scope) ? ` localSheetId="${position(b.scope)}"` : null
         const formula = ctx.adj.formula(b.formula)
@@ -381,6 +412,73 @@ export class Keeper {
   }
 }
 
+/**
+ * For each column, its place in the old list (-1: new). Columns pair up by name; those between two
+ * paired neighbours, when there are as many now as before, are the same ones renamed.
+ */
+function pairColumns(was: string[], now: string[]): number[] {
+  const out = now.map((n) => was.indexOf(n))
+  for (let i = 0; i < now.length; i++) {
+    if (out[i] >= 0) continue
+    let end = i
+    while (end < now.length && out[end] < 0) end++
+    const from = i ? out[i - 1] + 1 : 0, to = end < now.length ? out[end] : was.length
+    if (to - from === end - i) for (let k = i; k < end; k++) if (!out.includes(from + k - i)) out[k] = from + k - i
+    i = end
+  }
+  return out
+}
+
+/** The fields of a query table are its table's columns, one for one: anything else keeps Excel from opening the file. */
+function queryFields(root: El, table: El): boolean {
+  const refresh = kid(root, 'queryTableRefresh'), list = kid(refresh, 'queryTableFields')
+  const headers = attr(table, 'headerRowCount') !== '0'
+  const changed = headers === (attr(root, 'headers') === '0')
+  if (changed) setAttr(root, 'headers', headers ? undefined : 0)
+  if (changed && refresh) setAttr(refresh, 'headersInLastRefresh', headers ? undefined : 0)
+  if (!refresh || !list) return changed
+  const columns = kidsNamed(kid(table, 'tableColumns'), 'tableColumn'), fields = elementsOf(list)
+  if (columns.map((c) => c.attrs.queryTableFieldId).join() === fields.map((f) => f.attrs.id).join()) return changed
+  const byId = new Map(fields.map((f) => [f.attrs.id, f]))
+  // A column the query does not fill is there as an unbound field; one that is gone is on a list of its own.
+  const next = columns.map((c): El => byId.get(c.attrs.queryTableFieldId) ?? { name: list.name.replace('queryTableFields', 'queryTableField'), attrs: { id: c.attrs.queryTableFieldId, dataBound: '0', tableColumnId: c.attrs.id }, kids: [] })
+  const gone = fields.filter((f) => !next.includes(f) && f.attrs.name !== undefined && f.attrs.dataBound !== '0')
+  list.kids = next
+  setAttr(list, 'count', next.length)
+  if (gone.length) {
+    let out = kid(refresh, 'queryTableDeletedFields')
+    if (!out) refresh.kids.splice(refresh.kids.indexOf(list) + 1, 0, (out = { name: list.name.replace('Fields', 'DeletedFields'), attrs: {}, kids: [] }))
+    out.kids.push(...gone.map((f): El => ({ name: list.name.replace('queryTableFields', 'deletedField'), attrs: { name: f.attrs.name }, kids: [] })))
+    setAttr(out, 'count', elementsOf(out).length)
+  }
+  const bound = next.map((f) => f.attrs.dataBound !== '0')
+  setAttr(refresh, 'unboundColumnsLeft', Math.max(0, bound.indexOf(true)) || undefined)
+  setAttr(refresh, 'unboundColumnsRight', bound.length - 1 - bound.lastIndexOf(true) || undefined)
+  setAttr(refresh, 'nextId', Math.max(Number(refresh.attrs.nextId) || 1, ...next.map((f) => Number(f.attrs.id) + 1)))
+  return true
+}
+
+const FILTER_MERGE = {
+  order: { sheetPr: ['tabColor', 'outlinePr', 'pageSetUpPr'], autoFilter: ['filterColumn', 'sortState', 'extLst'], table: ['autoFilter', 'sortState', 'tableColumns', 'tableStyleInfo', 'extLst'] },
+  atomic: new Set(['filterColumn', 'sortState'])
+}
+const filterKey = (e: El) => (local(e.name) === 'filterColumn' ? `filterColumn${e.attrs.colId}` : local(e.name))
+/** Renumber the criteria of an <autoFilter>; `to` gives a column's new place, undefined when it is gone. */
+function moveFilterColumns(filter: El | undefined, to: (colId: number) => number | undefined): void {
+  if (!filter) return
+  filter.kids = filter.kids.filter((c) => {
+    if (!isEl(c) || local(c.name) !== 'filterColumn') return true
+    const next = to(Number(c.attrs.colId))
+    if (next !== undefined) setAttr(c, 'colId', next)
+    return next !== undefined
+  })
+}
+function sortFilterColumns(filter: El | undefined): void {
+  if (!filter) return
+  const id = (k: El['kids'][number]) => (isEl(k) && local(k.name) === 'filterColumn' ? Number(k.attrs.colId) : Infinity)
+  filter.kids = filter.kids.map((k, i) => ({ k, i })).sort((a, b) => (id(a.k) === id(b.k) ? a.i - b.i : id(a.k) - id(b.k))).map((x) => x.k)
+}
+const absolute = (r: RangeAddress) => formatRange(r).replace(/[A-Z]+|\d+/g, '$$$&')
 const attrText = (a: Record<string, string>) => Object.entries(a).map(([k, v]) => ` ${k}="${v}"`).join('')
 const rootAttrs = (a: Record<string, string>) => attrText({ 'xmlns:r': REL.office, ...a }).trim()
 const prolog = (el: El) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${serialize(el)}`
@@ -457,19 +555,20 @@ export class SheetKeeper {
 
   /** Merge the file's table part into ours; returns the XML and the part's own relationships. */
   async table(id: string, generated: string, taken: Set<number>, part: string): Promise<{ xml: string; rels: OutRel[] }> {
-    const e = this.origin.copy ? undefined : this.raw?.tables.find((t) => t.id === id)
+    // By id alone: a table can have been moved to another sheet. Copies have ids of their own.
+    const e = [...this.k.kept.sheets.values()].flatMap((s) => s.tables).find((t) => t.id === id)
     if (!e) return { xml: generated.replace(/(<table\b[^>]*?\bid=")\d+"/, (_m, a: string) => `${a}${this.k.tableId(undefined, taken)}"`), rels: [] }
-    const raw = parseEl(e.xml), was = parseEl(e.was), now = parseEl(generated)
+    const raw = this.moved(parseEl(e.xml)), was = this.moved(parseEl(e.was)), now = parseEl(generated)
     const cols = (t: El) => kidsNamed(kid(t, 'tableColumns'), 'tableColumn')
-    // Columns pair up by name; a renamed one by its place when the number of columns is the same.
-    const names = cols(was).map((c) => c.attrs.name), count = cols(now).length === names.length
+    const place = pairColumns(cols(was).map((c) => c.attrs.name), cols(now).map((c) => c.attrs.name))
     const key = new Map<El, string>()
-    cols(raw).forEach((c, i) => key.set(c, String(i)))
-    cols(was).forEach((c, i) => key.set(c, String(i)))
-    cols(now).forEach((c, i) => { const at = count && !names.includes(c.attrs.name) ? i : names.indexOf(c.attrs.name); key.set(c, at < 0 ? `new${i}` : String(at)) })
+    for (const t of [raw, was]) cols(t).forEach((c, i) => key.set(c, String(i)))
+    cols(now).forEach((c, i) => key.set(c, place[i] < 0 ? `new${i}` : String(place[i])))
     const ids = cols(raw).map((c) => Number(c.attrs.id) || 0)
     let next = Math.max(0, ...ids)
-    const merged = merge3(raw, this.moved(was), now, { key: (c) => (local(c.name) === 'tableColumn' ? key.get(c) ?? '' : local(c.name)) })
+    // Filter criteria count columns within the table: they follow their column.
+    for (const t of [raw, was]) moveFilterColumns(kid(t, 'autoFilter'), (i) => (place.includes(i) ? place.indexOf(i) : undefined))
+    const merged = merge3(raw, was, now, { ...FILTER_MERGE, key: (c) => (local(c.name) === 'tableColumn' ? key.get(c) ?? '' : filterKey(c)) })
     const list = kid(merged, 'tableColumns')
     if (list) {
       const mergedCols = cols(now).map((c) => {
@@ -479,22 +578,22 @@ export class SheetKeeper {
         return out
       })
       list.kids = mergedCols
+      if (attr(merged, 'tableType') === 'queryTable' && cols(raw).some((c) => c.attrs.queryTableFieldId !== undefined)) {
+        let field = Math.max(0, ...cols(raw).map((c) => Number(c.attrs.queryTableFieldId) || 0))
+        for (const c of mergedCols) if (c.attrs.queryTableFieldId === undefined) { setAttr(c, 'uniqueName', c.attrs.id); setAttr(c, 'queryTableFieldId', ++field) }
+      }
       setAttr(list, 'count', mergedCols.length)
     }
-    // The filter inside the table follows the table's own range; its criteria follow the columns.
+    // The filter inside the table follows the table's own range.
     const ref = attr(now, 'ref')!
     setAttr(merged, 'ref', ref)
     const filter = kid(merged, 'autoFilter'), nowFilter = kid(now, 'autoFilter')
-    if (filter && nowFilter) {
-      setAttr(filter, 'ref', attr(nowFilter, 'ref'))
-      if (cols(raw).length !== cols(now).length) filter.kids = []
-    }
-    for (const p of [merged, filter]) { const s = p && kid(p, 'sortState'); if (s && !this.adjust(s)) p.kids = p.kids.filter((k) => k !== s) }
-    merged.kids = merged.kids.filter((x) => !isEl(x) || x.attrs.ref !== '')
+    if (filter && nowFilter) setAttr(filter, 'ref', attr(nowFilter, 'ref'))
+    sortFilterColumns(filter)
     setAttr(merged, 'id', this.k.tableId(Number(attr(raw, 'id')) || undefined, taken))
     this.k.fixDxfs(merged)
     const rels: OutRel[] = []
-    for (const r of e.rels) { const o = await this.k.out.relate(r, r.id, part, this.ctx); if (o) rels.push(o) }
+    for (const r of e.rels) { const o = await this.k.out.relate(r, r.id, part, { ...this.ctx, table: merged }); if (o) rels.push(o) }
     return { xml: prolog(merged), rels }
   }
 
@@ -618,8 +717,16 @@ export class SheetKeeper {
   }
 
   private mergeElement(tag: string, m: PreservedSheet['merge'][number], nowXml: string | undefined): El | undefined {
-    const raw = m.raw ? this.moved(parseEl(m.raw)) : undefined
-    const was = m.was ? this.moved(parseEl(m.was)) : undefined
+    const [raw, was] = [m.raw, m.was].map((xml) => {
+      if (!xml) return undefined
+      const el = parseEl(xml), range = tag === 'autoFilter' && !this.adj.idle ? parseRange(attr(el, 'ref') ?? '') : null
+      const c0 = range ? this.adj.area(range)?.start.col : undefined
+      if (range && c0 !== undefined) moveFilterColumns(el, (i) => {
+        const at = { row: range.start.row, col: range.start.col + i }, next = this.adj.area({ start: at, end: at })
+        return next ? next.start.col - c0 : undefined
+      })
+      return this.moved(el)
+    })
     const now = nowXml ? parseEl(nowXml) : undefined
     if (raw && !was && !now) return raw
     if (!now) return undefined
@@ -638,8 +745,9 @@ export class SheetKeeper {
       setAttr(view, 'workbookViewId', 0)
       return { ...raw, kids: [view] }
     }
-    const key = (e: El) => (local(e.name) === 'filterColumn' ? `filterColumn${e.attrs.colId}` : local(e.name))
-    return merge3(raw, was, now, { key, order: { sheetPr: ['tabColor', 'outlinePr', 'pageSetUpPr'], autoFilter: ['filterColumn', 'sortState', 'extLst'] } })
+    const merged = merge3(raw, was, now, { ...FILTER_MERGE, key: filterKey })
+    if (tag === 'autoFilter') sortFilterColumns(merged)
+    return merged
   }
 
   /** x14 conditional formats: the half of a rule that needs newer Excel follows its main half. */

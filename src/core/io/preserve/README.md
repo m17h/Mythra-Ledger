@@ -82,7 +82,8 @@ pictures in cells, pictures no Excel file can hold, macros when saving as .xlsx,
 files in the Strict Open XML format or with damaged relationships.
 
 Known limits without a warning: formulas that refer to other workbooks keep their last value and are
-not recalculated here; a duplicated sheet has no copies of its slicers and timelines; pictures inside
+not recalculated here; a duplicated sheet has no copies of its slicers and timelines, and
+its tables have only what the model knows; pictures inside
 groups are kept but not shown; what an opened file had already lost (its signature, say) is not
 remembered in a document recovered by AutoRecover.
 
@@ -96,5 +97,9 @@ another one.
 - Error values other than the classic ones in `<v>` (`../fileErrors.ts`): `#SPILL!` and `#CALC!`
   formulas are written without a stored result.
 - `#REF!` in the source of a sparkline (the element is left out instead).
+- A table filled by a query whose columns, header row or range differ from the fields, `headers` and
+  hidden name (`ExternalData_1`) of its query: Excel refuses the whole file. `save.ts` rewrites all
+  three from the table (`queryFields`, `queryNames`). The name leaves out the totals row and columns
+  added at either side.
 - Accepted, but wrong: more than one tab with `tabSelected` (sheets open grouped), and control ids
   used on two sheets (the control appears twice).

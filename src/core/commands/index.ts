@@ -28,11 +28,16 @@ import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, rangeIns
 import { shiftBreaks } from './print'
 import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations } from './sparklines'
 import { serialToParts } from '../model/dates'
+import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
+import { retargetTables } from './tableRefs'
 
 export { parseInput } from './input'
 export * from './pivot'
 export * from './goalSeek'
 export * from './flashFill'
+export * from './tables'
+export * from './outline'
+export * from './subtotal'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -415,7 +420,7 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     p.tables.flatMap((t) => {
       const range = adj(t.range)
       if (!range) return []
-      return [axis === 'col' ? { ...t, range, columns: adjustTableColumns(t, at, count, insert) } : { ...t, range }]
+      return [adjustTableForBand(t, range, axis === 'col' ? adjustTableColumns(t, at, count, insert) : t.columns, axis, at, count, insert)]
     })
   )
   if (p.autoFilter) {
@@ -667,6 +672,12 @@ export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void 
       }))
     }))
     if (JSON.stringify(charts) !== JSON.stringify(p.charts)) wb.setSheetProp(sheet.id, 'charts', charts)
+    const tables = p.tables.map((t) => (!t.columns.some((c) => c.calculatedFormula !== undefined || c.totalsFormula !== undefined) ? t : { ...t, columns: t.columns.map((c) => ({
+      ...c,
+      ...(c.calculatedFormula !== undefined ? { calculatedFormula: engine.adjustFormula(c.calculatedFormula, sheet.id, change) } : {}),
+      ...(c.totalsFormula !== undefined ? { totalsFormula: engine.adjustFormula(c.totalsFormula, sheet.id, change) } : {})
+    })) }))
+    if (tables.some((t, i) => t !== p.tables[i]) && JSON.stringify(tables) !== JSON.stringify(p.tables)) wb.setSheetProp(sheet.id, 'tables', tables)
     if (p.sparklines?.length) {
       const sparks = adjustSparklineSources(p.sparklines, (f) => engine.adjustFormula(f, sheet.id, change))
       if (JSON.stringify(sparks) !== JSON.stringify(p.sparklines)) wb.setSheetProp(sheet.id, 'sparklines', sparks)
@@ -733,7 +744,7 @@ function reanchorRelativeRules(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', 
   if (dvChanged) wb.setSheetProp(sheet.id, 'dataValidations', dvs)
 }
 
-function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: number, count: number, insert: boolean, opts?: CmdOpts): void {
+function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: number, count: number, insert: boolean, opts?: CmdOpts, tableUpkeep = true): void {
   if (count <= 0) return
   const sheet = wb.getSheet(sheetId)!
   const what = axis === 'row' ? 'rows' : 'columns'
@@ -760,14 +771,17 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
   wb.transact(
     opts?.label ?? `${insert ? 'Insert' : 'Delete'} ${what}`,
     () => {
+      if (!insert && axis === 'col' && tableUpkeep) dropTableColumnRefs(wb, sheetId, at, count)
       if (!insert) reanchorRelativeRules(wb, sheet, axis, at, count)
       // the recorded change (with its line ids) is what the engine keys formula references on
       const band = insert ? wb.insertBand(sheetId, axis, at, count) : wb.deleteBand(sheetId, axis, at, count)
       adjustSheetGeometry(wb, sheet, axis, at, count, insert)
       if (insert) inheritInsertedFormat(wb, sheet, axis, at, count)
+      if (insert && axis === 'col') nameInsertedColumns(wb, sheetId, at, count)
       const kind = (insert ? 'insert' : 'delete') + (axis === 'row' ? 'Rows' : 'Cols')
       adjustAllFormulas(wb, band ?? ({ kind, sheetId, at, count } as StructuralChange))
       adjustPivotsForBand(wb, { kind, sheetId, at, count } as StructuralChange, (r) => adjustRangeForBand(r, axis, at, count, insert))
+      if (insert && axis === 'row' && tableUpkeep) dressInsertedRows(wb, sheetId, at, count)
     },
     o(opts)
   )
@@ -806,8 +820,10 @@ export function moveLines(wb: Workbook, sheetId: string, axis: 'row' | 'col', fr
   const what = axis === 'row' ? 'rows' : 'columns'
   wb.reserveIds(sheetId, axis, 2 * count)
   wb.transact(opts?.label ?? `Move ${what}`, () => {
+    // Table columns dragged to another place in their table keep their names (and their references).
+    const tables = axis === 'col' ? movedTableColumns(wb.getSheet(sheetId)!, from, count, to) : new Map<string, TableDef>()
     // Make room at the target, move the lines' contents there, then close the gap they left.
-    structural(wb, sheetId, axis, to, count, true)
+    structural(wb, sheetId, axis, to, count, true, undefined, false)
     const src = to < from ? from + count : from
     const band = (at: number): RangeAddress =>
       axis === 'row' ? { start: { row: at, col: 0 }, end: { row: at + count - 1, col: MAX_COLS - 1 } } : { start: { row: 0, col: at }, end: { row: MAX_ROWS - 1, col: at + count - 1 } }
@@ -827,7 +843,11 @@ export function moveLines(wb: Workbook, sheetId: string, axis: 'row' | 'col', fr
         wb.setColHidden(sheetId, to + i, isHidden)
       }
     }
-    structural(wb, sheetId, axis, src, count, false)
+    structural(wb, sheetId, axis, src, count, false, undefined, axis === 'col' && !tables.size)
+    if (tables.size) wb.setSheetProp(sheetId, 'tables', sheet.props.tables.map((t) => {
+      const kept = tables.get(t.id)
+      return kept ? { ...kept, columns: kept.columns.map((c) => t.columns.find((x) => x.name === c.name) ?? c) } : t
+    }))
   }, o(opts))
 }
 
@@ -968,7 +988,8 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   const src = wb.getSheet(sheetId)!
   const copy = new Sheet(newId('sheet'), uniqueSheetName(wb, src.name))
   copy.props = structuredClone({ ...src.props, name: copy.props.name })
-  copy.props.tables = [] // table names must be unique; not copied for now
+  const { tables, names: tableNames } = duplicateTables(wb, copy.props.tables)
+  copy.props.tables = tables
   copy.props.pivots = duplicatePivots(wb, copy.props.pivots) // fresh ids, unique names
   for (const [k, c] of src.cells) copy.cells.set(k, { ...c, value: c.value, spillParent: undefined })
   for (const [k, v] of src.rowHeights) copy.rowHeights.set(k, v)
@@ -982,6 +1003,7 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   wb.transact(opts?.label ?? 'Duplicate sheet', () => {
     wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
     wb.noteCopy(sheetId, copy.id)
+    retargetTables(wb, copy, tableNames)
     // Like Excel, sheet-scoped names are copied to the new sheet, re-pointed at the copy.
     const local = wb.names.filter((n) => n.scopeSheetId === sheetId)
     if (local.length) {
@@ -1239,6 +1261,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   // Like Excel: a legacy array moves only whole, and nothing may overwrite part of one.
   assertWholeArrays(wb.getSheet(fromSheetId)!, from)
   assertWholeArrays(wb.getSheet(toSheetId)!, dest, fromSheetId === toSheetId ? from : undefined)
+  assertTablesMovable(wb, fromSheetId, from, toSheetId, dest)
   const notes = collectKeyed(wb.getSheet(fromSheetId)!, from)
   wb.transact(opts?.label ?? 'Move cells', () => {
     const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []
@@ -1275,6 +1298,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     if (moved.length) wb.setSheetProp(toSheetId, 'merges', [...toSheet.props.merges.filter((m) => !moved.some((n) => rangesIntersect(m, n))), ...moved])
     // Sparklines drawn in the moved cells travel with them.
     moveSparklineLocations(wb, fromSheetId, from, toSheetId, dRow, dCol)
+    moveTables(wb, fromSheetId, from, toSheetId, dRow, dCol)
     const change: StructuralChange = { kind: 'moveRange', sheetId: fromSheetId, from, toSheetId, dRow, dCol }
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)

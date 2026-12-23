@@ -7,12 +7,19 @@ import { escapeXml } from '../ooxml'
 import type { Adjuster } from './changes'
 import { relKind } from './claims'
 import type { PreservedPackage, PreservedPart, PreservedRel } from './types'
+import type { El } from './xml'
 
 export interface OutRel { id: string; type: string; target: string; external?: boolean }
 export interface OutPart { name: string; data: Uint8Array; contentType: string; store?: boolean }
 
 /** Where a part hangs: content of a sheet follows that sheet's edits. */
-export interface PartContext { sheetId: string; adj: Adjuster; copy: boolean }
+export interface PartContext {
+  sheetId: string
+  adj: Adjuster
+  copy: boolean
+  /** The table a queryTable part belongs to, as it is written (that part repeats its columns). */
+  table?: El
+}
 
 /**
  * Changes the XML of parts of one relationship kind on the way out; undefined drops the part.

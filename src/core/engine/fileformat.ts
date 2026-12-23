@@ -5,6 +5,7 @@
  * carry `_xlws.`) and LET/LAMBDA parameters as `_xlpm.name`. Without the prefix Excel does not
  * recognise the function when it opens the file and the cell shows #NAME?.
  */
+import { formatStructured, formatStructuredFile, mapStructured } from './structured'
 import { tokenize } from './tokenizer'
 import { normalizeFunctionName, tryParse, type Node as FormulaNode } from './parser'
 
@@ -114,6 +115,8 @@ export const isExternalFormula = (formula: string): boolean => formula.includes(
 /** Cellar formula (no leading "=") -> OOXML formula text with `_xlfn.` / `_xlpm.` prefixes. */
 export function toFileFormula(formula: string): string {
   if (formula.includes("'[")) formula = unquoteExternal(formula)
+  // Files know "this row" only by its long name: Table1[@Qty] is Table1[[#This Row],[Qty]].
+  if (formula.includes('[@')) formula = mapStructured(formula, (spec) => (spec.specials.includes('#This Row') ? formatStructuredFile(spec) : null))
   if (!needsFilePrefix(formula)) return formula
   const toks = tokenize(formula)
   const params = new Set<string>()
@@ -143,9 +146,12 @@ export function toFileFormula(formula: string): string {
   return out
 }
 
+const THIS_ROW = /\[#This Row\]/i
+
 /** OOXML formula text -> Cellar formula (drops `_xlfn.`, `_xlws.` and `_xlpm.` prefixes). */
 export function fromFileFormula(formula: string): string {
   if (formula.includes('[')) formula = quoteExternal(formula)
+  if (THIS_ROW.test(formula)) formula = mapStructured(formula, (spec) => (spec.specials.length === 1 && spec.specials[0] === '#This Row' ? formatStructured(spec) : null))
   // Every rewrite below removes an `_xlfn.` / `_xlws.` / `_xlpm.` prefix (TRO is `_xlfn._TRO_…`).
   if (!/_xl/i.test(formula)) return formula
   let out = ''

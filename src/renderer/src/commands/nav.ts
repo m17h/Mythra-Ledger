@@ -21,6 +21,9 @@ import {
 import { visibleSpan } from '../grid/layout'
 import { useUi } from '../state/ui'
 import { hostFor } from '../host/session'
+import { tableAt } from '@core/model/tables'
+import { cmd } from '../host/cmd'
+import { tableTabTarget } from '../tables/tableModel'
 
 export function hiddenOf(sheet: Sheet): AxisHidden {
   return { rowHidden: (r) => sheet.hiddenRows.has(r), colHidden: (c) => sheet.hiddenCols.has(c) }
@@ -99,7 +102,12 @@ export function moveAfterCommit(dir: 'down' | 'up' | 'right' | 'left'): void {
   const inRun = !!tabRun && tabRun.sheetId === st.activeSheetId && tabRun.expected.row === a.row && tabRun.expected.col === a.col
   if (dir === 'right' || dir === 'left') {
     const originCol = inRun ? tabRun!.originCol : a.col
-    moveActive(0, dir === 'right' ? 1 : -1)
+    const table = tableAt(sheet, a.row, a.col)
+    const hidden = hiddenOf(sheet)
+    const wrap = table && tableTabTarget(table, a, dir, { row: hidden.rowHidden, col: hidden.colHidden })
+    if (wrap?.append) cmd.appendTableRow(st.workbook, table!.id)
+    if (wrap) selectCell(wrap)
+    else moveActive(0, dir === 'right' ? 1 : -1)
     tabRun = { sheetId: st.activeSheetId, originCol, expected: useDoc.getState().selection.active }
     return
   }

@@ -24,6 +24,8 @@ import type { Capture } from './preserve/capture'
 import type { RichVariant } from './preserve/types'
 import { hasRuns } from './fast/xmlText'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
+import { outlineLevels } from '../model/outline'
+import { autoFilterFrom, autoFilterXml, fixCollapsed, hideTableFilters, outlineToFile, readOutline, tableFrom, tableXml } from './tableXml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { sanitizePivotDef } from '../pivot/validate'
 import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceHeaderFooterFlags } from './printXml'
@@ -180,11 +182,12 @@ function ruleToExcel(r: ConditionalFormatRule, ref = 'A1'): Xml {
     }
   }
 }
-function addGroup(groups: RowColGroup[], index: number, level: number, collapsed: boolean) {
+/** Collect flat runs of outline levels; `readOutline` turns them into groups. */
+export function addGroup(groups: RowColGroup[], index: number, level: number) {
   if (!level) return
   const prev = groups.at(-1)
-  if (prev && prev.end === index - 1 && prev.level === level && prev.collapsed === collapsed) prev.end = index
-  else groups.push({ start: index, end: index, level, collapsed })
+  if (prev && prev.end === index - 1 && prev.level === level) prev.end = index
+  else groups.push({ start: index, end: index, level })
 }
 function bytesBase64(bytes: Uint8Array): string {
   // No Node Buffer/global polyfill required in the renderer.
@@ -262,6 +265,8 @@ export interface SheetCellSource {
   linkTarget(ref: string): string | undefined
   /** Fingerprint of the <row> elements (r:outlineLevel:collapsed), when rawXml has no rows. */
   rowSignature?: string
+  /** Rows with the outline `collapsed` mark, when rawXml has no rows (filled by loadCells). */
+  markedRows?: Set<number>
   /** Fast importer strips merges from ExcelJS's skeleton to prevent rectangle materialization. */
   merges?: RangeAddress[]
 }
@@ -331,7 +336,10 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
   const notes = new Map<string, Awaited<ReturnType<typeof readComments>>>()
   const links = new Map<string, Map<string, string>>()
   for (const s of source.sheets) if (s.path) { notes.set(s.name, await readComments(source.zip, s.path)); links.set(s.name, await linkTargets(source.zip, s.path)) }
-  await x.xlsx.load(await (await forExcelJS(loadZip)).generateAsync({ type: 'uint8array', compression: 'STORE' }))
+  // A copy for the library; our own readers go on using source.zip.
+  const forLibrary = await forExcelJS(loadZip)
+  await hideTableFilters(forLibrary)
+  await x.xlsx.load(await forLibrary.generateAsync({ type: 'uint8array', compression: 'STORE' }))
   const wb = new Workbook({ empty: true })
   const ctx = await importContext(x, source, stylesXml, wb)
   ctx.bytes = bytes
@@ -414,7 +422,7 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
         if (row.height !== undefined) wb.setRowHeight(sheet.id, n - 1, row.height * 4 / 3)
         if (row.hidden) wb.setRowHidden(sheet.id, n - 1, true)
         const sid = wb.styles.intern(fromExcelStyle(row.style, palette)); if (sid) wb.setRowStyle(sheet.id, n - 1, sid)
-        addGroup(p.rowGroups, n - 1, row.outlineLevel, row.collapsed)
+        addGroup(p.rowGroups, n - 1, row.outlineLevel)
         row._cells.forEach((c: Xml) => {
           if (!c) return
           const col = c.col
@@ -512,6 +520,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   const defaultFont = elements(defaultFontXml, 'font')[0]?.body ?? ''
   const calc = elements(source.workbook, 'calcPr')[0]?.attrs ?? {}
   const meta = metadata(x)
+  // Table parts by name (names are unique in a workbook).
+  const tables = new Map(elements(tableXml, 'table').flatMap(t => { const def = tableFrom(t.source); return def ? [[def.name.toLowerCase(), def] as const] : [] }))
   // Native charts (DrawingML) per sheet name; merged with the sidecar's chart definitions below.
   const nativeCharts = new Map<string, NativeChart[]>()
   for (const s of source.sheets) if (s.path) { const list = await readSheetCharts(source.zip, s.path).catch(() => []); if (list.length) nativeCharts.set(s.name, list) }
@@ -542,13 +552,14 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
         if (c.width !== undefined) wb.setColWidth(sheet.id, i, charsToPixels(c.width))
         if (c.hidden) wb.setColHidden(sheet.id, i, true)
         const sid = wb.styles.intern(fromExcelStyle(c.style, palette)); if (sid) wb.setColStyle(sheet.id, i, sid)
-        addGroup(p.colGroups, i, c.outlineLevel, c.collapsed)
+        addGroup(p.colGroups, i, c.outlineLevel)
       }
       if (ctx.nativeStyles?.ids.size) for (const c of elements(rawXml, 'col')) {
         const xf = Number(c.attrs.style)
         if (ctx.nativeStyles.ids.has(xf)) for (let i = Number(c.attrs.min) - 1; i < Math.min(MAX_COLS, Number(c.attrs.max)); i++) wb.setColStyle(sheet.id, i, ctx.nativeStyles.styleOf[xf])
       }
       cells.loadCells(sheet)
+      readOutline(sheet, rawXml, cells.markedRows)
       // Excel caches dynamic-array spill results as plain values. Mark them as
       // engine-owned spill cells so the anchor formula re-spills instead of
       // reporting #SPILL! against its own cached output.
@@ -587,27 +598,12 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
         const sqref = d.sqref ?? elements(v.body, 'sqref')[0]?.body ?? ''
         return { id: newId('dv'), ranges: ranges(sqref), type: (!d.type || d.type === 'none' ? 'any' : d.type) as SheetProps['dataValidations'][number]['type'], operator: d.operator as SheetProps['dataValidations'][number]['operator'], formulas: ['formula1', 'formula2'].flatMap(tag => { const f = elements(v.body, tag).map(e => elements(e.body, 'f')[0] ?? e)[0]; return f ? [d.type === 'list' ? ((s: string) => s.startsWith('=') ? ruleFormulaFromFile(s) : s)(listSourceFromFile(unescapeXml(f.body))) : ruleFormulaFromFile(unescapeXml(f.body))] : [] }), allowBlank: d.allowBlank === '1' || d.allowBlank === 'true', showDropdown: d.showDropDown === undefined ? undefined : d.showDropDown !== '1', errorTitle: d.errorTitle, errorMessage: d.error, errorStyle: d.errorStyle as SheetProps['dataValidations'][number]['errorStyle'], promptTitle: d.promptTitle, prompt: d.prompt, ...(d.showErrorMessage === '1' || d.showErrorMessage === 'true' || d.error ? {} : { showErrorAlert: false }) }
       }).filter(dv => dv.ranges.length)
-      if (ws.autoFilter && /<(?:[\w.-]+:)?autoFilter\b/.test(rawXml)) {
-        const ref = typeof ws.autoFilter === 'string' ? ws.autoFilter : `${typeof ws.autoFilter.from === 'string' ? ws.autoFilter.from : formatAddress({ row: ws.autoFilter.from.row - 1, col: ws.autoFilter.from.column - 1 })}:${typeof ws.autoFilter.to === 'string' ? ws.autoFilter.to : formatAddress({ row: ws.autoFilter.to.row - 1, col: ws.autoFilter.to.column - 1 })}`
-        const range = parseRange(ref); if (range) p.autoFilter = { range, columns: {} }
-      }
-      const rawFilter = elements(rawXml, 'autoFilter')[0]
-      if (p.autoFilter && rawFilter) {
-        for (const filter of elements(rawFilter.body, 'filterColumn')) {
-          const custom = elements(filter.body, 'customFilter'), top = elements(filter.body, 'top10')[0]?.attrs
-          p.autoFilter.columns[p.autoFilter.range.start.col + Number(filter.attrs.colId)] = {
-            ...(custom.length ? { custom: custom.map(c => ({ operator: c.attrs.operator ?? 'equal', value: c.attrs.val })) } : {}),
-            ...(top ? { top10: { top: top.top !== '0', percent: top.percent === '1', value: Number(top.val) } } : {}),
-            ...(elements(filter.body, 'filter').length ? { values: elements(filter.body, 'filter').map(c => c.attrs.val) } : {})
-          }
-        }
-        const sort = elements(rawFilter.body, 'sortCondition')
-        if (sort.length) p.autoFilter.sort = sort.flatMap(s => { const r = parseRange(s.attrs.ref); return r ? [{ col: r.start.col, descending: s.attrs.descending === '1' }] : [] })
-      }
-      p.tables = ws.getTables().map((table: Xml) => {
-        const t = table.table, style = t.style ?? {}
-        return { id: newId('table'), name: t.name, range: parseRange(t.tableRef ?? t.ref)!, columns: t.columns.map((c: Xml) => ({ name: c.name, totalsFunction: c.totalsRowFunction, totalsFormula: c.totalsRowFormula, calculatedFormula: c.calculatedColumnFormula })), headerRow: t.headerRow, totalsRow: t.totalsRow, styleName: style.theme, showBandedRows: style.showRowStripes, showBandedColumns: style.showColumnStripes, showFirstColumn: style.showFirstColumn, showLastColumn: style.showLastColumn }
-      }).filter((t: Xml) => t.range)
+      const af = autoFilterFrom(rawXml)
+      if (af) p.autoFilter = af
+      p.tables = ws.getTables().flatMap((table: Xml) => {
+        const t = tables.get(String(table.table.displayName ?? table.table.name).toLowerCase())
+        return t ? [t] : []
+      })
       const prot = ws.sheetProtection
       if (prot) p.protection = { enabled: !!prot.sheet, passwordHash: prot.hashValue ?? elements(rawXml, 'sheetProtection')[0]?.attrs.password, allowFormatCells: prot.formatCells, allowInsertRows: prot.insertRows, allowDeleteRows: prot.deleteRows, allowSort: prot.sort, allowAutoFilter: prot.autoFilter, allowSelectLockedCells: prot.selectLockedCells }
       p.print = printFromSheet(ws.pageSetup, ws.headerFooter, rawXml, { xml: source.workbook, sheetIndex: source.sheets.findIndex(s => s.name === ws.name) })
@@ -756,10 +752,15 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     for (const i of sheet.hiddenRows) ws.getRow(i + 1).hidden = true
     for (const [i, sid] of sheet.colStyles) ws.getColumn(i + 1).style = toExcelStyle(wb.styles.get(sid))
     for (const [i, sid] of sheet.rowStyles) ws.getRow(i + 1).style = toExcelStyle(wb.styles.get(sid))
-    for (const group of p.rowGroups) for (let i = group.start; i <= group.end; i++) ws.getRow(i + 1).outlineLevel = group.level
-    for (const group of p.colGroups) for (let i = group.start; i <= group.end; i++) ws.getColumn(i + 1).outlineLevel = group.level
+    for (const [i, level] of outlineLevels(p.rowGroups)) ws.getRow(i + 1).outlineLevel = level
+    for (const [i, level] of outlineLevels(p.colGroups)) ws.getColumn(i + 1).outlineLevel = level
+    const outline = outlineToFile(sheet)
+    if (outline.rows.max) ws.properties.outlineLevelRow = outline.rows.max
+    if (outline.cols.max) ws.properties.outlineLevelCol = outline.cols.max
+    if (p.summaryAbove || p.summaryLeft) ws.properties.outlineProperties = { summaryBelow: !p.summaryAbove, summaryRight: !p.summaryLeft }
+    for (const i of outline.rows.marked) ws.getRow(i + 1)
     // ExcelJS otherwise omits empty rows containing only hidden/style/outline.
-    for (const row of ws._rows) if (row && !row.height && (row.hidden || row.outlineLevel || Object.keys(row.style).length)) row.height = p.defaultRowHeight * 3 / 4
+    for (const row of ws._rows) if (row && !row.height && (row.hidden || row.outlineLevel || outline.rows.marked.has(row.number - 1) || Object.keys(row.style).length)) row.height = p.defaultRowHeight * 3 / 4
     // Large sheets: no ExcelJS cell objects (they need ~1 KB each and ran out of memory at 4M
     // cells). Capture a consistent snapshot now; <sheetData> is streamed after writeBuffer.
     const isHost = !!host?.hostSheets.has(sheet.id)
@@ -784,13 +785,12 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : ruleFormulaToFile(f)), allowBlank: dv.allowBlank, showErrorMessage: dv.showErrorAlert !== false, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
     if (p.autoFilter) ws.autoFilter = formatRange(p.autoFilter.range)
     for (const t of p.tables) {
-      const start = t.range.start, end = t.range.end
-      const rows: Xml[] = []
-      if (big) {
-        rows.push(Array.from({ length: end.col - start.col + 1 }, () => null))
-        tableRefs.set(t.name, t)
-      } else for (let r = start.row + (t.headerRow ? 1 : 0); r <= end.row - (t.totalsRow ? 1 : 0); r++) rows.push(Array.from({ length: end.col - start.col + 1 }, (_, c) => ws.getCell(r + 1, start.col + c + 1).value))
-      ws.addTable({ name: t.name, ref: formatAddress(start), headerRow: t.headerRow, totalsRow: t.totalsRow, columns: t.columns.map(c => ({ name: c.name, totalsRowFunction: c.totalsFunction, totalsRowFormula: c.totalsFormula, calculatedColumnFormula: c.calculatedFormula })), rows, style: { theme: t.styleName ?? 'TableStyleMedium2', showRowStripes: t.showBandedRows, showColumnStripes: t.showBandedColumns, showFirstColumn: t.showFirstColumn, showLastColumn: t.showLastColumn } })
+      // The library only registers the part (with one data row, and without a total row, whose cells
+      // it would overwrite); tableXml writes it below.
+      const start = t.range.start, row = start.row + (t.headerRow ? 1 : 0)
+      const first = Array.from({ length: t.range.end.col - start.col + 1 }, (_, c) => (big ? null : ws.getCell(row + 1, start.col + c + 1).value))
+      tableRefs.set(t.name, t)
+      ws.addTable({ name: t.name, ref: formatAddress(start), headerRow: t.headerRow, totalsRow: false, columns: t.columns.map(c => ({ name: c.name })), rows: [first], style: {} })
     }
     if (p.protection?.enabled) {
       const q = p.protection
@@ -839,14 +839,10 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       if (id !== undefined) xfOf.set(id, Number(/\bs="(\d+)"/.exec(m[0])?.[1] ?? 0))
     }
   }
-  // Tables on streamed sheets were given a placeholder row: restore their real ranges.
   for (const file of tableRefs.size ? output.zip.file(/^xl\/tables\/[^/]+\.xml$/) : []) {
-    const xml = await file.async('string')
-    const t = tableRefs.get(elements(xml, 'table')[0]?.attrs.name ?? '')
-    if (!t) continue
-    const ref = formatRange(t.range)
-    const filterRef = formatRange({ start: t.range.start, end: { row: t.range.end.row - (t.totalsRow ? 1 : 0), col: t.range.end.col } })
-    output.zip.file(file.name, xml.replace(/(<table\b[^>]*?\bref=")[^"]*"/, (_m, a: string) => a + ref + '"').replace(/(<autoFilter\b[^>]*?\bref=")[^"]*"/, (_m, a: string) => a + filterRef + '"'))
+    const attrs = attributes(/<table\b([^>]*)>/.exec(await file.async('string'))?.[1] ?? '')
+    const t = tableRefs.get(attrs.name ?? '')
+    if (t) output.zip.file(file.name, tableXml(t, Number(attrs.id)))
   }
   const stylesPath = 'xl/styles.xml', nativeStyles = await output.zip.file(stylesPath)!.async('string')
   const finalStyles = nativeStyles.replace(/(<fonts\b[^>]*>\s*)<font>[\s\S]*?<\/font>/, `$1<font><sz val="${wb.props.defaultFont.size}"/><name val="${escapeXml(wb.props.defaultFont.name)}"/><family val="2"/></font>`)
@@ -932,11 +928,10 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       return `<c${attrs} cm="1">${formula}</c>`
     })
     if (sheet.props.autoFilter) {
-      const f = sheet.props.autoFilter
-      const columns = Object.entries(f.columns).map(([index, filter]) => `<filterColumn colId="${Number(index) - f.range.start.col}">${filter.values ? `<filters>${filter.values.map(v => `<filter val="${escapeXml(isError(v) ? v.code : v ?? '')}"/>`).join('')}</filters>` : ''}${filter.custom ? `<customFilters>${filter.custom.map(c => `<customFilter operator="${escapeXml(c.operator)}" val="${escapeXml(c.value)}"/>`).join('')}</customFilters>` : ''}${filter.top10 ? `<top10 top="${filter.top10.top ? 1 : 0}" percent="${filter.top10.percent ? 1 : 0}" val="${filter.top10.value}"/>` : ''}</filterColumn>`).join('')
-      const sort = f.sort?.length ? `<sortState ref="${formatRange(f.range)}">${f.sort.map(s => `<sortCondition ref="${formatRange({ start: { row: f.range.start.row, col: s.col }, end: { row: f.range.end.row, col: s.col } })}" descending="${s.descending ? 1 : 0}"/>`).join('')}</sortState>` : ''
-      xml = xml.replace(/<autoFilter\b[^>]*(?:\/>|>[\s\S]*?<\/autoFilter>)/, () => `<autoFilter ref="${formatRange(f.range)}">${columns}${sort}</autoFilter>`)
+      const filter = autoFilterXml(sheet.props.autoFilter)
+      xml = xml.replace(/<autoFilter\b[^>]*(?:\/>|>[\s\S]*?<\/autoFilter>)/, () => filter)
     }
+    xml = fixCollapsed(xml, sheet, pixelsToChars(sheet.props.defaultColWidth))
     let cfIndex = 0
     xml = xml.replace(/<conditionalFormatting\b[^>]*>[\s\S]*?<\/conditionalFormatting>/g, block => {
       const cf = sheet.props.conditionalFormats[cfIndex++]

@@ -2,7 +2,7 @@
  * Keyboard handling for the grid (navigation / shortcuts) and the cell editor.
  * Uses Cmd on macOS and Ctrl elsewhere as the primary modifier.
  */
-import { run } from './registry'
+import { isEnabled, run } from './registry'
 import { useUi, isMac, modKey } from '../state/ui'
 import { goEnd, goHome, moveActive, moveAfterCommit, pageMove, selectColumns } from './nav'
 import { beginEdit, cancelEdit, canPoint, commitEdit, pointMove } from '../editing/session'
@@ -59,6 +59,13 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'code:Minus', mod: true, alt: true, command: 'view.zoomOut' },
   { key: 'k', mod: true, command: 'insert.hyperlink' },
   { key: 'l', mod: true, shift: true, command: 'data.filter' },
+  { key: 'l', mod: true, alt: true, command: 'data.reapplyFilter' },
+  { key: 't', mod: true, command: 'insert.table' },
+  { key: 'l', mod: true, command: 'insert.table' },
+  { key: 't', mod: true, shift: true, command: 'table.totalsRow' },
+  { key: 'ArrowRight', shift: true, alt: true, command: 'data.group' },
+  { key: 'ArrowLeft', shift: true, alt: true, command: 'data.ungroup' },
+  { key: 'code:Digit8', mod: true, command: 'data.outlineSymbols' },
   { key: 'k', mod: true, shift: true, command: 'claude.focus', inEdit: true },
   { key: 'code:Period', mod: true, shift: true, command: 'format.fontGrow' },
   { key: 'code:Comma', mod: true, shift: true, command: 'format.fontShrink' },
@@ -113,6 +120,7 @@ export function gridKeyDown(e: KeyboardEvent): void {
     case 'ArrowRight': {
       e.preventDefault()
       if (e.altKey && k === 'ArrowDown') {
+        if (isEnabled('data.filterMenu')) return void run('data.filterMenu')
         window.dispatchEvent(new CustomEvent('cellar:openValidationList'))
         return
       }

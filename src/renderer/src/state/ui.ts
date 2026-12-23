@@ -55,6 +55,12 @@ export type DialogState =
   | { type: 'spelling' }
   | { type: 'functionArgs'; name: string; args?: string[]; replace?: { start: number; end: number } }
   | { type: 'goalSeek' }
+  | { type: 'createTable'; styleName?: string }
+  | { type: 'resizeTable'; tableId: string }
+  | { type: 'removeDuplicates' }
+  | { type: 'group'; ungroup: boolean }
+  | { type: 'outlineSettings' }
+  | { type: 'subtotal' }
   | { type: 'pivotCreate'; pivotId?: string }
   | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number }
 
@@ -91,6 +97,8 @@ export interface ClipState {
 
 export interface FilterMenuState {
   sheetId: string
+  /** The table whose filter it is; absent for the sheet's own AutoFilter. */
+  tableId?: string
   col: number
   x: number
   y: number
@@ -112,7 +120,9 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'pictureFormat' | 'sparkline' | 'pivotAnalyze'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'pictureFormat' | 'sparkline' | 'pivotAnalyze' | 'tableDesign'
+  /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
+  hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */
   showPageBreaks: boolean
   ribbonCollapsed: boolean
@@ -147,6 +157,7 @@ export const useUi = create<UiState>((set, get) => ({
   formulaBarExpanded: false,
   showFormulas: false,
   ribbonTab: 'home',
+  hideOutline: false,
   ribbonCollapsed: false,
   painter: null,
   scroll: {},
