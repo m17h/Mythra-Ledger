@@ -9,6 +9,7 @@ import { selectRange } from '../commands/nav'
 import { cellMenu } from '../menus/menus'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
+import { hostFor } from '../host/current'
 import { call, refText } from './parts'
 import { closeQuick, openQuickAnalysis, useQuick } from './QuickAnalysis'
 import { registerWhatIfActions } from './whatifActions'
@@ -99,6 +100,21 @@ describe('through the document', () => {
     expect(core.isOutputInUse(e)).toBe(true)
     await call('consolidate', core.consolidate, [id, A('F1'), { fn: 'max', refs: ['A2:B7', 'A8:B13'] }])
     expect([value('F1', id), value('G6', id)]).toEqual([7, 27])
+  })
+
+  it.runIf(process.env.CELLAR_DOCHOST === '1')('Claude solves on the host, one undo step', async () => {
+    fresh([[2, '=A1^2'], [null, null]])
+    const host = hostFor(doc().workbook)!
+    expect((await host.tool('goal_seek', { cell: 'B1', target: 49, changing: 'A1', maxChange: 1e-9 }, true)).value).toMatchObject({ found: true })
+    expect(value('A1')).toBeCloseTo(7)
+    expect((await host.tool('solver', { objective: 'B1', sense: 'value', target: 81, changing: 'A1' }, true)).value).toMatchObject({ feasible: true })
+    expect(value('A1')).toBeCloseTo(9)
+    doc().workbook.undo()
+    await call('cancelSolver', core.cancelSolver, [], true)
+    expect(value('A1')).toBeCloseTo(7)
+    doc().workbook.undo()
+    await call('cancelSolver', core.cancelSolver, [], true)
+    expect(value('A1')).toBe(2)
   })
 
   it('quick analysis takes the data around a cell', async () => {
