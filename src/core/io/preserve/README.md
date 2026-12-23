@@ -8,7 +8,8 @@ the app only uses `index.ts`.
 | --- | --- |
 | `claims.ts` | The lists of what the **model** owns. Everything not listed is preserved |
 | `capture.ts` | Import side. Fills `Workbook.preserved` (`types.ts`); leaves it undefined for plain files |
-| `styles.ts`, `richSst.ts`, `richTexts.ts` | `CellStyle.native` (theme/tint colours, gradients, named styles) and `CellStyle.rich` (runs) |
+| `styles.ts` | Reads the file's styles for the model (`StyleSource`), and keeps what the model has no field for in `CellStyle.native` (character sets, indexed colours, reading order) |
+| `richSst.ts` | Runs of the shared strings, for the model (`CellStyle.rich`, `model/richText.ts`) |
 | `changes.ts` | Replays `Workbook.structuralLog` over references (`Adjuster`) |
 | `parts.ts` | Writes kept parts under names that cannot collide with generated ones |
 | `save.ts` | Export side (`Keeper`, `SheetKeeper`), driven by `save/leanPackage.ts` |
@@ -25,8 +26,10 @@ the app only uses `index.ts`.
 - **Positions.** Structural commands append to `Workbook.structuralLog` (undo removes the entry).
   On save every reference in preserved XML goes through the same adjustment as cell formulas.
   Sheets are identified by id, so renames, moves, duplicates and deletions are covered too.
-- **Rich text** is found through the style's `rich` mark *and* the cell's text. Another text finds
-  nothing, which is how editing a cell drops its runs.
+- **Formatting** has a model (theme colours, gradients, cell styles, runs; docs/ARCHITECTURE.md,
+  "Formatting"). What is left here are single attributes: `CellStyle.native` is written for every part
+  of a style that is as it was at import, `RichRun.extra` for its run, and the theme part is kept whole
+  (`preserved.theme`) with only the colours and fonts exchanged when the user switches them.
 - **Losses.** Whatever `save.ts` has to leave out it reports with `lose(kind, message, sheet)`. The
   dialogs in `renderer/src/files/fidelity.ts` show those messages, so write them for users.
 - With any preserved content every save goes through the lean writer; ExcelJS's exporter is only used
@@ -68,8 +71,6 @@ What later work replaces:
 | PivotTables, slicers, timelines | parts below sheets and the workbook; `<pivotCaches>`, `extLst` | claim the parts; the `pivotTable`, `slicer*` handlers in `save.ts` go once nothing is left over |
 | Shapes, text boxes | `opaque` drawing anchors | `claimDrawingObjects` |
 | Chart details, new chart types | the chart part, used while the chart's definition is unchanged; `chartex` anchors | extend `ChartDef` and `chartsXml.ts`; shorten the list of `details` in `capture.ts` |
-| Rich text | `CellStyle.rich` + `preserved.rich` | real runs in the cell; remove `rich`, `richTexts.ts`, `richSst.ts` |
-| Theme colours, gradients, named styles | `CellStyle.native`, `preserved.styles`, `preserved.theme` | real fields in `CellStyle`; drop them from `native` |
 | Threaded comments | `threadedComment` / `person` parts + `PreservedNote.thread` | claim the parts, drop `PreservedNote` |
 | External links | `externalLink` parts, `[1]` left in formulas | claim the parts once the engine reads them |
 
