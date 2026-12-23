@@ -8,6 +8,7 @@ import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { MOTION, motionState, usePresence } from '../motion/presence'
 import { loadRecovered, startAutoRecover } from './autorecover'
+import { stripExtension } from '../../../shared/fileTypes'
 import '../styles/features.css'
 
 interface Entry { id: string; path: string | null; title: string; savedAt: number; size: number }
@@ -100,7 +101,7 @@ export function RecoveryPane(): React.JSX.Element | null {
             <button type="button" className="recovery-open" disabled={busy !== null} onClick={() => void openEntry(e)} title={e.path ? `Recovered from ${e.path}` : 'Open the recovered workbook'}>
               <FileSpreadsheet size={22} strokeWidth={1.5} />
               <span>
-                <strong>{e.title.replace(/\.xlsx$/i, '')} [AutoRecovered]</strong>
+                <strong>{stripExtension(e.title)} [AutoRecovered]</strong>
                 <small>Version created from the last AutoRecover</small>
                 <small>{when(e.savedAt)}</small>
               </span>

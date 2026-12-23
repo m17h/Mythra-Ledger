@@ -12,6 +12,7 @@ import { FormulaBar } from './toolbar/FormulaBar'
 import { Grid } from './grid/Grid'
 import { SheetTabs } from './sheets/SheetTabs'
 import { StatusBar } from './statusbar/StatusBar'
+import { FileNotice } from './files/FileNotice'
 import { ContextMenu } from './menus/ContextMenu'
 import { FilterMenu } from './filter/FilterMenu'
 import { Dialogs } from './dialogs/Dialogs'
@@ -187,6 +188,7 @@ export function App(): React.JSX.Element {
       <TitleBar />
       <Ribbon />
       {showFormulaBar && <FormulaBar />}
+      <FileNotice />
       <div className="main">
         <RecoveryPane />
         <div className="workspace">

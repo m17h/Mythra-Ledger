@@ -4,6 +4,7 @@
  * After a crash/kill the next launch's first window gets the leftovers for its Document Recovery pane.
  * A window whose renderer crashes keeps its entry and, once reloaded, is offered it straight away.
  */
+import { WORKBOOK } from '../../shared/fileTypes'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { isAbsolute, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -127,7 +128,7 @@ export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
     if (typeof text !== 'string') throw new Error('Expected journal text')
     const m = metaOf(meta)
     const base = typeof fileBase === 'string' ? fileBase : null
-    if (base !== null && (!isAbsolute(base) || !/\.xlsx$/i.test(base) || base !== m.path)) throw new Error('Invalid journal base')
+    if (base !== null && (!isAbsolute(base) || !WORKBOOK.test(base) || base !== m.path)) throw new Error('Invalid journal base')
     const expectedHash = base ? openedFiles.digest(win.id, base) : undefined
     if (base && !expectedHash) throw new Error('No matching opened file identity; AutoRecover needs a snapshot')
     await getStore().appendJournal({ id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() }, text, base ? { fileBase: base, expectedHash } : undefined)

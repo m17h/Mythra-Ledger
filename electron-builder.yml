@@ -21,6 +21,22 @@ fileAssociations:
     description: Excel Workbook
     mimeType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
     role: Editor
+  - ext: xlsm
+    name: Excel Macro-Enabled Workbook
+    description: Excel Macro-Enabled Workbook
+    mimeType: application/vnd.ms-excel.sheet.macroEnabled.12
+    role: Editor
+  # Templates open as a new workbook.
+  - ext: xltx
+    name: Excel Template
+    description: Excel Template
+    mimeType: application/vnd.openxmlformats-officedocument.spreadsheetml.template
+    role: Viewer
+  - ext: xltm
+    name: Excel Macro-Enabled Template
+    description: Excel Macro-Enabled Template
+    mimeType: application/vnd.ms-excel.template.macroEnabled.12
+    role: Viewer
   - ext: csv
     name: CSV File
     mimeType: text/csv

@@ -105,6 +105,7 @@ export function validateRequest(req: unknown, opts: { inProcess: boolean }): ass
     case 'save':
     case 'saveToIo':
       need(optBool(r.journalReset), 'journalReset')
+      need(r.format === undefined || r.format === 'xlsx' || r.format === 'xlsm', 'format')
       if (r.type === 'saveToIo') need(str(r.token), 'token')
       break
     case 'saveDone':

@@ -13,6 +13,7 @@ import { getIoPort, PortGoneError, saveOverPort } from './ioPort'
 import { hostFor, isStaleReplica } from '../host/current'
 import type { DocClient } from '../host/client'
 import { saveViaHostPort } from '../host/ioRoute'
+import { workbookFormat } from '../../../shared/fileTypes'
 
 export interface HostBridge {
   saveHost(request: unknown, path?: string): Promise<{ path: string | null; result?: { bytes: number; ms: number; blocks: number; reusedBlocks: number }; error?: { code: 'crashed' | 'missing' | 'failed'; message: string } } | null>
@@ -85,7 +86,7 @@ async function saveUnlocked(wb: Workbook, path: string, bridge: HostBridge): Pro
   let reason = 'unknown'
   for (let attempt = 0; attempt < 2; attempt++) {
     const mirror = mirrorFor(wb)
-    const job = beginHostSave(wb, mirror)
+    const job = beginHostSave(wb, mirror, { format: workbookFormat(path) })
     performance.mark('cellar-save-snapshot')
     let res: SaveReply
     try {
@@ -112,7 +113,7 @@ async function saveUnlocked(wb: Workbook, path: string, bridge: HostBridge): Pro
 async function saveFromDocHost(host: DocClient, path: string, bridge: HostBridge, epoch: number): Promise<BackgroundSaveOutcome> {
   // Preferred: the worker posts the request over its io-host port (token from main via this thread).
   if (bridge.ioPort && bridge.approveHostSave) {
-    const r = await saveViaHostPort(host, bridge, () => bridge.approveHostSave!(path), { epoch })
+    const r = await saveViaHostPort(host, bridge, () => bridge.approveHostSave!(path), { epoch, format: workbookFormat(path) })
     if (r.kind === 'stale') return { kind: 'cancelled' }
     // Diagnostics (bench/dochost): which route the last save took.
     ;(globalThis as { __cellarLastSaveRoute?: string }).__cellarLastSaveRoute = r.kind === 'saved' ? 'worker-port' : r.kind
@@ -124,7 +125,7 @@ async function saveFromDocHost(host: DocClient, path: string, bridge: HostBridge
     if (host.epoch !== epoch) return { kind: 'cancelled' }
     let snap: Awaited<ReturnType<DocClient['saveSnapshot']>>
     try {
-      snap = await host.saveSnapshot({ epoch })
+      snap = await host.saveSnapshot({ epoch, format: workbookFormat(path) })
     } catch (error) {
       if (host.epoch !== epoch) return { kind: 'cancelled' } // replaced while we asked
       throw error

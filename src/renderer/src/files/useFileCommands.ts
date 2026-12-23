@@ -7,7 +7,9 @@ import { backgroundSave, releaseMirror, type HostBridge } from './backgroundSave
 import { importCsv, exportCsv } from '@core/io/csv'
 import { useDoc } from '@renderer/state/doc'
 import { useUi } from '@renderer/state/ui'
-import { recoveredName, recoverySuggestedPath } from '@renderer/recovery/autorecover'
+import { recoverySuggestedPath, untitledName } from '@renderer/recovery/autorecover'
+import { confirmSave, copyPath, documentFacts, macroPath, nameFromTemplate, noteOpened, templateName } from './fidelity'
+import { isOpenable, stripExtension, TEMPLATE, TEXT_TABLE, workbookFormat, WORKBOOK } from '../../../shared/fileTypes'
 import { exportPdf } from '@renderer/print/printJob'
 import type { AppCommand } from '../../../shared/appCommands'
 import { hostFor, isStaleReplica } from '@renderer/host/current'
@@ -15,7 +17,7 @@ import { openInHost } from '@renderer/host/session'
 import { isQuitPending, withQuitWork } from '../lifecycle/quitGate'
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
-const workbookPath = (path: string | null) => path && /\.xlsx$/i.test(path) ? path : undefined
+const workbookPath = (path: string | null) => path && WORKBOOK.test(path) ? path : undefined
 
 /** Mount ONCE in App. Also accepts cellar:command CustomEvents from ribbon buttons. */
 export function useFileCommands(options: { beforeFileAction?: () => void | boolean | Promise<void | boolean> } = {}): void {
@@ -35,11 +37,19 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     let lastTitle = ''
     const syncTitle = () => {
       const state = useDoc.getState()
-      const title = state.filePath ? undefined : recoveredName(state.workbook) ?? undefined
+      const title = state.filePath ? undefined : untitledName(state.workbook) ?? undefined
       const key = JSON.stringify([state.filePath, state.dirty, title, state.version])
       if (key === lastTitle) return
       lastTitle = key
       api.app.setTitle({ path: state.filePath, dirty: state.dirty, title, revision: state.version })
+    }
+    /** What Save As starts with: the document's own name, with the type it needs. */
+    const suggestedPath = async (wb: Workbook, filePath: string | null): Promise<string | undefined> => {
+      if (filePath) return filePath.replace(TEXT_TABLE, '.xlsx')
+      const recovered = recoverySuggestedPath(wb)
+      if (recovered) return recovered
+      const name = templateName(wb), { macros } = await documentFacts(wb)
+      return name || macros ? `${name ?? 'Book1'}.${macros ? 'xlsm' : 'xlsx'}` : undefined
     }
     let queued: Promise<boolean> | null = null
     // Older bridges (and unit-test mocks) have no io-host channel.
@@ -65,13 +75,21 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         let path = workbookPath(state.filePath)
         if (saveAs || !path) {
           // A recovered workbook suggests its original location; the user confirms it in Save As.
-          const suggested = state.filePath ? state.filePath.replace(/\.(csv|tsv)$/i, '.xlsx') : recoverySuggestedPath(wb)
-          path = await api.files.saveAsDialog(suggested) ?? undefined
+          path = await api.files.saveAsDialog(await suggestedPath(wb, state.filePath)) ?? undefined
           if (!path) return false
           // The document may have been replaced while the dialog was open: this save is for the
           // workbook it started on, and that one is gone. Never write the replacement here.
           if (useDoc.getState().workbook !== wb) return false
         }
+        // Ask before a save that would cost content of the opened file (rare: files/fidelity.ts).
+        for (let answer = await confirmSave(wb, path, state.filePath); answer !== 'save'; answer = await confirmSave(wb, path, state.filePath)) {
+          if (answer === 'cancel' || useDoc.getState().workbook !== wb) return false
+          const next: string | null = await api.files.saveAsDialog(state.filePath && path === state.filePath ? copyPath(path) : macroPath(path))
+          if (!next) return false
+          path = next
+        }
+        if (useDoc.getState().workbook !== wb) return false
+        const format = workbookFormat(path)
         const docEpoch = hostFor(wb)?.epoch
         // Background save through the io-host: the saved revision (snapshot token), not the
         // current one, becomes clean, so edits made while it writes stay dirty.
@@ -99,10 +117,10 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         const docHost = hostFor(wb)
         if (isStaleReplica(wb) || (docHost && docHost.epoch !== docEpoch)) { status(null); return false }
         const savedPath = docHost
-          ? await api.files.save(await docHost.query<Uint8Array>('exportXlsx', undefined, undefined, docEpoch), path)
+          ? await api.files.save(await docHost.query<Uint8Array>('exportXlsx', { format }, undefined, docEpoch), path)
           : api.files.savePackage
-            ? await api.files.savePackage(await exportLeanPackage(wb), path)
-            : await api.files.save(await exportXlsx(wb), path)
+            ? await api.files.savePackage(await exportLeanPackage(wb, undefined, format), path)
+            : await api.files.save(await exportXlsx(wb, { format }), path)
         status(null)
         if (!savedPath) return false
         const current = useDoc.getState()
@@ -116,6 +134,11 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       })().finally(() => { saving = null })
       return saving
     }
+    /** A template opens as a new workbook without a file, named after it. */
+    const startFromTemplate = (wb: Workbook, path: string) => {
+      nameFromTemplate(wb, stripExtension(filename(path)))
+      useDoc.getState().setWorkbook(wb, null)
+    }
     const open = async (path?: string) => {
       performance.mark('cellar-open-start')
       path ??= await api.files.openDialog() ?? undefined
@@ -125,16 +148,18 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       if (docHost) {
         // DocumentHost: import and calculate in the document worker; the UI gets the first screen.
         if (!await api.app.confirmReplace() || disposed) return
-        const csv = /\.(csv|tsv)$/i.test(path)
+        const csv = TEXT_TABLE.test(path)
         const sheetName = filename(path).replace(/\.[^.]+$/, '').replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet1'
         const opened = await openInHost(csv ? 'csv' : 'xlsx', bytes, { name: filename(path), filePath: path, sheetName, delimiter: /\.tsv$/i.test(path) ? '\t' : undefined })
         if (!opened || disposed) { syncTitle(); return }
-        useDoc.getState().markSaved(path)
+        if (TEMPLATE.test(path)) startFromTemplate(useDoc.getState().workbook, path)
+        else useDoc.getState().markSaved(path)
         syncTitle()
         performance.mark('cellar-open-loaded')
+        if (!csv) void noteOpened(useDoc.getState().workbook)
         return
       }
-      if (/\.(csv|tsv)$/i.test(path)) {
+      if (TEXT_TABLE.test(path)) {
         const wb = importCsv(bytes, { sheetName: filename(path).replace(/\.[^.]+$/, '').replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet1', delimiter: /\.tsv$/i.test(path) ? '\t' : undefined })
         if (!await api.app.confirmReplace() || disposed) return
         useDoc.getState().setWorkbook(wb, path)
@@ -143,19 +168,20 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       }
       // xlsx: confirm first, then show the first screen while the rest streams in (read-only).
       if (!await api.app.confirmReplace() || disposed) return
-      const target = path
+      const target = path, template = TEMPLATE.test(path)
       const before = useDoc.getState()
       const previous = { wb: before.workbook, path: before.filePath, dirty: before.dirty }
       const bump = () => useDoc.setState(st => ({ version: st.version + 1, layoutVersion: st.layoutVersion + 1 }))
       const wb = await openXlsxProgressive(bytes, filename(target), {
-        show: w => { useDoc.getState().setWorkbook(w, target); syncTitle(); performance.mark('cellar-open-first-screen') },
+        show: w => { if (template) startFromTemplate(w, target); else useDoc.getState().setWorkbook(w, target); syncTitle(); performance.mark('cellar-open-first-screen') },
         refresh: bump,
-        complete: w => { if (useDoc.getState().workbook === w) { useDoc.getState().markSaved(target); bump(); syncTitle() }; performance.mark('cellar-open-loaded') },
+        complete: w => { if (useDoc.getState().workbook === w) { if (!template) useDoc.getState().markSaved(target); bump(); syncTitle() }; performance.mark('cellar-open-loaded') },
         restore: () => { useDoc.getState().setWorkbook(previous.wb, previous.path, { unsaved: previous.dirty }); syncTitle() },
         status: text => useUi.getState().set({ status: text })
       })
       if (!wb || disposed) return
-      if (useDoc.getState().workbook !== wb) { useDoc.getState().setWorkbook(wb, target); syncTitle() }
+      if (useDoc.getState().workbook !== wb) { if (template) startFromTemplate(wb, target); else useDoc.getState().setWorkbook(wb, target); syncTitle() }
+      void noteOpened(wb)
     }
     const run = async (command: AppCommand) => {
       switch (command) {
@@ -221,7 +247,12 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     // File › Open › Recent dispatches this with an absolute path.
     const onOpenPath = (e: Event) => { const path = (e as CustomEvent<unknown>).detail; if (typeof path === 'string' && path) requestOpen(path) }
     window.addEventListener('cellar:open-path', onOpenPath)
-    const offDoc = useDoc.subscribe((s, prev) => { syncTitle(); if (s.workbook !== prev.workbook) releaseMirror(prev.workbook, api.files as HostBridge) })
+    const offDoc = useDoc.subscribe((s, prev) => {
+      syncTitle()
+      if (s.workbook === prev.workbook) return
+      releaseMirror(prev.workbook, api.files as HostBridge)
+      if (useUi.getState().notice) useUi.getState().set({ notice: null }) // it was about the other document
+    })
     const custom = (event: Event) => { const cmd = (event as CustomEvent<AppCommand>).detail; if (typeof cmd === 'string') command(cmd) }
     const drag = (event: DragEvent) => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() }
     const drop = (event: DragEvent) => {
@@ -229,7 +260,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       event.preventDefault(); event.stopPropagation()
       for (const file of Array.from(event.dataTransfer.files)) {
         const path = api.files.pathForFile(file)
-        if (/\.(xlsx|csv|tsv)$/i.test(path)) requestOpen(path)
+        if (isOpenable(path)) requestOpen(path)
       }
     }
     window.addEventListener('cellar:command', custom)

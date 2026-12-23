@@ -710,8 +710,8 @@ export interface HostModeOptions {
 }
 
 /** Save as an xlsx file (bytes). Prefer exportXlsxParts + a native zip writer for big workbooks. */
-export async function exportXlsx(wb: Workbook): Promise<Uint8Array> {
-  const parts = await exportXlsxParts(wb)
+export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' } = {}): Promise<Uint8Array> {
+  const parts = await exportXlsxParts(wb, opts)
   const zip = new JSZip()
   for (const p of parts) zip.file(p.name, Array.isArray(p.data) ? concatParts(new Uint8Array(0), p.data, new Uint8Array(0)) : p.data, { compression: p.store ? 'STORE' : 'DEFLATE' })
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
@@ -722,9 +722,9 @@ const STORED_MEDIA = /.(?:png|jpe?g|gif)$/i
  * The workbook as uncompressed package parts in zip order. The caller zips them (main process /
  * io-host: parallel native deflate), so no DEFLATE runs in the renderer.
  */
-export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptions } = {}): Promise<XlsxPart[]> {
-  // Only the lean writer can put back what the model does not hold.
-  if (wb.preserved && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb)
+export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptions; format?: 'xlsx' | 'xlsm' } = {}): Promise<XlsxPart[]> {
+  // Only the lean writer can put back what the model does not hold, and write .xlsm.
+  if ((wb.preserved || opts.format === 'xlsm') && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
   const host = opts.host
   const hostSet = new Set<Sheet>()
   const x: Xml = new ExcelJS.Workbook()

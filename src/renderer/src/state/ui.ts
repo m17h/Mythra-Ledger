@@ -121,6 +121,8 @@ export interface UiState {
   /** Per-sheet scroll offsets. */
   scroll: Record<string, { x: number; y: number }>
   status: string | null
+  /** Message bar above the grid: about the open document, dismissed by the user. */
+  notice: { text: string; details?: string } | null
   calculating: boolean
   /** Fill-handle drag result options ("Auto Fill Options"). */
   lastFill: { sheetId: string; source: RangeAddress; target: RangeAddress } | null
@@ -149,6 +151,7 @@ export const useUi = create<UiState>((set, get) => ({
   painter: null,
   scroll: {},
   status: null,
+  notice: null,
   calculating: false,
   lastFill: null,
   showPageBreaks: false,

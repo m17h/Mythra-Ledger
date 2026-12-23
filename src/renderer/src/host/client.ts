@@ -432,10 +432,10 @@ export class DocClient implements HostLink {
   }
 
   /** Begin a host save: the revision-consistent snapshot for the io-host. */
-  async saveSnapshot(opts: { journalReset?: boolean; epoch?: number } = {}): Promise<{ jobId: number; request: unknown; token: object; epoch: number; journalGen: number }> {
+  async saveSnapshot(opts: { journalReset?: boolean; epoch?: number; format?: 'xlsx' | 'xlsm' } = {}): Promise<{ jobId: number; request: unknown; token: object; epoch: number; journalGen: number }> {
     // The document the save started on (the host rejects a request for a replaced one).
     const epoch = opts.epoch ?? this.epoch
-    const r = await this.send({ type: 'save', epoch, journalReset: opts.journalReset })
+    const r = await this.send({ type: 'save', epoch, journalReset: opts.journalReset, format: opts.format })
     const v = r.value as { jobId: number; request: unknown; token: number; journalGen: number }
     return { jobId: v.jobId, request: v.request, token: this.view.tokenFor(v.token), epoch, journalGen: v.journalGen }
   }
@@ -446,12 +446,12 @@ export class DocClient implements HostLink {
   }
 
   /** Save from the host straight over its io-host port (token issued by main for this window). */
-  saveToIo(token: string, opts: { journalReset?: boolean; epoch?: number } = {}): Promise<
+  saveToIo(token: string, opts: { journalReset?: boolean; epoch?: number; format?: 'xlsx' | 'xlsm' } = {}): Promise<
     | { kind: 'saved'; path: string; result: { bytes: number; ms: number; blocks: number; reusedBlocks: number }; token: object; journalGen: number }
     | { kind: 'failed'; code: 'missing' | 'failed' | 'denied'; message: string }
     | { kind: 'portGone' | 'noPort'; message?: string }
   > {
-    return this.send({ type: 'saveToIo', epoch: opts.epoch ?? this.epoch, token, journalReset: opts.journalReset }).then((r) => {
+    return this.send({ type: 'saveToIo', epoch: opts.epoch ?? this.epoch, token, journalReset: opts.journalReset, format: opts.format }).then((r) => {
       const v = r.value as { kind: string; token?: number }
       return (v.kind === 'saved' ? { ...v, token: this.view.tokenFor(v.token!) } : v) as never
     })
