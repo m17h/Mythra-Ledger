@@ -336,9 +336,9 @@ export function readPivot(ctx: ReadContext, sheetId: string, part: string, cache
   if (groups.length) def.groups = groups
   if (calcFields.length) def.calcFields = calcFields
   if (cache.calcItems.length) def.calcItems = cache.calcItems
-  // A grand total row is "for columns" in the file: it totals each column.
-  if (!flag(el, 'colGrandTotals', true)) def.rowGrandTotals = false
-  if (!flag(el, 'rowGrandTotals', true)) def.colGrandTotals = false
+  // As in the model, `rowGrandTotals` is the total row at the bottom (Excel's menu says "for columns").
+  if (!flag(el, 'rowGrandTotals', true)) def.rowGrandTotals = false
+  if (!flag(el, 'colGrandTotals', true)) def.colGrandTotals = false
   if (Object.keys(options).length) def.options = options
   try {
     const headers = cache.fields.filter((f) => f.database).map((f) => f.name)

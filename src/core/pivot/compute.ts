@@ -504,12 +504,13 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
   const rowCalc = hasCalc ? calcBelow(rowTree) : null
   const colCalc = hasCalc ? calcBelow(colTree) : null
 
+  /** Without records a calculated field works with zeros, a field of the source has no value. */
+  const nothing = (m: Measure): CellValue => (modern && 'calc' in m ? m.calc.run(m.parts.map((p) => nothing(p) ?? 0)) : null)
   const base = (r: number, c: number, v: number, agg: PivotAggregation): CellValue => {
-    if (r >= real.rows || c >= real.cols) return null
-    const p = pairs.get(r * NC + c)
-    if (p === undefined) return null
-    // Records whose values are all blank count as no data.
     const m = valueMeasures[v]
+    const p = r >= real.rows || c >= real.cols ? undefined : pairs.get(r * NC + c)
+    if (p === undefined) return nothing(m)
+    // Records whose values are all blank count as no data.
     return modern && 'column' in m && !totals.get(m.column)!.count[p] ? null : evaluate(m, totals, p, agg)
   }
   const memo = new Map<string, CellValue>()

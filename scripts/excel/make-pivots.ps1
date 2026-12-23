@@ -57,6 +57,8 @@ try {
   Pivot 'Outline' { Field Region $ROW; Field Product $ROW; [void](Val Qty 'Units'); [void](Val Revenue 'Rev'); $pt.RowAxisLayout(2) } $shared
   Pivot 'OutlineBottom' { Field Region $ROW; Field Product $ROW; [void](Val Qty 'Units'); $pt.RowAxisLayout(2); $pt.SubtotalLocation(2) } $shared
   Pivot 'CompactBottom' { Field Region $ROW; Field Product $ROW; [void](Val Qty 'Units'); $pt.SubtotalLocation(2); $pt.PivotFields('Region').LayoutBlankLine = $true } $shared
+  Pivot 'NoRowTotals' { Field Region $ROW; Field Rep $COL; [void](Val Qty 'Units'); $pt.RowGrand = $false } $shared
+  Pivot 'NoColTotals' { Field Region $ROW; Field Rep $COL; [void](Val Qty 'Units'); $pt.ColumnGrand = $false } $shared
   Pivot 'NoTotals' { Field Region $ROW; Field Product $ROW; Field Rep $COL; Field Online $COL; [void](Val Qty 'Units'); $pt.RowGrand = $false; $pt.ColumnGrand = $false; $pt.PivotFields('Region').Subtotals(1) = $false; $pt.PivotFields('Rep').Subtotals(1) = $false } $shared
   Pivot 'CustomSubtotals' { Field Region $ROW; Field Product $ROW; [void](Val Qty 'Units'); $pt.PivotFields('Region').Subtotals = @($false, $true, $true, $true, $false, $false, $false, $false, $false, $false, $false, $false) } $shared
   Pivot 'Filters' { Field Region $PAGE; Field Product $PAGE; Field Rep $ROW; [void](Val Qty 'Units'); $pt.PivotFields('Region').CurrentPage = 'North'; $pt.PivotFields('Product').EnableMultiplePageItems = $true; $pt.PivotFields('Product').PivotItems('Fig').Visible = $false } $shared 'A5'
@@ -129,6 +131,9 @@ try {
     $pt.PivotFields('Product2').PivotItems('Group1').Caption = 'Best'
   } (Own)
   Pivot 'CalcField' { Field Region $ROW; [void]$pt.CalculatedFields().Add('Tax', '=Revenue* 0.2', $true); [void]$pt.CalculatedFields().Add('Avg price', "=IF(Qty>150,Revenue/Qty,Tax-1)", $true); [void](Val Revenue 'Rev'); [void](Val Tax 'Sum of Tax'); [void](Val 'Avg price' 'Avg') } (Own)
+  # Empty intersections: Excel works a calculated field out with zeros there. (With Date on rows instead of Rep, Excel
+  # shows #DIV/0! in the corner total though its parts are fine; the app shows the quotient, so that one is not here.)
+  Pivot 'CalcCross' { Field Rep $ROW; Field Product $COL; Field Online $COL; [void]$pt.CalculatedFields().Add('Each', '=Revenue/Qty', $true); [void]$pt.CalculatedFields().Add('Plus', '=Qty+2', $true); [void](Val Qty 'Units'); [void](Val Each 'Per'); [void](Val Plus 'Two') } (Own)
   Pivot 'CalcItem' { Field Product $ROW; Field Region $COL; [void]$pt.PivotFields('Product').CalculatedItems().Add('Pome', "=Apple+Pear*2", $true); [void]$pt.PivotFields('Region').CalculatedItems().Add('NS', '=North-South', $true); [void](Val Qty 'Units') } (Own)
   Pivot 'PriceGroups' { Field Price $ROW; [void](Val Qty 'Units'); [void]$pt.PivotFields('Price').DataRange.Cells(1, 1).Group($true, $true, 1) } (Own)
   Pivot 'PriceGroups2' { Field Price $ROW; [void](Val Qty 'Units'); [void]$pt.PivotFields('Price').DataRange.Cells(1, 1).Group(1.5, 4, 0.5) } (Own)

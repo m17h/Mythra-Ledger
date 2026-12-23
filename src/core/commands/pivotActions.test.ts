@@ -120,6 +120,14 @@ describe('calculations', () => {
     cmd.editPivot(wb, home(), id, [{ op: 'removeCalcField', name: 'Unit price' }])
     expect(cells()[1]).toEqual(['East', 52])
   })
+  it('works a calculated field out with zeros where there are no records', () => {
+    const extra = { field: 'Extra', agg: 'sum' as const }
+    make({ rows: [{ field: 'Date' }], cols: [{ field: 'Region' }], values: [sales] })
+    cmd.editPivot(wb, home(), id, [{ op: 'calcField', name: 'Extra', formula: '=Sales+1' }, { op: 'set', patch: { values: [extra] } }])
+    expect(cells()[2].slice(1)).toEqual([11, 1, 11])
+    cmd.editPivot(wb, home(), id, [{ op: 'calcField', was: 'Extra', name: 'Extra', formula: '=Sales/Qty' }])
+    expect(cells()[2].slice(1)).toEqual([10, { type: 'error', code: '#DIV/0!' }, 10])
+  })
   it('adds a calculated item', () => {
     make({ rows: [{ field: 'Product' }], values: [sales] })
     cmd.editPivot(wb, home(), id, [{ op: 'calcItem', field: 'Product', name: 'Hard', formula: 'Apple+Pear' }])

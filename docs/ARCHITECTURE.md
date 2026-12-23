@@ -26,6 +26,7 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   io/                xlsx / csv import & export (exceljs; works in browser and node)
   io/preserve/       keeps what a file has and the model does not, and writes it back (README there)
   pivot/             PivotTable model (types.ts, stored in SheetProps.pivots) + pure report computation
+  io/pivot/          PivotTables in xlsx files: read.ts, save.ts (one cache per shared source)
   flashfill/         Flash Fill program inference (pure); commands/flashFill.ts applies it
   api/               Claude tool implementations (JSON in -> commands -> JSON out)
 src/shared/          Types shared by main/preload/renderer (e.g. appCommands.ts menu command ids)
@@ -48,6 +49,22 @@ src/renderer/src/    React UI
   the table). `model/tables.ts sheetFilters` lists them all.
 - Outline groups are nested, one entry per run and level (`model/outline.ts`); `grid/outlineLayout.ts`
   places the gutter symbols.
+
+## PivotTables
+- `SheetProps.pivots` holds the definitions; the report's cells are ordinary values written by
+  `commands/pivotRender.ts`. `pivot/compute.ts computeReport` is pure and returns cells, the map of what
+  each cell stands for (`cellIndex`, `report`) and the lines behind it: use it for PivotCharts and slicers
+  instead of reading the sheet. A field that only filters (a slicer's) goes in `offReport`.
+- A definition with `style` or `native` is *modern* (`isModern`): its look is painted under the cells and
+  it follows Excel's rules. Definitions of older documents keep their cells until they are changed.
+- Changes go through `cmd.editPivot(wb, sheetId, id, edits)` (one undo step for a list of `PivotEdit`s);
+  Claude's `pivot_table` tool and the window use the same edits. In the window call it through
+  `analysis/pivotCalls.ts`, which queues changes: with the DocumentHost each has to see the one before.
+- `native.edited` is unset for a PivotTable of a file nobody changed: a save then writes the file's own
+  XML. `readOnly` holds the reason why one can only be looked at (Data Model, outside sources).
+- In the model and in files `rowGrandTotals` is the total **row**; Excel's menus call it "for columns".
+- Check changes to the files with `scripts/excel/make-pivots.ps1` (makes varied ones in Excel) and
+  `check-pivots.ps1` (opens, refreshes and compares).
 
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.

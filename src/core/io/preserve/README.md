@@ -58,6 +58,10 @@ claimExt(wb, sheet.id, '{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}')
 const shapes = claimDrawingObjects(wb, sheet.id, (a) => a.label === 'shape') // give the model a.z
 ```
 
+PivotTables do neither: the model reads them and their raw parts stay as well, listed in
+`preserved.livePivots`. `../pivot/save.ts` writes all of them, from the raw parts while a definition
+is unchanged, so that `save.ts` here skips the listed ones.
+
 Claim **while importing**. Preserved XML has the positions of the opened file: once the user has
 edited, they no longer match the sheet.
 
@@ -65,7 +69,8 @@ What later work replaces:
 
 | Feature | Preserved as | Replace |
 | --- | --- | --- |
-| PivotTables, slicers, timelines | parts below sheets and the workbook; `<pivotCaches>`, `extLst` | claim the parts; the `pivotTable`, `slicer*` handlers in `save.ts` go once nothing is left over |
+| Slicers, timelines | parts below sheets and the workbook, `extLst`; `syncSlicer` in `save.ts` keeps them connected to live PivotTables and their items up to date | claim the parts and let `../pivot/save.ts` ask the model instead of `slicerFields` / `slicerItems` |
+| PivotTables of an outside source or the Data Model | the raw parts; `SheetProps.pivots` has a `readOnly` definition with the reason | nothing planned |
 | Shapes, text boxes | `opaque` drawing anchors | `claimDrawingObjects` |
 | Chart details, new chart types | the chart part, used while the chart's definition is unchanged; `chartex` anchors | extend `ChartDef` and `chartsXml.ts`; shorten the list of `details` in `capture.ts` |
 | Rich text | `CellStyle.rich` + `preserved.rich` | real runs in the cell; remove `rich`, `richTexts.ts`, `richSst.ts` |

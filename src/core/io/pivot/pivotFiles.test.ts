@@ -94,6 +94,14 @@ describe('PivotTables in files', () => {
 })
 
 describe.each(readers)('PivotTables in files (%s import)', (_n, read) => {
+  it('knows the total row from the total column', async () => {
+    make({ cols: [{ field: 'Product' }] }, [{ op: 'set', patch: { rowGrandTotals: false } }])
+    const bytes = await foreign(await exportXlsx(wb))
+    // Checked with Excel: the bottom row is rowGrandTotals, whatever its menu calls it.
+    expect(Object.values(await parts(bytes, /pivotTable1\.xml$/))[0]).toMatch(/ rowGrandTotals="0"(?!.* colGrandTotals)/)
+    expect(pivots(await read(bytes))[0].pivot).toMatchObject({ rowGrandTotals: false })
+  })
+
   it('writes an untouched PivotTable back as the file had it, a changed one anew', async () => {
     make({ cols: [{ field: 'Product' }] })
     const file = await foreign(await patch(await exportXlsx(wb), /pivotTable1\.xml$/, (x) => x.replace('<pivotTableDefinition ', '<pivotTableDefinition vacatedStyle="kept" ')))
