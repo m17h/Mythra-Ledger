@@ -64,6 +64,9 @@ export class PartWriter {
     return new TextDecoder().decode(await this.bytes(name))
   }
 
+  /** An unused part name close to `name`. */
+  free(name: string): string { return this.nameFor(name) }
+
   private nameFor(original: string): string {
     // Only characters every zip reader (and our own package check) accepts.
     const safe = original.split('/').map((s) => s.replace(/[^A-Za-z0-9_\-.]/g, '_').replace(/^\.+/, '_') || '_').join('/')

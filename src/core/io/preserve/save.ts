@@ -12,6 +12,7 @@ import { sheetObjects } from '../../commands/objects'
 import { chartAnchorXml, chartFingerprint, chartSpaceXml, CT_CHART, CT_DRAWING } from '../chartsXml'
 import { escapeXml, unescapeXml, unprefixMain } from '../ooxml'
 import { ruleFormulaToFile } from '../xlsx'
+import { resolvePivotSource } from '../../pivot/source'
 import { Adjuster, History } from './changes'
 import { chartKey, idAttr } from './capture'
 import { MERGED_SHEET_ELEMENTS, REL, relKind, SHEET_ORDER, WORKBOOK_ORDER } from './claims'
@@ -49,6 +50,10 @@ export class Keeper {
   private deadCaches = new Set<string>()
   private deadSlicers = new Set<string>()
   private deadParts = new Set<string>()
+  /** Live PivotTables slicers and timelines are connected to: "tabId|name" in the file -> now. */
+  private livePivots = new Map<string, { tabId: number; name: string; cache: string }>()
+  /** Items of cache fields that were written anew, per cache part (slicers list them all). */
+  private cacheItems = new Map<string, { name: string; items: number; gone: Set<number>; hidden: Set<number> | null }[]>()
   /** Id of the generated VML drawing clusters: above every one in the file. */
   private idmap: number
 
@@ -70,9 +75,20 @@ export class Keeper {
       for (const rel of raw.rels) {
         if (relKind(rel.type) !== 'pivotTable' || !rel.part) continue
         const root = sliceKids(unprefixMain(await this.out.text(rel.part)))
+        const live = this.kept.livePivots?.has(rel.part)
         const cache = this.kept.parts.get(rel.part)?.rels.find((r) => relKind(r.type) === 'pivotCacheDefinition')?.part ?? ''
         const c = caches.get(cache) ?? { used: true, kept: false }
         caches.set(cache, c)
+        if (live) {
+          // The model has this one: io/pivot/save.ts writes it, if it is still there.
+          for (const s of this.wb.sheets) for (const p of s.props.pivots ?? []) {
+            if (p.native?.part !== rel.part || p.native.copy || !p.output || (p.native.edited && resolvePivotSource(this.wb, p.source).broken)) continue
+            const key = `${Number(this.kept.book.sheetIds[originId])}|${attr(root.open, 'name') ?? ''}`
+            alive.add(key)
+            this.livePivots.set(key, { tabId: this.sheetId(s.id), name: p.name, cache })
+          }
+          continue
+        }
         const loc = root.kids.find((k) => k.tag === 'location'), ref = loc && attr(parseEl(loc.xml), 'ref')
         for (const s of here) {
           const state = ref ? s.adj.block(ref) : 'gone'
@@ -104,7 +120,8 @@ export class Keeper {
         ? ![...this.sheets.values()].some((s) => s.sheet.props.tables.some((x) => x.id === tableOf.get(table!)))
         : pivots.length > 0 && !pivots.some((p) => alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`))
       if (dead) { this.deadParts.add(rel.part); deadNames.add(attr(root, 'name') ?? '') }
-      else for (const p of pivots) if (!alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`)) this.deadParts.add(`${rel.part}#${attr(p, 'tabId')}|${attr(p, 'name')}`)
+      for (const p of pivots) { const now = this.livePivots.get(`${attr(p, 'tabId')}|${attr(p, 'name')}`); if (now) this.slicerSources.push({ cache: now.cache, field: attr(root, 'sourceName') ?? '' }) }
+      if (!dead) for (const p of pivots) if (!alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`)) this.deadParts.add(`${rel.part}#${attr(p, 'tabId')}|${attr(p, 'name')}`)
     }
     if (!deadNames.size) return
     let count = 0
@@ -116,6 +133,14 @@ export class Keeper {
     }
     for (const name of sheets) this.lose('slicer', 'Slicers and timelines whose PivotTable or table is gone', name, sheets.size === 1 ? count : 1)
   }
+
+  /** Adjuster for references of the whole workbook. */
+  bookAdjuster(): Adjuster { return this.history.adjuster() }
+  /** Fields slicers and timelines filter in the PivotTables of a cache. */
+  slicerFields(cachePart: string): string[] { return this.slicerSources.filter((s) => s.cache === cachePart).map((s) => s.field) }
+  private slicerSources: { cache: string; field: string }[] = []
+  /** The items of a cache as they are written now, for the lists slicers have of them. */
+  slicerItems(cachePart: string, fields: { name: string; items: number; gone: Set<number>; hidden: Set<number> | null }[]): void { this.cacheItems.set(cachePart, fields) }
 
   sheet(id: string): SheetKeeper { return this.sheets.get(id)! }
 
@@ -166,6 +191,36 @@ export class Keeper {
   private xlsx = () => this.opts.format === 'xlsx'
   get dropsMacros(): boolean { return this.xlsx() }
 
+  /** Point a slicer or timeline at its PivotTables as they are named now, and list the items they have. */
+  private syncSlicer(root: El): boolean {
+    let changed = false, cache: string | undefined
+    for (const p of pivotEntries(root)) {
+      const now = this.livePivots.get(`${attr(p, 'tabId')}|${attr(p, 'name')}`)
+      if (!now) continue
+      cache ??= now.cache
+      if (attr(p, 'tabId') === String(now.tabId) && attr(p, 'name') === now.name) continue
+      setAttr(p, 'tabId', now.tabId)
+      setAttr(p, 'name', now.name)
+      changed = true
+    }
+    const field = cache === undefined ? undefined : this.cacheItems.get(cache)?.find((f) => f.name.toLowerCase() === (attr(root, 'sourceName') ?? '').toLowerCase())
+    if (!field) return changed
+    walk(root, (e, parent) => {
+      if (local(e.name) !== 'items' || !parent || local(parent.name) !== 'tabular') return
+      const seen = new Set<number>()
+      e.kids = elementsOf(e).filter((i) => { const x = Number(attr(i, 'x') ?? 0); seen.add(x); return x < field.items })
+      for (let x = 0; x < field.items; x++) if (!seen.has(x)) e.kids.push({ name: e.name.replace(/items$/, 'i'), attrs: { x: String(x) }, kids: [] })
+      for (const i of elementsOf(e)) {
+        const x = Number(attr(i, 'x') ?? 0)
+        setAttr(i, 's', field.hidden?.has(x) ? undefined : 1)
+        setAttr(i, 'nd', field.gone.has(x) ? 1 : undefined)
+      }
+      setAttr(e, 'count', e.kids.length)
+      changed = true
+    })
+    return changed
+  }
+
   // ---- parts with references in them --------------------------------------------------------------
 
   private handlers(): Record<string, PartHandler> {
@@ -194,6 +249,7 @@ export class Keeper {
         e.kids = e.kids.filter((k) => !isEl(k) || !this.deadParts.has(`${p.name}#${attr(k, 'tabId')}|${attr(k, 'name')}`))
         changed ||= e.kids.length !== n
       })
+      changed = this.syncSlicer(root) || changed
       return changed ? prolog(root) : xml
     }
     // The sheet shown first is always one of the model's; two selected tabs would open as a group.
@@ -210,7 +266,7 @@ export class Keeper {
       slicerCache,
       timelineCache: slicerCache,
       pivotTable: (xml, p, ctx) => {
-        if (this.deadParts.has(`${p.name}@${ctx.sheetId}`)) return undefined
+        if (this.kept.livePivots?.has(p.name) || this.deadParts.has(`${p.name}@${ctx.sheetId}`)) return undefined
         const root = parseEl(unprefixMain(xml)), loc = kid(root, 'location')
         const ref = loc && attr(loc, 'ref')
         if (ref) setAttr(loc, 'ref', ctx.adj.block(ref))
@@ -295,7 +351,7 @@ export class Keeper {
   }
 
   /** Workbook part, its relationships and the package-level ones. */
-  async workbook(w: { sheets: { id: string; name: string; state: string; rid: string }[]; names: string; calc: string; rels: OutRel[] }): Promise<{ xml: string; rels: OutRel[]; root: OutRel[] }> {
+  async workbook(w: { sheets: { id: string; name: string; state: string; rid: string }[]; names: string; calc: string; rels: OutRel[]; pivotCaches?: string }): Promise<{ xml: string; rels: OutRel[]; root: OutRel[] }> {
     const book = this.kept.book, ctx: PartContext = { sheetId: '', adj: this.history.adjuster(), copy: false }
     const rels = [...w.rels]
     const ids = new Map<string, string>()
@@ -359,6 +415,11 @@ export class Keeper {
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
       if (!this.linkIds(el, ids, relPrefix)) continue
       parts.push({ tag: e.tag, xml: serialize(el) })
+    }
+    if (w.pivotCaches) {
+      const had = parts.find((p) => p.tag === 'pivotCaches')
+      if (had) had.xml = had.xml.replace(/<\/[^>]*>$/, (end) => w.pivotCaches + end)
+      else parts.push({ tag: 'pivotCaches', xml: `<pivotCaches>${w.pivotCaches}</pivotCaches>` })
     }
     if (!parts.some((p) => p.tag === 'bookViews')) parts.push({ tag: 'bookViews', xml: `<bookViews><workbookView${position(this.activeSheet()) > 0 ? ` activeTab="${position(this.activeSheet())}"` : ''}/></bookViews>` })
     parts.sort((a, b) => WORKBOOK_ORDER.indexOf(a.tag) - WORKBOOK_ORDER.indexOf(b.tag))

@@ -555,7 +555,9 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
         kids.sort((a, b) => l.pos[tree.code[a]] - l.pos[tree.code[b]])
         return
       }
-      const total = new Map(kids.map((k) => [k, tree === rowTree ? raw(k, 0, byValue.value) : raw(0, k, byValue.value)]))
+      const other = tree === rowTree ? colTree : rowTree
+      const at = byValue.at?.length ? other.find(byValue.at.map((x, i) => other.levels[i]?.data.byLabel.get(x.toLowerCase()) ?? -1)) : 0
+      const total = new Map(kids.map((k) => [k, at < 0 ? null : tree === rowTree ? raw(k, at, byValue.value) : raw(at, k, byValue.value)]))
       kids.sort((a, b) => {
         const c = compareItems(total.get(a)!, total.get(b)!)
         return (byValue.order === 'desc' ? -c : c) || l.pos[tree.code[a]] - l.pos[tree.code[b]]

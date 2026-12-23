@@ -37,6 +37,7 @@ import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
 import type { PreservedLoss } from '../preserve/types'
 import type { OutPart } from '../preserve/parts'
 import type { FileFormat, SheetKeeper } from '../preserve/save'
+import { findTable } from '../../model/tables'
 import { richTexts } from '../preserve/styles'
 import { sliceKids } from '../preserve/xml'
 
@@ -278,6 +279,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   // Loaded only for files that brought something along: plain workbooks never pay for it.
   const keep = wb.preserved ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
+  const pivots = wb.sheets.some(s => s.props.pivots?.length) ? await (await import('../pivot/save')).PivotBook.create(wb, { format: code => styleWriter.numFmt(code), keep, losses: opts.losses }) : null
   const meta: SidecarMetadata = { props: cloneJson(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   // Pictures and charts own parts in the SAME drawing namespace. A separate range for charts
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).
@@ -394,6 +396,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       }
       tail += `<tableParts count="${ids.length}">${ids.join('')}</tableParts>`
     }
+    rels.push(...(pivots?.sheetRels(sheet.id) ?? []))
     tail += '</worksheet>'
     const head = sheetHead(sheet, i, xfOf)
     const relsPath = `xl/worksheets/_rels/sheet${i + 1}.xml.rels`
@@ -416,7 +419,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     const at = xml.indexOf('<sheetData/>')
     const unsupported: Json = { charts: chartsMeta, rowGroups: p.rowGroups, colGroups: p.colGroups, dataValidations: p.dataValidations, tables: p.tables, conditionalFormats: p.conditionalFormats, protection: p.protection, print: p.print }
     if (p.autoFilter) unsupported.autoFilter = p.autoFilter
-    if (p.pivots?.length) unsupported.pivots = p.pivots.map(pv => ({ ...cloneJson(pv), source: { ...cloneJson(pv.source), sheetId: wb.getSheet(pv.source.sheetId)?.name ?? '' } }))
+    if (p.pivots?.length) unsupported.pivots = p.pivots.map(pv => ({ ...cloneJson(pv), native: pivots?.written.get(pv.id), source: { ...cloneJson(pv.source), sheetId: wb.getSheet(pv.source.sheetId)?.name ?? '', table: pv.source.table && findTable(wb, pv.source.table)?.table.name } }))
     ;(meta.sheets as Json)[sheet.name] = { props: unsupported, comments: [...sheet.comments], links: [...sheet.hyperlinks], native: original, ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
     sheetState.push({ sheet, path, head: xml.slice(0, at), tail: xml.slice(at + '<sheetData/>'.length), rows: nativeRows(sheet, p, xfOf), dynamic, ranges })
   }
@@ -436,13 +439,14 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: 'rId2', type: `${REL}/styles`, target: 'styles.xml' },
     ...(hasDynamic ? [{ id: 'rId3', type: `${REL}/sheetMetadata`, target: 'metadata.xml' }] : []),
-    ...tabs.map((t, i) => ({ id: t.rid, type: `${REL}/worksheet`, target: `worksheets/sheet${i + 1}.xml` }))
+    ...tabs.map((t, i) => ({ id: t.rid, type: `${REL}/worksheet`, target: `worksheets/sheet${i + 1}.xml` })),
+    ...(pivots?.bookRels() ?? [])
   ]
   const rootRels: typeof wbRels = [{ id: 'rId1', type: `${REL}/officeDocument`, target: 'xl/workbook.xml' }, { id: 'rId2', type: `${PKG_REL}/metadata/core-properties`, target: 'docProps/core.xml' }, { id: 'rId3', type: `${REL}/extended-properties`, target: 'docProps/app.xml' }]
-  let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}</workbook>`
+  let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
   let theme: { xml: string | Uint8Array; rels: typeof wbRels } = { xml: THEME1_XML, rels: [] }
   if (keep) {
-    const book = await keep.workbook({ sheets: tabs, names: allNames, calc, rels: wbRels })
+    const book = await keep.workbook({ sheets: tabs, names: allNames, calc, rels: wbRels, pivotCaches: pivots?.bookEntries() })
     workbook = HEAD + book.xml
     wbRels = book.rels
     rootRels.push(...book.root)
@@ -456,7 +460,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const part = (name: string, data: string | Uint8Array): XlsxPart => ({ name, data: typeof data === 'string' ? enc.encode(data) : data, ...(/\.(png|jpe?g|gif)$/i.test(name) ? { store: true } : {}) })
   const others: XlsxPart[] = []
   for (const name of Object.keys(zip.files).filter(f => !zip.files[f].dir && f !== '[Content_Types].xml')) others.push(part(name, /\.(png|jpe?g|gif|bmp)$/i.test(name) ? await zip.file(name)!.async('uint8array') : await zip.file(name)!.async('string')))
-  const keptParts: OutPart[] = keep?.out.parts ?? []
+  const keptParts: OutPart[] = [...(keep?.out.parts ?? []), ...(pivots?.parts ?? [])]
   for (const k of keptParts) others.push({ name: k.name, data: k.data, ...(k.store ? { store: true } : {}) })
   others.sort((a, b) => natural(a.name, b.name))
   const dec = new TextDecoder()

@@ -179,3 +179,10 @@ export function automaticDateUnits(values: Iterable<CellValue>): PivotDateUnit[]
   return times ? ['minutes', 'hours'] : []
 }
 
+
+/** The limits a grouping uses: its own, or those of the data. */
+export function groupLimits(g: Exclude<PivotGroupField, { by: 'items' }>, values: Iterable<CellValue>): { start: number; end: number } {
+  const b = groupBounds(values)
+  if (g.by === 'number') return { start: g.start ?? b.min, end: g.end ?? b.max }
+  return { start: g.start ?? (g.by === 'days' || b.min >= 1 ? Math.floor(b.min) : b.min), end: g.end ?? Math.floor(b.max) + 1 }
+}

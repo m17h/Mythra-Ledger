@@ -21,6 +21,7 @@ import type { PivotAxisField, PivotDef, PivotFilterOp, PivotLabelFilter, PivotLa
 import { keptParts, keptRels, keptText, relKind } from '../preserve'
 import type { StyleSource } from '../preserve/styles'
 import { attr, elementsOf, kid, kidsNamed, parseEl, type El } from '../preserve/xml'
+import { pivotHash } from './hash'
 import { readCache, DamagedPivot, type CacheInfo } from './cache'
 import { AGG_NAMES, AGGS, EXT, flag, NEXT, num, PREVIOUS, SHOW_AS, str, VALUES, VALUES_REF } from './xml'
 
@@ -30,13 +31,29 @@ export interface ReadContext {
   formats: Map<number, string>
 }
 
-/** Give the sheets of a file that was just opened their live PivotTables. */
-export async function addNativePivots(wb: Workbook, styles: StyleSource): Promise<void> {
-  if (!wb.sheets.some((s) => keptParts(wb, s.id, 'pivotTable').length)) return
-  for (const [sheetId, pivots] of await readPivots({ wb, formats: styles.customFormats() })) {
-    const sheet = wb.getSheet(sheetId)!
-    sheet.props.pivots = [...(sheet.props.pivots ?? []), ...pivots]
+/**
+ * Give the sheets of a file that was just opened their live PivotTables. `marks` names the
+ * definitions of the app's own metadata that were also written as real PivotTables: when those are
+ * as we wrote them the definition stands, otherwise another program changed the file and its
+ * version counts.
+ */
+export async function addNativePivots(wb: Workbook, styles: StyleSource, marks: Map<string, string>): Promise<void> {
+  const live = new Set<string>()
+  const found = await readPivots({ wb, formats: styles.customFormats() })
+  for (const sheet of wb.sheets) {
+    const own = sheet.props.pivots ?? []
+    const native: PivotDef[] = []
+    for (const def of found.get(sheet.id) ?? []) {
+      live.add(def.native!.part)
+      const mine = own.find((p) => marks.has(p.id) && p.name === def.name)
+      if (!mine) native.push(def)
+      else if (marks.get(mine.id) === pivotHash((await keptText(wb, def.native!.part))!, (await keptText(wb, def.cache!))!)) native.push({ ...mine, native: def.native, cache: def.cache, source: def.source.broken ? mine.source : def.source })
+      else native.push({ ...def, id: mine.id, ...(mine.autoRefresh ? { autoRefresh: true } : {}) })
+    }
+    const list = [...own.filter((p) => !marks.has(p.id)), ...native]
+    if (list.length || own.length) sheet.props.pivots = list
   }
+  if (wb.preserved && live.size) wb.preserved.livePivots = live
 }
 
 /** All pivots of the opened file, by sheet id. */

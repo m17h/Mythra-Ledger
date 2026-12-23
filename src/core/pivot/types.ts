@@ -64,8 +64,8 @@ export interface PivotAxisField {
   field: string
   /** Label order; default ascending. */
   sort?: 'asc' | 'desc'
-  /** Order items by a value field's totals instead of by label (index into `values`). */
-  sortByValue?: { value: number; order: 'asc' | 'desc' }
+  /** Order items by a value field's totals (index into `values`), or by the values at the items `at` of the other axis. */
+  sortByValue?: { value: number; order: 'asc' | 'desc'; at?: string[] }
   /** Item labels hidden by the field's filter (see pivotItemLabel). */
   hidden?: string[]
   /** Show subtotals for this field (outer fields only; default true). */
@@ -273,8 +273,8 @@ export interface PivotDef {
    * calculated fields. For pivots read from a file this is the cache's part name.
    */
   cache?: string
-  /** Read from this PivotTable part of the opened file; `edited` once the report was changed here. */
-  native?: { part: string; edited?: boolean }
+  /** Read from this PivotTable part of the opened file; `edited` once the report was changed here; `copy`: on a duplicated sheet. */
+  native?: { part: string; edited?: boolean; copy?: boolean }
   /** Why this PivotTable can only be looked at (it uses something the app cannot recompute). */
   readOnly?: string
   report?: PivotReportMap

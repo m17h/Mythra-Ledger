@@ -527,6 +527,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   for (const s of source.sheets) if (s.path) { const list = await readSheetCharts(source.zip, s.path).catch(() => []); if (list.length) nativeCharts.set(s.name, list) }
   // Cellar PivotTable definitions (sidecar), resolved once every sheet exists.
   const pendingPivots: { sheet: Sheet; pivots: Xml[] }[] = []
+  /** Definitions that were also written as real PivotTables: id -> how (see pivotHash). */
+  const pivotMarks = new Map<string, string>()
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
     wb.setWorkbookProps({ ...wb.props, title: x.title || undefined, author: x.creator || undefined, defaultFont: { name: elements(defaultFont, 'name')[0]?.attrs.val ?? 'Calibri', size: Number(elements(defaultFont, 'sz')[0]?.attrs.val ?? 11) }, calcMode: calc.calcMode === 'manual' ? 'manual' : 'automatic', ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
@@ -660,6 +662,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       const list = pivots.flatMap((pv) => {
         const def = sanitizePivotDef(pv, (name) => wb.getSheetByName(name)?.id)
         if (!def) console.warn('Skipping an invalid PivotTable definition in the Mythra Ledger metadata of', sheet.name)
+        if (def?.source.table) def.source.table = findTable(wb, def.source.table)?.table.id ?? def.source.table
+        if (def && typeof pv.native === 'string') pivotMarks.set(def.id, pv.native)
         return def ? [def] : []
       })
       if (list.length) wb.setSheetProp(sheet.id, 'pivots', list)
@@ -670,7 +674,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
     keep.finish()
   })
   // PivotTables of the file: their parts are kept above, these are the live definitions.
-  if (wb.preserved) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml))
+  if (wb.preserved || pivotMarks.size) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml), pivotMarks)
 }
 
 /** One OOXML package part, uncompressed (big sheet data stays split into chunks). */
@@ -723,7 +727,7 @@ const STORED_MEDIA = /.(?:png|jpe?g|gif)$/i
  */
 export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptions; format?: 'xlsx' | 'xlsm' } = {}): Promise<XlsxPart[]> {
   // Only the lean writer can put back what the model does not hold, and write .xlsm.
-  if ((wb.preserved || opts.format === 'xlsm') && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
+  if ((wb.preserved || opts.format === 'xlsm' || wb.sheets.some(s => s.props.pivots?.length)) && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
   const host = opts.host
   const hostSet = new Set<Sheet>()
   const x: Xml = new ExcelJS.Workbook()
