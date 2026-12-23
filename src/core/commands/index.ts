@@ -65,6 +65,7 @@ export * from './solver'
 export * from './forecastSheet'
 export * from './consolidate'
 export * from './analysisTools'
+export * from './quickAnalysis'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
