@@ -15,7 +15,7 @@ export function needsApproval(tool: string, args: Record<string, unknown>): bool
   if ((tool === 'sheet_operation' || tool === 'insert_delete') && args.action === 'delete') return true
   if (tool === 'table' && (args.action === 'delete_rows' || args.action === 'delete_columns')) return true
   if (tool === 'pivot_table' && (args.action === 'delete' || args.overwrite === true)) return true
-  if (tool === 'advanced_filter' && args.overwrite === true) return true
+  if (['advanced_filter', 'consolidate', 'analysis_tool'].includes(tool) && args.overwrite === true) return true
   if (tool === 'apply_operations' && Array.isArray(args.operations)) return args.operations.some(op => needsApproval(op.tool, op.args))
   return false
 }

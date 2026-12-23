@@ -3,6 +3,7 @@ import { auditRegistry, filterColumns, sortKeys } from './auditSchemas'
 import { borderSchema, color, edge, fillSchema, fontSchema, formatRegistry } from './formatSchemas'
 import { pivotRegistry } from './pivotSchemas'
 import { expandTables, tableRegistry } from './tableSchemas'
+import { whatifRegistry } from './whatifSchemas'
 
 // Browser-safe contracts: main registers these exact shapes with MCP; renderer validates again.
 const sheet = z.string().optional().describe('Sheet name or id; defaults to active sheet. A sheet prefix in range also works.')
@@ -44,6 +45,7 @@ const registry = {
   defined_name: { description: 'Add/update/list/remove a defined name. Formula is a reference or expression without =; use absolute references (Sheet1!$A$1:$A$9). sheetScoped restricts scope. create_from_selection names the cells of range after their labels (from: top, left, bottom, right; default guessed).', schema: z.object({ action: z.enum(['add', 'update', 'remove', 'list', 'create_from_selection']), range: range.optional(), from: z.array(z.enum(['top', 'left', 'bottom', 'right'])).min(1).optional(), comment: z.string().max(255).optional(), name: z.string().optional(), formula: z.string().optional(), sheet, sheetScoped: z.boolean().default(false) }) },
   ...tableRegistry,
   ...auditRegistry,
+  ...whatifRegistry,
   ...formatRegistry(styleSchema),
   chart: { description: 'Add/update/list/remove chart definitions. data:{type:column|bar|line|area|pie|doughnut|scatter|bubble|radar|stock|combo,title?,series:[{name?,values:"Sheet1!B2:B10",categories?}],anchor:{from:{row,col},to:{row,col}},legend?,...}. Anchor indices zero-based.', schema: z.object({ sheet, action: op, id: z.string().optional(), data: record.optional() }) },
   comment: { description: 'Set/remove a comment on range top-left (omit text to remove).', schema: z.object({ sheet, range, text: z.string().optional(), author: z.string().optional() }) },

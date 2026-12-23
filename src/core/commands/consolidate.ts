@@ -1,5 +1,5 @@
 /** Data > Consolidate: one table out of several, by position or by the labels of rows and columns. */
-import { formatAddress, quoteSheetName, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
+import { formatAddress, formatRange, quoteSheetName, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import { isError, type CellValue } from '../model/types'
 import { outlineLevels } from '../model/outline'
 import type { Sheet } from '../model/sheet'
@@ -22,6 +22,8 @@ export interface ConsolidateOptions {
   leftLabels?: boolean
   /** Formulas that point at the sources, in outline groups, instead of values. */
   link?: boolean
+  /** Fail rather than write over cells that hold something. */
+  onlyEmpty?: boolean
 }
 
 /** Worksheet functions for the linked results. */
@@ -124,6 +126,7 @@ export function consolidate(wb: Workbook, sheetId: string, at: CellAddress, o: C
   const out: RangeAddress = { start: { ...at }, end: { row: at.row + height - 1, col: at.col + width - 1 } }
   if (out.end.row >= 1_048_576 || out.end.col >= 16_384) throw new Error('The result does not fit on the sheet there.')
   if (places.some((p) => p.sheetId === sheetId && rangesIntersect(p.range, out))) throw new Error('The result would overlap a source. Choose another place for it.')
+  if (o.onlyEmpty) for (let col = out.start.col; col <= out.end.col; col++) if (sheet.cells.someInColumn(col, (_, c) => c.value !== null || c.formula !== undefined, out.start.row, out.end.row)) throw new Error(`The result would replace data in ${formatRange(out)}. Ask the user, then use overwrite: true, or choose another place.`)
   assertWholeArrays(sheet, out)
 
   wb.transact(opts?.label ?? 'Consolidate', () => {

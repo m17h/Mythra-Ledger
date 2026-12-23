@@ -37,7 +37,8 @@ function* solve(input: Problem, ctx: Context): Run<Solution> {
     if (!(e instanceof Halt)) throw e
     r = { code: e.code, x: start, feasible: false }
   }
-  const x = r.x.map((v, j) => (p.integer[j] ? Math.round(v) : v))
+  // 1.4999999999999998 comes out of the arithmetic of the simplex method; 1.5 is the answer.
+  const x = r.x.map((v, j) => (p.integer[j] ? Math.round(v) : ctx.options.engine === 'lp' && r.feasible ? Number(v.toPrecision(14)) : v))
   const e = p.evaluate(x)
   return { code: r.code, x, f: e?.f ?? NaN, g: e?.g ?? [], feasible: r.feasible, iterations: ctx.iterations, subproblems: ctx.subproblems, ...(r.sensitivity ? { sensitivity: r.sensitivity } : {}) }
 }
