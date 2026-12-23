@@ -19,7 +19,7 @@ import { formulaBarKey } from './formulaBarKeyboard'
 function NameBox(): React.JSX.Element {
   const allNames = useDoc((s) => s.workbook.names)
   const here = useDoc((s) => s.activeSheetId)
-  const names = allNames.filter((n) => !n.scopeSheetId || n.scopeSheetId === here)
+  const names = allNames.filter((n) => !n.hidden).filter((n) => !n.scopeSheetId || n.scopeSheetId === here)
   // Both stores can change the label; snapshots use string equality in each store.
   useDoc(s => nameBoxDisplay(s, useUi.getState().editing))
   useUi(s => nameBoxDisplay(useDoc.getState(), s.editing))

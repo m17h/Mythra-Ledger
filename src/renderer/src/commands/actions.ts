@@ -728,7 +728,7 @@ export function registerActions(): void {
     D('formulas.autosum', 'AutoSum', (fn) => autoSum(typeof fn === 'string' ? fn : 'SUM'), 'Alt+='),
     D('formulas.calcMode', 'Calculation Options', (mode) => {
       const { wb } = ctx()
-      wb.setWorkbookProps({ ...wb.props, calcMode: mode === 'manual' ? 'manual' : 'automatic' })
+      wb.setWorkbookProps({ ...wb.props, calcMode: mode === 'manual' || mode === 'autoNoTable' ? mode : 'automatic' })
     }),
 
     // ----- claude / app -----

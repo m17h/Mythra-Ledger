@@ -8,6 +8,7 @@ import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { chartSchema, ruleSchema, validationSchema } from './definitions'
 import { pivotTool } from './pivotTool'
 import { applyAutoFilter } from '../commands/filter'
+import { analysisTool, consolidateTool, dataTableTool, forecastTool, goalSeekTool, scenarioTool, solverTool } from './whatifTools'
 import { advancedFilterTool, errorsTool, goToTool, pasteTool, shownColors, sortKeysFrom, traceTool } from './auditTools'
 import { cellStyleTool, readableStyle, richTextTool, themeTool } from './formatTools'
 import { outlineTool, subtotalTool, tableTool } from './tableTools'
@@ -25,7 +26,9 @@ export type ToolResult = Record<string, unknown>
 const opts = { origin: 'claude' as const }
 const labels = new WeakMap<Workbook, Set<string>>()
 const reads = new Set(['get_workbook_overview', 'get_selection', 'read_range', 'find', 'evaluate_formula', 'trace_formula'])
-const outside = new Set([...reads, 'undo', 'redo', 'create_new_workbook', 'select_range', 'go_to_special', 'recalculate'])
+/** Read calculated values and then write: they make their own undo step (see whatifTools), and cannot follow edits of the same batch. */
+const solo = new Set(['goal_seek', 'scenario', 'solver', 'forecast_sheet', 'consolidate', 'analysis_tool'])
+const outside = new Set([...reads, ...solo, 'undo', 'redo', 'create_new_workbook', 'select_range', 'go_to_special', 'recalculate'])
 const CAP = 10000
 export function sheetFor(ctx: ToolContext, name?: string): Sheet {
   const s = name ? ctx.wb.getSheet(name) ?? ctx.wb.getSheetByName(name) : ctx.wb.getSheet(ctx.activeSheetId)
@@ -85,20 +88,25 @@ export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolR
   }
   const run = () => dispatch(ctx, name, args)
   if (outside.has(name) || ((args as { action?: string }).action === 'list') || (name === 'sheet_operation' && (args as { action?: string }).action === 'activate')) return run()
+  return commit(ctx, name, run)
+}
+
+/** Run `write` as one undo step that belongs to Claude. */
+function commit<T>(ctx: ToolContext, name: string, write: () => T): T {
   const label = `Claude: ${name} [${newId('call')}]`
   let owned = labels.get(ctx.wb); if (!owned) { owned = new Set(); labels.set(ctx.wb, owned) }
-  const result = ctx.wb.transact(label, run, 'claude')
+  const result = ctx.wb.transact(label, write, 'claude')
   owned.add(label)
   if (owned.size > ctx.wb.maxHistory * 2 + 100) owned.delete(owned.values().next().value!)
   return result
 }
 
 function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
-  const wb = ctx.wb
+  const wb = ctx.wb, step = <T,>(write: () => T): T => commit(ctx, name, write)
   // Each branch parses a concrete schema, preserving precise inferred types.
   switch (name) {
     case 'get_selection': return selection(ctx)
-    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names, sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
+    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names.filter((n) => !n.hidden), sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
     case 'read_range': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet)
       const { rows, cols } = rangeSize(r); const total = rows * cols; const end = Math.min(total, a.offset + a.limit)
@@ -227,6 +235,13 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'go_to_special': return goToTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'paste_special': return pasteTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'advanced_filter': return advancedFilterTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'data_table': return dataTableTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'goal_seek': return goalSeekTool(ctx, toolRegistry[name].schema.parse(raw), step)
+    case 'scenario': return scenarioTool(ctx, toolRegistry[name].schema.parse(raw), step)
+    case 'solver': return solverTool(ctx, toolRegistry[name].schema.parse(raw), step)
+    case 'forecast_sheet': return forecastTool(ctx, toolRegistry[name].schema.parse(raw), step)
+    case 'consolidate': return consolidateTool(ctx, toolRegistry[name].schema.parse(raw), step)
+    case 'analysis_tool': return analysisTool(ctx, toolRegistry[name].schema.parse(raw), step)
     case 'data_validation': case 'chart': {
       const a = toolRegistry[name].schema.parse(raw)
       const dest = 'range' in a && typeof a.range === 'string' ? target(ctx, a.range, a.sheet) : { s: sheetFor(ctx, a.sheet), r: undefined }
@@ -244,7 +259,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     }
     case 'defined_name': {
       const a = toolRegistry[name].schema.parse(raw); const scopeSheetId = a.sheetScoped ? sheetFor(ctx, a.sheet).id : undefined
-      if (a.action === 'list') return { items: wb.names }
+      if (a.action === 'list') return { items: wb.names.filter((n) => !n.hidden) }
       if (a.action === 'create_from_selection') {
         const { s, r } = target(ctx, need(a.range, 'range'), a.sheet)
         const from = a.from ? Object.fromEntries(a.from.map(e => [e, true])) : cmd.guessNameEdges(wb, s.id, r)

@@ -16,6 +16,7 @@
  */
 import { MAX_COLS, colToLetters, formatAddress, formatRange, parseRange } from '../model/address'
 import type { Sheet } from '../model/sheet'
+import { tableToFile } from '../model/dataTable'
 import type { Cell, CellValue } from '../model/types'
 import { isError } from '../model/types'
 import { fileError } from './fileErrors'
@@ -253,6 +254,11 @@ export async function writeSheetData(snap: CellSnapshot, opts: SheetDataOptions)
       const s = xf ? ` s="${xf}"` : ''
       if (c.formula !== undefined) {
         const { t, v } = valueXml(c.value, true)
+        const table = c.arrayRange && tableToFile(c.formula, formatRange(c.arrayRange), ref)
+        if (table !== undefined) {
+          buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}>${table}${v === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(v)) : v}</v>`}</c>`
+          continue
+        }
         const dyn = !c.arrayRange && dynamic.has(ref)
         if (dyn) hasDynamic = true
         const f = text(opts.formulaToFile(c.formula))

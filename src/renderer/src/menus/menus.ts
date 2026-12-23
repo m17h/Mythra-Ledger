@@ -26,6 +26,8 @@ function pasteItems(): MenuItem[] {
   ]
 }
 
+const several = () => { const r = useDoc.getState().selection.ranges[0]; return r.start.row !== r.end.row || r.start.col !== r.end.col }
+
 export function cellMenu(): MenuItem[] {
   const pivot = pivotCellMenu()
   if (pivot) return pivot
@@ -43,6 +45,7 @@ export function cellMenu(): MenuItem[] {
     sep,
     ...(table ? insertItems(table) : [{ label: 'Insert…', command: 'insert.cells' }, { label: 'Delete…', command: 'delete.cells' }]),
     { label: 'Clear Contents', command: 'edit.clearContents' },
+    ...(several() ? [{ label: 'Quick Analysis', command: 'data.quickAnalysis', shortcut: 'Ctrl+Q' }] : []),
     sep,
     {
       label: 'Filter',

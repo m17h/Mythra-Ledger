@@ -97,6 +97,27 @@ src/renderer/src/    React UI
 - Check changes to the files with `scripts/excel/make-pivots.ps1` (makes varied ones in Excel) and
   `check-pivots.ps1` (opens, refreshes and compares).
 
+## What-if, Solver and analysis
+- `engine/whatif.ts Substitution` answers "what would these cells show if those inputs were ...?" without
+  touching the document. Data tables, Solver, scenario reports are built on it; use it for anything of the kind
+  instead of writing trial values into cells.
+- A **data table** is a legacy array whose formula is `TABLE(row,column)` (`model/dataTable.ts`), so arrays'
+  protection, moves and undo apply. The engine treats its input cells and everything its formulas read as
+  precedents; `calcMode: 'autoNoTable'` leaves tables until F9.
+- `SheetProps.scenarios` holds scenarios. A **Solver** model is hidden names `solver_*` scoped to the sheet, as
+  in Excel: read and write them only with `solverModel` / `setSolverModel` (`commands/solver.ts`). Hidden names are
+  left out of every list of names.
+- `core/solver/` has the methods, pure and without the workbook: generators that yield, so `stepSolver` can work in
+  slices and be stopped. `lp.ts` simplex with bounds, `index.ts` branch and bound, `nlp.ts` SQP behind the name
+  "GRG Nonlinear", `evolve.ts`. The session lives where the document lives; nothing changes until `finishSolver`.
+- `commands/analysisTools.ts` (Analysis ToolPak) and `commands/forecastSheet.ts` write reports through
+  `commands/report.ts`. `fixtures/toolpak.excel.json` is Excel's own output, compared cell by cell.
+- References typed into these dialogs or given by Claude go through `commands/places.ts parsePlaces`. The window
+  (`renderer/src/whatif/`) calls every command through `call()` in `parts.tsx`, in both document modes.
+- Claude's tools for these read calculated values, so they make their own undo step (`solo` in `api/index.ts`) and
+  cannot be part of `apply_operations`.
+- `scripts/excel/make-whatif.ps1` makes a workbook with all of it in Excel.
+
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.
    Where it lives inside the renderer depends on the DocumentHost flag (docs/PERFORMANCE_PLAN.md,

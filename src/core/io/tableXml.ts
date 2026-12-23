@@ -258,13 +258,14 @@ export function watchesFrom(sheetXml: string): SheetProps['watches'] {
 }
 
 /** Put a finished <sortState> and <cellWatches> / <ignoredErrors> into a worksheet that lacks them, at their place in the schema order. */
-export function spliceSheetState(xml: string, sortState: string, ignoredErrors: string): string {
+export function spliceSheetState(xml: string, sortState: string, ignoredErrors: string, scenarios = ''): string {
   const data = /<\/sheetData>|<sheetData\s*\/>/.exec(xml)?.index ?? 0
   const put = (text: string, before: RegExp) => {
     const m = before.exec(xml.slice(data))
     if (!text || !m) return
     xml = xml.slice(0, data + m.index) + text + xml.slice(data + m.index)
   }
+  put(scenarios, /<(?:autoFilter|sortState|dataConsolidate|customSheetViews|mergeCells|phoneticPr|conditionalFormatting|dataValidations|hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/)
   put(sortState, /<(?:dataConsolidate|customSheetViews|mergeCells|phoneticPr|conditionalFormatting|dataValidations|hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/)
   put(ignoredErrors, /<(?:smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/)
   return xml

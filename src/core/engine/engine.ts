@@ -32,6 +32,7 @@ import type { Cell, CellValue, DefinedName, ErrorValue, StructuralChange } from 
 import type { ChangeSet, Workbook, WorkbookEngine } from '../model/workbook'
 import { OBJ_SLOT as OBJ_SLOT_, type Sheet } from '../model/sheet'
 import { BlockKeySet } from '../model/blockKeys'
+import { isTableFormula } from '../model/dataTable'
 import { RangeGroup as RangeGroup_, RangeIndex, type TarjanFields } from './depindex'
 import { Ctx, evalNode, finalizeResult, resolveStructured, type EngineHost, type TableHit } from './evaluator'
 import { isExternalFormula } from './fileformat'
@@ -146,7 +147,7 @@ function depPlan(t: Node): DepPlan | null {
         return true
       case 'func': {
         const def = getFunction(node.name)
-        if (!def) return false
+        if (!def || def.name === 'TABLE') return false
         if (def.volatile) plan.volatile = true
         if (DYNAMIC_REF.has(def.name)) plan.dynamicRef = true
         if (def.usesHidden) plan.usesHidden = true
@@ -3602,8 +3603,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         this.revive()
         if (!full) return
       }
+      this.calcTables = true
       this.recalculateInner(full)
     } finally {
+      this.calcTables = false
       this.flushValues()
     }
   }
@@ -3623,6 +3626,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       return
     }
     const seeds = [...this.pendingSeeds].filter((n) => !n.removed && !n.parked)
+    // "automatic except for data tables": they are what is left to calculate
+    if (this.workbook.props.calcMode === 'autoNoTable') for (const n of this.arrayNodes) if (isTableFormula(n.srcText)) seeds.push(n)
     const rects = this.pendingRects
     this.pendingSeeds.clear()
     this.pendingRects = []
@@ -4020,6 +4025,36 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const n = this.states.get(sheetId)?.nodeAt(row, col)
     if (!n?.blockedArea) return null
     return { start: { row, col }, end: { row: n.blockedArea.r2, col: n.blockedArea.c2 } }
+  }
+
+  // ----- for trials with other inputs (whatif.ts) -----
+
+  private calcTables = false
+  /** Calculation is "automatic except for data tables" and nobody asked for them (F9). */
+  get keepsTables(): boolean {
+    return this.workbook.props.calcMode === 'autoNoTable' && !this.calcTables
+  }
+
+  /** Formulas that change without an edit (RAND, NOW) or read cells the graph does not know (OFFSET). */
+  volatileCells(): CellRef[] {
+    return [...this.volatile].filter((n) => !n.removed && !n.parked && n.key >= 0).map((n) => ({ sheetId: n.ss.id, row: n.row, col: n.col }))
+  }
+
+  /** The areas filled by array formulas and spills. */
+  arrayBoxes(): { sheetId: string; range: RangeAddress }[] {
+    const out: { sheetId: string; range: RangeAddress }[] = []
+    const add = (n: FNode, end: CellAddress | null) => {
+      if (n.key >= 0 && end) out.push({ sheetId: n.ss.id, range: { start: { row: n.row, col: n.col }, end } })
+    }
+    for (const n of this.arrayNodes) add(n, n.arrayRange!.end)
+    for (const n of this.spillers) if (!n.arrayRange) add(n, n.spill && { row: n.spill.r2, col: n.spill.c2 })
+    return out
+  }
+
+  /** lookupName without noting the use of another workbook for the formula being calculated. */
+  lookupNameQuietly(name: string, sheetId: string): { ast: Node | null; external?: boolean } | undefined {
+    const u = name.toUpperCase()
+    return this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(`|${u}`)
   }
 
   /** Syntax error message for a formula cell that failed to parse. */
@@ -4550,6 +4585,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       case 'func': {
         const def = getFunction(node.name)
         if (def) {
+          // a data table reads the row above and the column left of its results
+          if (def.name === 'TABLE' && n.arrayRange && n.row > 0 && n.col > 0) {
+            const b = n.arrayRange
+            this.addAreaDep(n, { sheetId: n.ss.id, r1: n.row - 1, c1: n.col - 1, r2: n.row - 1, c2: b.end.col })
+            this.addAreaDep(n, { sheetId: n.ss.id, r1: n.row, c1: n.col - 1, r2: b.end.row, c2: n.col - 1 })
+          }
           if (def.volatile) n.volatile = true
           if (DYNAMIC_REF.has(def.name)) n.dynamicRef = true
           if (def.usesHidden) n.usesHidden = true

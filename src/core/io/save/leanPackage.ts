@@ -16,6 +16,8 @@
  * preserve/save.ts, before the signatures are taken.
  */
 import JSZip from 'jszip'
+import { scenariosXml } from '../scenariosXml'
+import { calcModeToFile } from '../../model/dataTable'
 import type { Workbook } from '../../model/workbook'
 import type { Sheet } from '../../model/sheet'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule, ImageDef, SheetProps } from '../../model/types'
@@ -293,7 +295,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const tableIds = new Set<number>()
   const sheetState: { sheet: Sheet; path: string; head: string; tail: string; rows: Map<number, NativeRow>; dynamic: Set<string>; ranges: Record<string, string> }[] = []
   let hasDynamic = false
-  const names = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}${keep?.nameAttrs(n.name, n.scopeSheetId) ?? ''}>${escapeXml(toFileFormula(n.formula))}</definedName>`).join('')
+  const names = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}${keep?.nameAttrs(n.name, n.scopeSheetId) ?? ''}>${escapeXml(toFileFormula(n.formula))}</definedName>`).join('')
   const titles = wb.sheets.map((s, i) => printTitlesName(s, i)).join('')
   const builtins = printAreaNames(titles, wb.sheets.map(s => ({ name: s.name, print: s.props.print })))
   /** Store a picture's bitmap; returns the relationship target. */
@@ -321,7 +323,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     for (const a of dynamic) { const at = parseAddress(a), c = at && sheet.getCell(at.row, at.col); if (c?.formula !== undefined && !c.arrayRange) hasDynamic = true }
 
     // ---- tail, in CT_Worksheet order ----
-    let tail = protectionXml(sheet)
+    let tail = protectionXml(sheet) + scenariosXml(p)
     if (p.autoFilter) tail += autoFilterXml(p.autoFilter, kept ? ownDxf : dxf)
     if (p.sortState) tail += sortStateXml(p.sortState, dxf)
     if (p.merges.length) tail += `<mergeCells count="${p.merges.length}">${p.merges.map(m => `<mergeCell ref="${formatRange(m)}"/>`).join('')}</mergeCells>`
@@ -439,7 +441,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     { id: '', name: sidecarName, state: 'veryHidden', rid: SIDECAR_REL(n) }
   ]
   const it = wb.props.iterativeCalc
-  const calc = `<calcPr calcId="171027" calcMode="${wb.props.calcMode === 'manual' ? 'manual' : 'auto'}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
+  const calc = `<calcPr calcId="171027" calcMode="${calcModeToFile(wb.props.calcMode)}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
   const allNames = names + builtins + advancedFilterNames(wb)
   let wbRels: { id: string; type: string; target: string; external?: boolean }[] = [
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },

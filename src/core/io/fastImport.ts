@@ -18,6 +18,7 @@ import JSZip from 'jszip'
 import { Workbook, newId } from '../model/workbook'
 import { Sheet } from '../model/sheet'
 import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
+import { applyFileTables } from '../model/dataTable'
 import { jsDateToSerial } from '../model/dates'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
 import { hideTableFilters } from './tableXml'
@@ -407,6 +408,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
             for (let x = 0; x < keys.length; x++) s.cells.set(keys[x], fixed[x])
           }
           emptyDefaults.delete(i)
+          applyFileTables(end?.tables ?? [], s)
           for (const n of comments.get(i) ?? []) wb.setComment(s.id, n.row, n.col, { text: n.text, author: n.author })
           // Shared formulas: group hints for the engine's first rebuild (cells keep expanded text).
           for (const m of end?.shared ?? []) {

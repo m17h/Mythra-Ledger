@@ -14,6 +14,7 @@ import { verifiedTranslator } from './translateFast'
 import type { CmdOpts } from './index'
 import type { Runs } from '../model/richText'
 import { typedStyle } from './richText'
+import { tableBox } from '../model/dataTable'
 import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere } from './arrays'
 import { assertPivotsWhole } from './pivotGuard'
 import { subtractRange } from './rangeRules'
@@ -277,7 +278,9 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
           srcAddrs.push(vertical ? { row: source.start.row + i, col: line } : { row: line, col: source.start.col + i })
         const items: FillItem[] = srcAddrs.map((a) => {
           const c = sheet.cells.peek(cellKey(a.row, a.col))
-          return { value: c?.formula !== undefined ? null : (c?.value ?? null), formula: c?.formula, format: wb.styles.get(sheet.styleIdAt(a.row, a.col)).numberFormat }
+          // (a data table's formula means nothing outside its box: its results are filled)
+          const formula = tableBox(c) ? undefined : c?.formula
+          return { value: formula !== undefined ? null : (c?.value ?? null), formula, format: wb.styles.get(sheet.styleIdAt(a.row, a.col)).numberFormat }
         })
         if (engine && what !== 'formats' && (opts.mode === 'copy' || items.some((it) => it.formula !== undefined))) {
           fillCycleLine(wb, sheetId, items, srcAddrs, count, backwards, vertical, line, source, what)

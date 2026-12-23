@@ -58,6 +58,13 @@ const NamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.NamesDialog
 const DefineNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.DefineNameDialog })))
 const CreateNamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.CreateNamesDialog })))
 const PasteNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.PasteNameDialog })))
+const whatIfDialogs = () => import('../whatif/WhatIfDialogs')
+const DataTableDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.DataTableDialog })))
+const ScenarioDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ScenarioDialog })))
+const ConsolidateDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ConsolidateDialog })))
+const SolverDialog = lazy(() => import('../whatif/SolverDialog').then(m => ({ default: m.SolverDialog })))
+const ForecastDialog = lazy(() => import('../whatif/ForecastDialog').then(m => ({ default: m.ForecastDialog })))
+const AnalysisDialog = lazy(() => import('../whatif/AnalysisDialog').then(m => ({ default: m.AnalysisDialog })))
 
 function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
   switch (d.type) {
@@ -82,6 +89,12 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'sparklines': return <SparklineDialog sparkType={d.sparkType} />
     case 'functionArgs': return <FunctionArgsDialog name={d.name} args={d.args} replace={d.replace} />
     case 'goalSeek': return <GoalSeekDialog />
+    case 'dataTable': return <DataTableDialog />
+    case 'scenarios': return <ScenarioDialog />
+    case 'solver': return <SolverDialog />
+    case 'forecastSheet': return <ForecastDialog />
+    case 'consolidate': return <ConsolidateDialog />
+    case 'dataAnalysis': return <AnalysisDialog />
     case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} />
     case 'pivot': return <PivotDialog d={d} />
     case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} showAs={d.showAs} />

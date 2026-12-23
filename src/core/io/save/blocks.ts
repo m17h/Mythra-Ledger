@@ -14,6 +14,7 @@ import { isError } from '../../model/types'
 import { escapeXml } from '../ooxml'
 import { fileError } from '../fileErrors'
 import { encodeXString } from '../strings'
+import { tableToFile } from '../../model/dataTable'
 import type { LongStringCell } from '../longStrings'
 import type { NativeRow } from '../sheetWriter'
 
@@ -215,6 +216,11 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
       if (b.flags[j] & B_FORMULA) {
         const t = vText === null ? '' : isStr ? 'str' : vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''
         const isArray = (b.flags[j] & B_ARRAY) !== 0
+        const table = isArray ? tableToFile(strings[b.fml[j]], strings[b.arr[j]], ref) : undefined
+        if (table !== undefined) {
+          buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}>${table}${vText === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(vText)) : vText}</v>`}</c>`
+          continue
+        }
         const dyn = !isArray && ctx.dynamic.has(ref)
         if (dyn) hasDynamic = true
         const f = text(ctx.formulaToFile(strings[b.fml[j]]))

@@ -6,6 +6,7 @@
 import { inflateChunks, inflateText, readCentralDirectory, relsPathOf, resolveTarget, type ZipEntry } from './zipReader'
 import { findTag, parseSharedStrings, tagAttributes } from './xmlText'
 import { richSharedStrings } from '../preserve/richSst'
+import type { FileTable } from '../../model/dataTable'
 import { SheetScanner, type RowAttrs, type ScanCounters, type Slab } from './sheetScanner'
 
 export interface SheetEntry {
@@ -38,6 +39,7 @@ export interface SheetEndMessage {
   rowAttrs: RowAttrs
   rowSignature: string
   dynamic: { address: string; ref?: string }[]
+  tables: FileTable[]
   /** Shared-formula masters (engine group hints). */
   shared: { row: number; col: number; ref: string; formula: string }[]
   counters: ScanCounters
@@ -117,7 +119,7 @@ export async function scanPackage(bytes: Uint8Array, emit: Emit, signal?: { abor
     }
     if (signal?.aborted) return
     const end = scanner.end()
-    emit({ type: 'sheetEnd', sheet: index, head: end.head, tail: end.tail, rowAttrs: end.rowAttrs, rowSignature: end.rowSignature, dynamic: scanner.dynamic, shared: scanner.sharedMasters, counters: scanner.counters }, [end.rowAttrs.rows, end.rowAttrs.xf, end.rowAttrs.ht, end.rowAttrs.flags, end.rowAttrs.outline].map(a => a.buffer as ArrayBuffer))
+    emit({ type: 'sheetEnd', sheet: index, head: end.head, tail: end.tail, rowAttrs: end.rowAttrs, rowSignature: end.rowSignature, dynamic: scanner.dynamic, shared: scanner.sharedMasters, tables: scanner.tables, counters: scanner.counters }, [end.rowAttrs.rows, end.rowAttrs.xf, end.rowAttrs.ht, end.rowAttrs.flags, end.rowAttrs.outline].map(a => a.buffer as ArrayBuffer))
   }
   // Validate even parts not otherwise needed by the scanner (drawings, images, comments, etc.).
   // Stream and discard them: never inflate an entire package into a second object graph.

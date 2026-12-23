@@ -99,7 +99,7 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
     if (!p || acDismissed === `${p.start}:${p.prefix}`) return null
     const up = p.prefix.toUpperCase()
     const fns = functions().filter((f) => f.name.toUpperCase().startsWith(up)).slice(0, 40)
-    const nm = names.filter((n) => n.name.toUpperCase().startsWith(up)).map((n) => ({ name: n.name, signature: n.name, description: n.comment ?? 'Defined name', category: 'Name' }))
+    const nm = names.filter((n) => !n.hidden && n.name.toUpperCase().startsWith(up)).map((n) => ({ name: n.name, signature: n.name, description: n.comment ?? 'Defined name', category: 'Name' }))
     const tb = tableNames(wb, p.prefix).map((t) => ({ name: t.name, signature: t.name, description: t.description, category: 'Table' }))
     const items: { name: string; signature: string; description: string; category: string; insert?: string }[] = [...tb, ...nm, ...fns].slice(0, 40)
     return items.length ? { ...p, items } : null

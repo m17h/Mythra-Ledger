@@ -552,8 +552,22 @@ export interface SheetProps {
   ignoredErrors?: IgnoredError[]
   /** Cells shown in the Watch Window. Absent = none. */
   watches?: CellAddress[]
+  /** What-If scenarios. Absent = none. */
+  scenarios?: Scenario[]
   /** An advanced filter applied in place (it takes the place of `autoFilter`); its rows are hidden. */
   advancedFilter?: { range: RangeAddress; criteria?: RangeAddress; unique?: boolean }
+}
+
+/** Values to put into some cells of the sheet (Data > What-If Analysis > Scenario Manager). */
+export interface Scenario {
+  name: string
+  cells: { row: number; col: number; value: CellValue }[]
+  comment?: string
+  user?: string
+  /** On a protected sheet it cannot be changed; stored only when false. */
+  locked?: boolean
+  /** On a protected sheet it is not listed. */
+  hidden?: boolean
 }
 
 export interface DefinedName {
@@ -563,12 +577,15 @@ export interface DefinedName {
   /** Sheet id when scoped to a sheet; undefined = workbook scope. */
   scopeSheetId?: string
   comment?: string
+  /** Not listed anywhere (files hold settings such as Solver's in such names). */
+  hidden?: boolean
 }
 
 export interface WorkbookProps {
   title?: string
   author?: string
-  calcMode: 'automatic' | 'manual'
+  /** `autoNoTable`: automatic except for data tables (they wait for F9). */
+  calcMode: 'automatic' | 'autoNoTable' | 'manual'
   iterativeCalc?: { enabled: boolean; maxIterations: number; maxChange: number }
   /** Default font for the workbook. With `scheme`, `name` is that font of the theme and changes with it. */
   defaultFont: { name: string; size: number; scheme?: 'minor' | 'major'; color?: string }

@@ -51,13 +51,13 @@ function InfoPage(): React.JSX.Element {
             <ul>
               <li>{wb.sheets.length} sheet{wb.sheets.length === 1 ? '' : 's'}{stats.hidden ? ` (${stats.hidden} hidden)` : ''}</li>
               <li>{stats.comments} note{stats.comments === 1 ? '' : 's'}</li>
-              <li>{wb.names.length} defined name{wb.names.length === 1 ? '' : 's'}</li>
+              <li>{wb.names.filter((n) => !n.hidden).length} defined name{wb.names.filter((n) => !n.hidden).length === 1 ? '' : 's'}</li>
               <li>Workbook properties and author name</li>
             </ul>
           </section>
           <section className="bs-card">
             <h3>Calculation</h3>
-            <p>Formulas recalculate {wb.props.calcMode === 'manual' ? 'only when you press F9 (manual)' : 'automatically'}.</p>
+            <p>Formulas recalculate {wb.props.calcMode === 'manual' ? 'only when you press F9 (manual)' : wb.props.calcMode === 'autoNoTable' ? 'automatically, except for data tables (F9 calculates them)' : 'automatically'}.</p>
           </section>
         </div>
         <aside className="bs-props">
@@ -205,6 +205,7 @@ function OptionsPage(): React.JSX.Element {
       <section className="bs-card bs-options">
         <h3>Editing</h3>
         <Toggle label="Show the Paste Options button when content is pasted" hint="Offers other ways to paste beside the pasted cells. Press Ctrl to open it." checked={settings.showPasteOptions} onChange={(v) => settings.update({ showPasteOptions: v })} />
+        <Toggle label="Show the Quick Analysis button when cells are selected" hint="Formats, charts, totals, tables and sparklines for the selection. Ctrl+Q opens it at any time." checked={settings.showQuickAnalysis} onChange={(v) => settings.update({ showQuickAnalysis: v })} />
       </section>
       <section className="bs-card bs-options">
         <h3>Save</h3>

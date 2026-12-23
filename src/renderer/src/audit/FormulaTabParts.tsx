@@ -8,7 +8,7 @@ import { cellRefText, useAudit } from './state'
 export function NameButtons(): React.JSX.Element {
   const use = (): MenuItem[] => {
     const { workbook, activeSheetId } = useDoc.getState()
-    const names = workbook.names.filter((n) => !n.scopeSheetId || n.scopeSheetId === activeSheetId).sort((a, b) => a.name.localeCompare(b.name))
+    const names = workbook.names.filter((n) => !n.hidden).filter((n) => !n.scopeSheetId || n.scopeSheetId === activeSheetId).sort((a, b) => a.name.localeCompare(b.name))
     return [
       ...(names.length ? names.slice(0, 30).map((n) => ({ label: n.name, command: 'formulas.useName', arg: n.name })) : [{ label: 'No names defined', disabled: true }]),
       { separator: true },

@@ -7,6 +7,8 @@ it('identifies destructive operations including batch members', () => {
   expect(needsApproval('sheet_operation', { action: 'delete' })).toBe(true)
   expect(needsApproval('apply_operations', { operations: [{ tool: 'replace', args: {} }] })).toBe(true)
   expect(needsApproval('write_range', {})).toBe(false)
+  expect(needsApproval('consolidate', { overwrite: true })).toBe(true)
+  expect(needsApproval('analysis_tool', { overwrite: false })).toBe(false)
 })
 it('requires a real renderer decision, never a model-provided consent flag', async () => {
   const pending = requestApproval({ requestId: 'x', sessionId: 's', tool: 'clear_range', args: { confirmed: true, range: 'A1:B3' }, deadline: Date.now() + 60000 })

@@ -51,6 +51,7 @@ export function Modal(props: {
   }
   useEffect(() => {
     const el = ref.current
+    if (el?.contains(document.activeElement)) return // a control with autoFocus has it already
     // A disabled control cannot take the focus, and without it Esc would not reach the dialog.
     const on = (s: string) => el?.querySelector<HTMLElement>(s.split(', ').map((x) => `${x}:not(:disabled)`).join(', '))
     ;(on('[autofocus], input, select, textarea, button.primary') ?? on('.modal-body button, .modal-footer button'))?.focus()

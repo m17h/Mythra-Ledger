@@ -16,6 +16,8 @@ interface Shortcut {
   mod?: boolean
   shift?: boolean
   alt?: boolean
+  /** The Control key itself, on macOS too (Cmd+Q quits there). */
+  ctrl?: boolean
   command: string
   arg?: unknown
   /** Also active while editing a cell. */
@@ -85,6 +87,7 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'F3', mod: true, shift: true, command: 'formulas.createNames' },
   { key: 'F9', command: 'formulas.recalc' },
   { key: 'e', mod: true, command: 'data.flashFill' },
+  { key: 'q', ctrl: true, command: 'data.quickAnalysis' },
   { key: 'F5', mod: true, alt: true, command: 'data.refreshAll' },
   { key: 'F5', alt: true, command: 'pivot.refresh' },
   { key: 'F3', shift: true, command: 'insert.function' },
@@ -98,7 +101,7 @@ const SHORTCUTS: Shortcut[] = [
 
 function matches(s: Shortcut, e: KeyboardEvent): boolean {
   const mod = modKey(e)
-  if (!!s.mod !== mod) return false
+  if (s.ctrl ? !e.ctrlKey || e.metaKey : !!s.mod !== mod) return false
   if (!!s.shift !== e.shiftKey) return false
   if (!!s.alt !== e.altKey) return false
   if (s.key.startsWith('code:')) return e.code === s.key.slice(5)
