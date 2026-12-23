@@ -18,6 +18,8 @@ export const useDialogClosing = (): boolean => useContext(DialogClosingContext)
 export function closeDialog(): void {
   useUi.getState().closeDialog()
   setTimeout(() => {
+    // Another dialog opened in the same step keeps its focus.
+    if (useUi.getState().dialog) return
     const edit = useUi.getState().editing
     if (edit) {
       // Validation/formula error dialogs leave the edit open. focusGrid cannot
@@ -55,8 +57,9 @@ export function Modal(props: {
   }
   useEffect(() => {
     const el = ref.current
-    const first = el?.querySelector<HTMLElement>('[autofocus], input, select, textarea, button.primary')
-    first?.focus()
+    // A disabled control cannot take the focus, and without it Esc would not reach the dialog.
+    const on = (s: string) => el?.querySelector<HTMLElement>(s.split(', ').map((x) => `${x}:not(:disabled)`).join(', '))
+    ;(on('[autofocus], input, select, textarea, button.primary') ?? on('.modal-body button, .modal-footer button'))?.focus()
   }, [])
   return (
     <div className={`modal-backdrop ${props.modeless ? 'modeless' : ''}`} data-motion="fade" data-state={motionState(closing)} inert={closing} onMouseDown={(e) => e.target === e.currentTarget && !props.modeless && !closing && cancel()}>

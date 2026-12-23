@@ -3,7 +3,8 @@
  */
 import { useEffect, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, X } from 'lucide-react'
-import { formatRange, quoteSheetName } from '@core/model/address'
+import { absoluteRef, findName, nameProblem } from '@core/commands'
+import { cmd } from '../host/cmd'
 import { formulaDisplay, nameBoxDisplay } from '../state/selectors'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
@@ -16,7 +17,9 @@ import { Exit } from '../motion/Exit'
 import { formulaBarKey } from './formulaBarKeyboard'
 
 function NameBox(): React.JSX.Element {
-  const names = useDoc((s) => s.workbook.names)
+  const allNames = useDoc((s) => s.workbook.names)
+  const here = useDoc((s) => s.activeSheetId)
+  const names = allNames.filter((n) => !n.scopeSheetId || n.scopeSheetId === here)
   // Both stores can change the label; snapshots use string equality in each store.
   useDoc(s => nameBoxDisplay(s, useUi.getState().editing))
   useUi(s => nameBoxDisplay(useDoc.getState(), s.editing))
@@ -39,13 +42,13 @@ function NameBox(): React.JSX.Element {
       return
     }
     // define a new name for the selection
-    if (/^[A-Za-z_\\][\w.]*$/.test(t) && sheet) {
-      const formula = `${quoteSheetName(sheet.name)}!${formatRange(last).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')}`
-      wb.setNames([...wb.names, { name: t, formula }])
+    const problem = nameProblem(wb, t)
+    if (!problem && sheet) {
+      cmd.defineName(wb, { name: t, formula: absoluteRef(wb, sheetId, last) })
       focusGrid()
       return
     }
-    void useUi.getState().showMessage('Mythra Ledger', 'The reference or name you typed is not valid.')
+    void useUi.getState().showMessage('Mythra Ledger', findName(wb, t, sheetId) ? `The name "${t}" does not refer to cells.` : `The reference or name you typed is not valid.\n\n${problem}`)
   }
 
   return (

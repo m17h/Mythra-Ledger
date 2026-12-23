@@ -25,7 +25,8 @@ import type { RichVariant } from './preserve/types'
 import { hasRuns } from './fast/xmlText'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 import { outlineLevels } from '../model/outline'
-import { autoFilterFrom, autoFilterXml, fixCollapsed, hideTableFilters, outlineToFile, readOutline, tableFrom, tableXml } from './tableXml'
+import { advancedFilterFrom, advancedFilterNames, withFilterMode } from './advancedFilterXml'
+import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, hideTableFilters, ignoredErrorsFrom, ignoredErrorsXml, outlineToFile, readOutline, sortStateFrom, sortStateXml, spliceSheetState, tableFrom, tableXml, watchesFrom, watchesXml, type AddDxf } from './tableXml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { sanitizePivotDef } from '../pivot/validate'
 import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceHeaderFooterFlags } from './printXml'
@@ -162,6 +163,8 @@ function ruleFromExcel(r: Xml, palette = themes): ConditionalFormatRule | undefi
 }
 function ruleToExcel(r: ConditionalFormatRule, ref = 'A1'): Xml {
   const style = 'style' in r ? toExcelStyle(r.style) : undefined
+  // Excel shows a differential solid fill in its bgColor; without one the rule has no colour there.
+  if (style?.fill?.pattern === 'solid' && !style.fill.bgColor) style.fill.bgColor = style.fill.fgColor
   switch (r.type) {
     case 'cellIs': return { type: r.type, operator: r.operator, formulae: r.values.map(ruleFormulaToFile), style }
     case 'expression': return { type: r.type, formulae: [ruleFormulaToFile(r.formula)], style }
@@ -520,8 +523,9 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   const defaultFont = elements(defaultFontXml, 'font')[0]?.body ?? ''
   const calc = elements(source.workbook, 'calcPr')[0]?.attrs ?? {}
   const meta = metadata(x)
+  const dxfs = dxfColors(stylesXml, a => color({ argb: a.rgb, theme: a.theme === undefined ? undefined : Number(a.theme), tint: a.tint ? Number(a.tint) : undefined, indexed: a.indexed === undefined ? undefined : Number(a.indexed) }, palette)?.toUpperCase())
   // Table parts by name (names are unique in a workbook).
-  const tables = new Map(elements(tableXml, 'table').flatMap(t => { const def = tableFrom(t.source); return def ? [[def.name.toLowerCase(), def] as const] : [] }))
+  const tables = new Map(elements(tableXml, 'table').flatMap(t => { const def = tableFrom(t.source, dxfs); return def ? [[def.name.toLowerCase(), def] as const] : [] }))
   // Native charts (DrawingML) per sheet name; merged with the sidecar's chart definitions below.
   const nativeCharts = new Map<string, NativeChart[]>()
   for (const s of source.sheets) if (s.path) { const list = await readSheetCharts(source.zip, s.path).catch(() => []); if (list.length) nativeCharts.set(s.name, list) }
@@ -598,8 +602,16 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
         const sqref = d.sqref ?? elements(v.body, 'sqref')[0]?.body ?? ''
         return { id: newId('dv'), ranges: ranges(sqref), type: (!d.type || d.type === 'none' ? 'any' : d.type) as SheetProps['dataValidations'][number]['type'], operator: d.operator as SheetProps['dataValidations'][number]['operator'], formulas: ['formula1', 'formula2'].flatMap(tag => { const f = elements(v.body, tag).map(e => elements(e.body, 'f')[0] ?? e)[0]; return f ? [d.type === 'list' ? ((s: string) => s.startsWith('=') ? ruleFormulaFromFile(s) : s)(listSourceFromFile(unescapeXml(f.body))) : ruleFormulaFromFile(unescapeXml(f.body))] : [] }), allowBlank: d.allowBlank === '1' || d.allowBlank === 'true', showDropdown: d.showDropDown === undefined ? undefined : d.showDropDown !== '1', errorTitle: d.errorTitle, errorMessage: d.error, errorStyle: d.errorStyle as SheetProps['dataValidations'][number]['errorStyle'], promptTitle: d.promptTitle, prompt: d.prompt, ...(d.showErrorMessage === '1' || d.showErrorMessage === 'true' || d.error ? {} : { showErrorAlert: false }) }
       }).filter(dv => dv.ranges.length)
-      const af = autoFilterFrom(rawXml)
+      const af = autoFilterFrom(rawXml, dxfs)
       if (af) p.autoFilter = af
+      const advanced = advancedFilterFrom(rawXml, source.workbook, source.sheets.findIndex(s => s.name === ws.name))
+      if (advanced) p.advancedFilter = advanced
+      const sorted = sortStateFrom(rawXml, dxfs)
+      if (sorted) p.sortState = sorted
+      const ignored = ignoredErrorsFrom(rawXml)
+      if (ignored) p.ignoredErrors = ignored
+      const watches = watchesFrom(rawXml)
+      if (watches) p.watches = watches
       p.tables = ws.getTables().flatMap((table: Xml) => {
         const t = tables.get(String(table.table.displayName ?? table.table.name).toLowerCase())
         return t ? [t] : []
@@ -839,19 +851,24 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       if (id !== undefined) xfOf.set(id, Number(/\bs="(\d+)"/.exec(m[0])?.[1] ?? 0))
     }
   }
+  const stylesPath = 'xl/styles.xml', nativeStyles = await output.zip.file(stylesPath)!.async('string')
+  // Colours of filters and sorts are differential formats after the library's own.
+  const filterDxfs: string[] = []
+  const firstDxf = elements(elements(nativeStyles, 'dxfs')[0]?.body ?? '', 'dxf').length
+  const dxf: AddDxf = x => firstDxf + filterDxfs.push(x) - 1
+  const filterXml = new Map(wb.sheets.map(s => [s, { autoFilter: s.props.autoFilter && autoFilterXml(s.props.autoFilter, dxf), sortState: s.props.sortState ? sortStateXml(s.props.sortState, dxf) : '' }]))
   for (const file of tableRefs.size ? output.zip.file(/^xl\/tables\/[^/]+\.xml$/) : []) {
     const attrs = attributes(/<table\b([^>]*)>/.exec(await file.async('string'))?.[1] ?? '')
     const t = tableRefs.get(attrs.name ?? '')
-    if (t) output.zip.file(file.name, tableXml(t, Number(attrs.id)))
+    if (t) output.zip.file(file.name, tableXml(t, Number(attrs.id), dxf))
   }
-  const stylesPath = 'xl/styles.xml', nativeStyles = await output.zip.file(stylesPath)!.async('string')
-  const finalStyles = nativeStyles.replace(/(<fonts\b[^>]*>\s*)<font>[\s\S]*?<\/font>/, `$1<font><sz val="${wb.props.defaultFont.size}"/><name val="${escapeXml(wb.props.defaultFont.name)}"/><family val="2"/></font>`)
+  const finalStyles = addDxfs(nativeStyles, filterDxfs).replace(/(<fonts\b[^>]*>\s*)<font>[\s\S]*?<\/font>/, `$1<font><sz val="${wb.props.defaultFont.size}"/><name val="${escapeXml(wb.props.defaultFont.name)}"/><family val="2"/></font>`)
   output.zip.file(stylesPath, finalStyles)
   const finalTables = (await Promise.all(output.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
   let hasDynamic = false
   const nativeNames = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}>${escapeXml(excelFormula(n.formula))}</definedName>`).join('')
   // One _xlnm.Print_Area per sheet listing every area of a multi-area print range.
-  const builtins = printAreaNames(elements(output.workbook, 'definedName').filter(n => n.attrs.name.startsWith('_xlnm.')).map(n => n.source).join(''), wb.sheets.map(s => ({ name: s.name, print: s.props.print })))
+  const builtins = printAreaNames(elements(output.workbook, 'definedName').filter(n => n.attrs.name.startsWith('_xlnm.')).map(n => n.source).join(''), wb.sheets.map(s => ({ name: s.name, print: s.props.print }))) + advancedFilterNames(wb)
   let bookXml = output.workbook.replace(/<definedNames\b[^>]*>[\s\S]*?<\/definedNames>/g, '').replace(/<definedNames\s*\/>/g, '')
   // Function replacers throughout: user text such as "$"&A1 escapes to $&quot;, i.e. contains
   // the special `$&` replacement pattern, which would splice in the matched XML.
@@ -927,8 +944,8 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       const formula = body.replace(/<f\b[^>]*>/, `<f t="array" ref="${escapeXml(range)}" aca="1">`)
       return `<c${attrs} cm="1">${formula}</c>`
     })
-    if (sheet.props.autoFilter) {
-      const filter = autoFilterXml(sheet.props.autoFilter)
+    const { autoFilter: filter, sortState } = filterXml.get(sheet)!
+    if (filter) {
       xml = xml.replace(/<autoFilter\b[^>]*(?:\/>|>[\s\S]*?<\/autoFilter>)/, () => filter)
     }
     xml = fixCollapsed(xml, sheet, pixelsToChars(sheet.props.defaultColWidth))
@@ -937,7 +954,8 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       const cf = sheet.props.conditionalFormats[cfIndex++]
       return cf?.stopIfTrue ? block.replace(/<cfRule\b/g, '<cfRule stopIfTrue="1"') : block
     })
-    xml = spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print)
+    if (sheet.props.advancedFilter) xml = withFilterMode(xml)
+    xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print), sortState, watchesXml(sheet.props) + ignoredErrorsXml(sheet.props))
     if (sheet.props.charts.length) {
       // Real DrawingML charts so Excel shows them; the sidecar keeps the full Cellar definition.
       const res = await writeSheetCharts(output.zip, entry.path, xml, wb, sheet.id, sheet.props.charts, imageZOf.get(sheet) ?? [], chartCounter)

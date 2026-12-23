@@ -23,6 +23,9 @@ import { installObjectSelectionTracking } from './objects/state'
 import { registerFeatureActions } from './commands/featureActions'
 import { registerAnalysisActions } from './analysis/analysisActions'
 import { registerTableActions } from './tables/tableActions'
+import { registerAuditActions } from './audit/auditActions'
+import { installAuditTracking } from './audit/state'
+import { WatchWindow } from './audit/WatchWindow'
 import { PivotFieldsPane } from './analysis/PivotPane'
 import { RecoveryPane } from './recovery/RecoveryPane'
 import { getCommand, run, setErrorReporter } from './commands/registry'
@@ -40,6 +43,8 @@ installObjectSelectionTracking()
 registerFeatureActions()
 registerAnalysisActions()
 registerTableActions()
+registerAuditActions()
+installAuditTracking()
 installFlashTracking()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))
 
@@ -196,6 +201,7 @@ export function App(): React.JSX.Element {
         <div className="workspace">
           <Grid />
           <SheetTabs />
+          <WatchWindow />
         </div>
         <PivotFieldsPane />
         {claudeMounted && <ClaudeDock open={showClaude} />}

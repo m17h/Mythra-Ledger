@@ -24,7 +24,8 @@ import { ContextualTabBody, ContextualTabs, InsertObjectGroups, type RibbonTabId
 import { FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
 import { filterButtonsOn } from '../grid/tableLook'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
-import { SeparatorHorizontal } from 'lucide-react'
+import { SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
+import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 const FONTS = ['Calibri', 'Aptos', 'Arial', 'Arial Black', 'Cambria', 'Candara', 'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Helvetica', 'Segoe UI', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana']
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '20', '22', '24', '26', '28', '36', '48', '72']
@@ -149,7 +150,7 @@ function freezeMenu(): MenuItem[] {
 }
 
 function sortMenu(): MenuItem[] {
-  return [m('Sort A to Z', 'data.sortAsc'), m('Sort Z to A', 'data.sortDesc'), m('Custom Sort…', 'data.sortCustom'), sep, m('Filter', 'data.filter'), m('Clear', 'data.clearFilter'), m('Reapply', 'data.reapplyFilter')]
+  return [m('Sort A to Z', 'data.sortAsc'), m('Sort Z to A', 'data.sortDesc'), m('Custom Sort…', 'data.sortCustom'), sep, m('Filter', 'data.filter'), m('Clear', 'data.clearFilter'), m('Reapply', 'data.reapplyFilter'), m('Advanced…', 'data.advancedFilter')]
 }
 
 function orientationMenu(): MenuItem[] {
@@ -173,7 +174,7 @@ function HomeTab(): React.JSX.Element {
   return (
     <>
       <RGroup label="Clipboard" icon={ClipboardPaste} priority={-1}>
-        <RSplit icon={ClipboardPaste} label="Paste" command="edit.paste" large items={() => [m('Paste', 'edit.paste'), m('Paste Values', 'edit.pasteValues'), m('Paste Formulas', 'edit.pasteFormulas'), m('Paste Formatting', 'edit.pasteFormats'), m('Transpose', 'edit.pasteTranspose'), sep, m('Paste Special…', 'edit.pasteSpecial')]} />
+        <RSplit icon={ClipboardPaste} label="Paste" command="edit.paste" large items={() => [m('Paste', 'edit.paste'), m('Paste Values', 'edit.pasteValues'), m('Paste Formulas', 'edit.pasteFormulas'), m('Paste Formatting', 'edit.pasteFormats'), m('Transpose', 'edit.pasteTranspose'), sep, m('Formulas & Number Formatting', 'edit.pasteAs', { mode: 'formulasAndNumberFormats' }), m('Values & Number Formatting', 'edit.pasteAs', { mode: 'valuesAndNumberFormats' }), m('Values & Source Formatting', 'edit.pasteAs', { mode: 'valuesAndFormats' }), m('No Borders', 'edit.pasteAs', { mode: 'noBorders' }), m('Keep Source Column Widths', 'edit.pasteAs', { mode: 'allAndColumnWidths' }), m('Paste Link', 'edit.pasteAs', { link: true }), sep, m('Paste Special…', 'edit.pasteSpecial')]} />
         <RStack>
           <RButton icon={Scissors} label="Cut" command="edit.cut" showLabel />
           <RButton icon={Copy} label="Copy" command="edit.copy" showLabel />
@@ -260,7 +261,7 @@ function HomeTab(): React.JSX.Element {
         </RStack>
         <RStack>
           <RDropdown icon={ArrowDownAZ} label="Sort & Filter" showLabel items={sortMenu} />
-          <RDropdown icon={Search} label="Find & Select" showLabel items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo')]} />
+          <RDropdown icon={Search} label="Find & Select" showLabel items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo'), m('Go To Special…', 'edit.goToSpecial'), sep, m('Formulas', 'edit.selectSpecial', { kind: 'formulas' }), m('Notes', 'edit.selectSpecial', { kind: 'notes' }), m('Conditional Formatting', 'edit.selectSpecial', { kind: 'conditionalFormats' }), m('Constants', 'edit.selectSpecial', { kind: 'constants' }), m('Data Validation', 'edit.selectSpecial', { kind: 'validation' }), m('Visible Cells Only', 'edit.selectVisible')]} />
         </RStack>
       </RGroup>
     </>
@@ -309,9 +310,12 @@ function FormulasTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Defined Names" icon={Tags}>
         <RButton icon={Tags} label="Name Manager" command="formulas.names" large />
+        <NameButtons />
       </RGroup>
       <RGroup label="Formula Auditing" icon={Eye}>
+        <AuditButtons />
         <RButton icon={Eye} label="Show Formulas" command="formulas.showFormulas" active={showFormulas} large />
+        <WatchButton />
       </RGroup>
       <RGroup label="Calculation" icon={Calculator} compact>
         <RDropdown icon={Calculator} label={`Calculation: ${calcMode === 'manual' ? 'Manual' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: calcMode !== 'manual' }), m('Manual', 'formulas.calcMode', 'manual', { checked: calcMode === 'manual' })]} />
@@ -336,6 +340,7 @@ function DataTab(): React.JSX.Element {
         <RStack>
           <RButton icon={FunnelX} label="Clear" command="data.clearFilter" showLabel />
           <RButton icon={RefreshCw} label="Reapply" command="data.reapplyFilter" showLabel />
+          <RButton icon={SlidersHorizontal} label="Advanced" command="data.advancedFilter" showLabel />
         </RStack>
       </RGroup>
       <RGroup label="Data Tools" icon={ShieldCheck} compact>

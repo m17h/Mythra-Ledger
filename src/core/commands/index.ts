@@ -19,7 +19,7 @@ import {
 } from '../model/address'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
-import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, Hyperlink, SheetProps, SortKey, StructuralChange, TableDef } from '../model/types'
+import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, ConditionalFormat, DataValidation, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, duplicatePivots } from './pivot'
@@ -30,6 +30,8 @@ import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations
 import { serialToParts } from '../model/dates'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
+import { adjustSheetState, moveWatches } from './sheetState'
+import { captureFormats, captureValidations, type ClipRule } from './rangeRules'
 
 export { parseInput } from './input'
 export * from './pivot'
@@ -38,6 +40,15 @@ export * from './flashFill'
 export * from './tables'
 export * from './outline'
 export * from './subtotal'
+export * from './sort'
+export * from './errorCheck'
+export * from './evaluateSteps'
+export * from './trace'
+export * from './pasteSpecial'
+export * from './advancedFilter'
+export * from './names'
+export * from './goToSpecial'
+export * from './watches'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -441,6 +452,7 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     }
     wb.setSheetProp(sheet.id, 'autoFilter', next)
   }
+  adjustSheetState(wb, sheet, axis, adj, (i) => shiftIndex(i, at, count, insert))
   // Charts and pictures move with the cells they are anchored to.
   const moveAnchor = <T extends { anchor: ChartDef['anchor'] }>(item: T): T => {
     const pt = (q: ChartDef['anchor']['from'], end: boolean) => {
@@ -1044,6 +1056,13 @@ export interface ClipboardData {
   merges: RangeAddress[]
   /** Comments (notes) and hyperlinks in the range, at offsets from the source top-left. Pasted by 'all' / 'noBorders'. */
   notes?: ClipboardNote[]
+  /** Only some lines were copied (visible cells): the sheet row / column of each clip row / column. */
+  rows?: number[]
+  cols?: number[]
+  formats?: ClipRule<ConditionalFormat>[]
+  validations?: ClipRule<DataValidation>[]
+  /** Width of each copied column (undefined = standard width). */
+  widths?: (number | undefined)[]
 }
 
 export interface ClipboardNote {
@@ -1054,36 +1073,65 @@ export interface ClipboardNote {
   link?: Hyperlink
 }
 
-export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress): ClipboardData {
+/** `lines`: copy only these rows / columns of the range (ascending); they land next to each other. */
+export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress, lines?: { rows?: number[]; cols?: number[] }): ClipboardData {
   const sheet = wb.getSheet(sheetId)!
-  const { rows, cols } = rangeSize(range)
+  const size = rangeSize(range)
+  const rowsOnly = lines?.rows && lines.rows.length < size.rows ? lines.rows : undefined
+  const colsOnly = lines?.cols && lines.cols.length < size.cols ? lines.cols : undefined
+  const rows = rowsOnly?.length ?? size.rows
+  const cols = colsOnly?.length ?? size.cols
   const cells: (ClipboardCell | null)[][] = []
   for (let i = 0; i < rows; i++) {
     const row: (ClipboardCell | null)[] = []
+    const r = rowsOnly ? rowsOnly[i] : range.start.row + i
     for (let j = 0; j < cols; j++) {
+      const col = colsOnly ? colsOnly[j] : range.start.col + j
       // peek: a read never turns typed cells into objects
-      const c = sheet.cells.peek(cellKey(range.start.row + i, range.start.col + j))
+      const c = sheet.cells.peek(cellKey(r, col))
       if (!c) row.push(null)
       else {
         // The effective format (own, else row / column style): a paste reproduces how the cell looks.
-        const cc: ClipboardCell = { value: c.value, formula: c.formula, styleId: sheet.styleIdAt(range.start.row + i, range.start.col + j) || undefined }
+        const cc: ClipboardCell = { value: c.value, formula: c.formula, styleId: sheet.styleIdAt(r, col) || undefined }
         if (c.arrayRange) cc.arrayRange = structuredClone(c.arrayRange)
         row.push(cc)
       }
     }
     cells.push(row)
   }
+  /** Position in the copy, or -1 for a line left out. */
+  const at = (only: number[] | undefined, first: number, line: number) => (only ? only.indexOf(line) : line - first)
   const merges = sheet.props.merges.filter(
     (m) => m.start.row >= range.start.row && m.end.row <= range.end.row && m.start.col >= range.start.col && m.end.col <= range.end.col
-  )
-  const notes: ClipboardNote[] = collectKeyed(sheet, range).map((n) => ({
-    row: n.row - range.start.row,
-    col: n.col - range.start.col,
-    ...(n.comment ? { comment: structuredClone(n.comment) } : {}),
-    ...(n.link ? { link: { ...n.link } } : {})
-  }))
-  return { sourceSheetId: sheetId, source: range, cells, merges, notes }
+  ).flatMap((m) => {
+    if (!rowsOnly && !colsOnly) return [m]
+    const r1 = at(rowsOnly, range.start.row, m.start.row), r2 = at(rowsOnly, range.start.row, m.end.row)
+    const c1 = at(colsOnly, range.start.col, m.start.col), c2 = at(colsOnly, range.start.col, m.end.col)
+    // A merge survives when all its lines were copied.
+    if (r1 < 0 || c1 < 0 || r2 - r1 !== m.end.row - m.start.row || c2 - c1 !== m.end.col - m.start.col) return []
+    return [{ start: { row: range.start.row + r1, col: range.start.col + c1 }, end: { row: range.start.row + r2, col: range.start.col + c2 } }]
+  })
+  const notes: ClipboardNote[] = collectKeyed(sheet, range).flatMap((n) => {
+    const row = at(rowsOnly, range.start.row, n.row), col = at(colsOnly, range.start.col, n.col)
+    if (row < 0 || col < 0) return []
+    return [{ row, col, ...(n.comment ? { comment: structuredClone(n.comment) } : {}), ...(n.link ? { link: { ...n.link } } : {}) }]
+  })
+  const formats = captureFormats(wb, sheet.props.conditionalFormats, range, rowsOnly, colsOnly)
+  const validations = captureValidations(wb, sheet.props.dataValidations, range, rowsOnly, colsOnly)
+  const widths = Array.from({ length: cols }, (_, j) => sheet.colWidths.get(colsOnly ? colsOnly[j] : range.start.col + j))
+  return {
+    sourceSheetId: sheetId, source: range, cells, merges, notes,
+    ...(rowsOnly ? { rows: rowsOnly } : {}), ...(colsOnly ? { cols: colsOnly } : {}),
+    ...(formats.length ? { formats } : {}), ...(validations.length ? { validations } : {}),
+    ...(widths.some((w) => w !== undefined) ? { widths } : {})
+  }
 }
+
+/** The sheet cell a clip cell was copied from. */
+export const clipAddress = (clip: ClipboardData, row: number, col: number): CellAddress => ({
+  row: clip.rows ? clip.rows[row] : clip.source.start.row + row,
+  col: clip.cols ? clip.cols[col] : clip.source.start.col + col
+})
 
 /**
  * Paste a snapshot at `dest` (top-left). If `dest` is a larger range that is a
@@ -1116,7 +1164,7 @@ export function pasteRange(
   if (mode !== 'formats') assertWholeArrays(sheet, covered)
   /** A copied cell's array range at its paste position, when its whole array was copied (not transposed) and fits. */
   const pastedArray = (ar: RangeAddress | undefined, dr: number, dc: number): RangeAddress | undefined => {
-    if (!ar || transpose || !rangeInside(ar, clip.source)) return undefined
+    if (!ar || transpose || clip.rows || clip.cols || !rangeInside(ar, clip.source)) return undefined
     const r = shiftRange(ar, dr, dc)
     return r.end.row < MAX_ROWS && r.end.col < MAX_COLS ? r : undefined
   }
@@ -1129,7 +1177,7 @@ export function pasteRange(
             const row = dest.start.row + tr * h + i
             const col = dest.start.col + tc * w + j
             if (row >= MAX_ROWS || col >= MAX_COLS) continue
-            const srcAddr = { row: clip.source.start.row + (transpose ? j : i), col: clip.source.start.col + (transpose ? i : j) }
+            const srcAddr = clipAddress(clip, transpose ? j : i, transpose ? i : j)
             const existing = sheet.cells.peek(cellKey(row, col))
             let formula = src?.formula
             if (formula !== undefined && engine) formula = engine.translateFormula(formula, srcAddr, { row, col })
@@ -1226,7 +1274,7 @@ function* fromSheetStyles(wb: Workbook, sheetId: string, axis: 'row' | 'col', fr
   for (const [i, id] of map) if (i >= from && i <= to) yield [i, id]
 }
 
-interface KeyedNote {
+export interface KeyedNote {
   row: number
   col: number
   comment?: Comment
@@ -1234,7 +1282,7 @@ interface KeyedNote {
 }
 
 /** Comments and hyperlinks anchored inside `range`. */
-function collectKeyed(sheet: Sheet, range: RangeAddress): KeyedNote[] {
+export function collectKeyed(sheet: Sheet, range: RangeAddress): KeyedNote[] {
   const out = new Map<number, KeyedNote>()
   const inside = (key: number) => {
     const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
@@ -1305,117 +1353,11 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     // Sparklines drawn in the moved cells travel with them.
     moveSparklineLocations(wb, fromSheetId, from, toSheetId, dRow, dCol)
     moveTables(wb, fromSheetId, from, toSheetId, dRow, dCol)
+    moveWatches(wb, fromSheetId, from, toSheetId, dRow, dCol)
     const change: StructuralChange = { kind: 'moveRange', sheetId: fromSheetId, from, toSheetId, dRow, dCol }
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)
     adjustPivotsForMove(wb, change)
-  }, o(opts))
-}
-
-// ---------------------------------------------------------------------------
-// Sort
-// ---------------------------------------------------------------------------
-
-
-const isBlank = (v: CellValue) => v === null || v === ''
-
-/**
- * Like Excel, a sort may not split or move a legacy (CSE) array: one only partly inside the sorted
- * block `body` is refused, and so is one inside it whose rows the sort would move (`perm[i]`: the
- * body row landing at body row i). Checked before anything changes.
- */
-export function assertSortKeepsArrays(sheet: Sheet, body: RangeAddress, perm: ArrayLike<number>): void {
-  const top = body.start.row
-  for (const ar of sheet.arrayRanges()) {
-    if (!rangesIntersect(ar, body)) continue
-    let moves = !rangeInside(ar, body)
-    for (let r = ar.start.row; !moves && r <= ar.end.row; r++) moves = perm[r - top] !== r - top
-    if (moves) throw new Error("You can't change part of an array.")
-  }
-}
-
-/** Same order as `a.localeCompare(b, undefined, { sensitivity: 'base', numeric: false })`, much faster. */
-let sortCollator: Intl.Collator | null = null
-
-/**
- * Sort the rows of `range` by the given keys (absolute column indices). Stable.
- * Sorts an index array over typed key columns, then permutes the block's cells in one undoable op
- * (Workbook.permuteRows): data moves, while references elsewhere keep pointing at positions.
- */
-export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, keys: SortKey[], hasHeader = false, opts?: CmdOpts): void {
-  const sheet = wb.getSheet(sheetId)!
-  const body: RangeAddress = hasHeader ? { start: { row: range.start.row + 1, col: range.start.col }, end: range.end } : range
-  if (body.end.row <= body.start.row) return
-  const top = body.start.row
-  const n = body.end.row - top + 1
-  // Per key: rank (0 number, 1 text, 2 logical, 3 error, 4 blank) and the comparable value.
-  const cols = keys.map((k) => {
-    const rank = new Uint8Array(n)
-    const num = new Float64Array(n)
-    const str: string[] = new Array(n)
-    const inBody = k.col >= body.start.col && k.col <= body.end.col
-    for (let i = 0; i < n; i++) {
-      const v = inBody ? sheet.getValue(top + i, k.col) : null
-      if (isBlank(v)) rank[i] = 4
-      else if (typeof v === 'number') num[i] = v
-      else if (typeof v === 'string') (rank[i] = 1), (str[i] = v)
-      else if (typeof v === 'boolean') (rank[i] = 2), (num[i] = Number(v))
-      else rank[i] = 3
-    }
-    return { rank, num, str, desc: !!k.descending }
-  })
-  // Text keys: rank the distinct strings once with the collator; rows then compare integers.
-  const collate = (sortCollator ??= new Intl.Collator(undefined, { sensitivity: 'base', numeric: false })).compare
-  for (const k of cols) {
-    const distinct = new Map<string, number>()
-    for (let i = 0; i < n; i++) if (k.rank[i] === 1 && !distinct.has(k.str[i])) distinct.set(k.str[i], 0)
-    if (!distinct.size) continue
-    const uniq = [...distinct.keys()].sort(collate)
-    let r = 0
-    for (let u = 0; u < uniq.length; u++) {
-      if (u > 0 && collate(uniq[u - 1], uniq[u]) !== 0) r = u
-      distinct.set(uniq[u], r)
-    }
-    for (let i = 0; i < n; i++) if (k.rank[i] === 1) k.num[i] = distinct.get(k.str[i])!
-  }
-  const order: number[] = new Array(n)
-  for (let i = 0; i < n; i++) order[i] = i
-  order.sort((x, y) => {
-    for (const k of cols) {
-      const ra = k.rank[x], rb = k.rank[y]
-      if (ra === 4 || rb === 4) {
-        if (ra === rb) continue
-        return ra === 4 ? 1 : -1
-      }
-      let cmp = ra - rb
-      if (cmp === 0) {
-        if (ra <= 2) cmp = k.num[x] - k.num[y]
-      }
-      if (cmp !== 0) return k.desc ? -cmp : cmp
-    }
-    return x - y
-  })
-  const perm = Int32Array.from(order)
-  assertSortKeepsArrays(sheet, body, perm)
-  const engine = wb.engine
-  const notes = collectKeyed(sheet, body)
-  const destOf = new Map<number, number>()
-  for (let i = 0; i < n; i++) destOf.set(top + perm[i], top + i)
-  wb.transact(opts?.label ?? 'Sort', () => {
-    // Comments and hyperlinks move with their rows.
-    if (notes.length) {
-      clearRange(wb, sheetId, body, 'comments')
-      clearRange(wb, sheetId, body, 'hyperlinks')
-      for (const nt of notes) {
-        const row = destOf.get(nt.row)!
-        if (nt.comment) wb.setComment(sheetId, row, nt.col, nt.comment)
-        if (nt.link) wb.setHyperlink(sheetId, row, nt.col, nt.link)
-      }
-    }
-    // the engine may render moved formula-group members from their template (no re-tokenizing)
-    const own = engine?.sortTranslator?.(sheetId, top, body.start.col, body.end.col, perm)
-    wb.permuteRows(sheetId, top, body.start.col, body.end.col, perm,
-      own ?? (engine ? (f, from, to, col) => engine.translateFormula(f, { row: from, col }, { row: to, col }) : undefined))
   }, o(opts))
 }
 

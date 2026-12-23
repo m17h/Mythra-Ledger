@@ -571,10 +571,11 @@ export class HostCore {
 
   /** Copy: the clipboard payload (TSV + HTML) and an internal snapshot kept here by id. */
   private copy(req: Extract<HostRequest, { type: 'query' }>): unknown {
-    const range = (req.arg as { range: RangeAddress }).range
+    const { ranges, all } = req.arg as { ranges: RangeAddress[]; all?: boolean }
     const ctx = this.ctxOf(req)
-    const payload = copyPayload(ctx.wb, ctx.sheet, range)
-    const data = commands.snapshotRange(ctx.wb, ctx.sheetId, range)
+    // `all`: a cut takes every cell, also the filtered ones.
+    const data = all ? commands.snapshotRange(ctx.wb, ctx.sheetId, ranges[0]) : commands.copyRanges(ctx.wb, ctx.sheetId, ranges)
+    const payload = copyPayload(ctx.wb, ctx.sheet, data.source, data)
     const id = this.nextClip++
     this.clips.set(id, data)
     // The UI keeps one internal clipboard; keep a few in case a paste races a new copy.

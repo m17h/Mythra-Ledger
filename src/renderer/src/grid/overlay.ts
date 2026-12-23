@@ -14,7 +14,7 @@ export interface OverlayParams {
   /** Hide selection chrome (e.g. while pointing at refs on another sheet). */
   showSelection: boolean
   showFillHandle: boolean
-  ants: { range: RangeAddress; phase: number } | null
+  ants: { range: RangeAddress; ranges?: RangeAddress[]; phase: number } | null
   refs: { range: RangeAddress; color: string; dashed?: boolean }[]
   fillPreview: RangeAddress | null
   movePreview: RangeAddress | null
@@ -132,15 +132,16 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, p: OverlayParams): vo
     }
 
     // marching ants (copy/cut)
-    if (p.ants && part(p.ants.range)) {
-      const rr = full(p.ants.range)
+    for (const r of p.ants ? p.ants.ranges ?? [p.ants.range] : []) {
+      if (!part(r)) continue
+      const rr = full(r)
       ctx.lineWidth = 2
       ctx.strokeStyle = '#ffffff'
       ctx.setLineDash([])
       ctx.strokeRect(rr.x - 1, rr.y - 1, rr.w, rr.h)
       ctx.strokeStyle = theme.accent
       ctx.setLineDash([4, 4])
-      ctx.lineDashOffset = -p.ants.phase
+      ctx.lineDashOffset = -p.ants!.phase
       ctx.strokeRect(rr.x - 1, rr.y - 1, rr.w, rr.h)
       ctx.setLineDash([])
       ctx.lineDashOffset = 0

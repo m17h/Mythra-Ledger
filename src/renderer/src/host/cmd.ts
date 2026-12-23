@@ -26,7 +26,7 @@ type AnyFn = (...args: unknown[]) => unknown
  * host; an error comes back through the batch's error reply.
  */
 export const RECORD_DIRECT: Record<string, ReadonlySet<string>> = {
-  cmd: new Set(['sortRange', 'insertRows', 'deleteRows', 'insertCols', 'deleteCols', 'moveLines', 'moveRange', 'pasteRange', 'clearRange', 'formatRange', 'setBorders', 'mergeCells', 'unmergeCells', 'setRangeInputs']),
+  cmd: new Set(['sortRange', 'sortList', 'fixErrors', 'advancedFilter', 'insertRows', 'deleteRows', 'insertCols', 'deleteCols', 'moveLines', 'moveRange', 'pasteRange', 'clearRange', 'formatRange', 'setBorders', 'mergeCells', 'unmergeCells', 'setRangeInputs']),
   fill: new Set(['autoFill', 'fillDown', 'fillRight'])
 }
 

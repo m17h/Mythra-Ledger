@@ -3,11 +3,11 @@
  * import paths and both export paths.
  */
 import type JSZip from 'jszip'
-import { formatRange, parseRange, type RangeAddress } from '../model/address'
+import { formatAddress, formatRange, parseAddress, parseRange, type CellAddress, type RangeAddress } from '../model/address'
 import { groupsFromFile, groupsToFile, outlineLevels } from '../model/outline'
 import { lastDataRow } from '../model/tables'
 import { newId } from '../model/workbook'
-import { isError, type AutoFilter, type SheetProps, type TableDef } from '../model/types'
+import { isError, type AutoFilter, type ColumnFilter, type DateGroup, type ErrorCheck, type IconRef, type SheetProps, type SortKey, type SortState, type TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 import { attributes, elements, escapeXml, unescapeXml } from './ooxml'
@@ -20,7 +20,66 @@ const on = (v: string | undefined, dflt = false) => (v === undefined ? dflt : v 
 
 // ----- filter criteria --------------------------------------------------------
 
-type ColumnFilter = AutoFilter['columns'][number]
+/**
+ * Differential formats used by colour filters and sorts. `add` stores a <dxf> and returns its id;
+ * `color` reads the colour an id stands for (null: no fill / automatic).
+ */
+export type AddDxf = (dxf: string) => number
+export type DxfColors = (id: number, what: 'cell' | 'font' | 'sortFont') => string | null | undefined
+
+const rgb = (c: string) => `FF${c.replace('#', '').toUpperCase()}`
+/** Excel keeps the colour of a filter (font colours too) in the fill's foreground; a font SORT uses the font. */
+const dxfFor = (what: 'cell' | 'font' | 'sortFont', color: string | undefined) =>
+  what === 'sortFont'
+    ? `<dxf><font>${color ? `<color rgb="${rgb(color)}"/>` : '<color auto="1"/>'}</font></dxf>`
+    : color
+      ? `<dxf><fill><patternFill patternType="solid"><fgColor rgb="${rgb(color)}"/><bgColor rgb="FFFFFFFF"/></patternFill></fill></dxf>`
+      : what === 'font'
+        ? '<dxf><fill><patternFill patternType="solid"><fgColor auto="1"/><bgColor indexed="65"/></patternFill></fill></dxf>'
+        : '<dxf><fill><patternFill patternType="none"><fgColor indexed="64"/><bgColor indexed="65"/></patternFill></fill></dxf>'
+
+/** The <dxfs> of styles.xml as colours; `colorOf` resolves a colour element's attributes (theme, indexed, rgb). */
+export function dxfColors(stylesXml: string, colorOf: (attrs: Record<string, string>) => string | undefined): DxfColors {
+  let list: string[] | undefined
+  return (id, what) => {
+    list ??= elements(elements(stylesXml, 'dxfs')[0]?.body ?? '', 'dxf').map((d) => d.body)
+    const body = list[id]
+    if (body === undefined) return undefined
+    const font = elements(elements(body, 'font')[0]?.body ?? '', 'color')[0]?.attrs
+    const pattern = elements(body, 'patternFill')[0]
+    const fill = elements(pattern?.body ?? '', 'fgColor')[0]?.attrs ?? elements(pattern?.body ?? '', 'bgColor')[0]?.attrs
+    const attrs = what === 'cell' ? fill : (what === 'font' ? fill ?? font : font ?? fill)
+    if (!attrs || on(attrs.auto) || pattern?.attrs.patternType === 'none' || attrs.indexed === '64' || attrs.indexed === '65') return null
+    return colorOf(attrs) ?? null
+  }
+}
+
+/** Append differential formats to a styles.xml. */
+export function addDxfs(stylesXml: string, dxfs: string[]): string {
+  if (!dxfs.length) return stylesXml
+  const el = elements(stylesXml, 'dxfs')[0]
+  const all = `<dxfs count="${elements(el?.body ?? '', 'dxf').length + dxfs.length}">${el?.body ?? ''}${dxfs.join('')}</dxfs>`
+  return el ? stylesXml.replace(el.source, () => all) : stylesXml.replace(/<tableStyles\b|<colors\b|<extLst\b|<\/styleSheet>/, (m) => all + m)
+}
+
+/** Icon sets that came with Excel 2010 live in the x14 namespace. */
+const X14_ICONS = new Set(['3Stars', '3Triangles', '5Boxes'])
+const X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
+const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006'
+const iconAttrs = (i: IconRef) => `iconSet="${escapeXml(i.set || '3Arrows')}"${i.id === undefined ? '' : ` iconId="${i.id}"`}`
+const iconFrom = (a: Record<string, string>): IconRef => ({ set: a.iconSet ?? '3Arrows', ...(a.iconId === undefined ? {} : { id: Number(a.iconId) }) })
+
+const GROUPING = ['second', 'minute', 'hour', 'day', 'month', 'year'] as const
+const dateGroupXml = (g: DateGroup) =>
+  `<dateGroupItem${[...GROUPING].reverse().map((k) => (g[k] === undefined ? '' : ` ${k}="${g[k]}"`)).join('')} dateTimeGrouping="${GROUPING.find((k) => g[k] !== undefined)}"/>`
+function dateGroupFrom(a: Record<string, string>): DateGroup {
+  const g: DateGroup = { year: Number(a.year) }
+  for (const k of ['month', 'day', 'hour', 'minute', 'second'] as const) {
+    if (a.dateTimeGrouping && GROUPING.indexOf(k) < GROUPING.indexOf(a.dateTimeGrouping as 'day')) break
+    if (a[k] !== undefined) g[k] = Number(a[k])
+  }
+  return g
+}
 
 const wild = (s: string) => s.replace(/[~*?]/g, '~$&')
 const unwild = (s: string) => s.replace(/~([~*?])/g, '$1')
@@ -48,68 +107,167 @@ function customFromFile(op: string | undefined, val: string): { operator: string
 }
 
 /** <filterColumn> elements; `c0` is the sheet column of colId 0. */
-export function filterColumnsXml(columns: AutoFilter['columns'], c0: number): string {
+export function filterColumnsXml(columns: AutoFilter['columns'], c0: number, dxf: AddDxf): string {
   return Object.entries(columns).map(([index, f]) => {
     let body = ''
-    if (f.values) {
-      const texts = f.values.map((v) => (isError(v) ? v.code : String(v ?? '')))
-      body = `<filters${texts.includes('') ? ' blank="1"' : ''}>${texts.filter((t) => t !== '').map((t) => `<filter val="${escapeXml(encodeXString(t))}"/>`).join('')}</filters>`
+    if (f.values || f.dateGroups?.length) {
+      const texts = (f.values ?? []).map((v) => (isError(v) ? v.code : String(v ?? '')))
+      body = `<filters${texts.includes('') ? ' blank="1"' : ''}>${texts.filter((t) => t !== '').map((t) => `<filter val="${escapeXml(encodeXString(t))}"/>`).join('')}${(f.dateGroups ?? []).map(dateGroupXml).join('')}</filters>`
     } else if (f.custom?.length) {
       const and = f.custom.length > 1 && !f.custom.some((c) => c.operator.startsWith('or:'))
       body = `<customFilters${and ? ' and="1"' : ''}>${f.custom.slice(0, 2).map((c) => { const x = customToFile(c); return `<customFilter${x.op ? ` operator="${escapeXml(x.op)}"` : ''} val="${escapeXml(encodeXString(x.val))}"/>` }).join('')}</customFilters>`
     } else if (f.top10) body = `<top10 top="${f.top10.top ? 1 : 0}" percent="${f.top10.percent ? 1 : 0}" val="${f.top10.value}"/>`
-    // Criteria we cannot apply (colours, date groups) are an empty entry: the preserved part has the real one.
+    else if (f.color) body = `<colorFilter dxfId="${dxf(dxfFor(f.color.by, f.color.color))}"${f.color.by === 'font' ? ' cellColor="0"' : ''}/>`
+    else if (f.dynamic) body = `<dynamicFilter type="${escapeXml(f.dynamic.type)}"${f.dynamic.value === undefined ? '' : ` val="${f.dynamic.value}"`}${f.dynamic.maxValue === undefined ? '' : ` maxVal="${f.dynamic.maxValue}"`}/>`
+    else if (f.icon) {
+      body = X14_ICONS.has(f.icon.set)
+        ? `<mc:AlternateContent xmlns:mc="${MC}"><mc:Choice xmlns:x14="${X14}" Requires="x14"><x14:iconFilter ${iconAttrs(f.icon)}/></mc:Choice><mc:Fallback><customFilters><customFilter val=""/><customFilter operator="notEqual" val=" "/></customFilters></mc:Fallback></mc:AlternateContent>`
+        : `<iconFilter ${iconAttrs(f.icon)}/>`
+    }
+    // Criteria we cannot apply are an empty entry: the preserved part has the real one.
     return `<filterColumn colId="${Number(index) - c0}"${body ? `>${body}</filterColumn>` : '/>'}`
   }).join('')
 }
 
 /** Criteria of an <autoFilter> body, keyed by `c0` + colId. */
-export function filterColumnsFrom(body: string, c0: number): AutoFilter['columns'] {
+export function filterColumnsFrom(body: string, c0: number, dxfs: DxfColors): AutoFilter['columns'] {
   const columns: AutoFilter['columns'] = {}
-  for (const col of elements(body, 'filterColumn')) {
+  // An extension holds a <filterColumn> of its own: read its criteria as part of the column around it.
+  const flat = body.replace(/<(\/?)xlrd2:filterColumn\b/g, '<$1xlrd2:column')
+  for (const col of elements(flat, 'filterColumn')) {
     if (!col.body.trim()) continue // only a hidden button, no criteria
     const out: ColumnFilter = {}
-    const custom = elements(col.body, 'customFilters')[0]
+    const icon = elements(col.body, 'iconFilter')[0]
+    const color = elements(col.body, 'colorFilter')[0]
+    const dynamic = elements(col.body, 'dynamicFilter')[0]
+    const custom = icon ? undefined : elements(col.body, 'customFilters')[0]
     const top = elements(col.body, 'top10')[0]?.attrs
-    const list = elements(col.body, 'filters')[0]
+    if (icon) out.icon = iconFrom(icon.attrs)
+    if (color) {
+      const by = on(color.attrs.cellColor, true) ? 'cell' : 'font'
+      const c = dxfs(Number(color.attrs.dxfId), by)
+      out.color = { by, ...(c ? { color: c } : {}) }
+    }
+    if (dynamic?.attrs.type && dynamic.attrs.type !== 'null') {
+      const { type, val, maxVal } = dynamic.attrs
+      out.dynamic = { type, ...(val === undefined ? {} : { value: Number(val) }), ...(maxVal === undefined ? {} : { maxValue: Number(maxVal) }) }
+    }
     if (custom) {
       const items = elements(custom.body, 'customFilter').map((c) => customFromFile(c.attrs.operator, decodeXString(c.attrs.val ?? '')))
       out.custom = items.length > 1 && !on(custom.attrs.and) ? items.map((c) => ({ ...c, operator: `or:${c.operator}` })) : items
     }
     if (top) out.top10 = { top: on(top.top, true), percent: on(top.percent), value: Number(top.val) }
-    if (list) {
+    for (const list of elements(col.body, 'filters')) {
       const values = elements(list.body, 'filter').map((c) => decodeXString(c.attrs.val ?? ''))
       if (on(list.attrs.blank)) values.push('')
-      // dates grouped by year / month have no value list here
+      const groups = elements(list.body, 'dateGroupItem').map((g) => dateGroupFrom(g.attrs))
       if (values.length) out.values = values
+      if (groups.length) out.dateGroups = groups
     }
     columns[c0 + Number(col.attrs.colId)] = out
   }
   return columns
 }
 
-const sortXml = (sort: AutoFilter['sort'], range: RangeAddress): string =>
-  !sort?.length ? '' : `<sortState ref="${formatRange(range)}">${sort.map((s) => `<sortCondition${s.descending ? ' descending="1"' : ''} ref="${formatRange({ start: { row: range.start.row, col: s.col }, end: { row: range.end.row, col: s.col } })}"/>`).join('')}</sortState>`
+/** <sortState>. The keys' `col` is a row index when `byRow` (left to right). */
+function sortXml(sort: SortKey[] | undefined, range: RangeAddress, dxf: AddDxf, o: { caseSensitive?: boolean; byRow?: boolean } = {}): string {
+  if (!sort?.length) return ''
+  const conditions = sort.map((s) => {
+    const ref = o.byRow ? { start: { row: s.col, col: range.start.col }, end: { row: s.col, col: range.end.col } } : { start: { row: range.start.row, col: s.col }, end: { row: range.end.row, col: s.col } }
+    let a = s.descending ? ' descending="1"' : ''
+    let tail = ''
+    if (s.by === 'cellColor' || s.by === 'fontColor') {
+      a += ` sortBy="${s.by}"`
+      tail = ` dxfId="${dxf(dxfFor(s.by === 'cellColor' ? 'cell' : 'sortFont', s.color))}"`
+    } else if (s.by === 'icon') {
+      a += ' sortBy="icon"'
+      tail = ` ${iconAttrs(s.icon ?? { set: '3Arrows' })}`
+    } else if (s.customList) tail = ` customList="${escapeXml(s.customList)}"`
+    const icon2010 = s.by === 'icon' && X14_ICONS.has(s.icon?.set ?? '')
+    // The base schema has no 2010 icon sets: sort by the value there, which icons follow.
+    return icon2010 ? `<sortCondition${s.descending ? '' : ' descending="1"'} ref="${formatRange(ref)}"/>` : `<sortCondition${a} ref="${formatRange(ref)}"${tail}/>`
+  })
+  return `<sortState${o.byRow ? ' columnSort="1"' : ''}${o.caseSensitive ? ' caseSensitive="1"' : ''} ref="${formatRange(range)}">${conditions.join('')}</sortState>`
+}
 
-function sortFrom(xml: string): AutoFilter['sort'] {
-  const list = elements(xml, 'sortCondition').flatMap((s) => {
+function sortFrom(xml: string, dxfs: DxfColors): SortState | undefined {
+  const el = elements(xml, 'sortState')[0]
+  const range = el && parseRange(el.attrs.ref ?? '')
+  if (!range) return undefined
+  const leftToRight = on(el.attrs.columnSort)
+  const keys = elements(el.body, 'sortCondition').flatMap((s): SortKey[] => {
     const r = parseRange(s.attrs.ref ?? '')
-    return r ? [{ col: r.start.col, descending: on(s.attrs.descending) }] : []
+    if (!r) return []
+    const key: SortKey = { col: leftToRight ? r.start.row : r.start.col, descending: on(s.attrs.descending) }
+    const by = s.attrs.sortBy
+    if (by === 'cellColor' || by === 'fontColor') {
+      const c = dxfs(Number(s.attrs.dxfId), by === 'cellColor' ? 'cell' : 'sortFont')
+      return [{ ...key, by, ...(c ? { color: c } : {}) }]
+    }
+    if (by === 'icon') return [{ ...key, by, icon: iconFrom(s.attrs) }]
+    return [s.attrs.customList ? { ...key, customList: s.attrs.customList } : key]
+  })
+  return keys.length ? { range, keys, ...(on(el.attrs.caseSensitive) ? { caseSensitive: true } : {}), ...(leftToRight ? { leftToRight } : {}) } : undefined
+}
+const filterSort = (s: SortState | undefined) => (s ? { sort: s.keys, ...(s.caseSensitive ? { sortCaseSensitive: true } : {}) } : {})
+
+/** The sheet's own <autoFilter>. */
+export function autoFilterXml(f: AutoFilter, dxf: AddDxf): string {
+  return `<autoFilter ref="${formatRange(f.range)}">${filterColumnsXml(f.columns, f.range.start.col, dxf)}${sortXml(f.sort, f.range, dxf, { caseSensitive: f.sortCaseSensitive })}</autoFilter>`
+}
+
+export function autoFilterFrom(sheetXml: string, dxfs: DxfColors): AutoFilter | undefined {
+  const el = elements(sheetXml, 'autoFilter')[0]
+  const range = el && parseRange(el.attrs.ref ?? '')
+  if (!range) return undefined
+  return { range, columns: filterColumnsFrom(el.body, range.start.col, dxfs), ...filterSort(sortFrom(el.body, dxfs)) }
+}
+
+/** The sheet's <sortState> (a sorted range without a filter). */
+export const sortStateXml = (s: SortState, dxf: AddDxf): string => sortXml(s.keys, s.range, dxf, { caseSensitive: s.caseSensitive, byRow: s.leftToRight })
+export const sortStateFrom = (sheetXml: string, dxfs: DxfColors): SortState | undefined =>
+  sheetXml.includes('sortState') ? sortFrom(sheetXml.replace(/<((?:[\w.-]+:)?autoFilter)\b[^>]*[^/>]>[\s\S]*?<\/\1>/g, ''), dxfs) : undefined
+
+// ----- ignored errors -------------------------------------------------------------
+
+const CHECKS: readonly ErrorCheck[] = ['evalError', 'twoDigitTextYear', 'numberStoredAsText', 'formula', 'formulaRange', 'unlockedFormula', 'emptyCellReference', 'listDataValidation', 'calculatedColumn']
+
+export function ignoredErrorsXml(p: Pick<SheetProps, 'ignoredErrors'>): string {
+  const items = (p.ignoredErrors ?? []).filter((e) => e.ranges.length && e.checks.length)
+  return items.length ? `<ignoredErrors>${items.map((e) => `<ignoredError sqref="${e.ranges.map(formatRange).join(' ')}"${e.checks.map((c) => ` ${c}="1"`).join('')}/>`).join('')}</ignoredErrors>` : ''
+}
+
+export function ignoredErrorsFrom(sheetXml: string): SheetProps['ignoredErrors'] {
+  if (!sheetXml.includes('ignoredError')) return undefined
+  const list = elements(sheetXml, 'ignoredError').flatMap((e) => {
+    const ranges = (e.attrs.sqref ?? '').split(/\s+/).map(parseRange).filter((r): r is RangeAddress => !!r)
+    const checks = CHECKS.filter((c) => on(e.attrs[c]))
+    return ranges.length && checks.length ? [{ ranges, checks: [...checks] }] : []
   })
   return list.length ? list : undefined
 }
 
-/** The sheet's own <autoFilter>. */
-export function autoFilterXml(f: AutoFilter): string {
-  return `<autoFilter ref="${formatRange(f.range)}">${filterColumnsXml(f.columns, f.range.start.col)}${sortXml(f.sort, f.range)}</autoFilter>`
+export function watchesXml(p: Pick<SheetProps, 'watches'>): string {
+  return p.watches?.length ? `<cellWatches>${p.watches.map((w) => `<cellWatch r="${formatAddress(w)}"/>`).join('')}</cellWatches>` : ''
 }
 
-export function autoFilterFrom(sheetXml: string): AutoFilter | undefined {
-  const el = elements(sheetXml, 'autoFilter')[0]
-  const range = el && parseRange(el.attrs.ref ?? '')
-  if (!range) return undefined
-  const sort = sortFrom(el.body)
-  return { range, columns: filterColumnsFrom(el.body, range.start.col), ...(sort ? { sort } : {}) }
+export function watchesFrom(sheetXml: string): SheetProps['watches'] {
+  if (!sheetXml.includes('cellWatch')) return undefined
+  const list = elements(sheetXml, 'cellWatch').map((e) => parseAddress(e.attrs.r ?? '')).filter((a): a is CellAddress => !!a)
+  return list.length ? list : undefined
+}
+
+/** Put a finished <sortState> and <cellWatches> / <ignoredErrors> into a worksheet that lacks them, at their place in the schema order. */
+export function spliceSheetState(xml: string, sortState: string, ignoredErrors: string): string {
+  const data = /<\/sheetData>|<sheetData\s*\/>/.exec(xml)?.index ?? 0
+  const put = (text: string, before: RegExp) => {
+    const m = before.exec(xml.slice(data))
+    if (!text || !m) return
+    xml = xml.slice(0, data + m.index) + text + xml.slice(data + m.index)
+  }
+  put(sortState, /<(?:dataConsolidate|customSheetViews|mergeCells|phoneticPr|conditionalFormatting|dataValidations|hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/)
+  put(ignoredErrors, /<(?:smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/)
+  return xml
 }
 
 // ----- table parts --------------------------------------------------------------
@@ -120,7 +278,7 @@ const fromFile = (xml: string) => fromFileFormula(decodeXString(unescapeXml(xml)
 /** Line breaks in column names are written as _x000a_ (attributes would lose them). */
 const nameAttr = (s: string) => escapeXml(encodeXString(s).replace(/\n/g, '_x000a_').replace(/\t/g, '_x0009_'))
 
-export function tableXml(t: TableDef, id: number): string {
+export function tableXml(t: TableDef, id: number, dxf: AddDxf): string {
   const c0 = t.range.start.col
   const cols = t.columns.map((c, i) => {
     let a = ` id="${i + 1}" name="${nameAttr(c.name)}"`
@@ -140,17 +298,17 @@ export function tableXml(t: TableDef, id: number): string {
   const filterRange = { start: t.range.start, end: { row: Math.max(t.range.start.row, lastDataRow(t)), col: t.range.end.col } }
   let filter = ''
   if (header && t.filterButton !== false) {
-    const criteria = filterColumnsXml(t.filter?.columns ?? {}, 0)
+    const criteria = filterColumnsXml(t.filter?.columns ?? {}, 0, dxf)
     filter = criteria ? `<autoFilter ref="${formatRange(filterRange)}">${criteria}</autoFilter>` : `<autoFilter ref="${formatRange(filterRange)}"/>`
     // Table sort conditions cover the data rows only and stand beside the filter.
     if (t.filter?.sort?.length && filterRange.end.row > filterRange.start.row)
-      filter += sortXml(t.filter.sort.map((s) => ({ ...s, col: s.col + c0 })), { start: { row: filterRange.start.row + 1, col: c0 }, end: filterRange.end })
+      filter += sortXml(t.filter.sort.map((s) => ({ ...s, col: s.col + c0 })), { start: { row: filterRange.start.row + 1, col: c0 }, end: filterRange.end }, dxf, { caseSensitive: t.filter.sortCaseSensitive })
   }
   return `${HEAD}<table xmlns="${MAIN}" id="${id}" name="${escapeXml(t.name)}" displayName="${escapeXml(t.name)}" ref="${formatRange(t.range)}" headerRowCount="${header ? 1 : 0}"${t.totalsRow ? ' totalsRowCount="1"' : ' totalsRowShown="0"'}>${filter}<tableColumns count="${t.columns.length}">${cols}</tableColumns>${style}</table>`
 }
 
 /** Read one xl/tables/tableN.xml; null when it is not a usable table. */
-export function tableFrom(xml: string): TableDef | null {
+export function tableFrom(xml: string, dxfs: DxfColors): TableDef | null {
   const el = elements(xml, 'table')[0]
   if (!el) return null
   const a = el.attrs
@@ -186,9 +344,9 @@ export function tableFrom(xml: string): TableDef | null {
   const af = elements(el.body, 'autoFilter')[0]
   if (t.headerRow && !af) t.filterButton = false
   if (af) {
-    const filterColumns = filterColumnsFrom(af.body, 0)
-    const sort = sortFrom(el.body)?.map((s) => ({ ...s, col: s.col - c0 }))
-    if (Object.keys(filterColumns).length || sort) t.filter = { columns: filterColumns, ...(sort ? { sort } : {}) }
+    const columns = filterColumnsFrom(af.body, 0, dxfs)
+    const state = sortFrom(el.body, dxfs)
+    if (Object.keys(columns).length || state) t.filter = { columns, ...filterSort(state && { ...state, keys: state.keys.map((s) => ({ ...s, col: s.col - c0 })) }) }
   }
   return t
 }

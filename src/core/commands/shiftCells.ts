@@ -11,6 +11,7 @@ import type { Workbook } from '../model/workbook'
 import { adjustAllFormulas, adjustRangeForBand, type CmdOpts } from './index'
 import { assertWholeArrays } from './arrays'
 import { shiftSparklineLocations } from './sparklines'
+import { setIgnoredErrors } from './sheetState'
 
 export const TABLE_SHIFT_ERROR = 'This operation is not allowed. The operation is attempting to shift cells in a table on your worksheet.'
 
@@ -135,6 +136,11 @@ export function shiftCells(wb: Workbook, sheetId: string, s: CellShift, own?: Ta
     if (af && touched(af.range, s) && within(af.range, s) && axis === 'row') {
       const range = adjustRangeForBand(af.range, axis, s.at, s.count, s.insert)
       wb.setSheetProp(sheetId, 'autoFilter', range ? { ...af, range } : undefined)
+    }
+    if (p.ignoredErrors?.some((e) => e.ranges.some((r) => touched(r, s)))) setIgnoredErrors(wb, sheetId, p.ignoredErrors.map((e) => ({ ...e, ranges: set(e.ranges) })))
+    if (p.watches?.some((w) => touched({ start: w, end: w }, s))) {
+      const left = p.watches.flatMap((w) => shiftRange({ start: w, end: w }, s).map((r) => r.start))
+      wb.setSheetProp(sheetId, 'watches', left.length ? left : undefined)
     }
     if (p.sparklines?.length) {
       // only the sparklines on the moved lines

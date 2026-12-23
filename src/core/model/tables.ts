@@ -44,18 +44,18 @@ export function tableAutoFilter(t: TableDef): AutoFilter {
   const range = { start: { ...t.range.start }, end: { row: Math.max(t.range.start.row, lastDataRow(t)), col: t.range.end.col } }
   const columns: AutoFilter['columns'] = {}
   for (const [k, v] of Object.entries(t.filter?.columns ?? {})) columns[Number(k) + c0] = v
-  return { range, columns, ...(t.filter?.sort?.length ? { sort: t.filter.sort.map((s) => ({ ...s, col: s.col + c0 })) } : {}) }
+  return { range, columns, ...(t.filter?.sort?.length ? { sort: t.filter.sort.map((s) => ({ ...s, col: s.col + c0 })) } : {}), ...(t.filter?.sortCaseSensitive ? { sortCaseSensitive: true } : {}) }
 }
 
 /** The reverse of `tableAutoFilter`: criteria to store in the table (undefined when there are none). */
-export function toTableFilter(t: TableDef, af: Pick<AutoFilter, 'columns' | 'sort'> | undefined): TableDef['filter'] {
+export function toTableFilter(t: TableDef, af: Pick<AutoFilter, 'columns' | 'sort' | 'sortCaseSensitive'> | undefined): TableDef['filter'] {
   if (!af) return undefined
   const c0 = t.range.start.col
   const columns: AutoFilter['columns'] = {}
   for (const [k, v] of Object.entries(af.columns)) columns[Number(k) - c0] = v
   const sort = af.sort?.map((s) => ({ ...s, col: s.col - c0 }))
   if (!Object.keys(columns).length && !sort?.length) return undefined
-  return { columns, ...(sort?.length ? { sort } : {}) }
+  return { columns, ...(sort?.length ? { sort } : {}), ...(sort?.length && af.sortCaseSensitive ? { sortCaseSensitive: true } : {}) }
 }
 
 /** Every filter on a sheet, the sheet's own first. `table` is set for a table's filter. */
@@ -71,7 +71,9 @@ export function sheetFilters(props: Pick<SheetProps, 'autoFilter' | 'tables'>): 
  * outline group? The sheet's filter claims every hidden row of its data; a table's filter only while
  * it has criteria.
  */
-export function rowIsFiltered(props: Pick<SheetProps, 'autoFilter' | 'tables' | 'rowGroups'>, row: number): boolean {
+export function rowIsFiltered(props: Pick<SheetProps, 'autoFilter' | 'tables' | 'rowGroups' | 'advancedFilter'>, row: number): boolean {
+  const adv = props.advancedFilter?.range
+  if (adv && row > adv.start.row && row <= adv.end.row) return true
   const af = props.autoFilter
   if (af && row > af.range.start.row && row <= af.range.end.row && (Object.keys(af.columns).length || !props.rowGroups.some((g) => g.collapsed && row >= g.start && row <= g.end))) return true
   for (const t of props.tables) if (t.filter && t.headerRow && row > t.range.start.row && row <= lastDataRow(t) && Object.keys(t.filter.columns).length) return true

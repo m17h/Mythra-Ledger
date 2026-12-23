@@ -125,9 +125,10 @@ export class Keeper {
     else { l.count = (l.count ?? 0) + count; if (sheet !== undefined && !l.sheets?.includes(sheet)) (l.sheets ??= []).push(sheet) }
   }
 
-  /** Index of the file's differential format `old` in the new style sheet. */
+  /** Index of the file's differential format `old` in the new style sheet. Negative: already ours (leanPackage ownDxf). */
   dxf(old: string | undefined): number | undefined {
     if (old === undefined) return undefined
+    if (old.startsWith('-')) return Number(old)
     let i = this.dxfs.get(old)
     if (i === undefined) {
       const xml = this.kept.styles?.dxfs[Number(old)]
@@ -347,6 +348,8 @@ export class Keeper {
       book.builtinNames.flatMap((b) => {
         const scope = b.scope === undefined ? '' : this.wb.getSheet(b.scope) ? ` localSheetId="${position(b.scope)}"` : null
         const formula = ctx.adj.formula(b.formula)
+        // An advanced filter made here has the name already (it can exist once per sheet).
+        if (scope && w.names.includes(`<definedName name="${b.name}" localSheetId="${this.wb.sheets.findIndex((s) => s.id === b.scope)}"`)) return []
         return scope === null || (formula !== b.formula && formula.includes('#REF!')) ? [] : [`<definedName name="${b.name}"${scope}${attrText(b.attrs)}>${escapeXml(formula)}</definedName>`]
       }).join('')
     const parts: { tag: string; xml: string }[] = [{ tag: 'sheets', xml: `<sheets>${tabs.map((t) => t.xml).join('')}</sheets>` }, { tag: 'calcPr', xml: w.calc }]

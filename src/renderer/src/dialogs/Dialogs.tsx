@@ -16,14 +16,10 @@ const ValidationDialog = lazy(() => import('./ValidationDialog').then(m => ({ de
 const PageSetupDialog = lazy(() => import('./PageSetupDialog').then(m => ({ default: m.PageSetupDialog })))
 const SpellingDialog = lazy(() => import('./SpellingDialog').then(m => ({ default: m.SpellingDialog })))
 const CommentDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.CommentDialog })))
-const GoToDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.GoToDialog })))
 const HyperlinkDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.HyperlinkDialog })))
 const InsertCellsDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.InsertCellsDialog })))
 const MessageDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.MessageDialog })))
-const NamesDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.NamesDialog })))
-const PasteSpecialDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.PasteSpecialDialog })))
 const SizeDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.SizeDialog })))
-const SortDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.SortDialog })))
 const UnhideSheetDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.UnhideSheetDialog })))
 const ChartDialog = lazy(() => import('../objects/ObjectDialogs').then(m => ({ default: m.ChartDialog })))
 const SparklineDialog = lazy(() => import('../objects/ObjectDialogs').then(m => ({ default: m.SparklineDialog })))
@@ -39,6 +35,21 @@ const RemoveDuplicatesDialog = lazy(() => tableDialogs().then(m => ({ default: m
 const GroupDialog = lazy(() => tableDialogs().then(m => ({ default: m.GroupDialog })))
 const OutlineSettingsDialog = lazy(() => tableDialogs().then(m => ({ default: m.OutlineSettingsDialog })))
 const SubtotalDialog = lazy(() => tableDialogs().then(m => ({ default: m.SubtotalDialog })))
+const auditDialogs = () => import('../audit/AuditDialogs')
+const selectDialogs = () => import('../audit/SelectDialogs')
+const listDialogs = () => import('../audit/ListDialogs')
+const nameDialogs = () => import('../audit/NameDialogs')
+const ErrorCheckingDialog = lazy(() => auditDialogs().then(m => ({ default: m.ErrorCheckingDialog })))
+const EvaluateDialog = lazy(() => auditDialogs().then(m => ({ default: m.EvaluateDialog })))
+const GoToDialog = lazy(() => selectDialogs().then(m => ({ default: m.GoToDialog })))
+const GoToSpecialDialog = lazy(() => selectDialogs().then(m => ({ default: m.GoToSpecialDialog })))
+const PasteSpecialDialog = lazy(() => selectDialogs().then(m => ({ default: m.PasteSpecialDialog })))
+const SortDialog = lazy(() => listDialogs().then(m => ({ default: m.SortDialog })))
+const AdvancedFilterDialog = lazy(() => listDialogs().then(m => ({ default: m.AdvancedFilterDialog })))
+const NamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.NamesDialog })))
+const DefineNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.DefineNameDialog })))
+const CreateNamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.CreateNamesDialog })))
+const PasteNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.PasteNameDialog })))
 
 function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
   switch (d.type) {
@@ -71,6 +82,13 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'group': return <GroupDialog ungroup={d.ungroup} />
     case 'outlineSettings': return <OutlineSettingsDialog />
     case 'subtotal': return <SubtotalDialog />
+    case 'errorChecking': return <ErrorCheckingDialog />
+    case 'evaluateFormula': return <EvaluateDialog />
+    case 'goToSpecial': return <GoToSpecialDialog />
+    case 'defineName': return <DefineNameDialog edit={d.edit} />
+    case 'createNames': return <CreateNamesDialog />
+    case 'pasteName': return <PasteNameDialog />
+    case 'advancedFilter': return <AdvancedFilterDialog />
     default: return null
   }
 }

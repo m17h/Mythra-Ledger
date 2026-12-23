@@ -4,7 +4,8 @@
  */
 import { MAX_COLS, MAX_ROWS, formatRange as a1Range, parseRange as cmdParseRange, type CellAddress, type RangeAddress } from '@core/model/address'
 import { cmd } from '../host/cmd'
-import type * as cmdTypes from '@core/commands'
+import * as cmdTypes from '@core/commands'
+import { tableDataRange } from '@core/model/tables'
 import { fillCmd } from '../host/cmd'
 const { fillDown, fillRight } = fillCmd
 import type { CellStyle } from '@core/model/types'
@@ -14,7 +15,7 @@ import { register } from './registry'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
 import { beginEdit, commitEdit } from '../editing/session'
-import { copySelection, pasteClipboard, pasteInternal } from '../clipboard/clipboard'
+import { copySelection, pasteClipboard, pasteInternal, type PasteOptions } from '../clipboard/clipboard'
 import { focusGrid, revealCell, gridCtl } from '../grid/controller'
 import { selectAll, selectCell, selectRange } from './nav'
 import { boundingRange, cellIsEmpty, clipToUsed, isWholeCols, isWholeRows } from '../grid/selection'
@@ -323,8 +324,17 @@ export function goToReference(text: string): boolean {
   const { wb, doc } = ctx()
   let t = text.trim()
   if (!t) return false
-  const name = wb.names.find((n) => n.name.toLowerCase() === t.toLowerCase() && (!n.scopeSheetId || n.scopeSheetId === doc.activeSheetId))
+  const name = cmdTypes.findName(wb, t, doc.activeSheetId)
   if (name) t = name.formula.replace(/^=/, '')
+  else {
+    const hit = wb.sheets.flatMap((s) => s.props.tables.map((table) => ({ s, table }))).find((x) => x.table.name.toLowerCase() === t.toLowerCase())
+    if (hit) {
+      doc.setActiveSheet(hit.s.id)
+      const r = tableDataRange(hit.table) ?? hit.table.range
+      selectRange(r, r.start)
+      return true
+    }
+  }
   const bang = t.lastIndexOf('!')
   let sheetName: string | null = null
   if (bang >= 0) {
@@ -418,6 +428,7 @@ export function registerActions(): void {
     D('edit.pasteValues', 'Paste Values', () => (useUi.getState().clip ? pasteInternal({ mode: 'values' }) : pasteClipboard({ mode: 'values' })), undefined, notEditing),
     D('edit.pasteFormulas', 'Paste Formulas', () => pasteInternal({ mode: 'formulas' }), undefined, () => !!useUi.getState().clip),
     D('edit.pasteFormats', 'Paste Formatting', () => pasteInternal({ mode: 'formats' }), undefined, () => !!useUi.getState().clip),
+    D('edit.pasteAs', 'Paste', (o) => pasteInternal(o as PasteOptions), undefined, () => { const c = useUi.getState().clip; return notEditing() && !!c && !c.cut }),
     D('edit.pasteTranspose', 'Paste Transpose', () => (useUi.getState().clip ? pasteInternal({ transpose: true }) : pasteClipboard({ transpose: true })), undefined, notEditing),
     D('edit.pasteSpecial', 'Paste Special…', () => useUi.getState().openDialog({ type: 'pasteSpecial' }), 'Mod+Alt+V', notEditing),
     D('edit.delete', 'Clear Contents', () => clearWhat('contents', 'Clear contents'), 'Delete', notEditing),

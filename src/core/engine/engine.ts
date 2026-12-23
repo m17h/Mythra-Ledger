@@ -3746,8 +3746,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   /** Direct precedents of a formula cell (for trace-precedents arrows). */
   getPrecedents(sheetId: string, row: number, col: number): PrecedentRef[] {
-    const n = this.states.get(sheetId)?.nodeAt(row, col)
-    if (!n) return []
+    const host = this.states.get(sheetId)
+    const n = host?.nodeAt(row, col)
+    if (!n) {
+      const fg = host && this.groupAt(host, row, col)
+      return fg ? this.memberPrecedents(fg, row) : []
+    }
     const out: PrecedentRef[] = []
     const seen = new Set<string>()
     const cd = n.cellDeps ?? []
@@ -3772,6 +3776,56 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       out.push({ sheetId: ss.id, range: { start: { row: g.r1, col: g.c1 }, end: { row: g.r2, col: g.c2 } } })
     }
     return out
+  }
+
+  /** Precedents of one member of a formula group (it has no node of its own). */
+  private memberPrecedents(g: FGroup, row: number): PrecedentRef[] {
+    const host = g.ss as SheetState
+    const out: PrecedentRef[] = []
+    const seen = new Set<string>()
+    for (const ref of g.refs) {
+      const ts = (ref.target ?? host) as SheetState
+      const r1 = ref.rel1 ? row + ref.d1 : ts.sheet.rows.pos(ref.d1)
+      const r2 = ref.rel2 ? row + ref.d2 : ts.sheet.rows.pos(ref.d2)
+      const c1 = ts.sheet.cols.pos(ref.c1)
+      const c2 = ts.sheet.cols.pos(ref.c2)
+      if (Math.min(r1, r2, c1, c2) < 0 || Math.max(r1, r2) >= MAX_ROWS) continue
+      const range = { start: { row: Math.min(r1, r2), col: Math.min(c1, c2) }, end: { row: Math.max(r1, r2), col: Math.max(c1, c2) } }
+      const id = `${ts.id}:${range.start.row},${range.start.col},${range.end.row},${range.end.col}`
+      if (!seen.has(id)) out.push({ sheetId: ts.id, range })
+      seen.add(id)
+    }
+    return out
+  }
+
+  /** Rows of the members of `g` that read the cell (row, col) of `ts`, added to `out`. */
+  private memberReaders(g: FGroup, ts: SheetState, row: number, col: number, out: Set<number>): void {
+    const host = g.ss as SheetState
+    if (g.removed) return
+    for (const ref of g.refs) {
+      if ((ref.target ?? host) !== ts) continue
+      const a = ts.sheet.cols.pos(ref.c1)
+      const b = ts.sheet.cols.pos(ref.c2)
+      if (a < 0 || b < 0 || col < Math.min(a, b) || col > Math.max(a, b)) continue
+      let lo = g.row1
+      let hi = g.row2
+      if (ref.rel1 && ref.rel2) {
+        lo = Math.max(lo, row - Math.max(ref.d1, ref.d2))
+        hi = Math.min(hi, row - Math.min(ref.d1, ref.d2))
+      } else if (!ref.rel1 && !ref.rel2) {
+        const p = ts.sheet.rows.pos(ref.d1)
+        const q = ts.sheet.rows.pos(ref.d2)
+        if (p < 0 || q < 0 || row < Math.min(p, q) || row > Math.max(p, q)) continue
+      } else {
+        // from a fixed row to the member's own row + d
+        const f = ts.sheet.rows.pos(ref.rel1 ? ref.d2 : ref.d1)
+        const d = ref.rel1 ? ref.d1 : ref.d2
+        if (f < 0) continue
+        if (row > f) lo = Math.max(lo, row - d)
+        else if (row < f) hi = Math.min(hi, row - d)
+      }
+      for (let r = lo; r <= hi; r++) out.add(r)
+    }
   }
 
   /**
@@ -3849,16 +3903,109 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     return [...bySheet].map(([id, keys]) => ({ sheetId: id, keys }))
   }
 
+  /**
+   * Formulas that read any cell of `range`, as ranges (a run of grouped formulas is one range).
+   * `through`: also the members that only read them over the group's own column (running totals).
+   */
+  getRangeDependents(sheetId: string, range: RangeAddress, through = false): PrecedentRef[] {
+    const ss = this.states.get(sheetId)
+    if (!ss) return []
+    const r1 = range.start.row, r2 = range.end.row, c1 = range.start.col, c2 = range.end.col
+    const hits: Vertex[] = []
+    this.dependentsOfRect({ ss, r1, c1, r2, c2 }, hits)
+    const set = new Set<FNode | FGroup>()
+    for (const v of hits) {
+      if (v instanceof RangeGroup) for (const n of [...v.deps] as unknown[]) set.add(n as FNode | FGroup)
+      else set.add(v)
+    }
+    for (const list of ss.groupsByCol.values()) for (const g of list) if (g.selfDown && this.chainReadsRect(g, r1, c1, r2, c2)) set.add(g)
+    const out: PrecedentRef[] = []
+    for (const n of set) {
+      if (n.removed) continue
+      if (n instanceof FNode) {
+        out.push({ sheetId: n.ss.id, range: { start: { row: n.row, col: n.col }, end: { row: n.row, col: n.col } } })
+        continue
+      }
+      const host = n.ss as SheetState
+      const g1 = n.row1, g2 = n.row2
+      for (const ref of n.refs) {
+        if ((ref.target ?? host) !== ss) continue
+        const a = ss.sheet.cols.pos(ref.c1), b = ss.sheet.cols.pos(ref.c2)
+        if (a < 0 || b < 0 || Math.max(a, b) < c1 || Math.min(a, b) > c2) continue
+        let lo = g1, hi = g2
+        if (ref.rel1 && ref.rel2) {
+          lo = Math.max(lo, r1 - Math.max(ref.d1, ref.d2))
+          hi = Math.min(hi, r2 - Math.min(ref.d1, ref.d2))
+        } else if (!ref.rel1 && !ref.rel2) {
+          const p = ss.sheet.rows.pos(ref.d1), q = ss.sheet.rows.pos(ref.d2)
+          if (p < 0 || q < 0 || Math.max(p, q) < r1 || Math.min(p, q) > r2) continue
+        } else {
+          const f = ss.sheet.rows.pos(ref.rel1 ? ref.d2 : ref.d1), d = ref.rel1 ? ref.d1 : ref.d2
+          if (f < 0) continue
+          if (r1 > f) lo = Math.max(lo, r1 - d)
+          else if (r2 < f) hi = Math.min(hi, r2 - d)
+        }
+        if (lo > hi) continue
+        if (through && n.selfDown && ref.rel1 && ref.rel2 && Math.max(ref.d1, ref.d2) === -1 && host === ss && a <= n.col && b >= n.col) hi = g2
+        out.push({ sheetId: host.id, range: { start: { row: lo, col: n.col }, end: { row: hi, col: n.col } } })
+      }
+    }
+    return out
+  }
+
+  /** What the formulas in `range` read, as ranges (a run of grouped formulas is taken together). */
+  getRangePrecedents(sheetId: string, range: RangeAddress): PrecedentRef[] {
+    const ss = this.states.get(sheetId)
+    if (!ss) return []
+    const out: PrecedentRef[] = []
+    const used = ss.sheet.usedRange()
+    if (!used) return out
+    const top = Math.max(range.start.row, used.start.row), bottom = Math.min(range.end.row, used.end.row)
+    for (let col = Math.max(range.start.col, used.start.col); col <= Math.min(range.end.col, used.end.col); col++) {
+      const groups = (ss.groupsByCol.get(ss.sheet.cols.id(col)) ?? []).filter((g) => !g.removed && g.row1 <= bottom && g.row2 >= top).sort((a, b) => a.row1 - b.row1)
+      for (const g of groups) {
+        const lo = Math.max(top, g.row1), hi = Math.min(bottom, g.row2)
+        for (const ref of g.refs) {
+          const ts = (ref.target ?? ss) as SheetState
+          const a = ts.sheet.cols.pos(ref.c1), b = ts.sheet.cols.pos(ref.c2)
+          const f1 = ref.rel1 ? 0 : ts.sheet.rows.pos(ref.d1), f2 = ref.rel2 ? 0 : ts.sheet.rows.pos(ref.d2)
+          if (Math.min(a, b, f1, f2) < 0) continue
+          const ends = [ref.rel1 ? lo + ref.d1 : f1, ref.rel1 ? hi + ref.d1 : f1, ref.rel2 ? lo + ref.d2 : f2, ref.rel2 ? hi + ref.d2 : f2]
+          out.push({ sheetId: ts.id, range: { start: { row: Math.max(0, Math.min(...ends)), col: Math.min(a, b) }, end: { row: Math.min(MAX_ROWS - 1, Math.max(...ends)), col: Math.max(a, b) } } })
+        }
+      }
+      let gi = 0
+      ss.sheet.cells.forEachInColumn(col, (row, cell) => {
+        if (cell.formula === undefined) return
+        while (gi < groups.length && groups[gi].row2 < row) gi++
+        if (gi < groups.length && row >= groups[gi].row1) return
+        out.push(...this.getPrecedents(sheetId, row, col))
+      }, top, bottom)
+    }
+    return out
+  }
+
   /** Formula cells that directly depend on a cell (for trace-dependents arrows). */
   getDependents(sheetId: string, row: number, col: number): CellRef[] {
     const ss = this.states.get(sheetId)
     if (!ss) return []
-    const set = new Set<FNode>()
+    const set = new Set<Vertex>()
     const e = ss.cellDeps.get(ss.pk(row, col))
     if (e instanceof FNode) set.add(e)
     else e?.forEach((n) => set.add(n))
     ss.ranges.queryCell(row, col, (g) => g.deps.forEach((n) => set.add(n)))
-    return [...set].map((n) => ({ sheetId: n.ss.id, row: n.row, col: n.col }))
+    // chained groups do not register reads of their own column (see linkGroup)
+    for (const g of ss.groupsByCol.get(ss.sheet.cols.id(col)) ?? []) if (g.selfDown) set.add(g)
+    const out: CellRef[] = []
+    for (const n of set) {
+      if (n instanceof FNode) out.push({ sheetId: n.ss.id, row: n.row, col: n.col })
+      else if (n instanceof FGroup) {
+        const rows = new Set<number>()
+        this.memberReaders(n, ss, row, col, rows)
+        for (const r of rows) out.push({ sheetId: n.ss.id, row: r, col: n.col })
+      }
+    }
+    return out
   }
 
   /** The spill range anchored at a cell, if it currently spills. */

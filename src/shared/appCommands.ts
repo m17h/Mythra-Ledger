@@ -20,7 +20,9 @@ export const APP_COMMANDS = [
   'layout.removePageBreak', 'layout.resetPageBreaks', 'layout.printTitles', 'view.pageBreaks',
   'review.spelling', 'review.newComment', 'review.deleteComment', 'review.protectSheet',
   'data.clearFilter', 'data.reapplyFilter', 'data.group', 'data.ungroup', 'data.autoOutline', 'data.clearOutline',
-  'data.showDetail', 'data.hideDetail', 'data.subtotal'
+  'data.showDetail', 'data.hideDetail', 'data.subtotal',
+  'edit.goToSpecial', 'data.advancedFilter', 'formulas.defineName', 'formulas.createNames', 'formulas.tracePrecedents', 'formulas.traceDependents',
+  'formulas.removeArrows', 'formulas.errorChecking', 'formulas.evaluate', 'formulas.watchWindow'
 ] as const
 
 export type AppCommand = (typeof APP_COMMANDS)[number]

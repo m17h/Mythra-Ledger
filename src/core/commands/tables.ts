@@ -371,7 +371,7 @@ function resizeTo(wb: Workbook, sheet: Sheet, t: TableDef, range: RangeAddress):
     const cols = Object.fromEntries(Object.entries(filter.columns).filter(([k]) => keep(Number(k))).map(([k, v]) => [Number(k) - shift, v]))
     const sort = filter.sort?.filter((s) => keep(s.col)).map((s) => ({ ...s, col: s.col - shift }))
     if (Object.keys(filter.columns).length && !Object.keys(cols).length) showFiltered(wb, sheet, t)
-    filter = Object.keys(cols).length || sort?.length ? { columns: cols, ...(sort?.length ? { sort } : {}) } : undefined
+    filter = Object.keys(cols).length || sort?.length ? { columns: cols, ...(sort?.length ? { sort } : {}), ...(sort?.length && filter.sortCaseSensitive ? { sortCaseSensitive: true } : {}) } : undefined
   }
   const next: TableDef = { ...now, range, columns }
   if (filter) next.filter = filter
@@ -636,7 +636,7 @@ function shiftFilter(t: TableDef, at: number, count: number, insert: boolean): {
   const to = (k: number) => (k < at ? k : insert ? k + count : k < at + count ? -1 : k - count)
   const columns = Object.fromEntries(Object.entries(t.filter.columns).map(([k, v]) => [to(Number(k)), v] as const).filter(([k]) => k >= 0))
   const sort = t.filter.sort?.map((s) => ({ ...s, col: to(s.col) })).filter((s) => s.col >= 0)
-  return { filter: Object.keys(columns).length || sort?.length ? { columns, ...(sort?.length ? { sort } : {}) } : undefined }
+  return { filter: Object.keys(columns).length || sort?.length ? { columns, ...(sort?.length ? { sort } : {}), ...(sort?.length && t.filter.sortCaseSensitive ? { sortCaseSensitive: true } : {}) } : undefined }
 }
 
 /**
@@ -708,6 +708,7 @@ export function movedTableColumns(sheet: Sheet, from: number, count: number, to:
     const pos = new Map(order.map((old, i) => [old, i]))
     const next: TableDef = { ...t, columns: order.map((i) => t.columns[i]) }
     if (t.filter) next.filter = {
+      ...t.filter,
       columns: Object.fromEntries(Object.entries(t.filter.columns).map(([k, v]) => [pos.get(Number(k))!, v])),
       ...(t.filter.sort ? { sort: t.filter.sort.map((s) => ({ ...s, col: pos.get(s.col)! })) } : {})
     }

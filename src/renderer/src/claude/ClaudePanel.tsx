@@ -98,7 +98,7 @@ export function ClaudePanel(): JSX.Element {
   async function resume(id: string): Promise<void> {
     try { const messages = await window.api.claude.resume(id); chat.reset(messages); useChat.setState({ sessionId: id }); setShowHistory(false) } catch (err) { report(err) }
   }
-  const editing = chat.messages.some(m => m.tools?.some(t => !t.done && !['read_range', 'find', 'get_selection', 'get_workbook_overview', 'evaluate_formula'].includes(t.tool)))
+  const editing = chat.messages.some(m => m.tools?.some(t => !t.done && !['read_range', 'find', 'get_selection', 'get_workbook_overview', 'evaluate_formula', 'trace_formula', 'go_to_special'].includes(t.tool)))
   return <section className="claude-panel" aria-label="Spreadsheet assistant">
     <header className="claude-header"><div className="claude-title"><span className="claude-mark"><ClaudeLogo size={19} /></span><div><strong>Claude</strong><span>Workbook assistant</span></div></div><div className="claude-actions">
       <button title="Chat history" aria-label="Chat history" aria-expanded={showHistory} disabled={!ready || chat.busy} onClick={() => void toggleHistory()}><Clock3 size={16} /></button>

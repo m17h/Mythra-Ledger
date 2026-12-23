@@ -21,7 +21,8 @@ import type { Sheet } from '../../model/sheet'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule, ImageDef, SheetProps } from '../../model/types'
 import { isError } from '../../model/types'
 import { colToLetters, formatAddress, formatRange, keyToAddress, parseAddress } from '../../model/address'
-import { autoFilterXml, outlinePrXml, outlineToFile, tableXml } from '../tableXml'
+import { advancedFilterNames } from '../advancedFilterXml'
+import { autoFilterXml, ignoredErrorsXml, outlinePrXml, outlineToFile, sortStateXml, tableXml, watchesXml } from '../tableXml'
 import { toFileFormula } from '../../engine/fileformat'
 import { BUILTIN_FORMATS } from '../../format'
 import { escapeXml } from '../ooxml'
@@ -96,7 +97,7 @@ function sheetHead(sheet: Sheet, index: number, xf: (id: number) => number = (id
   }).join('')
   const fit = p.print && (p.print.fitToWidth !== undefined || p.print.fitToHeight !== undefined)
   const pr = (p.tabColor ? `<tabColor rgb="${argb(p.tabColor)}"/>` : '') + outlinePrXml(p) + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')
-  return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr ? `<sheetPr>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
+  return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr || p.advancedFilter ? `<sheetPr${p.advancedFilter ? ' filterMode="1"' : ''}>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
 }
 
 const LOCKED_BY_DEFAULT = [['formatCells', 'allowFormatCells'], ['insertRows', 'allowInsertRows'], ['deleteRows', 'allowDeleteRows'], ['sort', 'allowSort'], ['autoFilter', 'allowAutoFilter']] as const
@@ -147,7 +148,7 @@ export function cfBlockXml(cf: ConditionalFormat, dxf: (s: CellStyle) => number)
 /** The elements the model holds only in part (see preserve/claims.ts), as this writer makes them. */
 export function mergedElements(sheet: Sheet): Record<string, string> {
   const p = sheet.props
-  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1) + protectionXml(sheet) + (p.autoFilter ? autoFilterXml(p.autoFilter) : '') + printXml(sheet) + '</worksheet>', p.print)
+  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1) + protectionXml(sheet) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + printXml(sheet) + '</worksheet>', p.print)
   return Object.fromEntries(sliceKids(xml).kids.filter((k) => MERGED_SHEET_ELEMENTS.has(k.tag)).map((k) => [k.tag, k.xml]))
 }
 
@@ -275,6 +276,10 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const rich = richTexts(wb)
   const dxfStyles: (CellStyle | string)[] = []
   const dxf = (s: CellStyle | string) => { dxfStyles.push(s); return dxfStyles.length - 1 }
+  // XML merged with the file's own mixes two numberings of differential formats. Ours are negative
+  // (-1 is format 0) until the merge has re-pointed the file's.
+  const ownDxf = (s: CellStyle | string) => -1 - dxf(s)
+  const settleDxfs = (xml: string) => xml.replace(/\bdxfId="-(\d+)"/g, (_m, i: string) => `dxfId="${Number(i) - 1}"`)
   // Loaded only for files that brought something along: plain workbooks never pay for it.
   const keep = wb.preserved ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
@@ -315,7 +320,8 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
 
     // ---- tail, in CT_Worksheet order ----
     let tail = protectionXml(sheet)
-    if (p.autoFilter) tail += autoFilterXml(p.autoFilter)
+    if (p.autoFilter) tail += autoFilterXml(p.autoFilter, kept ? ownDxf : dxf)
+    if (p.sortState) tail += sortStateXml(p.sortState, dxf)
     if (p.merges.length) tail += `<mergeCells count="${p.merges.length}">${p.merges.map(m => `<mergeCell ref="${formatRange(m)}"/>`).join('')}</mergeCells>`
     for (const cf of p.conditionalFormats) tail += kept?.conditionalFormat(cf, () => cfBlockXml(cf, dxf)) ?? cfBlockXml(cf, dxf)
     tail += dataValidationsXml(sheet)
@@ -329,7 +335,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       }
       tail += `<hyperlinks>${links.join('')}</hyperlinks>`
     }
-    tail += printXml(sheet)
+    tail += printXml(sheet) + watchesXml(p) + ignoredErrorsXml(p)
     // Pictures (charts join this drawing below).
     const pictures = p.images.filter(im => IMAGE_SRC.test(im.src))
     const imageMeta: { hash: string; z?: number; name?: string; alt?: string }[] = pictures.map(im => ({ hash: fingerprint(im.src.slice(im.src.indexOf(',') + 1)), z: im.z, name: im.name, alt: im.alt }))
@@ -381,10 +387,10 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       for (const [k, t] of p.tables.entries()) {
         const tn = ++counters.table
         const partName = `xl/tables/table${tn}.xml`
-        let xml = tableXml(t, tn)
+        let xml = tableXml(t, tn, kept ? ownDxf : dxf)
         if (kept) {
           const merged = await kept.table(t.id, xml, tableIds, partName)
-          xml = merged.xml
+          xml = settleDxfs(merged.xml)
           if (merged.rels.length) zip.file(`xl/tables/_rels/table${tn}.xml.rels`, relsXml(merged.rels))
         }
         zip.file(partName, xml)
@@ -410,7 +416,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     }
     if (p.sparklines?.length) xml = writeSparklinesXml(xml, p.sparklines)
     if (kept) {
-      xml = await kept.worksheet(xml, rels, path)
+      xml = settleDxfs(await kept.worksheet(xml, rels, path))
       if (rels.length) zip.file(relsPath, relsXml(rels))
     }
     const at = xml.indexOf('<sheetData/>')
@@ -431,7 +437,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   ]
   const it = wb.props.iterativeCalc
   const calc = `<calcPr calcId="171027" calcMode="${wb.props.calcMode === 'manual' ? 'manual' : 'auto'}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
-  const allNames = names + builtins
+  const allNames = names + builtins + advancedFilterNames(wb)
   let wbRels: { id: string; type: string; target: string; external?: boolean }[] = [
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: 'rId2', type: `${REL}/styles`, target: 'styles.xml' },

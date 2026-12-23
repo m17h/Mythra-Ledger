@@ -35,11 +35,7 @@ export function sortTableOp(c: OpContext, descending: boolean): OpResult | null 
 }
 
 export function sortTable({ wb, sheetId }: Pick<OpContext, 'wb' | 'sheetId'>, t: TableDef, keys: { col: number; descending?: boolean }[], label: string): void {
-  const af = tableAutoFilter(t)
-  wb.transact(label, () => {
-    cmd.sortRange(wb, sheetId, af.range, keys, t.headerRow)
-    if (t.headerRow) applyAutoFilter(wb, sheetId, { ...af, sort: keys }, label, t.id)
-  })
+  cmd.sortList(wb, sheetId, { range: tableAutoFilter(t).range, header: t.headerRow, keys, tableId: t.id }, { label })
 }
 
 /** Data > Filter with the active cell in a table: its filter buttons on or off. */

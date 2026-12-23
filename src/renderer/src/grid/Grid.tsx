@@ -33,6 +33,10 @@ import { autofitColumns, autofitRows } from './autofit'
 import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus'
 import { CellEditor } from '../editing/CellEditor'
 import { GridOverlays } from './GridOverlays'
+import { AuditLayer } from '../audit/AuditLayer'
+import { useAudit } from '../audit/state'
+import { arrowAt, DARK_COLORS, drawAudit, layoutArrows, LIGHT_COLORS } from '../audit/draw'
+import { followArrow } from '../audit/auditActions'
 import { TotalsButton } from '../tables/TableTab'
 import { structuredRefs, withStructured } from '../tables/structuredEdit'
 import { growTables } from '../tables/growTables'
@@ -153,6 +157,10 @@ export function Grid(): React.JSX.Element {
   const cfRef = useRef<{ key: string; ev: CfEvaluator } | null>(null)
   const previewRef = useRef<{ fill: RangeAddress | null; move: RangeAddress | null; guide: { x?: number; y?: number } | null }>({ fill: null, move: null, guide: null })
 
+  // A frame can be waiting while React renders a newer layout: it must paint with the newest one,
+  // or cells keep the old row positions under new headers.
+  const drawRef = useRef<() => void>(() => {})
+  const frame = useCallback(() => drawRef.current(), [])
   const draw = useCallback(() => {
     const p = pending.current
     p.raf = 0
@@ -199,7 +207,7 @@ export function Grid(): React.JSX.Element {
       pruneFlash(now)
       if (drawFlash(ctx, vp, st.sheet.id, theme.claude, now)) {
         p.flash = true
-        if (!p.raf) p.raf = requestAnimationFrame(draw)
+        if (!p.raf) p.raf = requestAnimationFrame(frame)
       }
     }
     const previous = lastViewport.current
@@ -230,7 +238,7 @@ export function Grid(): React.JSX.Element {
         selection: st.selection,
         showSelection: !(e && e.sheetId !== st.sheet.id),
         showFillHandle: !e,
-        ants: st.clip && st.clip.sheetId === st.sheet.id ? { range: st.clip.range, phase: antsPhase.current } : null,
+        ants: st.clip && st.clip.sheetId === st.sheet.id ? { range: st.clip.range, ranges: st.clip.ranges, phase: antsPhase.current } : null,
         refs,
         fillPreview: previewRef.current.fill,
         movePreview: previewRef.current.move,
@@ -238,6 +246,9 @@ export function Grid(): React.JSX.Element {
         editing: !!e,
         activeRange
       })
+      const audit = useAudit.getState()
+      const marks = audit.marks.sheetId === st.sheet.id ? audit.marks.items : []
+      if (marks.length || audit.arrows.length) drawAudit(ctx, vp, marks, layoutArrows(vp, st.sheet.id, audit.arrows), document.documentElement.dataset.theme === 'dark' ? DARK_COLORS : LIGHT_COLORS)
       // Headers depend on selection, cells do not. Share the cheap overlay layer rather than
       // allocating another full-DPR canvas or repainting text on every selection movement.
       drawHeaders(ctx, { vp, theme, selection: st.selection })
@@ -248,15 +259,17 @@ export function Grid(): React.JSX.Element {
         if (guide.y !== undefined) ctx.fillRect(0, Math.round(guide.y), vp.width, 1)
       }
     }
-  }, [computeViewport])
+  }, [computeViewport, frame])
+  drawRef.current = draw
 
   const invalidate = useCallback((base = true) => {
     const p = pending.current
     if (base) p.base = true
     p.over = true
     p.flash = true
-    if (!p.raf) p.raf = requestAnimationFrame(draw)
-  }, [draw])
+    if (!p.raf) p.raf = requestAnimationFrame(frame)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new draw means a new layout: repaint
+  }, [draw, frame])
 
   // Light/dark theme switch (File › Options › Office Theme): re-read the canvas colours and repaint.
   useEffect(() => {
@@ -266,7 +279,9 @@ export function Grid(): React.JSX.Element {
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     // View › Page Break Preview toggles the dashed page-break lines.
     const off = useUi.subscribe((s, prev) => { if (s.showPageBreaks !== prev.showPageBreaks) invalidate() })
-    return () => { mo.disconnect(); off() }
+    // Tracer arrows and error triangles.
+    const offAudit = useAudit.subscribe((s, prev) => { if (s.arrows !== prev.arrows || s.marks !== prev.marks) invalidate(false) })
+    return () => { mo.disconnect(); off(); offAudit() }
   }, [invalidate])
 
   // canvas sizing
@@ -316,8 +331,8 @@ export function Grid(): React.JSX.Element {
   useEffect(() => onFlash(() => {
     const p = pending.current
     p.flash = true
-    if (!p.raf) p.raf = requestAnimationFrame(draw)
-  }), [draw])
+    if (!p.raf) p.raf = requestAnimationFrame(frame)
+  }), [frame])
 
   // marching ants animation
   useEffect(() => {
@@ -667,6 +682,7 @@ export function Grid(): React.JSX.Element {
       if (!useUi.getState().editing && fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) c = 'crosshair'
       else if (!useUi.getState().editing && sel.ranges.length === 1 && onSelectionBorder(vp, sel.ranges[0], x, y)) c = 'move'
       else if (ctrl && sheet.hyperlinks.has(hit.row * MAX_COLS + hit.col)) c = 'pointer'
+      else if (useAudit.getState().arrows.length && arrowAt(layoutArrows(vp, sheet.id, useAudit.getState().arrows), x, y)) c = 'pointer'
       else {
         if (filterButtonsAt(sheet, hit.row, hit.col)) {
           const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
@@ -790,6 +806,8 @@ export function Grid(): React.JSX.Element {
       return
     }
     if (hit.zone !== 'cell') return
+    const arrow = arrowAt(layoutArrows(vp, sheet.id, useAudit.getState().arrows), x, y)
+    if (arrow) return followArrow(arrow, x, y, sheet.id, e.clientX, e.clientY)
     const sel = st.selection
     const fh = fillHandleRect(vp, sel)
     if (fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) {
@@ -988,6 +1006,7 @@ export function Grid(): React.JSX.Element {
         {editing && editing.sheetId === sheet.id && <CellEditor />}
         <ObjectLayer />
         <GridOverlays />
+        <AuditLayer />
         <TotalsButton />
         <ResizeTip setter={resizeTip} />
         <Exit>{hoverTip && (

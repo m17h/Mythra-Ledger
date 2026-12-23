@@ -11,7 +11,9 @@ const labels: Partial<Record<AppCommand, string>> = {
   'file.exportPdf': 'Export to PDF…', 'layout.pageSetup': 'Page Setup…', 'layout.setPrintArea': 'Set Print Area', 'layout.clearPrintArea': 'Clear Print Area',
   'layout.insertPageBreak': 'Insert Page Break', 'layout.removePageBreak': 'Remove Page Break', 'layout.resetPageBreaks': 'Reset All Page Breaks', 'layout.printTitles': 'Print Titles…',
   'view.pageBreaks': 'Page Break Preview', 'review.spelling': 'Spelling…', 'review.newComment': 'New Note', 'review.deleteComment': 'Delete Note', 'review.protectSheet': 'Protect Sheet…',
-  'insert.table': 'Table…', 'data.reapplyFilter': 'Reapply Filter', 'data.group': 'Group…', 'data.ungroup': 'Ungroup…', 'data.subtotal': 'Subtotal…'
+  'insert.table': 'Table…', 'data.reapplyFilter': 'Reapply Filter', 'data.group': 'Group…', 'data.ungroup': 'Ungroup…', 'data.subtotal': 'Subtotal…',
+  'edit.goToSpecial': 'Go To Special…', 'data.advancedFilter': 'Advanced Filter…', 'formulas.defineName': 'Define Name…', 'formulas.createNames': 'Create Names from Selection…',
+  'formulas.errorChecking': 'Error Checking…', 'formulas.evaluate': 'Evaluate Formula…'
 }
 const accelerators: Partial<Record<AppCommand, string>> = {
   'file.new': 'CmdOrCtrl+N', 'file.open': 'CmdOrCtrl+O', 'file.save': 'CmdOrCtrl+S', 'file.saveAs': 'CmdOrCtrl+Shift+S', 'file.print': 'CmdOrCtrl+P', 'file.close': 'CmdOrCtrl+W',

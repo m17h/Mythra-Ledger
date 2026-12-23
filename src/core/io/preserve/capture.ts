@@ -217,7 +217,7 @@ export class Capture {
       const raw = parseEl(unprefixMain(xml)), name = attr(raw, 'displayName') ?? attr(raw, 'name')
       const t: TableDef | undefined = sheet.props.tables.find((x) => x.name === name)
       if (!t) continue
-      const was = tableXml(t, Number(attr(raw, 'id')) || 1)
+      const was = tableXml(t, Number(attr(raw, 'id')) || 1, () => 0)
       if (adds(raw, parseEl(was), new Set(['uid', 'name', 'displayName'])) || this.rels(r.part).length) significant = true
       out.tables.push({ id: t.id, xml: serialize(raw), was, rels: this.keepRels(this.rels(r.part)) })
     }

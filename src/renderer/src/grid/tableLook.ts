@@ -4,7 +4,8 @@
  */
 import { cellKey, rangesIntersect, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
-import type { CellStyle, TableDef } from '@core/model/types'
+import type { AutoFilter, CellStyle, TableDef } from '@core/model/types'
+import { hasCriterion } from '@core/commands/filterCriteria'
 import { mergeStyle } from '@core/model/styles'
 import { firstDataRow, lastDataRow, showsFilterButtons, tableAt } from '@core/model/tables'
 import { tableCellStyle, tableStyle, type TableCellStyle, type TableStyleDef } from '@core/model/tableStyles'
@@ -94,7 +95,7 @@ export function overTable(look: CellStyle | null, own: CellStyle): CellStyle {
 /** Every row of filter buttons on the sheet: its own AutoFilter's and one per table that shows them. */
 export function sheetFilterButtons(sheet: Pick<Sheet, 'props'>): (FilterButtons & { tableId?: string })[] {
   const out: (FilterButtons & { tableId?: string })[] = []
-  const active = (columns: object, c0: number) => new Set(Object.entries(columns).filter(([, f]) => f && (f.values || f.custom?.length || f.top10)).map(([k]) => +k + c0))
+  const active = (columns: AutoFilter['columns'], c0: number) => new Set(Object.entries(columns).filter(([, f]) => hasCriterion(f)).map(([k]) => +k + c0))
   const af = sheet.props.autoFilter
   if (af) out.push({ row: af.range.start.row, first: af.range.start.col, last: af.range.end.col, filtered: active(af.columns, 0), sorted: sorts(af.sort, 0) })
   for (const t of sheet.props.tables) {
