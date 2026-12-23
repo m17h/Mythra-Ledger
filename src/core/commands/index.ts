@@ -970,7 +970,11 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   copy.props = structuredClone({ ...src.props, name: copy.props.name })
   copy.props.tables = [] // table names must be unique; not copied for now
   copy.props.pivots = duplicatePivots(wb, copy.props.pivots) // fresh ids, unique names
-  for (const [k, c] of src.cells) copy.cells.set(k, { ...c, value: c.value, spillParent: undefined })
+  // What a formula spills is not a value of its own: in the copy it would block that formula.
+  for (const [k, c] of src.cells) {
+    if (!c.spillParent) copy.cells.set(k, { ...c, value: c.value })
+    else if (c.styleId) copy.cells.set(k, { value: null, styleId: c.styleId })
+  }
   for (const [k, v] of src.rowHeights) copy.rowHeights.set(k, v)
   for (const [k, v] of src.colWidths) copy.colWidths.set(k, v)
   for (const v of src.hiddenRows) copy.hiddenRows.add(v)

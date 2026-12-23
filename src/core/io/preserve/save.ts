@@ -192,7 +192,13 @@ export class Keeper {
       })
       return changed ? prolog(root) : xml
     }
+    // The sheet shown first is always one of the model's; two selected tabs would open as a group.
+    const tab: PartHandler = (xml) => xml.replace(/(<(?:[\w.-]+:)?sheetView\b[^>]*?)\s+tabSelected="[^"]*"/g, '$1')
     return {
+      chartsheet: tab,
+      dialogsheet: tab,
+      xlMacrosheet: tab,
+      xlIntlMacrosheet: tab,
       chart: refs,
       chartEx: refs,
       slicer: slicers,
@@ -286,7 +292,10 @@ export class Keeper {
     const names = new Set(this.wb.sheets.map((s) => s.name.toLowerCase()))
     const foreign = async (after: string | undefined) => {
       for (const f of book.foreign) {
-        const anchor = f.after !== undefined && this.wb.getSheet(f.after) ? f.after : undefined
+        // Behind the sheet it stood behind, or the nearest one before that which is still there.
+        let at = this.kept.order.findIndex((o) => o.id === f.after)
+        while (at >= 0 && !this.wb.getSheet(this.kept.order[at].id)) at--
+        const anchor = this.kept.order[at]?.id
         if (anchor !== after || (this.dropsMacros && /macrosheet$/i.test(f.rel.type))) continue
         const rid = await link(f.rel)
         if (!rid) continue
@@ -480,7 +489,7 @@ export class SheetKeeper {
       setAttr(filter, 'ref', attr(nowFilter, 'ref'))
       if (cols(raw).length !== cols(now).length) filter.kids = []
     }
-    for (const s of [kid(merged, 'sortState'), filter && kid(filter, 'sortState')]) if (s) this.adjust(s)
+    for (const p of [merged, filter]) { const s = p && kid(p, 'sortState'); if (s && !this.adjust(s)) p.kids = p.kids.filter((k) => k !== s) }
     merged.kids = merged.kids.filter((x) => !isEl(x) || x.attrs.ref !== '')
     setAttr(merged, 'id', this.k.tableId(Number(attr(raw, 'id')) || undefined, taken))
     this.k.fixDxfs(merged)
@@ -522,8 +531,13 @@ export class SheetKeeper {
       if (tag === 'from' || tag === 'to') { this.moveCorner(e, tag === 'to'); return true }
       const before = elementsOf(e).length
       e.kids = e.kids.filter((x) => !isEl(x) || visit(x))
-      // A condition without its range, a list without entries.
-      if (before && !elementsOf(e).length && e !== el) return false
+      const left = elementsOf(e).length
+      // A condition without its range, a list without entries (Excel takes neither).
+      if (before && !left) return false
+      if (left < before) {
+        if (e.attrs.count !== undefined) setAttr(e, 'count', left)
+        if (tag === 'scenarios') { delete e.attrs.current; delete e.attrs.show }
+      }
       return !(tag === 'conditionalFormatting' && !kid(e, 'sqref') && e.attrs.sqref === undefined)
     }
     return visit(el)
@@ -581,6 +595,7 @@ export class SheetKeeper {
       if (!this.adjust(el)) continue
       if (o.tag === 'phoneticPr') setAttr(el, 'fontId', 0)
       if (this.k.dropsMacros) walk(el, (e) => { delete e.attrs.macro })
+      if (this.origin.copy) walk(el, (e) => { if (/^(control|oleObject)$/.test(local(e.name)) && e.attrs.shapeId) setAttr(e, 'shapeId', this.legacyId(Number(e.attrs.shapeId))) })
       if (!(await linked(el))) continue
       const tag = o.tag === 'AlternateContent' ? local(elementsOf(elementsOf(el)[0])[0]?.name ?? '') : o.tag
       out.push({ tag, xml: serialize(el) })
@@ -590,7 +605,7 @@ export class SheetKeeper {
       const uri = x.uri.toUpperCase()
       if (this.origin.copy && SLICER_EXT.has(uri)) continue
       const el = parseEl(x.xml)
-      if (uri === X14_CF) this.extendedFormats(el)
+      if (uri === X14_CF) { this.extendedFormats(el); if (!elementsOf(elementsOf(el)[0]).length) continue }
       if (!this.adjust(el) || !(await linked(el)) || !elementsOf(el).length) continue
       ext.push(serialize(el))
     }
@@ -656,7 +671,7 @@ export class SheetKeeper {
     const link = async (rid: string): Promise<string | undefined> => {
       if (ids.has(rid)) return ids.get(rid)
       const r = d.rels.find((x) => x.id === rid)
-      const o = r && await this.k.out.relate(r, `rIdKept${ids.size + 1}`, part, this.ctx)
+      const o = r && await this.k.out.relate(r, `rIdKept${rels.length + 1}`, part, this.ctx)
       if (!o) return undefined
       rels.push(o)
       ids.set(rid, o.id)
@@ -669,8 +684,12 @@ export class SheetKeeper {
     }
     const items: { z: number; own: number; make: () => Promise<string | undefined> }[] = []
     for (const a of d.anchors) if (a.kind === 'opaque') items.push({ z: a.z, own: 0, make: async () => {
-      const el = parseEl(a.xml)
+      const el = parseEl(this.legacyIds(a.xml))
       if (!this.keepsObject(el, a.label)) return undefined
+      if (this.origin.copy) walk(el, (e) => {
+        const spid = local(e.name) === 'cNvPr' ? /\bspid="_x0000_s(\d+)"/.exec(serialize(e))?.[1] : undefined
+        if (spid) { setAttr(e, 'id', spid); usedIds.add(Number(spid)) }
+      })
       this.moveAnchor(el)
       walk(el, (e) => {
         if (e.attrs.textlink) setAttr(e, 'textlink', this.adj.formula(attr(e, 'textlink')!))
@@ -696,9 +715,12 @@ export class SheetKeeper {
         if (JSON.stringify(this.movedAnchor(anchor)) !== JSON.stringify(im.anchor)) placeAnchor(el, im.anchor)
         walk(el, (x) => { if (local(x.name) === 'cNvPr' && (im.alt ?? null) !== alt) setAttr(x, 'descr', im.alt) })
         // The bitmap comes from the model; everything else keeps its relationship.
+        // Another object may show the same bitmap: that one keeps the file's relationship.
+        const shared = ids.get(e.embed)
         ids.set(e.embed, rid)
         const ok = await linkAll(el)
-        if (d.rels.some((r) => r.id === e.embed)) ids.delete(e.embed)
+        if (shared !== undefined) ids.set(e.embed, shared)
+        else ids.delete(e.embed)
         return ok ? serialize(el) : pictures.anchor({ ...im, name: undefined }, freeId(i + 1), rid)
       } })
       else items.push({ z, own: 1, make: async () => {
@@ -829,6 +851,21 @@ export class SheetKeeper {
       })
   }
 
+  /**
+   * Id of a control or embedded object (`1025`), the same in the VML, the worksheet and the drawing.
+   * Ids are unique in a workbook, so a copied sheet takes new ones, in number blocks of its own.
+   */
+  private legacyId(id: number): number {
+    if (!this.origin.copy || !this.raw?.vml?.idmaps.includes(id >> 10)) return id
+    let block = this.idBlocks.get(id >> 10)
+    if (block === undefined) this.idBlocks.set(id >> 10, (block = this.k.nextIdmap()))
+    return block * 1024 + (id & 1023)
+  }
+  private idBlocks = new Map<number, number>()
+  private legacyIds(text: string): string {
+    return this.origin.copy ? text.replace(/\b_x0000_s(\d+)\b/g, (_m, id: string) => `_x0000_s${this.legacyId(Number(id))}`) : text
+  }
+
   get hasVml(): boolean { return !!this.raw?.vml }
   /** Shapes of controls and embedded objects for the sheet's VML drawing, with their relationships. */
   async vml(part: string): Promise<{ root: string; shapes: string; idmaps: number[]; rels: OutRel[] } | undefined> {
@@ -837,6 +874,7 @@ export class SheetKeeper {
     const rels: OutRel[] = []
     for (const r of v.rels) { const o = await this.k.out.relate(r, r.id, part, this.ctx); if (o) rels.push(o) }
     const shapes = v.shapes.map((s) => {
+      s = this.legacyIds(s)
       if (this.k.dropsMacros) s = s.replace(/<x:FmlaMacro>[\s\S]*?<\/x:FmlaMacro>/g, '')
       if (this.adj.idle) return s
       return s
@@ -847,7 +885,7 @@ export class SheetKeeper {
           return tag + [this.adj.line('col', a[0], false), a[1], this.adj.line('row', a[2], false), a[3], this.adj.line('col', a[4], true), a[5], this.adj.line('row', a[6], true), a[7]].join(', ')
         })
     }).join('')
-    return { root: v.root, shapes, idmaps: v.idmaps, rels }
+    return { root: v.root, shapes, idmaps: v.idmaps.map((b) => this.legacyId(b * 1024) >> 10), rels }
   }
 }
 

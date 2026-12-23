@@ -9,6 +9,7 @@ import { jsDateToSerial } from '../model/dates'
 import { BUILTIN_FORMATS } from '../format'
 import { isError, type CellValue, type CellStyle, type ConditionalFormatRule, type RowColGroup, type SheetProps } from '../model/types'
 import { openXml, forExcelJS, elements, escapeXml, unescapeXml, attributes } from './ooxml'
+import { fileError } from './fileErrors'
 import { encodeXString, decodeXString, splitString } from './strings'
 import { decodeText, parseSharedStrings, runText } from './fast/xmlText'
 import { materializeDefaultXf, materializeDefaultReferences } from './defaultXf'
@@ -118,7 +119,7 @@ function scalar(v: Xml): CellValue {
   if (v.hyperlink) return v.text ?? v.hyperlink
   return scalar(v.result)
 }
-const excelValue = (v: CellValue): Xml => isError(v) ? { error: v.code } : typeof v === 'string' ? encodeXString(v) : v
+const excelValue = (v: CellValue, formula = false): Xml => isError(v) ? (fileError(v.code, formula) ? { error: fileError(v.code, formula) } : null) : typeof v === 'string' ? encodeXString(v) : v
 // Future functions (_xlfn./_xlws.) and LET/LAMBDA parameters (_xlpm.) are rewritten on tokens,
 // so strings and quoted sheet names are never touched. Without `_xlfn.` Excel shows #NAME? for
 // e.g. XLOOKUP/IFS/TEXTJOIN written by us.
@@ -767,7 +768,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     else if (big) bigSheets.set(sheet, snapshotCells(sheet))
     if (!big) for (const [key, cell] of sheet.cells) {
       const a = keyToAddress(key), c = ws.getCell(a.row + 1, a.col + 1)
-      c.value = cell.formula !== undefined ? { formula: excelFormula(cell.formula), result: excelValue(cell.value) ?? undefined, ...(cell.arrayRange ? { shareType: 'array', ref: formatRange(cell.arrayRange) } : {}) } : excelValue(cell.value)
+      c.value = cell.formula !== undefined ? { formula: excelFormula(cell.formula), result: excelValue(cell.value, true) ?? undefined, ...(cell.arrayRange ? { shareType: 'array', ref: formatRange(cell.arrayRange) } : {}) } : excelValue(cell.value)
       c.style = excelStyle(sheet.styleIdAt(a.row, a.col))
     }
     for (const [key, note] of sheet.comments) {
@@ -890,7 +891,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
         const cell = sheet.getCell(a.row, a.col)
         if (!cell || cell.formula || typeof cell.value === 'string' || cell.value === null) return cellXml
         const type = isError(cell.value) ? 'e' : typeof cell.value === 'boolean' ? 'b' : 'n'
-        const value = isError(cell.value) ? cell.value.code : typeof cell.value === 'boolean' ? Number(cell.value) : cell.value
+        const value = isError(cell.value) ? fileError(cell.value.code, false)! : typeof cell.value === 'boolean' ? Number(cell.value) : cell.value
         return `<c${attrs.replace(/\s+t="[^"]*"/, '')} t="${type}"><v>${escapeXml(value)}</v></c>`
       })
     }

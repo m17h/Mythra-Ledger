@@ -3,6 +3,7 @@
  * Excel writes it (trimmed), and a checker for what makes Excel "repair" a package. Not part of
  * the app.
  */
+import { fileError } from '../fileErrors'
 import JSZip from 'jszip'
 import { SHEET_ORDER, WORKBOOK_ORDER } from './claims'
 import { elementsOf, local, parseEl, sliceKids, walk } from './xml'
@@ -114,14 +115,14 @@ export async function everythingFile(themeXml: string, opts: FixtureOptions = {}
     'xl/worksheets/sheet2.xml': LISTS,
     'xl/worksheets/sheet3.xml': REPORT,
     'xl/worksheets/_rels/sheet3.xml.rels': rels([['rId1', 'pivotTable', '../pivotTables/pivotTable1.xml']]),
-    'xl/chartsheets/sheet1.xml': `${H}<chartsheet xmlns="${M}" xmlns:r="${R}"><sheetViews><sheetView workbookViewId="0"/></sheetViews><drawing r:id="rId1"/></chartsheet>`,
+    'xl/chartsheets/sheet1.xml': `${H}<chartsheet xmlns="${M}" xmlns:r="${R}"><sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews><drawing r:id="rId1"/></chartsheet>`,
     'xl/chartsheets/_rels/sheet1.xml.rels': rels([['rId1', 'drawing', '../drawings/drawing2.xml']]),
     'xl/drawings/drawing1.xml': DRAWING,
     'xl/drawings/_rels/drawing1.xml.rels': rels([['rId1', 'image', '../media/image1.png'], ['rId2', 'chart', '../charts/chart1.xml'], ['rId3', 'diagramData', '../diagrams/data1.xml'], ['rId4', `${MS}/2014/relationships/chartEx`, '../charts/chartEx1.xml'], ['rId5', 'image', '../media/image2.emf']]),
     'xl/drawings/drawing2.xml': `${H}<xdr:wsDr xmlns:xdr="${XDR}" xmlns:a="${A}"><xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="100" cy="100"/>${frame(2, 'Chart 1', C, `<c:chart xmlns:c="${C}" xmlns:r="${R}" r:id="rId1"/>`)}<xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>`,
     'xl/drawings/_rels/drawing2.xml.rels': rels([['rId1', 'chart', '../charts/chart2.xml']]),
     'xl/drawings/vmlDrawing1.vml': VML,
-    'xl/drawings/vmlDrawing2.vml': VML.replace(/_x0000_s10/g, '_x0000_s20').replace('data="1"', 'data="2"').replace(/<v:shape id="_x0000_s2026"[\s\S]*<\/v:shape>/, ''),
+    'xl/drawings/vmlDrawing2.vml': VML.replace(/_x0000_s10/g, '_x0000_s20').replace('data="1"', 'data="2"').replace(/<v:shape id="_x0000_s2026"[\s\S]*<\/v:shape>/, '').replace(/id="(_x0000_s\d+)"/, 'id="LG" o:spid="$1"'),
     'xl/charts/chart1.xml': CHART,
     'xl/charts/_rels/chart1.xml.rels': rels([['rId1', `${MS}/2011/relationships/chartStyle`, 'style1.xml']]),
     'xl/charts/style1.xml': `<cs:chartStyle xmlns:cs="${MS}/drawing/2012/chartStyle" id="201"/>`,
@@ -234,7 +235,12 @@ export class Package {
       if (n.endsWith('.vml')) continue
       try { checkPrefixes(xml, (p) => out.push(`${n}: prefix ${p} is not declared`)) } catch (e) { out.push(`${n}: ${String(e)}`) }
       if (!this.bytes.has(n.replace(/([^/]*)$/, '_rels/$1.rels')) && /\sr:(?:id|embed)="[^"]+"/.test(xml)) out.push(`${n}: relationship id without relationships`)
-      if (/^xl\/worksheets\/sheet/.test(n)) out.push(...ordered(n, xml, SHEET_ORDER))
+      if (/^xl\/worksheets\/sheet/.test(n)) {
+        out.push(...ordered(n, xml, SHEET_ORDER))
+        for (const m of xml.matchAll(/<(x14:(?:conditionalFormattings|slicerList|dataValidations|sparklineGroups)|x15:timelineRefs)\b[^>]*\/>/g)) out.push(`${n}: empty <${m[1]}>`)
+        if (/<xm:f>[^<]*#REF!/.test(xml)) out.push(`${n}: extension refers to deleted cells`)
+        for (const m of xml.matchAll(/<c\b[^>]*t="e"[^>]*>(?:<f\b[^>]*>[^<]*<\/f>)?<v>([^<]*)/g)) if (fileError(m[1], true) === null) out.push(`${n}: error value ${m[1]}`)
+      }
       if (n === 'xl/workbook.xml') {
         out.push(...ordered(n, xml, WORKBOOK_ORDER))
         const sheets = [...xml.matchAll(/<sheet [^>]*>/g)].map((m) => parseEl(m[0]).attrs)
@@ -246,6 +252,10 @@ export class Package {
         if (new Set(ids).size !== ids.length) out.push(`${n}: duplicate drawing object ids ${ids}`)
       }
     }
+    // Two selected tabs open as a group: whatever is typed goes into both.
+    if ([...this.text].filter(([n, x]) => /^xl\/(?:work|chart)sheets\/sheet/.test(n) && /tabSelected="1"/.test(x)).length !== 1) out.push('not exactly one selected tab')
+    const legacy = [...this.text].filter(([n]) => n.endsWith('.vml')).flatMap(([, x]) => [...x.matchAll(/<v:shape\b[^>]*?\bid="_x0000_s(\d+)"/g)].map((k) => k[1]))
+    if (new Set(legacy).size !== legacy.length) out.push(`duplicate control or note ids ${legacy}`)
     const tables = [...this.text].filter(([n]) => /^xl\/tables\/table/.test(n)).map(([, x]) => sliceKids(x).open.attrs)
     for (const key of ['id', 'displayName']) if (new Set(tables.map((t) => t[key])).size !== tables.length) out.push(`duplicate table ${key}`)
     out.push(...this.styleProblems())
@@ -274,11 +284,15 @@ function resolve(from: string, target: string): string {
   for (const s of target.split('/')) { if (s === '..') parts.pop(); else if (s !== '.') parts.push(s) }
   return parts.join('/')
 }
+/** Lists that must have an entry. */
+const LISTS_WITH_ENTRIES = new Set(['protectedRanges', 'scenarios', 'customSheetViews', 'mergeCells', 'conditionalFormatting', 'dataValidations', 'hyperlinks', 'customProperties', 'cellWatches', 'ignoredErrors', 'smartTags', 'oleObjects', 'controls', 'tableParts', 'extLst', 'externalReferences', 'definedNames', 'customWorkbookViews', 'pivotCaches'])
 function ordered(name: string, xml: string, order: string[]): string[] {
   const cut = xml.replace(/<sheetData>[\s\S]*<\/sheetData>/, '<sheetData/>')
-  const tags = sliceKids(cut).kids.map((k) => (k.tag === 'AlternateContent' ? local(elementsOf(elementsOf(parseEl(k.xml))[0])[0].name) : k.tag))
+  const kids = sliceKids(cut).kids
+  const tags = kids.map((k) => (k.tag === 'AlternateContent' ? local(elementsOf(elementsOf(parseEl(k.xml))[0])[0].name) : k.tag))
   const out: string[] = []
   tags.forEach((t, i) => {
+    if (LISTS_WITH_ENTRIES.has(t) && !elementsOf(parseEl(kids[i].xml)).length) out.push(`${name}: empty <${t}>`)
     if (!order.includes(t)) out.push(`${name}: unexpected <${t}>`)
     if (i && order.indexOf(tags[i - 1]) > order.indexOf(t)) out.push(`${name}: <${t}> after <${tags[i - 1]}>`)
     if (i && tags[i - 1] === t && t !== 'conditionalFormatting') out.push(`${name}: <${t}> twice`)

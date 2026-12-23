@@ -36,8 +36,8 @@ export function sparklinesFromXml(sheetXml: string, resolveColor: ColorResolver)
       const f = elements(s.body, 'f')[0]?.body
       const sq = elements(s.body, 'sqref')[0]?.body
       const loc = sq ? parseRange(unescapeXml(sq).trim()) : null
-      if (!f || !loc) continue
-      sparklines.push({ location: loc.start, source: unescapeXml(f).trim().replace(/^=/, '') })
+      if (!loc) continue
+      sparklines.push({ location: loc.start, source: f ? unescapeXml(f).trim().replace(/^=/, '') : '#REF!' })
     }
     if (!sparklines.length) continue
     const group: SparklineGroup = {
@@ -103,7 +103,9 @@ export function sparklinesToXml(groups: SparklineGroup[] | undefined): string {
         return `<x14:${tag} rgb="${argb(c ?? (key === 'color' ? '#376092' : '#D00000'))}"/>`
       })
       colors.splice(2, 0, '<x14:colorAxis rgb="FF000000"/>')
-      const sparks = g.sparklines.map((s) => `<x14:sparkline><xm:f>${escapeXml(s.source)}</xm:f><xm:sqref>${formatRange({ start: s.location, end: s.location })}</xm:sqref></x14:sparkline>`).join('')
+      // Data that was deleted: Excel leaves the reference out, and calls a file with #REF! here damaged.
+      const data = (f: string) => (f.includes('#REF!') ? '' : `<xm:f>${escapeXml(f)}</xm:f>`)
+      const sparks = g.sparklines.map((s) => `<x14:sparkline>${data(s.source)}<xm:sqref>${formatRange({ start: s.location, end: s.location })}</xm:sqref></x14:sparkline>`).join('')
       return `<x14:sparklineGroup ${attrs.join(' ')}>${colors.join('')}<x14:sparklines>${sparks}</x14:sparklines></x14:sparklineGroup>`
     })
     .join('')

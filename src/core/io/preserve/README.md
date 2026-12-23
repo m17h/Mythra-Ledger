@@ -85,3 +85,16 @@ Known limits without a warning: formulas that refer to other workbooks keep thei
 not recalculated here; a duplicated sheet has no copies of its slicers and timelines; pictures inside
 groups are kept but not shown; what an opened file had already lost (its signature, say) is not
 remembered in a document recovered by AutoRecover.
+
+## Things Excel does not accept
+
+Found by opening saved files in Excel; `Package.problems()` checks for them. Add to it when you find
+another one.
+
+- Lists without entries (`<cellWatches/>`, `<x14:conditionalFormattings/>`), elements out of order,
+  a relationship id used twice.
+- Error values other than the classic ones in `<v>` (`../fileErrors.ts`): `#SPILL!` and `#CALC!`
+  formulas are written without a stored result.
+- `#REF!` in the source of a sparkline (the element is left out instead).
+- Accepted, but wrong: more than one tab with `tabSelected` (sheets open grouped), and control ids
+  used on two sheets (the control appears twice).

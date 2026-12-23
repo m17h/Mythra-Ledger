@@ -12,6 +12,7 @@ import { MAX_COLS, colToLetters, formatRange } from '../../model/address'
 import type { Cell } from '../../model/types'
 import { isError } from '../../model/types'
 import { escapeXml } from '../ooxml'
+import { fileError } from '../fileErrors'
 import { encodeXString } from '../strings'
 import type { LongStringCell } from '../longStrings'
 import type { NativeRow } from '../sheetWriter'
@@ -209,10 +210,10 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
       const s = xf ? ` s="${xf}"` : ''
       const vk = b.vkind[j]
       const isStr = vk === V_STR
-      const vText = vk === V_NUM ? String(b.num[j]) : vk === V_BOOL ? (b.num[j] ? '1' : '0') : vk === V_ERR ? strings[b.str[j]] : vk === V_NONFINITE ? '#NUM!' : isStr ? strings[b.str[j]] : null
+      const vText = vk === V_NUM ? String(b.num[j]) : vk === V_BOOL ? (b.num[j] ? '1' : '0') : vk === V_ERR ? fileError(strings[b.str[j]], (b.flags[j] & B_FORMULA) !== 0) : vk === V_NONFINITE ? '#NUM!' : isStr ? strings[b.str[j]] : null
       if (isStr && vText!.length > 32767) { longStringCount++; if (longStrings.length < 20) longStrings.push({ address: ref, length: vText!.length }) }
       if (b.flags[j] & B_FORMULA) {
-        const t = isStr ? 'str' : vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''
+        const t = vText === null ? '' : isStr ? 'str' : vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''
         const isArray = (b.flags[j] & B_ARRAY) !== 0
         const dyn = !isArray && ctx.dynamic.has(ref)
         if (dyn) hasDynamic = true

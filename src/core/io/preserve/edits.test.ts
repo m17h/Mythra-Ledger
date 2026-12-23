@@ -78,7 +78,7 @@ describe('preserved content follows structural edits', { timeout: 60_000 }, () =
     cmd.deleteRows(wb, id(wb, 'Data'), 1, 2) // rows 2-3: C3's note, B2 scenario cell
     const p = await saved(wb), data = p.sheet('Data')
     expect(data).toContain('protectedRange sqref="B2:B4"')
-    expect(data).not.toContain('<scenario ')
+    expect(data).not.toContain('<scenario')
     expect(data).toContain('<cellWatch r="C3"')
     expect(rowsOf(drawingOf(p, 'Data'), 'Back Shape')).toEqual([1, 2])
     expect(p.find(/pivotCacheDefinition1.xml$/)).toContain('ref="A1:B4"')
@@ -120,6 +120,13 @@ describe('preserved content follows structural edits', { timeout: 60_000 }, () =
     expect(drawingOf(p, 'Data')).toContain('name="Region"')
     expect(p.names(/pivotTables\/[^/]+\.xml$/)).toHaveLength(2)
     expect(p.names(/pivotCacheDefinition[^/]*\.xml$/)).toHaveLength(1)
+    // The copied check box has an id of its own, the same in all three places.
+    const shape = /shapeId="(\d+)"/.exec(p.sheet(copy.name))![1]
+    expect(p.sheet('Data')).toContain('shapeId="1025"')
+    expect(shape).not.toBe('1025')
+    expect(drawingOf(p, copy.name)).toContain(`id="${shape}" name="Check Box 1"`)
+    expect(drawingOf(p, copy.name)).toContain(`spid="_x0000_s${shape}"`)
+    expect(p.text.get(p.rels(p.sheetPart(copy.name)).find((r) => r.id === 'rIdCellarNotes')!.part!)).toContain(`id="_x0000_s${shape}"`)
     // Threads: own ids in the copy.
     const threads = p.names(/threadedComments\/[^/]+\.xml$/).map((n) => p.text.get(n)!)
     expect(threads).toHaveLength(2)
@@ -144,6 +151,23 @@ describe('preserved content follows structural edits', { timeout: 60_000 }, () =
     wb.undo(); wb.undo()
     expect(await saveLosses(wb)).toEqual([])
     expect((await saved(wb)).names(/pivotTables\/[^/]+\.xml$/)).toHaveLength(1)
+  })
+
+  it('keeps a bitmap that a picture shares with a shape', async () => {
+    const wb = await open({ edit: (f) => {
+      const d = f['xl/drawings/drawing1.xml'] as string, logo = /name="Logo"[\s\S]*?r:embed="([^"]+)"/.exec(d)![1]
+      f['xl/drawings/drawing1.xml'] = d.replace(/(name="Back Shape"[\s\S]*?<xdr:spPr>)/, `$1<a:blipFill xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><a:blip r:embed="${logo}"/><a:stretch/></a:blipFill>`)
+    } })
+    const p = await saved(wb), part = p.related(p.sheetPart('Data'), 'drawing')[0]
+    const id = /<a:blipFill[^>]*><a:blip r:embed="([^"]+)"/.exec(p.text.get(part)!)![1]
+    expect(p.rels(part).find((r) => r.id === id)?.part).toMatch(/media\/.*\.png$/)
+  })
+
+  it('keeps a chart sheet in its place when the sheet before it goes', async () => {
+    const wb = await open()
+    cmd.deleteSheet(wb, id(wb, 'Lists'))
+    const book = (await saved(wb)).text.get('xl/workbook.xml')!
+    expect([...book.matchAll(/<sheet [^>]*?name="([^"]*)"/g)].map((m) => m[1]).slice(0, 3)).toEqual(['Data', 'Chart1', 'Report'])
   })
 
   it('reports a PivotTable whose report was cut, and leaves its values', async () => {
