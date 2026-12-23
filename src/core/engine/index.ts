@@ -23,6 +23,7 @@ export { parseFormula, tryParse, FormulaSyntaxError, normalizeFunctionName } fro
 export type { Node as FormulaNode, StructSpec } from './parser'
 export { adjustFormulaText, translateFormulaText } from './adjust'
 export { numberToText, parseNumber } from './values'
+export { Substitution } from './whatif'
 export { functionArgs, argAt, type ArgInfo } from './functionDocs'
 
 export { setLoadHint, takeLoadHint, addLoadFormulaGroupHint, type LoadHint } from './loadhints'
@@ -58,6 +59,7 @@ let fnCache: FunctionInfo[] | null = null
 export function listFunctions(): FunctionInfo[] {
   if (!fnCache) {
     fnCache = allFunctions()
+      .filter((d) => d.name !== 'TABLE') // nobody types it: What-If Analysis > Data Table makes it
       .map((d) => ({
         name: d.name,
         signature: d.signature,

@@ -568,7 +568,8 @@ export interface DefinedName {
 export interface WorkbookProps {
   title?: string
   author?: string
-  calcMode: 'automatic' | 'manual'
+  /** `autoNoTable`: automatic except for data tables (they wait for F9). */
+  calcMode: 'automatic' | 'autoNoTable' | 'manual'
   iterativeCalc?: { enabled: boolean; maxIterations: number; maxChange: number }
   /** Default font for the workbook. With `scheme`, `name` is that font of the theme and changes with it. */
   defaultFont: { name: string; size: number; scheme?: 'minor' | 'major'; color?: string }

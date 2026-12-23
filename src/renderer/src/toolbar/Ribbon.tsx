@@ -306,7 +306,7 @@ function FormulasTab(): React.JSX.Element {
         <WatchButton />
       </RGroup>
       <RGroup label="Calculation" icon={Calculator} compact>
-        <RDropdown icon={Calculator} label={`Calculation: ${calcMode === 'manual' ? 'Manual' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: calcMode !== 'manual' }), m('Manual', 'formulas.calcMode', 'manual', { checked: calcMode === 'manual' })]} />
+        <RDropdown icon={Calculator} label={`Calculation: ${calcMode === 'manual' ? 'Manual' : calcMode === 'autoNoTable' ? 'No Tables' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: calcMode === 'automatic' }), m('Automatic Except for Data Tables', 'formulas.calcMode', 'autoNoTable', { checked: calcMode === 'autoNoTable' }), m('Manual', 'formulas.calcMode', 'manual', { checked: calcMode === 'manual' })]} />
         <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" large />
       </RGroup>
     </>

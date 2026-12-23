@@ -27,14 +27,16 @@ import { assertBandKeepsPivots } from './pivotGuard'
 import { renamePivotCell } from './pivotActions'
 import { isModern, pivotAt } from '../pivot/getPivotData'
 import { isDateFormat } from './fill'
-import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, rangeInside } from './arrays'
+import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, partOfArrayAt, rangeInside } from './arrays'
 import { shiftBreaks } from './print'
 import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations } from './sparklines'
 import { serialToParts } from '../model/dates'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
 import { adjustSheetState, moveWatches } from './sheetState'
+import { assertDataTablesStay } from './dataTable'
 import { captureFormats, captureValidations, type ClipRule } from './rangeRules'
+import { isTableFormula, tableBox, TYPED_TABLE } from '../model/dataTable'
 
 export { parseInput } from './input'
 export * from './pivot'
@@ -55,6 +57,7 @@ export * from './goToSpecial'
 export * from './watches'
 export * from './richText'
 export * from './cellStyles'
+export * from './dataTable'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -123,6 +126,8 @@ function writeInput(wb: Workbook, sheetId: string, row: number, col: number, inp
   }
   if (!data.styleId) delete data.styleId
   if (data.formula === undefined) delete data.formula
+  // TABLE is only made by the Data Table command (Excel: "That function isn't valid.").
+  else if (isTableFormula(data.formula)) throw new Error(TYPED_TABLE)
   wb.setCell(sheetId, row, col, data)
 }
 
@@ -823,7 +828,7 @@ function assertBandKeepsArrays(sheet: Sheet, axis: 'row' | 'col', at: number, co
     const s = ar.start[axis]
     const e = ar.end[axis]
     const cuts = insert ? at > s && at <= e : at <= e && last >= s && (s < at || e > last)
-    if (cuts) throw new Error("You can't change part of an array.")
+    if (cuts) throw partOfArrayAt(sheet, ar)
   }
 }
 
@@ -1085,8 +1090,11 @@ export interface ClipboardNote {
   link?: Hyperlink
 }
 
-/** `lines`: copy only these rows / columns of the range (ascending); they land next to each other. */
-export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress, lines?: { rows?: number[]; cols?: number[] }): ClipboardData {
+/**
+ * `lines`: copy only these rows / columns of the range (ascending); they land next to each other.
+ * The results of a data table are copied as values, as in Excel; `toMove` keeps its formula.
+ */
+export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress, lines?: { rows?: number[]; cols?: number[] }, toMove = false): ClipboardData {
   const sheet = wb.getSheet(sheetId)!
   const size = rangeSize(range)
   const rowsOnly = lines?.rows && lines.rows.length < size.rows ? lines.rows : undefined
@@ -1104,8 +1112,9 @@ export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress
       if (!c) row.push(null)
       else {
         // The effective format (own, else row / column style): a paste reproduces how the cell looks.
-        const cc: ClipboardCell = { value: c.value, formula: c.formula, styleId: sheet.styleIdAt(r, col) || undefined }
-        if (c.arrayRange) cc.arrayRange = structuredClone(c.arrayRange)
+        const formula = !toMove && tableBox(c) ? undefined : c.formula
+        const cc: ClipboardCell = { value: c.value, formula, styleId: sheet.styleIdAt(r, col) || undefined }
+        if (c.arrayRange && formula !== undefined) cc.arrayRange = structuredClone(c.arrayRange)
         row.push(cc)
       }
     }
@@ -1317,7 +1326,7 @@ const shiftRange = (r: RangeAddress, dRow: number, dCol: number): RangeAddress =
 
 /** Cut + paste: moves cells and rewrites references that pointed at them. */
 export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress, toSheetId: string, toTopLeft: CellAddress, opts?: CmdOpts): void {
-  const clip = snapshotRange(wb, fromSheetId, from)
+  const clip = snapshotRange(wb, fromSheetId, from, undefined, true)
   const dRow = toTopLeft.row - from.start.row
   const dCol = toTopLeft.col - from.start.col
   if (dRow === 0 && dCol === 0 && fromSheetId === toSheetId) return
@@ -1328,6 +1337,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   assertWholeArrays(wb.getSheet(fromSheetId)!, from)
   assertWholeArrays(wb.getSheet(toSheetId)!, dest, fromSheetId === toSheetId ? from : undefined)
   assertTablesMovable(wb, fromSheetId, from, toSheetId, dest)
+  if (fromSheetId !== toSheetId) assertDataTablesStay(wb, fromSheetId, from)
   const notes = collectKeyed(wb.getSheet(fromSheetId)!, from)
   wb.transact(opts?.label ?? 'Move cells', () => {
     const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []

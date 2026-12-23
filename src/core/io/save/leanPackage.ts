@@ -16,6 +16,7 @@
  * preserve/save.ts, before the signatures are taken.
  */
 import JSZip from 'jszip'
+import { calcModeToFile } from '../../model/dataTable'
 import type { Workbook } from '../../model/workbook'
 import type { Sheet } from '../../model/sheet'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule, ImageDef, SheetProps } from '../../model/types'
@@ -439,7 +440,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     { id: '', name: sidecarName, state: 'veryHidden', rid: SIDECAR_REL(n) }
   ]
   const it = wb.props.iterativeCalc
-  const calc = `<calcPr calcId="171027" calcMode="${wb.props.calcMode === 'manual' ? 'manual' : 'auto'}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
+  const calc = `<calcPr calcId="171027" calcMode="${calcModeToFile(wb.props.calcMode)}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
   const allNames = names + builtins + advancedFilterNames(wb)
   let wbRels: { id: string; type: string; target: string; external?: boolean }[] = [
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },

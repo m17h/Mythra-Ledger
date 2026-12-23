@@ -4,7 +4,7 @@ import type { Sheet } from '../model/sheet'
 import type { CellData, CellValue, SortKey } from '../model/types'
 import { toCellData, type Workbook } from '../model/workbook'
 import { findTable, tableAutoFilter } from '../model/tables'
-import { rangeInside } from './arrays'
+import { partOfArrayAt, rangeInside } from './arrays'
 import { assertNoPivots } from './pivotGuard'
 import { applyAutoFilter } from './filter'
 import { iconMatches, LookReader, sameColor } from './filterCriteria'
@@ -31,7 +31,7 @@ export function assertSortKeepsArrays(sheet: Sheet, body: RangeAddress, perm: Ar
     if (!rangesIntersect(ar, body)) continue
     let moves = !rangeInside(ar, body)
     for (let r = ar.start[axis]; !moves && r <= ar.end[axis]; r++) moves = perm[r - top] !== r - top
-    if (moves) throw new Error("You can't change part of an array.")
+    if (moves) throw partOfArrayAt(sheet, ar)
   }
 }
 

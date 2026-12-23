@@ -3,10 +3,18 @@
  * content-changing commands (typing, clearing, filling, paste, cut / move).
  */
 import { cellKey, type RangeAddress } from '../model/address'
+import { tableBox } from '../model/dataTable'
 import type { Sheet } from '../model/sheet'
+import type { Cell } from '../model/types'
 import { assertPivotsWhole } from './pivotGuard'
 
 export const PART_OF_ARRAY = "You can't change part of an array."
+export const PART_OF_TABLE = "You can't change part of a data table."
+
+/** The refusal for an array formula, given one of its cells. */
+export const partOfArray = (cell: Pick<Cell, 'formula' | 'arrayRange'> | undefined): Error => new Error(tableBox(cell) ? PART_OF_TABLE : PART_OF_ARRAY)
+/** The same for a box from `sheet.arrayRanges()`. */
+export const partOfArrayAt = (sheet: Sheet, box: RangeAddress): Error => partOfArray(sheet.cells.peek(cellKey(box.start.row, box.start.col)))
 
 export const rangeInside = (a: RangeAddress, b: RangeAddress) =>
   a.start.row >= b.start.row && a.end.row <= b.end.row && a.start.col >= b.start.col && a.end.col <= b.end.col
@@ -21,7 +29,7 @@ export function assertWholeArrays(sheet: Sheet, range: RangeAddress, moving?: Ra
   assertPivotsWhole(sheet, range, moving)
   for (const [, cell] of sheet.cellsInRange(range)) {
     const ar = cell.arrayRange
-    if (ar && !rangeInside(ar, range) && !(moving && rangeInside(ar, moving))) throw new Error(PART_OF_ARRAY)
+    if (ar && !rangeInside(ar, range) && !(moving && rangeInside(ar, moving))) throw partOfArray(cell)
   }
 }
 
@@ -33,9 +41,9 @@ export function assertWholeArrays(sheet: Sheet, range: RangeAddress, moving?: Ra
 export function assertCellEditable(sheet: Sheet, row: number, col: number): void {
   if (sheet.props.pivots?.length) assertPivotsWhole(sheet, { start: { row, col }, end: { row, col } })
   // (peek: a read, never turns a typed value cell into an object)
-  const ar = sheet.cells.peek(cellKey(row, col))?.arrayRange
+  const cell = sheet.cells.peek(cellKey(row, col)), ar = cell?.arrayRange
   if (!ar) return
-  if (ar.start.row !== ar.end.row || ar.start.col !== ar.end.col) throw new Error(PART_OF_ARRAY)
+  if (ar.start.row !== ar.end.row || ar.start.col !== ar.end.col) throw partOfArray(cell)
 }
 
 /**
@@ -49,6 +57,6 @@ export function assertWholeArraysWhere(sheet: Sheet, bbox: RangeAddress, changes
     if (!ar || !changes(at.row, at.col)) continue
     const r1 = Math.min(ar.start.row, ar.end.row), r2 = Math.max(ar.start.row, ar.end.row)
     const c1 = Math.min(ar.start.col, ar.end.col), c2 = Math.max(ar.start.col, ar.end.col)
-    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (!changes(r, c)) throw new Error(PART_OF_ARRAY)
+    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (!changes(r, c)) throw partOfArray(cell)
   }
 }

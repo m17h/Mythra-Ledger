@@ -57,7 +57,7 @@ function InfoPage(): React.JSX.Element {
           </section>
           <section className="bs-card">
             <h3>Calculation</h3>
-            <p>Formulas recalculate {wb.props.calcMode === 'manual' ? 'only when you press F9 (manual)' : 'automatically'}.</p>
+            <p>Formulas recalculate {wb.props.calcMode === 'manual' ? 'only when you press F9 (manual)' : wb.props.calcMode === 'autoNoTable' ? 'automatically, except for data tables (F9 calculates them)' : 'automatically'}.</p>
           </section>
         </div>
         <aside className="bs-props">

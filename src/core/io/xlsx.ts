@@ -5,9 +5,10 @@ import JSZip from 'jszip'
 import { Workbook, newId } from '../model/workbook'
 import { Sheet } from '../model/sheet'
 import { MAX_COLS, cellKey, keyToAddress, formatAddress, formatRange, parseRange, iterateRange, parseAddress, type RangeAddress } from '../model/address'
+import { applyFileTables, calcModeFromFile, calcModeToFile, tableFromFile, tableToFile, type FileTable } from '../model/dataTable'
 import { jsDateToSerial } from '../model/dates'
 import { BUILTIN_FORMATS } from '../format'
-import { isError, type CellValue, type CellStyle, type ConditionalFormatRule, type RowColGroup, type SheetProps } from '../model/types'
+import { isError, type CellValue, type ErrorCode, type CellStyle, type ConditionalFormatRule, type RowColGroup, type SheetProps } from '../model/types'
 import { openXml, unprefixMain, forExcelJS, elements, escapeXml, unescapeXml, attributes } from './ooxml'
 import { fileError } from './fileErrors'
 import { encodeXString, decodeXString, splitString } from './strings'
@@ -474,6 +475,20 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
           if (!cell || (cell.value === null && cell.formula === undefined)) wb.setCell(sheet.id, at.row, at.col, { ...cell, value: '' })
         }
       }
+      if (rawXml.includes('"dataTable"')) {
+        const tables: FileTable[] = []
+        for (const [ref, raw] of (rawIndex ??= indexRaw())) {
+          const f = raw.body.includes('"dataTable"') ? elements(raw.body, 'f')[0]?.attrs : undefined
+          const formula = f?.t === 'dataTable' ? tableFromFile(f) : null, at = formula && parseAddress(ref)
+          if (!formula || !at) continue
+          tables.push({ ref: f!.ref, formula })
+          // (ExcelJS keeps no result for this kind of formula)
+          const v = decodeText(elements(raw.body, 'v')[0]?.body ?? ''), t = attributes(raw.a).t
+          const value: CellValue = t === 'str' ? decodeXString(v) : v === '' ? null : t === 'b' ? v !== '0' : t === 'e' ? { type: 'error', code: v as ErrorCode } : Number(v)
+          wb.setCell(sheet.id, at.row, at.col, { ...sheet.getCell(at.row, at.col), formula: undefined, value })
+        }
+        applyFileTables(tables, sheet)
+      }
       for (const n of notes.get(ws.name) ?? []) wb.setComment(sheet.id, n.row, n.col, { text: n.text, author: n.author })
       // Formatting ExcelJS cannot express, by the original cellXfs index.
       const native = ctx.nativeStyles
@@ -541,7 +556,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   const pivotMarks = new Map<string, string>()
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
-    wb.setWorkbookProps({ ...wb.props, title: x.title || undefined, author: x.creator || undefined, defaultFont: base.font, ...(sameTheme(base.theme, DEFAULT_THEME) ? {} : { theme: base.theme }), ...(cellStyles.length ? { cellStyles } : {}), calcMode: calc.calcMode === 'manual' ? 'manual' : 'automatic', ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
+    wb.setWorkbookProps({ ...wb.props, title: x.title || undefined, author: x.creator || undefined, defaultFont: base.font, ...(sameTheme(base.theme, DEFAULT_THEME) ? {} : { theme: base.theme }), ...(cellStyles.length ? { cellStyles } : {}), calcMode: calcModeFromFile(calc.calcMode), ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
     for (const ws of x.worksheets as Xml[]) {
       if (meta && ws.state === 'veryHidden' && ws.getCell('A1').value === META_MARKER) continue
       const extra = meta?.sheets[ws.name]
@@ -770,7 +785,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     return st
   }
   x.creator = wb.props.author ?? 'Mythra Ledger'; x.title = wb.props.title ?? ''
-  x.calcProperties = { calcMode: wb.props.calcMode === 'automatic' ? 'auto' : 'manual', fullCalcOnLoad: wb.props.calcMode !== 'manual', ...(wb.props.iterativeCalc ? { iterate: wb.props.iterativeCalc.enabled, iterateCount: wb.props.iterativeCalc.maxIterations, iterateDelta: wb.props.iterativeCalc.maxChange } : {}) }
+  x.calcProperties = { calcMode: calcModeToFile(wb.props.calcMode), fullCalcOnLoad: wb.props.calcMode !== 'manual', ...(wb.props.iterativeCalc ? { iterate: wb.props.iterativeCalc.enabled, iterateCount: wb.props.iterativeCalc.maxIterations, iterateDelta: wb.props.iterativeCalc.maxChange } : {}) }
   const bigSheets = new Map<Sheet, CellSnapshot>()
   const imageZOf = new Map<Sheet, (number | undefined)[]>()
   const chartCounter = { chart: 0, drawing: 100 }
@@ -898,7 +913,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   // the special `$&` replacement pattern, which would splice in the matched XML.
   if (nativeNames || builtins) bookXml = bookXml.replace(/<calcPr\b|<\/workbook>/, m => `<definedNames>${nativeNames}${builtins}</definedNames>${m}`)
   const iteration = wb.props.iterativeCalc
-  bookXml = bookXml.replace(/<calcPr\b[^>]*\/>/, `<calcPr calcId="171027" calcMode="${wb.props.calcMode === 'manual' ? 'manual' : 'auto'}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${iteration ? ` iterate="${iteration.enabled ? 1 : 0}" iterateCount="${iteration.maxIterations}" iterateDelta="${iteration.maxChange}"` : ''}/>`)
+  bookXml = bookXml.replace(/<calcPr\b[^>]*\/>/, `<calcPr calcId="171027" calcMode="${calcModeToFile(wb.props.calcMode)}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${iteration ? ` iterate="${iteration.enabled ? 1 : 0}" iterateCount="${iteration.maxIterations}" iterateDelta="${iteration.maxChange}"` : ''}/>`)
   output.zip.file('xl/workbook.xml', bookXml)
   for (const entry of output.sheets) {
     const sheet = wb.getSheetByName(entry.name)
@@ -967,6 +982,15 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       const range = dynamicRanges[address] ?? address
       const formula = body.replace(/<f\b[^>]*>/, `<f t="array" ref="${escapeXml(range)}" aca="1">`)
       return `<c${attrs} cm="1">${formula}</c>`
+    })
+    const tableCells = new Map<string, string>()
+    if (!snap && !isHost) for (const [key, cell] of sheet.cells) {
+      const at = cell.arrayRange && cell.formula ? formatAddress(keyToAddress(key)) : '', f = at && tableToFile(cell.formula!, formatRange(cell.arrayRange!), at)
+      if (at && f !== undefined) tableCells.set(at, f)
+    }
+    if (tableCells.size) xml = xml.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>/g, (cellXml, attrs, body) => {
+      const f = tableCells.get(/\br="([^"]+)"/.exec(attrs)?.[1] ?? '')
+      return f === undefined ? cellXml : `<c${attrs}>${body.replace(/<f\b[^>]*>[\s\S]*?<\/f>/, f)}</c>`
     })
     const { autoFilter: filter, sortState } = filterXml.get(sheet)!
     if (filter) {

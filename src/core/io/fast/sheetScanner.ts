@@ -9,6 +9,7 @@
  */
 import { fromFileFormula } from '../../engine/fileformat'
 import { translateFormulaText } from '../../engine/adjust'
+import { tableFromFile, type FileTable } from '../../model/dataTable'
 import { decodeText, findClose, hasRuns, runText, tagAttributes } from './xmlText'
 import { decodeXString } from '../strings'
 
@@ -150,6 +151,8 @@ export class SheetScanner {
   readonly dynamic: { address: string; ref?: string }[] = []
   /** Shared-formula masters (`<f t="shared" ref=…>`): anchor, ref range and model formula. */
   readonly sharedMasters: { row: number; col: number; ref: string; formula: string }[] = []
+  /** Data tables (`<f t="dataTable">`): their cells come through as values. */
+  readonly tables: FileTable[] = []
   readonly counters: ScanCounters = { cells: 0, rows: 0, formulas: 0, shared: 0, uncached: 0 }
   private firstRows: number
   private blockRows: number
@@ -363,6 +366,10 @@ export class SheetScanner {
     let isFormula = false
     if (fAttrs) {
       const shareType = fAttrs.t
+      if (shareType === 'dataTable') {
+        const table = tableFromFile(fAttrs)
+        if (table) this.tables.push({ ref: fAttrs.ref, formula: table })
+      }
       const address = letters(col) + (row + 1)
       let formula: string | undefined = fText || undefined
       if (shareType === 'shared' && fAttrs.si !== undefined) {

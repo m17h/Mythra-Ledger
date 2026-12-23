@@ -8,7 +8,7 @@ import type { Cell, CellData, CellValue, ConditionalFormat } from '../model/type
 import { tableAutoFilter, tableDataRange } from '../model/tables'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
-import { assertWholeArrays } from './arrays'
+import { assertWholeArrays, partOfArray } from './arrays'
 import { clearRange, clipAddress, pasteRange, snapshotRange, type ClipboardCell, type ClipboardData, type CmdOpts, type PasteMode } from './index'
 import { pasteFormats, pasteValidations, type ClipRule, type PasteTiles } from './rangeRules'
 
@@ -191,7 +191,7 @@ function pasteCells(wb: Workbook, sheet: Sheet, clip: ClipboardData, t: PasteTil
     const formula = content ? content.formula : existing?.formula
     if (formula !== undefined) data.formula = formula
     if (!content && existing?.arrayRange) data.arrayRange = existing.arrayRange
-    if (content && op !== 'none' && existing?.arrayRange && rangeSize(existing.arrayRange).rows * rangeSize(existing.arrayRange).cols > 1) throw new Error("You can't change part of an array.")
+    if (content && op !== 'none' && existing?.arrayRange && rangeSize(existing.arrayRange).rows * rangeSize(existing.arrayRange).cols > 1) throw partOfArray(existing)
     if (styleId) data.styleId = styleId
     if (!existing && data.value === null && data.formula === undefined && !styleId) continue
     wb.setCell(sheet.id, row, col, data.value === null && data.formula === undefined && !styleId ? undefined : data)
