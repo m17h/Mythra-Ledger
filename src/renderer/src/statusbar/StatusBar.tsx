@@ -10,6 +10,8 @@ import { useUi } from '../state/ui'
 import { run } from '../commands/registry'
 import { setZoom } from '../commands/actions'
 import { canPoint } from '../editing/session'
+import { cellRefText, useAudit } from '../audit/state'
+import '../audit/audit.css'
 import { useSelectionStats } from './selectionStats'
 
 export function StatusBar(): React.JSX.Element {
@@ -34,6 +36,7 @@ export function StatusBar(): React.JSX.Element {
       {painter && <span className="status-hint">Format Painter: click a cell to apply formatting</span>}
       {status && <span className="status-hint">{status}</span>}
       {protectedSheet && <span className="status-hint">Protected</span>}
+      <CircularHint />
       {manual && <span className="status-hint">Manual calculation</span>}
       <span className="status-spacer" />
       {multiple && <SelectionSummary fmt={fmt} />}
@@ -59,6 +62,15 @@ export function StatusBar(): React.JSX.Element {
       </div>
     </div>
   )
+}
+
+/** Excel's hint while there are circular references; a click goes to the cell. */
+function CircularHint(): React.JSX.Element | null {
+  const list = useAudit((s) => s.circular)
+  const sheetId = useDoc((s) => s.activeSheetId)
+  const first = list.find((c) => c.sheetId === sheetId) ?? list[0]
+  if (!first) return null
+  return <button className="status-circular" title="Go to the circular reference" onClick={() => run('formulas.circular', first)}>Circular References: {cellRefText(first)}</button>
 }
 
 /** Only the statistics need a document-revision subscription; chrome does not. */

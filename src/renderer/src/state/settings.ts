@@ -4,6 +4,9 @@
  * Mirrors Quill's settings (theme, Quick Access Toolbar, Reduce animations).
  */
 import { create } from 'zustand'
+import { DEFAULT_ERROR_RULES } from '@core/commands/errorCheck'
+
+export type ErrorRuleSettings = Record<keyof typeof DEFAULT_ERROR_RULES, boolean>
 
 export type Theme = 'light' | 'dark' | 'system'
 
@@ -30,6 +33,12 @@ export interface Settings {
   tableAutoFill: boolean
   /** Pointing at a table while writing a formula inserts Table1[Column] instead of A1 references. */
   tableNamesInFormulas: boolean
+  /** Look for errors in the background: green triangles in the cells' corners. */
+  errorChecking: boolean
+  /** What counts as an error (Formulas > Error Checking > Options). */
+  errorRules: ErrorRuleSettings
+  /** Offer paste options beside pasted cells. */
+  showPasteOptions: boolean
   /** Experimental: run the document (workbook, engine, undo) in a background thread. Applies to new windows. */
   docHost: boolean
 }
@@ -39,13 +48,21 @@ export const DEFAULT_QAT = ['file.new', 'file.open', 'file.save', 'edit.undo', '
 export const DEFAULTS: Settings = {
   showGridlines: true, reduceMotion: false, theme: 'light', qat: DEFAULT_QAT, autoRecover: true, autoRecoverMinutes: 2,
   spellIgnoreUppercase: true, spellIgnoreNumbers: true, spellIgnoreInternet: true, docHost: false,
-  tableAutoExpand: true, tableAutoFill: true, tableNamesInFormulas: true
+  tableAutoExpand: true, tableAutoFill: true, tableNamesInFormulas: true,
+  errorChecking: true, errorRules: { ...DEFAULT_ERROR_RULES }, showPasteOptions: true
 }
 
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d)
 export const clampMinutes = (v: unknown): number => {
   const n = Math.round(Number(v))
   return Number.isFinite(n) ? Math.min(120, Math.max(1, n)) : DEFAULTS.autoRecoverMinutes
+}
+
+function loadRules(raw: unknown): ErrorRuleSettings {
+  const given = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const out = { ...DEFAULT_ERROR_RULES } as ErrorRuleSettings
+  for (const k of Object.keys(out) as (keyof ErrorRuleSettings)[]) out[k] = bool(given[k], out[k])
+  return out
 }
 
 export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): Settings {
@@ -65,7 +82,10 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = glo
       docHost: bool(raw.docHost, DEFAULTS.docHost),
       tableAutoExpand: bool(raw.tableAutoExpand, DEFAULTS.tableAutoExpand),
       tableAutoFill: bool(raw.tableAutoFill, DEFAULTS.tableAutoFill),
-      tableNamesInFormulas: bool(raw.tableNamesInFormulas, DEFAULTS.tableNamesInFormulas)
+      tableNamesInFormulas: bool(raw.tableNamesInFormulas, DEFAULTS.tableNamesInFormulas),
+      errorChecking: bool(raw.errorChecking, DEFAULTS.errorChecking),
+      errorRules: loadRules(raw.errorRules),
+      showPasteOptions: bool(raw.showPasteOptions, DEFAULTS.showPasteOptions)
     }
   } catch {
     return { ...DEFAULTS }

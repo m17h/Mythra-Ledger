@@ -21,6 +21,8 @@ function pasteItems(): MenuItem[] {
     { label: 'Paste Formulas', command: 'edit.pasteFormulas', disabled: !hasClip },
     { label: 'Paste Formatting', command: 'edit.pasteFormats', disabled: !hasClip },
     { label: 'Transpose', command: 'edit.pasteTranspose' },
+    { label: 'Paste Link', command: 'edit.pasteAs', arg: { link: true }, disabled: !hasClip },
+    { label: 'Keep Source Column Widths', command: 'edit.pasteAs', arg: { mode: 'allAndColumnWidths' }, disabled: !hasClip },
     { label: 'Paste Special…', command: 'edit.pasteSpecial', shortcut: 'Mod+Alt+V' }
   ]
 }
@@ -46,7 +48,12 @@ export function cellMenu(): MenuItem[] {
       submenu: [
         { label: filter.on ? 'Remove Filter' : 'Add Filter', command: 'data.filter' },
         { label: 'Reapply', command: 'data.reapplyFilter', disabled: !filter.active },
-        { label: 'Clear Filter', command: 'data.clearFilter', disabled: !filter.active }
+        { label: 'Clear Filter', command: 'data.clearFilter', disabled: !filter.active },
+        sep,
+        { label: "Filter by Selected Cell's Value", command: 'data.filterBySelected', arg: 'value' },
+        { label: "Filter by Selected Cell's Color", command: 'data.filterBySelected', arg: 'cell' },
+        { label: "Filter by Selected Cell's Font Color", command: 'data.filterBySelected', arg: 'font' },
+        { label: "Filter by Selected Cell's Icon", command: 'data.filterBySelected', arg: 'icon' }
       ]
     },
     {
@@ -54,6 +61,9 @@ export function cellMenu(): MenuItem[] {
       submenu: [
         { label: 'Sort A to Z', command: 'data.sortAsc' },
         { label: 'Sort Z to A', command: 'data.sortDesc' },
+        { label: 'Put Selected Cell Color On Top', command: 'data.sortBySelected', arg: 'cellColor' },
+        { label: 'Put Selected Font Color On Top', command: 'data.sortBySelected', arg: 'fontColor' },
+        { label: 'Put Selected Formatting Icon On Top', command: 'data.sortBySelected', arg: 'icon' },
         { label: 'Custom Sort…', command: 'data.sortCustom' }
       ]
     },
@@ -64,7 +74,7 @@ export function cellMenu(): MenuItem[] {
     sep,
     { label: 'Format Cells…', command: 'format.cells', shortcut: 'Mod+1' },
     { label: 'Pick From Drop-down List…', command: 'data.validation' },
-    { label: 'Define Name…', command: 'formulas.names' },
+    { label: 'Define Name…', command: 'formulas.defineName' },
     hasLink ? { label: 'Edit Link…', command: 'insert.hyperlink' } : { label: 'Link', command: 'insert.hyperlink', shortcut: 'Mod+K' },
     ...(hasLink ? [{ label: 'Open Hyperlink', command: 'edit.openLink' }, { label: 'Remove Hyperlink', command: 'edit.clearHyperlinks' }] : []),
     sep,

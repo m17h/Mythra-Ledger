@@ -61,6 +61,13 @@ export type DialogState =
   | { type: 'group'; ungroup: boolean }
   | { type: 'outlineSettings' }
   | { type: 'subtotal' }
+  | { type: 'errorChecking' }
+  | { type: 'evaluateFormula' }
+  | { type: 'goToSpecial' }
+  | { type: 'defineName'; edit?: { name: string; scopeSheetId?: string } }
+  | { type: 'createNames' }
+  | { type: 'pasteName' }
+  | { type: 'advancedFilter' }
   | { type: 'pivotCreate'; pivotId?: string }
   | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number }
 

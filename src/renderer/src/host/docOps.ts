@@ -480,14 +480,6 @@ export const DOC_QUERIES: Record<string, (ctx: OpContext, arg: unknown) => unkno
     for (let c = a.c1; c <= a.c2; c++) out.push(sheet.getValue(a.row, c))
     return out
   },
-  sortSetup: ({ wb, sheet, selection }) => {
-    const table = tableAt(sheet, selection.active.row, selection.active.col)
-    const region = table ? tableAutoFilter(table).range : dataRegionOf(sheet, selection)
-    if (!region) return { region: null, header: false, headers: [] }
-    const headers: CellValue[] = []
-    for (let c = region.start.col; c <= region.end.col; c++) headers.push(sheet.getValue(region.start.row, c))
-    return { region, header: table ? table.headerRow : guessHeader(wb, sheet, region), headers }
-  },
   chartData: ({ wb, sheetId }, arg) => {
     const a = arg as { sheetId?: string; chart: ChartDef }
     return resolveChartData(wb, a.sheetId ?? sheetId, a.chart)

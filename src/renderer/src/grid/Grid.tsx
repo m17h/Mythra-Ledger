@@ -33,6 +33,10 @@ import { autofitColumns, autofitRows } from './autofit'
 import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus'
 import { CellEditor } from '../editing/CellEditor'
 import { GridOverlays } from './GridOverlays'
+import { AuditLayer } from '../audit/AuditLayer'
+import { useAudit } from '../audit/state'
+import { arrowAt, DARK_COLORS, drawAudit, layoutArrows, LIGHT_COLORS } from '../audit/draw'
+import { followArrow } from '../audit/auditActions'
 import { TotalsButton } from '../tables/TableTab'
 import { structuredRefs, withStructured } from '../tables/structuredEdit'
 import { growTables } from '../tables/growTables'
@@ -238,6 +242,9 @@ export function Grid(): React.JSX.Element {
         editing: !!e,
         activeRange
       })
+      const audit = useAudit.getState()
+      const marks = audit.marks.sheetId === st.sheet.id ? audit.marks.items : []
+      if (marks.length || audit.arrows.length) drawAudit(ctx, vp, marks, layoutArrows(vp, st.sheet.id, audit.arrows), document.documentElement.dataset.theme === 'dark' ? DARK_COLORS : LIGHT_COLORS)
       // Headers depend on selection, cells do not. Share the cheap overlay layer rather than
       // allocating another full-DPR canvas or repainting text on every selection movement.
       drawHeaders(ctx, { vp, theme, selection: st.selection })
@@ -266,7 +273,9 @@ export function Grid(): React.JSX.Element {
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     // View › Page Break Preview toggles the dashed page-break lines.
     const off = useUi.subscribe((s, prev) => { if (s.showPageBreaks !== prev.showPageBreaks) invalidate() })
-    return () => { mo.disconnect(); off() }
+    // Tracer arrows and error triangles.
+    const offAudit = useAudit.subscribe((s, prev) => { if (s.arrows !== prev.arrows || s.marks !== prev.marks) invalidate(false) })
+    return () => { mo.disconnect(); off(); offAudit() }
   }, [invalidate])
 
   // canvas sizing
@@ -667,6 +676,7 @@ export function Grid(): React.JSX.Element {
       if (!useUi.getState().editing && fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) c = 'crosshair'
       else if (!useUi.getState().editing && sel.ranges.length === 1 && onSelectionBorder(vp, sel.ranges[0], x, y)) c = 'move'
       else if (ctrl && sheet.hyperlinks.has(hit.row * MAX_COLS + hit.col)) c = 'pointer'
+      else if (useAudit.getState().arrows.length && arrowAt(layoutArrows(vp, sheet.id, useAudit.getState().arrows), x, y)) c = 'pointer'
       else {
         if (filterButtonsAt(sheet, hit.row, hit.col)) {
           const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
@@ -790,6 +800,8 @@ export function Grid(): React.JSX.Element {
       return
     }
     if (hit.zone !== 'cell') return
+    const arrow = arrowAt(layoutArrows(vp, sheet.id, useAudit.getState().arrows), x, y)
+    if (arrow) return followArrow(arrow, x, y, sheet.id, e.clientX, e.clientY)
     const sel = st.selection
     const fh = fillHandleRect(vp, sel)
     if (fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) {
@@ -988,6 +1000,7 @@ export function Grid(): React.JSX.Element {
         {editing && editing.sheetId === sheet.id && <CellEditor />}
         <ObjectLayer />
         <GridOverlays />
+        <AuditLayer />
         <TotalsButton />
         <ResizeTip setter={resizeTip} />
         <Exit>{hoverTip && (

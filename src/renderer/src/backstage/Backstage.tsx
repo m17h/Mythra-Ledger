@@ -11,6 +11,7 @@ import { hostFor } from '../host/current'
 import { docStats } from '../host/docOps'
 import { useUi, type BackstagePage } from '../state/ui'
 import { useSettings } from '../state/settings'
+import { FormulaOptions } from '../audit/FormulaOptions'
 import { focusGrid } from '../grid/controller'
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
 import { useClosingSurface } from '../motion/surface'
@@ -199,6 +200,11 @@ function OptionsPage(): React.JSX.Element {
         <Toggle label="Include new rows and columns in tables" hint="A table grows when you type or paste directly below or beside it. Undo takes the growth back and keeps what you typed." checked={settings.tableAutoExpand} onChange={(v) => settings.update({ tableAutoExpand: v })} />
         <Toggle label="Fill formulas in tables to create calculated columns" hint="A formula entered in one cell of a table column fills the whole column." checked={settings.tableAutoFill} onChange={(v) => settings.update({ tableAutoFill: v })} />
         <Toggle label="Use table names in formulas" hint="Pointing at table cells while writing a formula inserts names such as Table1[Sales] instead of B2:B20." checked={settings.tableNamesInFormulas} onChange={(v) => settings.update({ tableNamesInFormulas: v })} />
+      </section>
+      <FormulaOptions />
+      <section className="bs-card bs-options">
+        <h3>Editing</h3>
+        <Toggle label="Show the Paste Options button when content is pasted" hint="Offers other ways to paste beside the pasted cells. Press Ctrl to open it." checked={settings.showPasteOptions} onChange={(v) => settings.update({ showPasteOptions: v })} />
       </section>
       <section className="bs-card bs-options">
         <h3>Save</h3>

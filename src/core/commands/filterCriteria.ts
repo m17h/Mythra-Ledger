@@ -137,7 +137,7 @@ export interface FilterChoices {
   /** Displayed texts that are not dates; '' = blanks. */
   values: { text: string; count: number; numeric: boolean }[]
   /** Days, newest year first and then in calendar order. */
-  days: { year: number; month: number; day: number; count: number }[]
+  days: { year: number; month: number; day: number; count: number; text: string }[]
   /** Most cells are dates / numbers: which kind of condition the menu offers. */
   kind: 'date' | 'number' | 'text'
   /** Looks in the column, null = none / automatic. Fewer than two of a kind: nothing to filter by. */
@@ -151,7 +151,7 @@ const MAX_LIST_ROWS = 200_000
 /** What the filter menu of a column lists. `skip`: rows other columns hide already. */
 export function filterChoices(wb: Workbook, sheet: Sheet, range: RangeAddress, col: number, skip?: ReadonlySet<number>): FilterChoices {
   const values = new Map<string, { text: string; count: number; numeric: boolean; key: number | string }>()
-  const days = new Map<number, { year: number; month: number; day: number; count: number }>()
+  const days = new Map<number, FilterChoices['days'][number]>()
   const look = new LookReader(wb, sheet)
   const fills = new Set<string | null>()
   const fonts = new Set<string | null>()
@@ -171,7 +171,7 @@ export function filterChoices(wb: Workbook, sheet: Sheet, range: RangeAddress, c
       if (e) e.count++
       else {
         const p = serialToParts(day)
-        days.set(day, { year: p.year, month: p.month, day: p.day, count: 1 })
+        days.set(day, { year: p.year, month: p.month, day: p.day, count: 1, text: formatCellValue(v, wb.styles.get(sheet.styleIdAt(r, col)).numberFormat).text })
       }
       continue
     }

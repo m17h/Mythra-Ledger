@@ -5,9 +5,9 @@
  */
 import { rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
 import * as cmd from '@core/commands'
-import { applyAutoFilter, filterByCell, filterChoices, filterMenuChoices, sortKeyFromCell, type FilterChoices } from '@core/commands/filter'
+import { applyAutoFilter, filterByCell, filterChoices, filterMenuChoices, LookReader, sortKeyFromCell, type FilterChoices } from '@core/commands/filter'
 import { findTable, tableAt, tableAutoFilter } from '@core/model/tables'
-import type { AutoFilter, CellValue, ErrorCheck } from '@core/model/types'
+import type { AutoFilter, CellValue, ErrorCheck, IconRef } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import { currentRegion } from '../grid/selection'
 import { dataRegionOf, guessHeader, type OpContext, type OpResult } from './docOps'
@@ -75,12 +75,24 @@ export function listSetup({ wb, sheet, selection }: OpContext): ListSetup {
   return { region, header: table ? table.headerRow : inFilter || guessHeader(wb, sheet, region), headers, rowLabels, ...(table ? { tableId: table.id } : {}), ...past }
 }
 
-/** Colours and icons to sort a column by, over the data rows of a list. */
-export function sortLooks({ wb, sheet }: Pick<OpContext, 'wb' | 'sheet'>, a: { range: RangeAddress; col: number; header: boolean }): Pick<FilterChoices, 'fills' | 'fonts' | 'icons'> {
-  // filterChoices leaves the first row out as the heading.
-  const range = a.header ? a.range : { ...a.range, start: { ...a.range.start, row: a.range.start.row - 1 } }
-  const { fills, fonts, icons } = filterChoices(wb, sheet, range, a.col)
-  return { fills, fonts, icons }
+/** Colours and icons to sort a column (or, left to right, a row) by, over the data of a list. */
+export function sortLooks({ wb, sheet }: Pick<OpContext, 'wb' | 'sheet'>, a: { range: RangeAddress; col: number; header: boolean; leftToRight?: boolean }): Pick<FilterChoices, 'fills' | 'fonts' | 'icons'> {
+  if (!a.leftToRight) {
+    // filterChoices leaves the first row out as the heading.
+    const range = a.header ? a.range : { ...a.range, start: { ...a.range.start, row: a.range.start.row - 1 } }
+    const { fills, fonts, icons } = filterChoices(wb, sheet, range, a.col)
+    return { fills, fonts, icons }
+  }
+  const look = new LookReader(wb, sheet)
+  const fills = new Set<string | null>(), fonts = new Set<string | null>()
+  const icons = new Map<string, IconRef | null>()
+  for (let c = a.range.start.col; c <= a.range.end.col; c++) {
+    fills.add(look.fill(a.col, c) ?? null)
+    fonts.add(look.font(a.col, c) ?? null)
+    const icon = look.icon(a.col, c)
+    icons.set(icon ? `${icon.set}:${icon.id}` : '', icon ?? null)
+  }
+  return { fills: [...fills], fonts: [...fonts], icons: [...icons.values()] }
 }
 
 export interface AdvancedSetup {
