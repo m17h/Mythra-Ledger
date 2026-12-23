@@ -4,6 +4,7 @@
  */
 import { cellKey, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
+import { assertPivotsWhole } from './pivotGuard'
 
 export const PART_OF_ARRAY = "You can't change part of an array."
 
@@ -17,6 +18,7 @@ export const rangeInside = (a: RangeAddress, b: RangeAddress) =>
  * formats, cut / move, clear contents or all); formatting part of an array is allowed, as in Excel.
  */
 export function assertWholeArrays(sheet: Sheet, range: RangeAddress, moving?: RangeAddress): void {
+  assertPivotsWhole(sheet, range, moving)
   for (const [, cell] of sheet.cellsInRange(range)) {
     const ar = cell.arrayRange
     if (ar && !rangeInside(ar, range) && !(moving && rangeInside(ar, moving))) throw new Error(PART_OF_ARRAY)
@@ -29,6 +31,7 @@ export function assertWholeArrays(sheet: Sheet, range: RangeAddress, moving?: Ra
  * array is the whole array, so it stays editable.
  */
 export function assertCellEditable(sheet: Sheet, row: number, col: number): void {
+  if (sheet.props.pivots?.length) assertPivotsWhole(sheet, { start: { row, col }, end: { row, col } })
   // (peek: a read, never turns a typed value cell into an object)
   const ar = sheet.cells.peek(cellKey(row, col))?.arrayRange
   if (!ar) return

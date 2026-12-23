@@ -28,6 +28,7 @@ import { outlineLevels } from '../model/outline'
 import { autoFilterFrom, autoFilterXml, fixCollapsed, hideTableFilters, outlineToFile, readOutline, tableFrom, tableXml } from './tableXml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { sanitizePivotDef } from '../pivot/validate'
+import { findTable } from '../model/tables'
 import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceHeaderFooterFlags } from './printXml'
 
 // ExcelJS's public declarations omit loaded XML models (CF, images, protection,

@@ -22,7 +22,8 @@ import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/wo
 import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, Hyperlink, SheetProps, SortKey, StructuralChange, TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
-import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, duplicatePivots } from './pivot'
+import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, dropPivotsIn, duplicatePivots } from './pivot'
+import { assertBandKeepsPivots } from './pivotGuard'
 import { isDateFormat } from './fill'
 import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, rangeInside } from './arrays'
 import { shiftBreaks } from './print'
@@ -33,6 +34,7 @@ import { retargetTables } from './tableRefs'
 
 export { parseInput } from './input'
 export * from './pivot'
+export * from './pivotActions'
 export * from './goalSeek'
 export * from './flashFill'
 export * from './tables'
@@ -140,6 +142,8 @@ export function clearRange(wb: Workbook, sheetId: string, range: RangeAddress, w
         const merges = sheet.props.merges.filter((m) => !rangesIntersect(m, range))
         if (merges.length !== sheet.props.merges.length) wb.setSheetProp(sheetId, 'merges', merges)
       }
+      // A report cleared as a whole is no PivotTable any more.
+      if (what === 'all' || what === 'contents') dropPivotsIn(wb, sheetId, range)
       if (what === 'all' || what === 'contents' || what === 'formats') {
         for (const [a, cell] of [...sheet.cellsInRange(range)]) {
           if (what === 'all') wb.setCell(sheetId, a.row, a.col, undefined)
@@ -766,6 +770,7 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
       throw new Error(`Cannot insert ${what}: that would push non-empty cells off the end of the sheet.`)
   }
   assertBandKeepsArrays(sheet, axis, at, count, insert)
+  assertBandKeepsPivots(sheet, axis, at, count, insert)
   // Fresh line ids (compacting them first when the id space ran out and nothing holds old ones).
   wb.reserveIds(sheetId, axis, count)
   wb.transact(
@@ -1266,6 +1271,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   wb.transact(opts?.label ?? 'Move cells', () => {
     const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []
     const rowStyles = isFullRows(from) ? [...fromSheetStyles(wb, fromSheetId, 'row', from.start.row, from.end.row)] : []
+    const pivots = dropPivotsIn(wb, fromSheetId, from)
     clearRange(wb, fromSheetId, from, 'all')
     clearRange(wb, toSheetId, dest, 'comments')
     clearRange(wb, toSheetId, dest, 'hyperlinks')
@@ -1302,7 +1308,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     const change: StructuralChange = { kind: 'moveRange', sheetId: fromSheetId, from, toSheetId, dRow, dCol }
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)
-    adjustPivotsForMove(wb, change)
+    adjustPivotsForMove(wb, change, pivots)
   }, o(opts))
 }
 

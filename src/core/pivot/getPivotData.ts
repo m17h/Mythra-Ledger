@@ -6,6 +6,9 @@ import { numberToText } from '../engine/values'
 import { pivotCellKey, pivotItemKey, pivotItemLabel, pivotPathKey, valueFieldName } from './items'
 import type { PivotAxisField, PivotDef } from './types'
 
+/** Has the report the current look and rules, not those of files made by older versions? */
+export const isModern = (def: Pick<PivotDef, 'style' | 'native'>) => def.style !== undefined || def.native !== undefined
+
 /**
  * The cells a report covers: its body and, above it, the report filters. The two can differ in
  * width, and cells beside the narrower one belong to the sheet.

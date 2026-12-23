@@ -18,11 +18,12 @@ import { compilePivotFormula, type PivotFormula } from './formula'
 import { valueFilterKeeps } from './filters'
 import { fieldIndex, orderedItems, PivotFields, sameName, selectedItems, visibleItems, type PivotFieldData, type PivotSource } from './fields'
 import { AGG_LABELS, compareItems, PivotError, pivotCellKey, pivotItemLabel, pivotItemText, pivotPathKey, valueFieldName } from './items'
+import { isModern } from './getPivotData'
 import type { PivotAggregation, PivotAxisField, PivotDef, PivotLayout, PivotReportMap, PivotShowAs } from './types'
 
 export { AGG_LABELS, PivotError, pivotCellKey, pivotItemKey, pivotItemLabel, pivotPathKey, compareItems, valueFieldName } from './items'
 export { fieldIndex, type PivotSource } from './fields'
-export { pivotLookup } from './getPivotData'
+export { isModern, pivotLookup } from './getPivotData'
 
 export type PivotRole =
   | 'filterLabel'
@@ -286,9 +287,6 @@ class Tree {
 // ---------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------
-
-/** Has the report the current look and rules, not those of files made by older versions? */
-export const isModern = (def: Pick<PivotDef, 'style' | 'native'>) => def.style !== undefined || def.native !== undefined
 
 export function computePivot(def: PivotDef, source: PivotSource): PivotResult {
   return computeReport(def, source).result
