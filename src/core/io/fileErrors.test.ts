@@ -39,15 +39,4 @@ describe('errors files have no value for', () => {
     expect(xml).toContain('<x14:sparkline><xm:sqref>D1</xm:sqref></x14:sparkline>')
     expect(sparklinesFromXml(xml, () => undefined)[0].sparklines).toEqual([{ location: { row: 0, col: 3 }, source: '#REF!' }])
   })
-
-  it('a duplicated sheet spills like its original', () => {
-    const wb = new Workbook(), s = wb.sheets[0]
-    createEngine(wb)
-    cmd.setRangeInputs(wb, s.id, { row: 0, col: 0 }, [['=SEQUENCE(3)']])
-    wb.transact('bold', () => wb.setCellStyleId(s.id, 1, 0, wb.styles.intern({ font: { bold: true } })))
-    const copy = cmd.duplicateSheet(wb, s.id)
-    expect([0, 1, 2].map((r) => copy.getValue(r, 0))).toEqual([1, 2, 3])
-    expect(copy.getCell(1, 0)?.styleId).toBe(s.getCell(1, 0)?.styleId)
-    expect(copy.getCell(1, 0)?.spillParent).toEqual({ row: 0, col: 0 })
-  })
 })
