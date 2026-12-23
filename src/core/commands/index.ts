@@ -49,6 +49,8 @@ export * from './advancedFilter'
 export * from './names'
 export * from './goToSpecial'
 export * from './watches'
+export * from './richText'
+export * from './cellStyles'
 
 export interface CmdOpts {
   origin?: ChangeOrigin

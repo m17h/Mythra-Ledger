@@ -35,10 +35,10 @@ export class LookReader {
   }
   fill(row: number, col: number): string | undefined {
     const r = this.result(row, col)
-    return hex(r?.fill ?? r?.style?.fill?.color ?? this.wb.styles.get(this.sheet.styleIdAt(row, col)).fill?.color)
+    return hex(r?.fill ?? r?.style?.fill?.color ?? this.wb.color(this.wb.styles.get(this.sheet.styleIdAt(row, col)).fill?.color))
   }
   font(row: number, col: number): string | undefined {
-    return fontHex(this.result(row, col)?.style?.font?.color ?? this.wb.styles.get(this.sheet.styleIdAt(row, col)).font?.color)
+    return fontHex(this.result(row, col)?.style?.font?.color ?? this.wb.color(this.wb.styles.get(this.sheet.styleIdAt(row, col)).font?.color))
   }
   icon(row: number, col: number): { set: string; id: number } | undefined {
     const i = this.result(row, col)?.icon

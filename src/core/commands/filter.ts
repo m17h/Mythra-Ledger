@@ -90,7 +90,7 @@ export function computeFilteredRows(wb: Workbook, sheet: Sheet, given: AutoFilte
       if (f.values || f.dateGroups?.length) {
         ok = (!!f.values && lists.get(k)!.has(text)) || (!!f.dateGroups?.length && isDateCell(wb, sheet, r, col, value) && inDateGroup(value, f.dateGroups))
       }
-      if (ok && f.color) ok = sameColor(f.color.by === 'cell' ? look!.fill(r, col) : look!.font(r, col), f.color.color)
+      if (ok && f.color) ok = sameColor(f.color.by === 'cell' ? look!.fill(r, col) : look!.font(r, col), wb.color(f.color.color))
       if (ok && f.icon) ok = iconMatches(look!.icon(r, col), f.icon)
       if (ok && f.dynamic) ok = testDynamic(f.dynamic, value)
       if (ok && f.custom && f.custom.length) {

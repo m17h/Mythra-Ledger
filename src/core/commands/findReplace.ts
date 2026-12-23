@@ -7,6 +7,7 @@ import type { Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
 import { editText, setCellInput, type CmdOpts } from './index'
 import { assertCellEditable } from './arrays'
+import { cellRuns, runsAfterEdits, setCellRich } from './richText'
 
 export interface FindOptions {
   within: 'sheet' | 'workbook'
@@ -107,12 +108,16 @@ export function findNext(wb: Workbook, query: string, opts: FindOptions, from: C
 }
 
 /** Replace in one cell's edit text; returns null when nothing matched. */
-export function replaceInText(text: string, query: string, replacement: string, matchCase = false, entireCell = false): string | null {
+export function replaceInText(text: string, query: string, replacement: string, matchCase = false, entireCell = false, edits?: { start: number; end: number; inserted: number }[]): string | null {
   const re = makeMatcher(query, matchCase, entireCell)
   if (!re.test(text)) return null
   re.lastIndex = 0
   // A pattern such as "*" also matches the empty string at the end; Excel replaces the cell once.
-  return text.replace(re, (m: string, offset: number) => (m === '' && offset > 0 ? '' : replacement))
+  return text.replace(re, (m: string, offset: number) => {
+    if (m === '' && offset > 0) return ''
+    edits?.push({ start: offset, end: offset + m.length, inserted: replacement.length })
+    return replacement
+  })
 }
 
 /** Replace a single matched cell. Returns true when it changed. */
@@ -121,11 +126,17 @@ export function replaceOne(wb: Workbook, m: FindMatch, query: string, replacemen
   if (!cell) return false
   const forcedText = cell.formula === undefined && typeof cell.value === 'string' && editText(cell).startsWith("'")
   const source = cell.formula === undefined && typeof cell.value === 'string' ? cell.value : editText(cell)
-  const next = replaceInText(source, query, replacement, opts.matchCase, opts.entireCell)
+  const runs = cellRuns(wb, m.sheetId, m.row, m.col), edits: Parameters<typeof runsAfterEdits>[2] = []
+  const next = replaceInText(source, query, replacement, opts.matchCase, opts.entireCell, edits)
   if (next === null) return false
   // Text that looked like a number/date stays text after replacing (keeps its apostrophe prefix).
   // Replacing everything with nothing empties the cell ("'" alone would be an empty-text cell).
-  setCellInput(wb, m.sheetId, m.row, m.col, forcedText && next !== '' ? "'" + next : next, { label: 'Replace', ...cmdOpts })
+  const typed = forcedText && next !== '' ? "'" + next : next, o = { label: 'Replace', ...cmdOpts }
+  // The new words look like the ones they replace.
+  if (runs && next) {
+    const after = runsAfterEdits(runs, source.length, edits)
+    setCellRich(wb, m.sheetId, m.row, m.col, typed, typed === next ? after : after.map((r) => ({ ...r, at: r.at && r.at + 1 })), o)
+  } else setCellInput(wb, m.sheetId, m.row, m.col, typed, o)
   return true
 }
 

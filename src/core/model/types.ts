@@ -1,5 +1,6 @@
 import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
+import type { WorkbookTheme } from './theme'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -85,14 +86,19 @@ export type BorderStyle =
   | 'mediumDashDotDot'
   | 'slantDashDot'
 
+/**
+ * Colours are strings: "#RRGGBB", or a theme colour such as "theme:accent1:0.4" (see model/theme.ts,
+ * whose `resolveColor` turns either into the colour to draw).
+ */
 export interface BorderEdge {
   style: BorderStyle
-  /** CSS-style hex "#RRGGBB" */
   color?: string
 }
 
 export interface FontStyle {
   name?: string
+  /** The theme's body (minor) or headings (major) font. Used when `name` is absent; follows the theme. */
+  scheme?: 'minor' | 'major'
   size?: number
   bold?: boolean
   italic?: boolean
@@ -102,11 +108,21 @@ export interface FontStyle {
   vertAlign?: 'superscript' | 'subscript'
 }
 
+export interface GradientStop { position: number; color: string }
+/** `linear`: `degree` clockwise from left-to-right. `path`: from the edges towards the inner rectangle given as fractions of the cell. */
+export type GradientFill =
+  | { type: 'linear'; degree?: number; stops: readonly GradientStop[] }
+  | { type: 'path'; left?: number; right?: number; top?: number; bottom?: number; stops: readonly GradientStop[] }
+
 export interface FillStyle {
-  /** Solid background color "#RRGGBB". (Patterns/gradients may be added later.) */
+  /** Colour of a solid fill; with a `pattern`, the colour of its lines (as in the file: fgColor). */
   color?: string
+  /** OOXML pattern type ("darkGrid" ...); absent or "solid" = plain. */
   pattern?: string
+  /** What shows between the lines of a pattern (bgColor). */
   patternColor?: string
+  /** A gradient instead of `color` and `pattern`. */
+  gradient?: GradientFill
 }
 
 export interface AlignmentStyle {
@@ -122,22 +138,47 @@ export interface AlignmentStyle {
 export interface CellStyle {
   font?: FontStyle
   fill?: FillStyle
-  border?: { top?: BorderEdge; right?: BorderEdge; bottom?: BorderEdge; left?: BorderEdge; diagonal?: BorderEdge }
+  border?: {
+    top?: BorderEdge; right?: BorderEdge; bottom?: BorderEdge; left?: BorderEdge
+    /** Drawn from corner to corner: upwards (/) and/or downwards (\\); without either flag, upwards. */
+    diagonal?: BorderEdge
+    diagonalUp?: boolean
+    diagonalDown?: boolean
+  }
   alignment?: AlignmentStyle
   /** Excel number format code, e.g. "0.00", "#,##0", "m/d/yyyy", "0%". Default "General". */
   numberFormat?: string
   protection?: { locked?: boolean; hidden?: boolean }
+  /** Name of the cell style (Good, Heading 1 ...) the formatting came from; absent = Normal. See model/cellStyles.ts. */
+  named?: string
+  /** Formatting of parts of the cell's text; see model/richText.ts. */
+  rich?: RichText
   /**
-   * What the opened file says about this formatting beyond the fields above (theme colours with
-   * tint, gradients, font scheme, named style …). Written back for every part above that still has
-   * the value it had at import; opaque to everything but io/preserve/styles.ts.
+   * What the opened file says about this formatting beyond the fields above (character sets, indexed
+   * colours, reading order ...). Written back for every part above that still has the value it had at
+   * import; opaque to everything but io/preserve/styles.ts.
    */
   native?: NativeStyle
-  /**
-   * The text had formatting of its own (rich text). A mark that, together with the text, finds the
-   * runs in `Workbook.preserved.rich`; typing something else therefore drops them, as in Excel.
-   */
-  rich?: number
+}
+
+/** A piece of text from `at` up to the next run. Without a font it looks like the cell. */
+export interface RichRun {
+  at: number
+  /** The whole font of the run (not a difference to the cell's). */
+  font?: FontStyle
+  /** Run properties of the file the model does not know (XML). */
+  extra?: string
+}
+/**
+ * Runs of a cell's text. They live in the cell's style, so a cell without them costs nothing and
+ * whatever moves a style moves them. Valid only for the text they were made for (`of`).
+ */
+export interface RichText {
+  /** Fingerprint of the text. */
+  of: string
+  runs: readonly RichRun[]
+  /** Phonetic guides of the file (XML), written back while the text is unchanged. */
+  phonetic?: string
 }
 
 /** `raw`: XML in the file; `was`: what our writer had made of the same part at import. */
@@ -149,8 +190,6 @@ export interface NativeStyle {
   align?: NativePart
   /** Further <xf> attributes, e.g. quotePrefix="1". */
   xf?: string
-  /** Index of the named cell style's entry in cellStyleXfs. */
-  base?: number
   /** Built-in number format we have no code for. */
   numFmtId?: number
 }
@@ -528,8 +567,27 @@ export interface WorkbookProps {
   author?: string
   calcMode: 'automatic' | 'manual'
   iterativeCalc?: { enabled: boolean; maxIterations: number; maxChange: number }
-  /** Default font for the workbook. */
-  defaultFont: { name: string; size: number }
+  /** Default font for the workbook. With `scheme`, `name` is that font of the theme and changes with it. */
+  defaultFont: { name: string; size: number; scheme?: 'minor' | 'major'; color?: string }
+  /** Absent: the default Office theme. */
+  theme?: WorkbookTheme
+  /** Named cell styles this workbook has; the built-in ones need no entry until they are used or changed. */
+  cellStyles?: NamedStyle[]
+}
+
+/** Kinds of formatting a cell style can include, as in Excel's Style dialog. */
+export type StylePart = 'number' | 'alignment' | 'font' | 'border' | 'fill' | 'protection'
+export interface NamedStyle {
+  name: string
+  style: CellStyle
+  /** What applying the style changes; anything else on the cell stays. */
+  parts: StylePart[]
+  /** Excel's number for a built-in style (0 = Normal), with the outline level of RowLevel / ColLevel. */
+  builtinId?: number
+  iLevel?: number
+  /** A built-in style the user changed. */
+  custom?: boolean
+  hidden?: boolean
 }
 
 // ---------------------------------------------------------------------------

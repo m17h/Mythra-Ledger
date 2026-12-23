@@ -160,7 +160,8 @@ export function snapshot(wb: WB): Snapshot {
   return {
     sheets,
     names: canon(wb.names),
-    props: canon(wb.props),
+    // The default font is a theme font since themes have a model; v1 only has its name and size.
+    props: canon({ ...wb.props, defaultFont: { name: wb.props.defaultFont.name, size: wb.props.defaultFont.size } }),
     history: { canUndo: wb.canUndo, canRedo: wb.canRedo, undoLabel: wb.undoLabel, redoLabel: wb.redoLabel }
   }
 }

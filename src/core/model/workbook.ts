@@ -2,12 +2,15 @@ import { cellKey, MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from
 import { Sheet, lineDataBytes, SLOT_KINDS, type FormulaProvider, type LineData } from './sheet'
 import { IdSpaceError } from './order'
 import { BlockKeySet } from './blockKeys'
-import { StyleTable } from './styles'
+import { StyleTable, type FrozenStyle } from './styles'
+import { styleForValue } from './richText'
+import { DEFAULT_THEME, resolveColor, resolveStyle, type WorkbookTheme } from './theme'
 import type { StructuralLogEntry } from './structuralLog'
 import type { PreservedPackage } from '../io/preserve/types'
 import type {
   Cell,
   CellData,
+  CellStyle,
   CellValue,
   Comment,
   DefinedName,
@@ -176,7 +179,7 @@ export class Workbook {
   readonly styles = new StyleTable()
   sheets: Sheet[] = []
   names: DefinedName[] = []
-  props: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11 } }
+  props: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11, scheme: 'minor' } }
   engine: WorkbookEngine | null = null
   /**
    * Content of the opened file that the model does not represent (io/preserve). Set by the importer,
@@ -533,6 +536,11 @@ export class Workbook {
     const prev = sheet.cells.peek(key)
     const before: CellData | undefined = prev ? toCellData(prev) : undefined
     const after = data && !isEmptyData(data) ? { ...data } : undefined
+    // Formatting of parts of a text ends with that text.
+    if (this.styles.hasRich && after?.styleId) {
+      const style = this.styles.get(after.styleId), fits = styleForValue(style, after.value, after.formula)
+      if (fits !== style) after.styleId = this.ownStyleId(sheet, row, col, this.styles.intern(fits as CellStyle)) || undefined
+    }
     if (sameData(before, after)) return
     const write = (d: CellData | undefined) => {
       if (!d) sheet.cells.delete(key)
@@ -1025,6 +1033,21 @@ export class Workbook {
   setNames(names: DefinedName[]): void {
     const before = this.names
     this.record({ redo: () => (this.names = names), undo: () => (this.names = before), mark: (cs) => (cs.names = true), bytes: () => OP_BYTES + approxBytes(before) + approxBytes(names) })
+  }
+
+  /** The theme colours and theme fonts refer to. */
+  get theme(): WorkbookTheme {
+    return this.props.theme ?? DEFAULT_THEME
+  }
+  /** The real colour ("#RRGGBB") of a colour of the model. */
+  color(c: string): string
+  color(c: string | undefined): string | undefined
+  color(c: string | undefined): string | undefined {
+    return resolveColor(c, this.theme.colors)
+  }
+  /** A style for drawing, with theme colours and fonts filled in; never store it back. */
+  shownStyle(id: number | undefined): FrozenStyle {
+    return resolveStyle(this.styles.get(id), this.theme)
   }
 
   setWorkbookProps(props: WorkbookProps): void {

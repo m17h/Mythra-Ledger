@@ -6,10 +6,12 @@
 import { MAX_COLS, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
 import { mergeStyle } from '../model/styles'
+import { resolveColor, resolveStyle } from '../model/theme'
 import type { CellStyle, CellValue, ConditionalFormat, ConditionalFormatRule } from '../model/types'
 import { isError } from '../model/types'
 import type { Workbook } from '../model/workbook'
 
+/** What the rules make of a cell, in real colours (theme colours are already resolved). */
 export interface CfResult {
   style?: CellStyle
   /** Color-scale background. */
@@ -237,7 +239,7 @@ export class CfEvaluator {
           if (typeof v !== 'number' || res?.fill) continue
           const st = this.statsFor(cf)
           const stops = rule.stops.map((s) => this.stopValue(s, st))
-          const colors = rule.colors
+          const colors = rule.colors.map((c) => resolveColor(c, this.wb.theme.colors))
           let fill = colors[0]
           if (v <= stops[0]) fill = colors[0]
           else if (v >= stops[stops.length - 1]) fill = colors[colors.length - 1]
@@ -256,7 +258,7 @@ export class CfEvaluator {
           const lo = Math.min(0, st.min)
           const span = st.max - lo || 1
           const fraction = Math.max(0, Math.min(1, (v - lo) / span))
-          res = { ...(res ?? {}), dataBar: { fraction: Math.max(0.02, fraction), color: rule.color, gradient: rule.gradient !== false, negative: v < 0 } }
+          res = { ...(res ?? {}), dataBar: { fraction: Math.max(0.02, fraction), color: this.wb.color(rule.color), gradient: rule.gradient !== false, negative: v < 0 } }
         } else if (rule.type === 'iconSet') {
           if (typeof v !== 'number' || res?.icon) continue
           const st = this.statsFor(cf)
@@ -277,7 +279,7 @@ export class CfEvaluator {
       // higher priority (earlier) wins: apply lowest priority first
       let s: CellStyle = {}
       for (let i = stack.length - 1; i >= 0; i--) s = mergeStyle(s, stack[i])
-      res = { ...(res ?? {}), style: s }
+      res = { ...(res ?? {}), style: resolveStyle(s, this.wb.theme) }
     }
     return res
   }
