@@ -61,6 +61,20 @@ disappears by itself as coverage grows.
 
 After each wave the lead merges, runs typecheck, both test configs and the build, and fixes seams.
 
+## Known gaps, to close before the end
+Reported by the agents of finished waves. Whoever closes one removes the line.
+- Rows do not grow by themselves for a larger font, wrapped text or a cell style (Excel's auto height).
+- `FORECAST.ETS*` finds a season in noisy data where Excel finds none, and its fit differs, so forecast
+  sheets change when Excel recalculates them. Compare with `scripts/excel/make-whatif.ps1`.
+- 3 Stars, 3 Triangles and 5 Boxes: sorting by icon is stored as a sort by value.
+- Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.
+- Charts and pictures do not move when rows or columns are inserted inside a table only.
+- Modifying the Normal style changes the font only. Outline symbols on/off is not stored.
+- Paste as picture / linked picture. Pictures inside groups are kept but not shown.
+- Duplicated sheets do not copy slicers. Pivots: "merge and center labels" and custom styles are not shown.
+- Quick Analysis has no preview on hover. Consolidate cannot browse to other workbooks (wave 5A).
+- Formulas to other workbooks keep their last value (wave 5A).
+- A React "key" warning appears in the dev console when a chart is on screen.
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
 the identity the repo already uses, e.g.
