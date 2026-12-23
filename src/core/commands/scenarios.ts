@@ -218,6 +218,7 @@ export function scenarioSummary(wb: Workbook, sheetId: string, results: RangeAdd
     for (const t of ['Notes:  Current Values column represents values of changing cells at', 'time Scenario Summary Report was created.  Changing cells for each', 'scenario are highlighted in gray.']) r.put(row++, 1, t, undefined, false)
     r.fit()
     wb.setColWidth(id, 1, 16)
+    wb.setColWidth(id, 2, Math.max(90, wb.getSheet(id)!.colWidth(2))) // the bold section titles start in column B
     const at = wb.getSheet(id)!
     setOutlineLevels(wb, at, 'row', new Map(groups.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => [a + i, 1] as const))))
     setOutlineLevels(wb, at, 'col', new Map(Array.from({ length: last - 2 }, (_, i) => [3 + i, 1] as const)))

@@ -213,6 +213,12 @@ export function* minimize(p: SmoothProblem, start: readonly number[], ctx: Conte
     if (!(e instanceof Halt)) throw e
     code = e.code
   }
+  // 3.000000002 is 3 plus what the finite differences leave behind: take the short number when it is as good.
+  const short = best.x.map((v) => { const r = Math.round(v * 1e6) / 1e6; return Math.abs(v - r) <= 1e-7 * Math.max(1, Math.abs(v)) ? r : v })
+  if (short.some((v, j) => v !== best.x[j]) && short.every((v, j) => v >= p.lower[j] && v <= p.upper[j])) {
+    const e = p.evaluate(short), v = e ? violation(e.g, p.rel, e.size) : Infinity
+    if (e && (v <= best.v || v < 1e-12) && e.f <= best.f + 1e-7 * Math.max(1, Math.abs(best.f))) best = { x: short, f: e.f, g: e.g, v }
+  }
   const feasible = best.v <= precision
   if (!feasible && (code === 0 || code === 1 || code === 2)) code = 5
   const out: NlpResult = { code, x: best.x, f: best.f, g: best.g, feasible }

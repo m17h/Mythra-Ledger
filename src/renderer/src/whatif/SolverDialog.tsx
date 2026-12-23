@@ -102,7 +102,7 @@ function Results({ home, status, again }: { home: string; status: core.SolverSta
         <fieldset className="box">
           <legend>Reports</legend>
           {can.length ? can.map((r) => <Check key={r} label={REPORT_NAMES[r]} checked={reports.includes(r)} onChange={(v) => setReports(v ? [...reports, r] : reports.filter((x) => x !== r))} />) : <span className="muted small">There are no reports without a feasible solution.</span>}
-          {can.length > 0 && !can.includes('sensitivity') && <span className="muted small">Sensitivity and limits need a problem without integer constraints.</span>}
+          {can.length > 0 && !can.includes('sensitivity') && <span className="muted small">Sensitivity and limits are not available with integer constraints or the Evolutionary method.</span>}
         </fieldset>
       </div>
       <Field label="Save as scenario (optional):"><input value={name} placeholder="Scenario name" onChange={(e) => setName(e.target.value)} /></Field>
@@ -130,12 +130,15 @@ function Parameters({ home, start, saved, problem, solve }: { home: string; star
     if (c.kind < 4 && !c.rhs) { task.setError('Type what the cells are compared with: a number, cells or a formula.'); return null }
     return edit.i === null ? [...m.constraints, c] : m.constraints.map((x, i) => (i === edit.i ? c : x))
   }
+  const lhs = useRef<HTMLInputElement>(null)
+  /** Take the constraint; when adding, the boxes stay for the next one. */
   const store = (again: boolean) => {
     const list = finishConstraint()
     if (!list) return
     change({ constraints: list })
     setAt(edit?.i ?? list.length - 1)
     setEdit(again ? { i: null, c: { lhs: '', kind: edit!.c.kind < 4 ? edit!.c.kind : 1, rhs: '' } } : null)
+    if (again) lhs.current?.focus()
   }
   const ok = () => task.go(async () => {
     const list = finishConstraint()
@@ -184,12 +187,12 @@ function Parameters({ home, start, saved, problem, solve }: { home: string; star
         </div>
       </div>
       {edit && (
-        <div className="sv-constraint" onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); e.stopPropagation(); store(false) } }}>
-          <Field label="Cell reference:"><input key={`${edit.i}l`} autoFocus {...pick(edit.c.lhs, (v) => setEdit((x) => x && { ...x, c: { ...x.c, lhs: v } }))} /></Field>
+        <div className="sv-constraint" onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); e.stopPropagation(); store(edit.i === null) } }}>
+          <Field label="Cell reference:"><input key={`${edit.i}l`} ref={lhs} autoFocus {...pick(edit.c.lhs, (v) => setEdit((x) => x && { ...x, c: { ...x.c, lhs: v } }))} /></Field>
           <Field label="Relation:"><select value={edit.c.kind} onChange={(e) => setEdit({ ...edit, c: { ...edit.c, kind: +e.target.value as core.ConstraintKind } })}>{([1, 2, 3, 4, 5, 6] as const).map((k) => <option key={k} value={k}>{core.CONSTRAINT_SIGN[k]}</option>)}</select></Field>
           <Field label="Constraint:">{edit.c.kind > 3 ? <input disabled value={{ 4: 'integer', 5: 'binary', 6: 'AllDifferent' }[edit.c.kind as 4]} /> : <input {...pick(edit.c.rhs ?? '', (v) => setEdit((x) => x && { ...x, c: { ...x.c, rhs: v } }))} />}</Field>
-          <button className="btn" onClick={() => store(false)}>{edit.i === null ? 'Add' : 'Change'}</button>
-          <button className="btn" onClick={() => { setEdit(null); task.setError('') }}>Cancel</button>
+          <button className="btn" onClick={() => store(edit.i === null)}>{edit.i === null ? 'Add' : 'Change'}</button>
+          <button className="btn" onClick={() => { setEdit(null); task.setError('') }}>{edit.i === null && m.constraints.length ? 'Done' : 'Cancel'}</button>
         </div>
       )}
       <Check label="Make unconstrained variables non-negative" checked={m.nonNegative} onChange={(v) => change({ nonNegative: v })} />

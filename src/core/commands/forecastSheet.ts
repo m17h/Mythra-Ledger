@@ -235,7 +235,7 @@ export function createForecastSheet(wb: Workbook, sheetId: string, f: ForecastOp
     const chart: Omit<ChartDef, 'id'> = {
       type: f.chart ?? 'line',
       series: [1, 2, ...bounds].map((c) => ({ name: [names[1], `Forecast(${names[1]})`, `Lower Confidence Bound(${names[1]})`, `Upper Confidence Bound(${names[1]})`][c - 1], values: ref(c), categories: ref(0), color: ['#156082', '#E97132', '#F2AA84', '#F2AA84'][c - 1], ...(f.chart === 'column' && c > 2 ? { chartType: 'line' as const } : {}) })),
-      legend: 'bottom',
+      title: '', legend: 'bottom',
       anchor: { from: { row: f.statistics ? 9 : 1, col: side }, to: { row: f.statistics ? 29 : 21, col: side + 9 } }
     }
     addChart(wb, id, chart)

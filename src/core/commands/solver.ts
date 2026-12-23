@@ -441,7 +441,7 @@ export function solveNow(wb: Workbook, sheetId: string, model: SolverModel, seco
 // ----- reports, laid out as Excel's --------------------------------------------------------
 
 const METHOD = { lp: 'Simplex LP', grg: 'GRG Nonlinear', evolutionary: 'Evolutionary' }
-const HEAD: CellStyle = { font: { bold: true, color: '#000080' }, alignment: { horizontal: 'center' } }
+const HEAD: CellStyle = { font: { bold: true, color: '#2F75B5' }, alignment: { horizontal: 'center' } }
 const BIG = 1e30
 
 function begin(wb: Workbook, s: Session, name: string): { w: Report; id: string } {

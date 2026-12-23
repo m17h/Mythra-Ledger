@@ -69,7 +69,7 @@ export function AnalysisDialog(): React.JSX.Element {
   return (
     <Modal key="list" title="Data Analysis" width={400} modeless onOk={open}>
       <span className="field-label">Analysis tools:</span>
-      <Choices label="Analysis tools" items={core.ANALYSIS_TOOLS.map((t) => t.label)} at={at} onPick={setAt} onOpen={open} height={230} />
+      <Choices autoFocus label="Analysis tools" items={core.ANALYSIS_TOOLS.map((t) => t.label)} at={at} onPick={setAt} onOpen={open} height={230} />
     </Modal>
   )
 }
@@ -153,7 +153,7 @@ function ToolForm({ tool, back }: { tool: AnalysisTool; back: () => void }): Rea
       <fieldset className="box">
         <legend>Output</legend>
         <Radio name="an-out" value={where} onChange={setWhere} options={[['sheet', 'New sheet'], ['range', 'Output range']]} />
-        {where === 'range' ? <input aria-label="Output range" {...pick(text.output ?? '', set('output'))} placeholder="First cell, e.g. $H$1" /> : <input aria-label="Name of the new sheet" value={text.sheetName ?? ''} placeholder="Sheet name (optional)" onChange={(e) => set('sheetName')(e.target.value)} />}
+        {where === 'range' ? <input aria-label="Output range" {...pick(text.output ?? '', set('output'))} className="wi-box-input mono" placeholder="First cell, e.g. $H$1" /> : <input className="wi-box-input" aria-label="Name of the new sheet" value={text.sheetName ?? ''} placeholder="Sheet name (optional)" onChange={(e) => set('sheetName')(e.target.value)} />}
       </fieldset>
       <Problem text={task.error} />
     </Modal>

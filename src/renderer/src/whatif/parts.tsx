@@ -84,8 +84,9 @@ export function Radio<T extends string>({ name, value, options, onChange, disabl
 }
 
 /** A list to choose one line from, with the arrow keys too. */
-export function Choices({ items, at, onPick, onOpen, label, height = 130 }: { items: string[]; at: number; onPick: (i: number) => void; onOpen?: () => void; label: string; height?: number }): React.JSX.Element {
+export function Choices({ items, at, onPick, onOpen, label, height = 130, autoFocus }: { autoFocus?: boolean; items: string[]; at: number; onPick: (i: number) => void; onOpen?: () => void; label: string; height?: number }): React.JSX.Element {
   const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (autoFocus) box.current?.focus() }, [])
   useEffect(() => { box.current?.children[at]?.scrollIntoView({ block: 'nearest' }) }, [at])
   return (
     <div ref={box} className="list-box wi-list" role="listbox" aria-label={label} tabIndex={0} style={{ height }}

@@ -13,7 +13,9 @@
 .wi-values th, .wi-scroll th { position: sticky; top: 0; background: var(--surface); }
 .wi-scroll { max-height: 200px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
 .wi-num { text-align: right; font-variant-numeric: tabular-nums; }
+.dlg-table th.wi-num { text-align: right; }
 .wi-short { width: 90px; }
+.wi-box-input { width: 100%; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
 .wi-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; align-items: start; }
 .wi-cols .field input, .wi-cols .field select, .modal-body > .field input { width: 100%; }
 

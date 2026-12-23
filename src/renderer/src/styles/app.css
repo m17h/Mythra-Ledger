@@ -428,7 +428,7 @@ button { cursor: default; }
 [data-theme='dark'] .hover-tip-comment { background: #403d22; }
 [data-theme='dark'] .menu-item.disabled, [data-theme='dark'] .fm-item:disabled { color: #6f747a; }
 [data-theme='dark'] .dlg-table td { border-bottom-color: #343434; }
-[data-theme='dark'] .modal-backdrop { background: rgba(0, 0, 0, 0.45); }
+[data-theme='dark'] .modal-backdrop:not(.modeless) { background: rgba(0, 0, 0, 0.45); }
 [data-theme='dark'] .modal { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6); }
 [data-theme='dark'] .bs-nav { background: #1a4a30; }
 [data-theme='dark'] .claude-approval { background: #3a3122; border-color: #7a6440; color: #ecdcbf; }

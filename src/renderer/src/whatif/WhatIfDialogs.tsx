@@ -47,7 +47,7 @@ export function ScenarioDialog(): React.JSX.Element {
     <Modal key="list" title="Scenario Manager" width={460} modeless footer={<button className="btn primary" disabled={!s || task.busy} onClick={show}>Show</button>}>
       <div className="wi-side">
         <div>
-          {all.length ? <Choices label="Scenarios" items={all.map((x) => x.name)} at={i} onPick={setAt} onOpen={show} height={170} />
+          {all.length ? <Choices autoFocus label="Scenarios" items={all.map((x) => x.name)} at={i} onPick={setAt} onOpen={show} height={170} />
             : <div className="list-box wi-list muted" style={{ height: 170, padding: 10 }}>No scenarios on “{sheetName(home)}”. Choose Add to keep a set of input values under a name.</div>}
         </div>
         <div className="wi-buttons">
