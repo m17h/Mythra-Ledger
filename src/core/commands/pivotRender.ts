@@ -84,11 +84,13 @@ function userStyle(style: CellStyle, numberFormat: string | undefined): CellStyl
 function cellNames(def: PivotDef): (row: number, col: number) => string | null {
   const { report, cellIndex } = def
   if (!report || !cellIndex) return () => null
-  const values = new Map<string, string>()
+  const values = new Map<number, string>()
   const rows = new Map<number, string>()
   const cols = new Map<number, string>()
-  for (const [key, [r, c]] of Object.entries(cellIndex)) {
-    values.set(`${r}|${c}`, key)
+  for (const key in cellIndex) {
+    const [r, c] = cellIndex[key]
+    values.set(r * MAX_COLS + c, key)
+    if (rows.has(r) && cols.has(c)) continue
     const [v, rk, ck] = key.split('|')
     if (!rows.has(r)) rows.set(r, def.valuesOn === 'rows' ? `${v}|${rk}` : rk)
     if (!cols.has(c)) cols.set(c, def.valuesOn === 'rows' ? ck : `${v}|${ck}`)
@@ -101,7 +103,7 @@ function cellNames(def: PivotDef): (row: number, col: number) => string | null {
     }
     if (r < top) return `h|${r - report.filterRows}|${c < report.labelCols ? `L${c}` : (cols.get(c) ?? `C${c}`)}`
     if (c < report.labelCols) return rows.has(r) ? `l|${c}|${report.rows[(r - top) * 3]}|${rows.get(r)}` : null
-    return values.get(`${r}|${c}`) ?? null
+    return values.get(r * MAX_COLS + c) ?? null
   }
 }
 

@@ -422,9 +422,16 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
   // -- Trees and totals of every (row item, column item) pair --------------
   const rowTree = new Tree(rowFields)
   const colTree = new Tree(colFields)
+  // Nothing below a closed group is shown (calculated items there still count in its total).
+  const stops = [rowTree, colTree].map((t) => (def.calcItems?.length ? [] : t.levels.map((l, k) => (k < t.levels.length - 1 && l.closed.includes(1) ? l.closed : null))))
   const place = (tree: Tree, r: number) => {
+    const stop = stops[tree === rowTree ? 0 : 1]
     let n = 0
-    for (const l of tree.levels) n = tree.ensure(n, l.data.codes[r])
+    for (let k = 0; k < tree.levels.length; k++) {
+      const code = tree.levels[k].data.codes[r]
+      n = tree.ensure(n, code)
+      if (stop[k]?.[code]) break
+    }
     return n
   }
   const rowLeaf = new Int32Array(sets.length).fill(-1)
