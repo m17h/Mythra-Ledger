@@ -8,7 +8,7 @@ import { MAX_COLS, cellKey, keyToAddress, formatAddress, formatRange, parseRange
 import { jsDateToSerial } from '../model/dates'
 import { BUILTIN_FORMATS } from '../format'
 import { isError, type CellValue, type CellStyle, type ConditionalFormatRule, type RowColGroup, type SheetProps } from '../model/types'
-import { openXml, withoutNotes, elements, escapeXml, unescapeXml, attributes } from './ooxml'
+import { openXml, forExcelJS, elements, escapeXml, unescapeXml, attributes } from './ooxml'
 import { encodeXString, decodeXString, splitString } from './strings'
 import { decodeText, parseSharedStrings, runText } from './fast/xmlText'
 import { materializeDefaultXf, materializeDefaultReferences } from './defaultXf'
@@ -330,8 +330,7 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
   const notes = new Map<string, Awaited<ReturnType<typeof readComments>>>()
   const links = new Map<string, Map<string, string>>()
   for (const s of source.sheets) if (s.path) { notes.set(s.name, await readComments(source.zip, s.path)); links.set(s.name, await linkTargets(source.zip, s.path)) }
-  const noNotes = await withoutNotes(loadZip)
-  await x.xlsx.load(patchedStyles === stylesXml && !noNotes ? bytes : await loadZip.generateAsync({ type: 'uint8array', compression: 'STORE' }))
+  await x.xlsx.load(await (await forExcelJS(loadZip)).generateAsync({ type: 'uint8array', compression: 'STORE' }))
   const wb = new Workbook({ empty: true })
   const ctx = await importContext(x, source, stylesXml, wb)
   ctx.bytes = bytes

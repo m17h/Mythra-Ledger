@@ -21,7 +21,7 @@ import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { jsDateToSerial } from '../model/dates'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
 import { buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, themePalette, type SheetCellSource } from './xlsx'
-import { withoutNotes, elements, openXml, unprefixMain } from './ooxml'
+import { forExcelJS, elements, openXml, unprefixMain } from './ooxml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { F_ARRAY, F_CM, F_FORMULA, F_STR_RESULT, K_BOOL, K_DATE, K_ERR, K_NUM, K_SST, K_STR, type Slab } from './fast/sheetScanner'
 import { relationships, scanPackage, startTags, type PackageMessage, type ScanMessage, type SheetEndMessage } from './fast/scanPackage'
@@ -331,7 +331,6 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     source.zip.remove('xl/calcChain.xml')
     const comments = new Map<number, Awaited<ReturnType<typeof readComments>>>()
     for (const [i, s] of pkg.sheets.entries()) if (s.path) comments.set(i, await readComments(source.zip, s.path))
-    await withoutNotes(source.zip)
     const stylesXml = pkg.stylesXml
     const normal = materializeDefaultXf(unprefixMain(stylesXml))
     source.zip.file('xl/styles.xml', declareBuiltinNumFmts(normal.styles))
@@ -342,7 +341,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     source.zip.file('xl/workbook.xml', unprefixMain(source.workbook))
     if (aborted()) throw new ImportCancelled()
     const x: Xml = new ExcelJS.Workbook()
-    await x.xlsx.load(await source.zip.generateAsync({ type: 'uint8array', compression: 'STORE' }))
+    await x.xlsx.load(await (await forExcelJS(source.zip)).generateAsync({ type: 'uint8array', compression: 'STORE' }))
     if (aborted()) throw new ImportCancelled()
     const ctx = await importContext(x, source, stylesXml, wb, sheetXml)
     for (const [index, ranges] of merges) {

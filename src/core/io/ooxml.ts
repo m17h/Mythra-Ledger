@@ -39,18 +39,21 @@ export function unprefixMain(xml: string): string {
   return xml.replace(new RegExp(`<(/?)${p}:`, 'g'), '<$1').replace(m[0], `xmlns="${MAIN_NS}"`)
 }
 
+/** Parts ExcelJS makes something of that the importers use. */
+const EXCELJS_PARTS = /^(?:_rels\/\.rels|xl\/(?:workbook|styles|sharedStrings)\.xml|xl\/_rels\/workbook\.xml\.rels|docProps\/(?:app|core)\.xml|xl\/(?:worksheets|drawings)\/(?:_rels\/)?[^/]*\.xml(?:\.rels)?|xl\/(?:theme|tables|media)\/[^/]*)$/i
+
 /**
- * Take notes and their legacy drawings out of a package before ExcelJS loads it. The importers read
- * notes themselves; ExcelJS only fails on what it finds there (sloppy VML such as a bare <br>,
- * drawings of form controls, comment threads). True when something was removed.
+ * The part of a package ExcelJS should load; the rest costs time (it reads every part one after the
+ * other) or makes it fail: sloppy VML such as a bare <br>, drawings of form controls, comment
+ * threads. The importers read notes themselves. `zip` is not changed.
  */
-export async function withoutNotes(zip: JSZip): Promise<boolean> {
-  const parts = zip.file(/^xl\/(?:comments[^/]*\.xml|drawings\/[^/]*\.vml)$/i)
-  if (!parts.length) return false
-  for (const f of parts) zip.remove(f.name)
-  for (const f of zip.file(/^xl\/worksheets\/_rels\/[^/]*\.rels$/)) {
+export async function forExcelJS(zip: JSZip): Promise<JSZip> {
+  const out = new JSZip()
+  for (const [name, f] of Object.entries(zip.files)) if (EXCELJS_PARTS.test(name)) out.files[name] = f
+  for (const f of out.file(/^xl\/worksheets\/_rels\/[^/]*\.rels$/)) {
     const xml = await f.async('string')
-    zip.file(f.name, xml.replace(/<(?:[\w.-]+:)?Relationship\b[^>]*\bType="[^"]*\/(?:comments|vmlDrawing)"[^>]*?(?:\/>|>\s*<\/(?:[\w.-]+:)?Relationship>)/g, ''))
+    const next = xml.replace(/<(?:[\w.-]+:)?Relationship\b[^>]*\bType="[^"]*\/(?:comments|vmlDrawing)"[^>]*?(?:\/>|>\s*<\/(?:[\w.-]+:)?Relationship>)/g, '')
+    if (next !== xml) out.file(f.name, next)
   }
-  return true
+  return out
 }

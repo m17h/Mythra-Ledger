@@ -674,7 +674,9 @@ export class SheetKeeper {
         if (e.attrs.textlink) setAttr(e, 'textlink', this.adj.formula(attr(e, 'textlink')!))
         if (this.k.dropsMacros && e.attrs.macro) e.attrs.macro = ''
       })
-      return (await linkAll(el)) ? serialize(el) : undefined
+      if (await linkAll(el)) return serialize(el)
+      this.k.lose('object', `Drawing objects whose content is missing in the file (${a.label})`, this.sheet.name)
+      return undefined
     } })
     const entry = (id: string) => d.anchors.find((a): a is Extract<PreservedAnchor, { kind: 'image' | 'chart' }> => a.kind !== 'opaque' && a.id === id)
     for (const [i, o] of sheetObjects(wb, this.sheet.id).entries()) {
