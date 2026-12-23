@@ -24,6 +24,8 @@ import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, dropPivotsIn, duplicatePivots } from './pivot'
 import { assertBandKeepsPivots } from './pivotGuard'
+import { renamePivotCell } from './pivotActions'
+import { isModern, pivotAt } from '../pivot/getPivotData'
 import { isDateFormat } from './fill'
 import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, rangeInside } from './arrays'
 import { shiftBreaks } from './print'
@@ -57,6 +59,9 @@ export type CellInput = string | number | boolean | null | { formula: string } |
 
 /** Type text into a cell exactly like a user would (parses numbers/dates/formulas). */
 export function setCellInput(wb: Workbook, sheetId: string, row: number, col: number, raw: string, opts?: CmdOpts): void {
+  const pivot = wb.getSheet(sheetId)?.props.pivots?.length ? pivotAt(wb, sheetId, row, col) : null
+  // Typing over a label of a PivotTable renames the item or field; its values are refused.
+  if (pivot && isModern(pivot)) return void renamePivotCell(wb, sheetId, row, col, raw, opts)
   // typing into a member of a multi-cell legacy array other than its anchor is refused (Excel)
   assertCellEditable(wb.getSheet(sheetId)!, row, col)
   wb.transact(opts?.label ?? 'Edit cell', () => writeInput(wb, sheetId, row, col, raw), o(opts))

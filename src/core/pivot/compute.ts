@@ -52,6 +52,9 @@ export interface PivotCellInfo {
   colKey?: string
   /** A field caption or filter (Excel draws a button on it). */
   button?: boolean
+  /** Labels and captions: the field, and the item (its label) a label stands for. */
+  field?: string
+  item?: string
 }
 
 export interface PivotResult {
@@ -622,9 +625,12 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
     if (item.value === null) return '(blank)'
     return modern && typeof item.value === 'boolean' ? item.label : item.value
   }
-  const labelInfo = (l: FieldLevel | null, code: number): { numberFormat?: string } => {
-    const f = l && modern ? l.data.format : undefined
-    return f && typeof l!.data.items[code].value === 'number' ? { numberFormat: f } : {}
+  const labelInfo = (l: FieldLevel | null, code: number): { numberFormat?: string; field?: string; item?: string } => {
+    if (!l) return {}
+    const f = modern ? l.data.format : undefined
+    const item = l.data.items[code]
+    const own = { field: l.field.field, item: item.label }
+    return f && typeof item.value === 'number' ? { ...own, numberFormat: f } : own
   }
 
   // Report filters
@@ -634,9 +640,9 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
     const data = filterFields[i]
     const sel = f.selected
     const one = sel?.length === 1 ? data.items[data.byLabel.get(sel[0].toLowerCase()) ?? -1] : undefined
-    set(r, c, f.name && modern ? f.name : data.name, { role: 'filterLabel', button: modern || undefined })
+    set(r, c, f.name && modern ? f.name : data.name, { role: 'filterLabel', button: modern || undefined, field: f.field })
     const text = !sel ? '(All)' : sel.length === 1 ? (one && modern ? pivotItemText(one.value, data.format) : sel[0]) : '(Multiple Items)'
-    set(r, c + 1 < width ? c + 1 : c, text, { role: 'filterValue' })
+    set(r, c + 1 < width ? c + 1 : c, text, { role: 'filterValue', field: f.field })
   })
   if (def.filters.length) newRow()
 
@@ -680,7 +686,7 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
         return
       }
       if (cl.kind === 'subtotal') {
-        set(levelRows[cl.to], at, subtotalText(colLevels, cl), { role: 'colLabel' })
+        set(levelRows[cl.to], at, subtotalText(colLevels, cl), { role: 'colLabel', field: colLevels[cl.to]!.field.field, item: colLevels[cl.to]!.data.items[cl.path[cl.path.length - 1]].label })
         return
       }
       for (let k = 0; k <= cl.to; k++) {
@@ -727,7 +733,7 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
     else if (rl.kind === 'subtotal') {
       if (modern) repeated(r, rl, rl.to)
       const indent = indents[rl.to]
-      set(r, levelCols[rl.to], subtotalText(rowLevels, rl), { role: 'subtotalLabel', ...(tabularLabels ? {} : { indent: indent * (opt.indent ?? 1) }) })
+      set(r, levelCols[rl.to], subtotalText(rowLevels, rl), { role: 'subtotalLabel', ...(tabularLabels ? {} : { indent: indent * (opt.indent ?? 1) }), field: rowLevels[rl.to]!.field.field, item: rowLevels[rl.to]!.data.items[rl.path[rl.path.length - 1]].label })
     } else {
       if (modern) repeated(r, rl, rl.from)
       for (let k = rl.from; k <= rl.to; k++) {

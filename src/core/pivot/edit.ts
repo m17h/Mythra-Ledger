@@ -263,3 +263,23 @@ export function clearFilters(def: PivotDef, field?: string): Patch {
   const open = (f: PivotAxisField): PivotAxisField => { if (!mine(f)) return f; const { hidden: _h, labelFilter: _l, valueFilter: _v, ...rest } = f; return rest }
   return { rows: def.rows.map(open), cols: def.cols.map(open), filters: def.filters.map((f) => { if (!mine(f)) return f; const { selected: _s, ...rest } = f; return rest }) }
 }
+
+/** Hide items, or with `only` everything else (Filter › Keep Only Selected Items). */
+export function hideItems(def: PivotDef, source: PivotSource, field: string, labels: string[], only: boolean): Patch {
+  const f = axisField(def, field)
+  const data = new PivotFields(def, source).get(field)
+  const named = (l: string) => labels.some((x) => sameName(x, l))
+  const hidden = only
+    ? data.items.map((x) => x.label).filter((l) => !named(l))
+    : [...(f?.hidden ?? []).filter((l) => !named(l)), ...labels]
+  if (data.items.every((x) => hidden.some((h) => sameName(h, x.label)))) throw new PivotError('At least one item must stay visible.')
+  return patchAxisField(def, field, { hidden: hidden.length ? hidden : undefined })
+}
+
+/** Name a value field; field names of the data are taken. */
+export function renameValue(def: PivotDef, source: PivotSource, index: number, text: string): Patch {
+  const t = text.trimEnd() === text ? text.trim() : text
+  if (!t.trim()) throw new PivotError('Type a name.')
+  if (pivotFieldNames(def, source).some((n) => sameName(n, t)) || def.values.some((v, i) => i !== index && sameName(v.name ?? '', t))) throw new PivotError('PivotTable field name already exists.')
+  return { values: def.values.map((v, i) => (i === index ? { ...v, name: t } : v)) }
+}
