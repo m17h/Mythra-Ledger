@@ -35,6 +35,7 @@ import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, hideTa
 import { addLoadFormulaGroupHint } from '../engine'
 import { sanitizePivotDef } from '../pivot/validate'
 import { findTable } from '../model/tables'
+import { scenariosFrom, scenariosXml } from './scenariosXml'
 import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceHeaderFooterFlags } from './printXml'
 
 // ExcelJS's public declarations omit loaded XML models (CF, images, protection,
@@ -637,6 +638,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       if (ignored) p.ignoredErrors = ignored
       const watches = watchesFrom(rawXml)
       if (watches) p.watches = watches
+      const scenarios = scenariosFrom(rawXml)
+      if (scenarios) p.scenarios = scenarios
       p.tables = ws.getTables().flatMap((table: Xml) => {
         const t = tables.get(String(table.table.displayName ?? table.table.name).toLowerCase())
         return t ? [t] : []
@@ -704,7 +707,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       if (list.length) wb.setSheetProp(sheet.id, 'pivots', list)
     }
     if (!wb.sheets.length) wb.insertSheet(new Sheet(newId('sheet'), 'Sheet1'))
-    const nativeNames = elements(source.workbook, 'definedName').filter(n => !n.attrs.name.startsWith('_xlnm.')).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment }))
+    const nativeNames = elements(source.workbook, 'definedName').filter(n => !n.attrs.name.startsWith('_xlnm.')).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment, ...(n.attrs.hidden === '1' || n.attrs.hidden === 'true' ? { hidden: true } : {}) }))
     wb.setNames(nativeNames)
     keep.finish()
   })
@@ -905,7 +908,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   output.zip.file(stylesPath, finalStyles)
   const finalTables = (await Promise.all(output.zip.file(/^xl\/tables\/[^/]+\.xml$/).map(f => f.async('string')))).join('')
   let hasDynamic = false
-  const nativeNames = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}>${escapeXml(excelFormula(n.formula))}</definedName>`).join('')
+  const nativeNames = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}>${escapeXml(excelFormula(n.formula))}</definedName>`).join('')
   // One _xlnm.Print_Area per sheet listing every area of a multi-area print range.
   const builtins = printAreaNames(elements(output.workbook, 'definedName').filter(n => n.attrs.name.startsWith('_xlnm.')).map(n => n.source).join(''), wb.sheets.map(s => ({ name: s.name, print: s.props.print }))) + advancedFilterNames(wb)
   let bookXml = output.workbook.replace(/<definedNames\b[^>]*>[\s\S]*?<\/definedNames>/g, '').replace(/<definedNames\s*\/>/g, '')
@@ -1003,7 +1006,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       return cf?.stopIfTrue ? block.replace(/<cfRule\b/g, '<cfRule stopIfTrue="1"') : block
     })
     if (sheet.props.advancedFilter) xml = withFilterMode(xml)
-    xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print), sortState, watchesXml(sheet.props) + ignoredErrorsXml(sheet.props))
+    xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print), sortState, watchesXml(sheet.props) + ignoredErrorsXml(sheet.props), scenariosXml(sheet.props))
     if (sheet.props.charts.length) {
       // Real DrawingML charts so Excel shows them; the sidecar keeps the full Cellar definition.
       const res = await writeSheetCharts(output.zip, entry.path, xml, wb, sheet.id, sheet.props.charts, imageZOf.get(sheet) ?? [], chartCounter)

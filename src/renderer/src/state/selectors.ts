@@ -37,7 +37,7 @@ export function nameBoxDisplay(s: DocState, editing: { sheetId: string; row: num
   const sheet = selectedSheet(s), sel = s.selection
   if (sel.ranges.length === 1) {
     const ref = (quoteSheetName(sheet.name) + '!' + formatRange(sel.ranges[0])).replace(/\$/g, '').toLowerCase()
-    const n = s.workbook.names.find(x => x.formula.replace(/\$/g, '').replace(/^=/, '').toLowerCase() === ref)
+    const n = s.workbook.names.find(x => !x.hidden && x.formula.replace(/\$/g, '').replace(/^=/, '').toLowerCase() === ref)
     if (n) return n.name
   }
   return formatAddress(sel.active)

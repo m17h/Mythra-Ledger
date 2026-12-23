@@ -42,7 +42,7 @@ export const CLAIMED = {
   /** Relationship kinds of a worksheet (`drawing` and `vmlDrawing` contents are handled one by one). */
   sheet: new Set(['hyperlink', 'drawing', 'comments', 'table']),
   /** Children of <worksheet> that always come from the model. */
-  sheetElements: new Set(['dimension', 'cols', 'sheetData', 'sortState', 'mergeCells', 'dataValidations', 'hyperlinks', 'rowBreaks', 'colBreaks', 'cellWatches', 'ignoredErrors', 'drawing', 'legacyDrawing', 'tableParts']),
+  sheetElements: new Set(['dimension', 'cols', 'sheetData', 'scenarios', 'sortState', 'mergeCells', 'dataValidations', 'hyperlinks', 'rowBreaks', 'colBreaks', 'cellWatches', 'ignoredErrors', 'drawing', 'legacyDrawing', 'tableParts']),
   /** Worksheet extensions in the model: sparklines, data validations with references to other sheets. */
   sheetExt: new Set(['{05C60535-1F16-4FD2-B633-F4F36F0B64E0}', '{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}'])
 }

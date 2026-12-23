@@ -365,7 +365,7 @@ export class Capture {
     const view = element('bookViews') && kid(parseEl(element('bookViews')!), 'workbookView')
     book.activeSheet = tabIds[Number(view ? attr(view, 'activeTab') ?? 0 : 0)]
     for (const n of elementsOf(element('definedNames') ? parseEl(element('definedNames')!) : undefined)) {
-      const { name = '', localSheetId, comment: _comment, ...rest } = n.attrs
+      const { name = '', localSheetId, comment: _comment, hidden: _hidden, ...rest } = n.attrs
       const scope = localSheetId === undefined ? undefined : tabIds[Number(localSheetId)]
       if (localSheetId !== undefined && !scope) continue
       const formula = unescapeXml(n.kids.filter((k): k is string => typeof k === 'string').join(''))

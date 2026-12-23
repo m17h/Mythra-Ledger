@@ -3,6 +3,7 @@ import { rangeContains, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
 import type { IgnoredError } from '../model/types'
 import type { Workbook } from '../model/workbook'
+import { movedScenarios } from './scenarios'
 
 /** Store the ignored errors without empty entries (absent when none are left). */
 export function setIgnoredErrors(wb: Workbook, sheetId: string, list: IgnoredError[] | undefined): void {
@@ -12,7 +13,8 @@ export function setIgnoredErrors(wb: Workbook, sheetId: string, list: IgnoredErr
 
 /** After rows / columns were inserted or deleted. `range` / `line` give new positions, null when gone. */
 export function adjustSheetState(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', range: (r: RangeAddress) => RangeAddress | null, line: (i: number) => number | null): void {
-  const { ignoredErrors, sortState, advancedFilter, watches } = sheet.props
+  const { ignoredErrors, sortState, advancedFilter, watches, scenarios } = sheet.props
+  if (scenarios) wb.setSheetProp(sheet.id, 'scenarios', movedScenarios(scenarios, (c) => { const at = line(c[axis]); return at === null ? null : { ...c, [axis]: at } }))
   if (watches) {
     const left = watches.flatMap((w) => { const at = line(w[axis]); return at === null ? [] : [{ ...w, [axis]: at }] })
     wb.setSheetProp(sheet.id, 'watches', left.length ? left : undefined)

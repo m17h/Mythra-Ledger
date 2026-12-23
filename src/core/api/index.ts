@@ -98,7 +98,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
   // Each branch parses a concrete schema, preserving precise inferred types.
   switch (name) {
     case 'get_selection': return selection(ctx)
-    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names, sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
+    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names.filter((n) => !n.hidden), sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
     case 'read_range': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet)
       const { rows, cols } = rangeSize(r); const total = rows * cols; const end = Math.min(total, a.offset + a.limit)
@@ -244,7 +244,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     }
     case 'defined_name': {
       const a = toolRegistry[name].schema.parse(raw); const scopeSheetId = a.sheetScoped ? sheetFor(ctx, a.sheet).id : undefined
-      if (a.action === 'list') return { items: wb.names }
+      if (a.action === 'list') return { items: wb.names.filter((n) => !n.hidden) }
       if (a.action === 'create_from_selection') {
         const { s, r } = target(ctx, need(a.range, 'range'), a.sheet)
         const from = a.from ? Object.fromEntries(a.from.map(e => [e, true])) : cmd.guessNameEdges(wb, s.id, r)

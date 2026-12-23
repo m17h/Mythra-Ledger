@@ -34,6 +34,7 @@ import { serialToParts } from '../model/dates'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
 import { adjustSheetState, moveWatches } from './sheetState'
+import { moveScenarios } from './scenarios'
 import { assertDataTablesStay } from './dataTable'
 import { captureFormats, captureValidations, type ClipRule } from './rangeRules'
 import { isTableFormula, tableBox, TYPED_TABLE } from '../model/dataTable'
@@ -58,6 +59,7 @@ export * from './watches'
 export * from './richText'
 export * from './cellStyles'
 export * from './dataTable'
+export * from './scenarios'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -1377,6 +1379,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     moveSparklineLocations(wb, fromSheetId, from, toSheetId, dRow, dCol)
     moveTables(wb, fromSheetId, from, toSheetId, dRow, dCol)
     moveWatches(wb, fromSheetId, from, toSheetId, dRow, dCol)
+    moveScenarios(wb, fromSheetId, from, toSheetId, dRow, dCol)
     const change: StructuralChange = { kind: 'moveRange', sheetId: fromSheetId, from, toSheetId, dRow, dCol }
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)

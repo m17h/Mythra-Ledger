@@ -89,3 +89,26 @@ describe('data tables in files', { timeout: 60_000 }, () => {
     expect(again).toContain('<f t="dataTable" ref="F2:F3" dt2D="0" dtr="0" del1="1" r1="A1"/><v>#REF!</v>')
   })
 })
+
+describe('scenarios and hidden names in files', { timeout: 60_000 }, () => {
+  each('keeps them', async (read, write) => {
+    const wb = tables(), id = wb.sheets[0].id
+    cmd.addScenario(wb, id, { name: 'Best & "worst"', cells: [{ row: 0, col: 0, value: 150 }, { row: 1, col: 0, value: '1 < 2' }, { row: 2, col: 1, value: true }], comment: 'two\nlines', user: 'Ann' })
+    cmd.addScenario(wb, id, { name: 'Free', cells: [{ row: 0, col: 0, value: -1.5 }], locked: false, hidden: true })
+    wb.setSheetProp(id, 'protection', { enabled: true })
+    wb.transact('filter', () => wb.setSheetProp(id, 'autoFilter', { range: R('H1:J2'), columns: {} }))
+    wb.setNames([{ name: 'solver_num', formula: '0', scopeSheetId: id, hidden: true }, { name: 'Shown', formula: 'Sheet1!$A$1' }])
+    const bytes = await write(wb), xml = await part(bytes, 'xl/worksheets/sheet1.xml')
+    expect(xml).toMatch(/<sheetProtection[^>]*\/><scenarios current="0" show="0"><scenario name="Best &amp; &quot;worst&quot;" locked="1" count="3" user="Ann" comment="two&#10;lines"><inputCells r="A1" val="150"\/>/)
+    expect(xml.indexOf('</scenarios>')).toBeLessThan(xml.indexOf('<autoFilter'))
+    expect(await part(bytes, 'xl/workbook.xml')).toContain('<definedName name="solver_num" localSheetId="0" hidden="1">0</definedName>')
+    const back = await read(bytes)
+    expect(back.sheets[0].props.scenarios).toEqual(wb.sheets[0].props.scenarios)
+    expect(back.names.find((n) => n.name === 'solver_num')).toMatchObject({ formula: '0', hidden: true, scopeSheetId: back.sheets[0].id })
+    expect(back.names.find((n) => n.name === 'Shown')!.hidden).toBeUndefined()
+    // a second round, now through the preserving writer, says the same once
+    const again = await part(await lean(back), 'xl/worksheets/sheet1.xml')
+    expect(again.match(/<scenarios /g)).toHaveLength(1)
+    expect((await part(await lean(back), 'xl/workbook.xml')).match(/hidden="1"/g)).toHaveLength(1)
+  })
+})

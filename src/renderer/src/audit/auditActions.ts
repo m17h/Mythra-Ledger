@@ -103,8 +103,8 @@ export function registerAuditActions(): void {
     D('formulas.circular', 'Circular References', (at) => { const c = (at as CellRef | undefined) ?? useAudit.getState().circular[0]; if (c) goToCell(c) }, undefined, () => notEditing() && useAudit.getState().circular.length > 0),
     D('formulas.defineName', 'Define Name…', () => dialog({ type: 'defineName' })),
     D('formulas.createNames', 'Create from Selection…', () => dialog({ type: 'createNames' }), 'Mod+Shift+F3'),
-    D('formulas.useName', 'Use in Formula', (name) => { if (typeof name === 'string') insertIntoFormula(name) }, undefined, () => ctx().wb.names.length > 0),
-    D('formulas.pasteName', 'Paste Name…', () => { if (ctx().wb.names.length) dialog({ type: 'pasteName' }) }, 'F3', () => true),
+    D('formulas.useName', 'Use in Formula', (name) => { if (typeof name === 'string') insertIntoFormula(name) }, undefined, () => ctx().wb.names.some((n) => !n.hidden)),
+    D('formulas.pasteName', 'Paste Name…', () => { if (ctx().wb.names.some((n) => !n.hidden)) dialog({ type: 'pasteName' }) }, 'F3', () => true),
 
     D('edit.goToSpecial', 'Go To Special…', () => dialog({ type: 'goToSpecial' })),
     D('edit.selectSpecial', 'Select', (arg) => goToSpecial(arg as GoToSpecialArg)),

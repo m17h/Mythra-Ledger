@@ -20,7 +20,7 @@ export function NamesDialog(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   useDoc((s) => s.version)
   const [sel, setSel] = useState<NameId | null>(null)
-  const names = [...wb.names].sort((a, b) => a.name.localeCompare(b.name))
+  const names = wb.names.filter((n) => !n.hidden).sort((a, b) => a.name.localeCompare(b.name))
   const picked = names.find((n) => same(idOf(n), sel))
   const [refers, setRefers] = useState('')
   const [err, setErr] = useState('')
@@ -157,7 +157,7 @@ function CreateNamesBody({ range, guess }: { range: ReturnType<typeof lastRange>
 export function PasteNameDialog(): React.JSX.Element {
   const names = useDoc((s) => s.workbook.names)
   const sheetId = useDoc((s) => s.activeSheetId)
-  const list = names.filter((n) => !n.scopeSheetId || n.scopeSheetId === sheetId).sort((a, b) => a.name.localeCompare(b.name))
+  const list = names.filter((n) => !n.hidden).filter((n) => !n.scopeSheetId || n.scopeSheetId === sheetId).sort((a, b) => a.name.localeCompare(b.name))
   const [sel, setSel] = useState(list[0]?.name ?? '')
   const insert = (name: string) => { closeDialog(); if (name) insertIntoFormula(name) }
   return (

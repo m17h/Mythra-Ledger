@@ -14,7 +14,7 @@ export function GoToDialog(): React.JSX.Element {
   const sheetId = useDoc((s) => s.activeSheetId)
   const [ref, setRef] = useState('')
   const [err, setErr] = useState('')
-  const usable = names.filter((n) => !n.scopeSheetId || n.scopeSheetId === sheetId)
+  const usable = names.filter((n) => !n.hidden).filter((n) => !n.scopeSheetId || n.scopeSheetId === sheetId)
   return (
     <Modal
       title="Go To"

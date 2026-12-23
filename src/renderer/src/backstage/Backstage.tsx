@@ -51,7 +51,7 @@ function InfoPage(): React.JSX.Element {
             <ul>
               <li>{wb.sheets.length} sheet{wb.sheets.length === 1 ? '' : 's'}{stats.hidden ? ` (${stats.hidden} hidden)` : ''}</li>
               <li>{stats.comments} note{stats.comments === 1 ? '' : 's'}</li>
-              <li>{wb.names.length} defined name{wb.names.length === 1 ? '' : 's'}</li>
+              <li>{wb.names.filter((n) => !n.hidden).length} defined name{wb.names.filter((n) => !n.hidden).length === 1 ? '' : 's'}</li>
               <li>Workbook properties and author name</li>
             </ul>
           </section>
