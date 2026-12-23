@@ -31,7 +31,7 @@ import { serialToParts } from '../model/dates'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
 import { adjustSheetState, moveWatches } from './sheetState'
-import { captureFormats, captureValidations, pasteFormats, pasteValidations, type ClipRule, type PasteTiles } from './rangeRules'
+import { captureFormats, captureValidations, type ClipRule } from './rangeRules'
 
 export { parseInput } from './input'
 export * from './pivot'
@@ -1242,11 +1242,6 @@ export function pasteRange(
           }
         }
       }
-    }
-    if (mode === 'all' || mode === 'noBorders' || mode === 'formats' || mode === 'valuesAndFormats') {
-      const tiles: PasteTiles = { start: dest.start, h, w, tilesR, tilesC, transpose, area: covered }
-      pasteFormats(wb, sheetId, clip.formats, tiles)
-      if (mode === 'all' || mode === 'noBorders') pasteValidations(wb, sheetId, clip.validations, tiles)
     }
   }, o(opts))
   return {

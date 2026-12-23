@@ -114,7 +114,13 @@ export function pasteSpecial(wb: Workbook, sheetId: string, dest: RangeAddress, 
   if (options.link) return pasteLink(wb, sheetId, dest, clip, { label: opts?.label ?? 'Paste Link', origin })
   const plain = op === 'none' && !skip
   const t = tilesOf(dest, clip, !!options.transpose && what !== 'columnWidths')
-  const base = (mode: PasteMode) => pasteRange(wb, sheetId, dest, clip, mode, !!options.transpose, { label, origin })
+  /** Cells, merges and notes, then the conditional formats and validations that belong to them. */
+  const base = (mode: PasteMode): RangeAddress => wb.transact(label, () => {
+    const area = pasteRange(wb, sheetId, dest, clip, mode, !!options.transpose, { label, origin })
+    if (mode !== 'values' && mode !== 'formulas') pasteFormats(wb, sheetId, clip.formats, t)
+    if (mode === 'all' || mode === 'noBorders') pasteValidations(wb, sheetId, clip.validations, t)
+    return area
+  }, origin)
 
   if (plain && (what === 'all' || what === 'values' || what === 'formulas' || what === 'formats' || what === 'valuesAndFormats' || what === 'noBorders')) return base(what)
   if (CONTENTS.has(what)) assertWholeArrays(sheet, t.area)
