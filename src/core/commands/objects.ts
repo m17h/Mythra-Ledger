@@ -54,7 +54,10 @@ export function findObject(wb: Workbook, sheetId: string, id: string): { kind: O
   return im ? { kind: 'image', obj: im } : null
 }
 
+const noRoom = (wb: Workbook, sheetId: string) => { if (sheetOf(wb, sheetId).props.chartSheet) throw new Error('A chart sheet holds one chart and nothing else. Choose a worksheet.') }
+
 export function addChart(wb: Workbook, sheetId: string, chart: Omit<ChartDef, 'id'> & { id?: string }, opts?: CmdOpts): string {
+  noRoom(wb, sheetId)
   const id = chart.id ?? newId('chart')
   wb.transact(opts?.label ?? 'Insert chart', () => {
     const s = sheetOf(wb, sheetId)
@@ -69,16 +72,24 @@ export function insertChartFromRange(wb: Workbook, sheetId: string, range: Range
   return addChart(wb, sheetId, { ...def, anchor }, opts)
 }
 
+/** Without the fields a change took away. */
+function given(c: ChartDef): ChartDef {
+  const out = { ...c } as unknown as Record<string, unknown>
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k]
+  return out as unknown as ChartDef
+}
+
 export function updateChart(wb: Workbook, sheetId: string, id: string, patch: Partial<Omit<ChartDef, 'id'>>, opts?: CmdOpts): void {
   wb.transact(opts?.label ?? 'Change chart', () => {
     const s = sheetOf(wb, sheetId)
     if (!s.props.charts.some((c) => c.id === id)) throw new Error('Chart not found')
-    wb.setSheetProp(sheetId, 'charts', s.props.charts.map((c) => (c.id === id ? { ...c, ...patch, id } : c)))
+    wb.setSheetProp(sheetId, 'charts', s.props.charts.map((c) => (c.id === id ? given({ ...c, ...patch, id }) : c)))
   }, origin(opts))
 }
 
 export function addImage(wb: Workbook, sheetId: string, image: Omit<ImageDef, 'id'> & { id?: string }, opts?: CmdOpts): string {
   if (!/^data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml);base64,/i.test(image.src)) throw new Error('Unsupported picture format')
+  noRoom(wb, sheetId)
   const id = image.id ?? newId('image')
   wb.transact(opts?.label ?? 'Insert picture', () => {
     const s = sheetOf(wb, sheetId)
@@ -106,6 +117,7 @@ export function setObjectAnchors(wb: Workbook, sheetId: string, anchors: Map<str
 }
 
 export function deleteObjects(wb: Workbook, sheetId: string, ids: string[], opts?: CmdOpts): void {
+  if (sheetOf(wb, sheetId).props.chartSheet) throw new Error('The chart is the sheet. Delete the sheet to remove it.')
   const set = new Set(ids)
   wb.transact(opts?.label ?? 'Delete', () => {
     const s = sheetOf(wb, sheetId)

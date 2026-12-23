@@ -187,7 +187,7 @@ export function buildScene(def: ChartDef, data: ChartData, width: number, height
   p.as('area', () => p.box(def.area, { x: 0.5, y: 0.5, w: Math.max(0, width - 1), h: Math.max(0, height - 1) }, 'bg', 'border', radius))
   p.element('area', 'Chart area', { x: 0, y: 0, w: width, h: height })
   let box: Box = { x: PAD, y: PAD, w: width - PAD * 2, h: height - PAD * 2 }
-  if (data.pivot?.buttons.length) box = pivotRoom(data, box)
+  if (data.pivot?.buttons.length) { box = pivotRoom(data, box); drawButtons(p) }
   box = drawTitle(p, box)
   const plotted = data.series.some((s) => s.values.some((v) => v !== null))
   if (box.h > 60 && box.w > 80 && (plotted || !isPie(def))) box = layoutLegend(p, box, legendPosition(def, data), legendEntries(p))
@@ -239,6 +239,15 @@ export function pivotButtons(data: ChartData, width: number, height: number): Bu
     if (b.area === 'filters' || b.area === 'values') { if (x + bw < width) out.push({ ...b, x, y: 6, w: bw, h: BUTTON_H }); x += bw + 4 } else if (b.area === 'rows') { if (bottom + bw < width) out.push({ ...b, x: bottom, y: height - BUTTON_H - 6, w: bw, h: BUTTON_H }); bottom += bw + 4 } else { if (right + BUTTON_H < height) out.push({ ...b, x: width - bw - 6, y: right, w: bw, h: BUTTON_H }); right += BUTTON_H + 4 }
   }
   return out
+}
+function drawButtons(p: Painter): void {
+  for (const b of pivotButtons(p.data, p.width, p.height)) p.as(`button:${b.area}:${b.index}`, () => {
+    const mid = b.y + b.h / 2, x = b.x + b.w - 11
+    p.add({ t: 'rect', x: r1(b.x), y: r1(b.y), w: r1(b.w), h: b.h, r: 2, fill: 'bg', stroke: 'axis', sw: 1 })
+    p.write(ellipsize(b.label, 11, b.w - 24), b.x + 6, mid, { size: 11, fill: 'muted' }, 'start')
+    // A funnel when the field is filtered, else an arrow.
+    p.add({ t: 'path', d: b.filtered ? `M${r1(x - 4)} ${r1(mid - 4)}h8l-3 4v4l-2 -1.5v-2.5Z` : `M${r1(x - 3.5)} ${r1(mid - 2)}h7l-3.5 4.5Z`, fill: 'muted' })
+  })
 }
 function pivotRoom(data: ChartData, box: Box): Box {
   const has = (a: string) => data.pivot!.buttons.some((b) => b.area === a), top = has('filters') || has('values') ? BUTTON_H : 0, bottom = has('rows') ? BUTTON_H + 2 : 0

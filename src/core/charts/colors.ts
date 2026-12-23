@@ -70,9 +70,3 @@ export function chartColor(c: ChartColor, theme: ThemeColors = OFFICE_THEME): st
 const LAPS = ['', ' lumMod:60000', ' lumMod:80000 lumOff:20000', ' lumMod:80000', ' lumMod:60000 lumOff:40000', ' lumMod:50000', ' lumMod:70000 lumOff:30000', ' lumMod:70000', ' lumMod:50000 lumOff:50000']
 /** Automatic colour number `i` of the theme. */
 export const accentColor = (i: number): ChartColor => `accent${(i % 6) + 1}${LAPS[Math.floor(i / 6) % LAPS.length]}`
-
-/** "dark" text and light lines on coloured areas: which of black / white reads better on `hex`. */
-export function contrastText(hex: string): string {
-  const n = parseInt(hex.slice(1), 16)
-  return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 160 ? '#404040' : '#FFFFFF'
-}

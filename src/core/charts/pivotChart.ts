@@ -86,8 +86,10 @@ export function pivotPlot(wb: Workbook, chart: ChartDef): PivotPlot | null {
   for (let i = 0; i * 3 < map.rows.length; i++) {
     const kind = map.rows[i * 3], from = levelOf(map.rows[i * 3 + 1]), to = levelOf(map.rows[i * 3 + 2]), row = body + i
     if (kind === 'i' || kind === 'g' || kind === 'c') for (let k = from; k <= to && k < depth; k++) { now[k] = text(row, left + (map.levelCols[k] ?? 0)); for (let j = k; j < depth; j++) shown[j] = null; for (let j = k + 1; j < depth; j++) now[j] = '' }
-    if (kind !== 'i' && kind !== 'c' && kind !== 'o') continue
-    if (kind === 'o') now[0] = 'Total'
+    // Without row fields the only row is the total.
+    const whole = kind === 't' && !map.rowLevels.length
+    if (kind !== 'i' && kind !== 'c' && kind !== 'o' && !whole) continue
+    if (kind === 'o' || whole) now[0] = 'Total'
     rows.push(row)
     levels.forEach((l, k) => { l.push(shown[k] === now[k] ? '' : now[k]); shown[k] = now[k] })
   }
@@ -101,7 +103,7 @@ export function pivotPlot(wb: Workbook, chart: ChartDef): PivotPlot | null {
   for (let i = 0; i * 3 < map.cols.length; i++) {
     const kind = map.cols[i * 3], from = levelOf(map.cols[i * 3 + 1]), to = levelOf(map.cols[i * 3 + 2]), col = left + map.labelCols + i
     if (kind === 'i' || kind === 'g' || kind === 'c') for (let k = from; k <= to && k < cl; k++) { names[k] = text(body - cl + k, col); for (let j = k + 1; j < cl; j++) names[j] = '' }
-    if (kind !== 'i' && kind !== 'c' && kind !== 'o') continue
+    if (kind !== 'i' && kind !== 'c' && kind !== 'o' && !(kind === 't' && !cl)) continue
     const name = kind === 'o' || !cl ? 'Total' : names.filter(Boolean).join(' - ')
     series.push({ name, col, refs: { name, values: columnRef(quoted, col, rows), ...(cats ? { categories: cats } : {}) } })
   }
