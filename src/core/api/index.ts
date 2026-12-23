@@ -5,7 +5,8 @@ import type { Sheet } from '../model/sheet'
 import type { CellValue } from '../model/types'
 import { formatCellValue } from '../format'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
-import { chartSchema, ruleSchema, validationSchema } from './definitions'
+import { ruleSchema, validationSchema } from './definitions'
+import { chartTool } from './chartTool'
 import { pivotTool } from './pivotTool'
 import { applyAutoFilter } from '../commands/filter'
 import { advancedFilterTool, errorsTool, goToTool, pasteTool, sortKeysFrom, traceTool } from './auditTools'
@@ -78,12 +79,12 @@ export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolR
   if (name === 'apply_operations') {
     const batch = toolRegistry.apply_operations.schema.parse(args)
     for (const item of batch.operations) {
-      if (!isToolName(item.tool) || outside.has(item.tool) || item.tool === 'apply_operations' || (item.tool === 'sheet_operation' && ['activate', 'delete', 'hide'].includes(String(item.args.action))) || item.args.action === 'list') throw new Error(`Tool ${item.tool} is not allowed in a batch`)
+      if (!isToolName(item.tool) || outside.has(item.tool) || item.tool === 'apply_operations' || (item.tool === 'sheet_operation' && ['activate', 'delete', 'hide'].includes(String(item.args.action))) || ['list', 'help'].includes(String(item.args.action))) throw new Error(`Tool ${item.tool} is not allowed in a batch`)
       toolRegistry[item.tool].schema.parse(item.args)
     }
   }
   const run = () => dispatch(ctx, name, args)
-  if (outside.has(name) || ((args as { action?: string }).action === 'list') || (name === 'sheet_operation' && (args as { action?: string }).action === 'activate')) return run()
+  if (outside.has(name) || ['list', 'help'].includes((args as { action?: string }).action ?? '') || (name === 'sheet_operation' && (args as { action?: string }).action === 'activate')) return run()
   const label = `Claude: ${name} [${newId('call')}]`
   let owned = labels.get(ctx.wb); if (!owned) { owned = new Set(); labels.set(ctx.wb, owned) }
   const result = ctx.wb.transact(label, run, 'claude')
@@ -97,7 +98,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
   // Each branch parses a concrete schema, preserving precise inferred types.
   switch (name) {
     case 'get_selection': return selection(ctx)
-    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names, sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
+    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names, sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, ...(s.props.chartSheet ? { chartSheet: true } : {}), pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
     case 'read_range': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet)
       const { rows, cols } = rangeSize(r); const total = rows * cols; const end = Math.min(total, a.offset + a.limit)
@@ -223,19 +224,18 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'go_to_special': return goToTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'paste_special': return pasteTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'advanced_filter': return advancedFilterTool(ctx, toolRegistry[name].schema.parse(raw))
-    case 'data_validation': case 'chart': {
+    case 'chart': return chartTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'data_validation': {
       const a = toolRegistry[name].schema.parse(raw)
-      const dest = 'range' in a && typeof a.range === 'string' ? target(ctx, a.range, a.sheet) : { s: sheetFor(ctx, a.sheet), r: undefined }
-      const s = dest.s; const key = name === 'data_validation' ? 'dataValidations' : 'charts'
-      const list = s.props[key]
+      const dest = a.range !== undefined ? target(ctx, a.range, a.sheet) : { s: sheetFor(ctx, a.sheet), r: undefined }
+      const s = dest.s; const list = s.props.dataValidations
       if (a.action === 'list') return { items: list }
       const existing = list.find(x => x.id === a.id)
       if (a.action !== 'add' && !existing) throw new Error(`${name} id not found.`)
-      if (a.action === 'remove') { if (key === 'charts') wb.setSheetProp(s.id, 'charts', s.props.charts.filter(x => x.id !== a.id)); else wb.setSheetProp(s.id, 'dataValidations', s.props.dataValidations.filter(x => x.id !== a.id)); return { message: `Removed ${name}` } }
+      if (a.action === 'remove') { wb.setSheetProp(s.id, 'dataValidations', list.filter(x => x.id !== a.id)); return { message: `Removed ${name}` } }
       const id = existing?.id ?? newId(name)
       const data = { ...existing, ...need(a.data, 'data'), id }
-      if (name === 'chart') { const item = { ...chartSchema.parse(data), id }; wb.setSheetProp(s.id, 'charts', [...s.props.charts.filter(x => x.id !== id), item]) }
-      else { const ranges = dest.r ? [dest.r] : existing && 'ranges' in existing ? existing.ranges : undefined; const parsed = validationSchema.parse(data); const item = { ...parsed, formulas: parsed.type === 'list' ? parsed.formulas.map(listSource) : parsed.formulas, id, ranges: need(ranges, 'range') }; wb.setSheetProp(s.id, 'dataValidations', [...s.props.dataValidations.filter(x => x.id !== id), item]) }
+      const ranges = dest.r ? [dest.r] : existing?.ranges; const parsed = validationSchema.parse(data); const item = { ...parsed, formulas: parsed.type === 'list' ? parsed.formulas.map(listSource) : parsed.formulas, id, ranges: need(ranges, 'range') }; wb.setSheetProp(s.id, 'dataValidations', [...s.props.dataValidations.filter(x => x.id !== id), item])
       return { message: `${a.action}: ${name}`, id, sheet: s.name }
     }
     case 'defined_name': {

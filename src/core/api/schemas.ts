@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { auditRegistry, filterColumns, sortKeys } from './auditSchemas'
+import { chartRegistry } from './chartSchemas'
 import { pivotRegistry } from './pivotSchemas'
 import { expandTables, tableRegistry } from './tableSchemas'
 
@@ -46,7 +47,6 @@ const registry = {
   defined_name: { description: 'Add/update/list/remove a defined name. Formula is a reference or expression without =; use absolute references (Sheet1!$A$1:$A$9). sheetScoped restricts scope. create_from_selection names the cells of range after their labels (from: top, left, bottom, right; default guessed).', schema: z.object({ action: z.enum(['add', 'update', 'remove', 'list', 'create_from_selection']), range: range.optional(), from: z.array(z.enum(['top', 'left', 'bottom', 'right'])).min(1).optional(), comment: z.string().max(255).optional(), name: z.string().optional(), formula: z.string().optional(), sheet, sheetScoped: z.boolean().default(false) }) },
   ...tableRegistry,
   ...auditRegistry,
-  chart: { description: 'Add/update/list/remove chart definitions. data:{type:column|bar|line|area|pie|doughnut|scatter|bubble|radar|stock|combo,title?,series:[{name?,values:"Sheet1!B2:B10",categories?}],anchor:{from:{row,col},to:{row,col}},legend?,...}. Anchor indices zero-based.', schema: z.object({ sheet, action: op, id: z.string().optional(), data: record.optional() }) },
   comment: { description: 'Set/remove a comment on range top-left (omit text to remove).', schema: z.object({ sheet, range, text: z.string().optional(), author: z.string().optional() }) },
   hyperlink: { description: 'Set/remove hyperlink on range top-left. target is https/mailto URL or #Sheet!A1; omit to remove.', schema: z.object({ sheet, range, target: z.string().optional(), tooltip: z.string().optional() }) },
   evaluate_formula: { description: 'Evaluate a scratch formula without writing any cell. at defaults to active cell.', schema: z.object({ sheet, formula: z.string(), at: z.string().optional() }) },
@@ -54,7 +54,7 @@ const registry = {
   undo: { description: 'Undo only if the top undo step belongs to a Mythra Ledger Claude tool; never silently undoes the user\'s later edits.', schema: z.object({}) },
   redo: { description: 'Redo only if the top redo step belongs to a Mythra Ledger Claude tool.', schema: z.object({}) },
   create_new_workbook: { description: 'Replace an EMPTY or SAVED workbook only. Unsaved nonempty workbooks must be saved by user first. confirmed must be true after asking user.', schema: z.object({ confirmed: z.literal(true) }) },
-  ...pivotRegistry,
+  ...pivotRegistry, ...chartRegistry,
   apply_operations: { description: 'Execute up to 50 mutating Mythra Ledger operations atomically in ONE undo step. No nested batches, undo/redo, selection/sheet activation, reads, recalculate or new workbook.', schema: z.object({ operations: z.array(z.object({ tool: z.string(), args: record })).min(1).max(50) }) }
 }
 export const toolRegistry = registry
