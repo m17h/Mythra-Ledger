@@ -19,7 +19,7 @@ import type { CellStyle, ConditionalFormatRule, SheetProps } from '../../model/t
 import { isError } from '../../model/types'
 import { colToLetters, formatAddress, formatRange, keyToAddress, parseAddress } from '../../model/address'
 import { advancedFilterNames } from '../advancedFilterXml'
-import { autoFilterXml, ignoredErrorsXml, outlinePrXml, outlineToFile, sortStateXml, tableXml } from '../tableXml'
+import { autoFilterXml, ignoredErrorsXml, outlinePrXml, outlineToFile, sortStateXml, tableXml, watchesXml } from '../tableXml'
 import { toFileFormula } from '../../engine/fileformat'
 import { BUILTIN_FORMATS } from '../../format'
 import { escapeXml } from '../ooxml'
@@ -364,7 +364,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       }
       tail += `<hyperlinks>${links.join('')}</hyperlinks>`
     }
-    tail += printXml(sheet) + ignoredErrorsXml(p)
+    tail += printXml(sheet) + watchesXml(p) + ignoredErrorsXml(p)
     // Pictures (charts join this drawing below).
     const imageMeta: { hash: string; z?: number; name?: string; alt?: string }[] = []
     const pictures = p.images.filter(im => IMAGE_SRC.test(im.src))

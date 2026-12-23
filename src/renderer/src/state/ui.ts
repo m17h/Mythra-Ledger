@@ -91,6 +91,8 @@ export interface ClipState {
   cut: boolean
   sheetId: string
   range: RangeAddress
+  /** Every copied block (Ctrl+click), for the marquee. */
+  ranges?: RangeAddress[]
   /** The text we placed on the system clipboard (to recognise our own copy on paste). */
   text: string
 }
@@ -134,6 +136,8 @@ export interface UiState {
   calculating: boolean
   /** Fill-handle drag result options ("Auto Fill Options"). */
   lastFill: { sheetId: string; source: RangeAddress; target: RangeAddress } | null
+  /** The paste its options button belongs to; `external`: data from another program. */
+  lastPaste: { sheetId: string; dest: RangeAddress; target: RangeAddress; external?: { text: string; html: string } } | null
   set(patch: Partial<UiState>): void
   setEditing(e: EditState | null): void
   patchEditing(p: Partial<EditState>): void
@@ -162,6 +166,7 @@ export const useUi = create<UiState>((set, get) => ({
   status: null,
   calculating: false,
   lastFill: null,
+  lastPaste: null,
   showPageBreaks: false,
   set: (patch) => set(patch),
   setEditing: (editing) => set({ editing }),

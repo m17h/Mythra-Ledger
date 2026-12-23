@@ -23,6 +23,7 @@ import { chartFromRange, recommendType, type SeriesLayout } from '@core/charts/f
 import { measureColumnWidthsWith, offscreenMeasure } from '../grid/measure'
 import type { ChartDef, ChartType } from '@core/model/types'
 import { tableAt, tableAutoFilter } from '@core/model/tables'
+import { advancedAgain, AUDIT_OPS, AUDIT_QUERIES } from './auditOps'
 import { reapplyTableFilterOp, sortTableOp, TABLE_OPS, TABLE_QUERIES, toggleTableFilterOp, type RemoveDuplicatesArg } from './tableOps'
 
 export interface DocSelection {
@@ -111,7 +112,7 @@ export function sortByOp(c: OpContext, desc: boolean): OpResult {
   } else header = region ? guessHeader(wb, sheet, region) : false
   if (!region) return { message: 'Select a cell in the data you want to sort.' }
   const col = Math.max(region.start.col, Math.min(region.end.col, sel.active.col))
-  cmd.sortRange(wb, sheetId, region, [{ col, descending: desc }], header, { label: desc ? 'Sort Z to A' : 'Sort A to Z' })
+  cmd.sortList(wb, sheetId, { range: region, header, keys: [{ col, descending: desc }] }, { label: desc ? 'Sort Z to A' : 'Sort A to Z' })
   return {}
 }
 
@@ -197,7 +198,7 @@ export function reapplyFilterOp(c: OpContext, clear: boolean): OpResult {
   const inTable = reapplyTableFilterOp(c, clear)
   if (inTable) return inTable
   const af = sheet.props.autoFilter
-  if (!af) return {}
+  if (!af) return advancedAgain(c, clear) ?? {}
   if (clear) applyAutoFilter(wb, sheetId, { ...af, columns: {} }, 'Clear filter')
   else applyAutoFilter(wb, sheetId, { ...af, range: detectFilterRange(sheet, af.range) }, 'Reapply filter')
   return {}
@@ -211,17 +212,18 @@ export function clipToUsedFill(sheet: Sheet, r: RangeAddress): RangeAddress {
   return { start: r.start, end: { row: Math.min(r.end.row, used.end.row), col: Math.min(r.end.col, used.end.col) } }
 }
 
-/** Build TSV + HTML clipboard payloads for a range (formatted text, styles, merges). */
-export function copyPayload(wb: Workbook, sheet: Sheet, range: RangeAddress): { text: string; html: string } {
+/** Build TSV + HTML clipboard payloads for a range (formatted text, styles, merges). `only`: just these lines. */
+export function copyPayload(wb: Workbook, sheet: Sheet, range: RangeAddress, only?: { rows?: number[]; cols?: number[] }): { text: string; html: string } {
+  const rowSet = only?.rows && new Set(only.rows), colSet = only?.cols && new Set(only.cols)
   const grid: string[][] = []
   const html: HtmlCell[][] = []
   const covered = new Set<string>()
   for (let r = range.start.row; r <= range.end.row; r++) {
-    if (sheet.hiddenRows.has(r)) continue
+    if (sheet.hiddenRows.has(r) || (rowSet && !rowSet.has(r))) continue
     const row: string[] = []
     const hrow: HtmlCell[] = []
     for (let c = range.start.col; c <= range.end.col; c++) {
-      if (sheet.hiddenCols.has(c)) continue
+      if (sheet.hiddenCols.has(c) || (colSet && !colSet.has(c))) continue
       const cell = sheet.cells.peek(r * MAX_COLS + c)
       const st = wb.styles.get(sheet.styleIdAt(r, c))
       let text = ''
@@ -255,39 +257,18 @@ export interface PasteClipArg {
   mode?: cmd.PasteMode
   transpose?: boolean
   skipBlanks?: boolean
+  /** The other Paste Special choices; `what` goes before `mode`. */
+  what?: cmd.PasteWhat
+  operation?: cmd.PasteOperation
+  link?: boolean
 }
 
 /** Paste an internal clipboard snapshot (not a cut); the pasted range is returned as `value`. */
 export function pasteClipOp({ wb, sheetId }: Pick<OpContext, 'wb' | 'sheetId'>, a: PasteClipArg): OpResult {
-  const { data, dest } = a
-  const mode = a.mode ?? 'all'
-  let result: RangeAddress
-  if (a.skipBlanks) {
-    const h = data.cells.length
-    const w = data.cells[0]?.length ?? 0
-    result = { start: dest.start, end: a.transpose ? { row: dest.start.row + w - 1, col: dest.start.col + h - 1 } : { row: dest.start.row + h - 1, col: dest.start.col + w - 1 } }
-    wb.transact('Paste Special', () => {
-      data.cells.forEach((row, i) =>
-        row.forEach((c, j) => {
-          if (!c || (c.value === null && c.formula === undefined)) return
-          const ti = a.transpose ? j : i
-          const tj = a.transpose ? i : j
-          const one: cmd.ClipboardData = {
-            sourceSheetId: data.sourceSheetId,
-            source: { start: { row: data.source.start.row + i, col: data.source.start.col + j }, end: { row: data.source.start.row + i, col: data.source.start.col + j } },
-            cells: [[c]],
-            merges: [],
-            notes: data.notes?.filter((n) => n.row === i && n.col === j).map((n) => ({ ...n, row: 0, col: 0 }))
-          }
-          const at = { row: dest.start.row + ti, col: dest.start.col + tj }
-          if (at.row < MAX_ROWS && at.col < MAX_COLS) cmd.pasteRange(wb, sheetId, { start: at, end: at }, one, mode)
-        })
-      )
-    })
-  } else {
-    result = cmd.pasteRange(wb, sheetId, dest, data, mode, !!a.transpose, { label: mode === 'all' ? 'Paste' : 'Paste Special' })
-  }
-  return { value: result }
+  const what = a.what ?? a.mode ?? 'all'
+  const special = what !== 'all' || a.skipBlanks || (a.operation && a.operation !== 'none')
+  const label = a.link ? 'Paste Link' : special ? 'Paste Special' : 'Paste'
+  return { value: cmd.pasteSpecial(wb, sheetId, a.dest, a.data, { what, operation: a.operation, skipBlanks: a.skipBlanks, transpose: a.transpose, link: a.link }, { label }) }
 }
 
 /**
@@ -423,6 +404,7 @@ export const DOC_OPS: Record<string, DocOp> = {
   removeDuplicates: { run: (c, arg) => removeDuplicatesOp(c, (arg ?? {}) as RemoveDuplicatesArg) },
   textToColumns: { run: (c) => textToColumnsOp(c) },
   ...TABLE_OPS,
+  ...AUDIT_OPS,
   addSheet: { run: ({ wb }, arg) => {
     const a = (arg ?? {}) as { name?: string; index?: number }
     return { activeSheetId: cmd.addSheet(wb, a.name, a.index).id }
@@ -466,6 +448,7 @@ export const DOC_OPS: Record<string, DocOp> = {
 /** Read-only queries the UI runs by name on the host. */
 export const DOC_QUERIES: Record<string, (ctx: OpContext, arg: unknown) => unknown> = {
   ...TABLE_QUERIES,
+  ...AUDIT_QUERIES,
   edge: ({ sheet }, arg) => {
     const a = arg as { from: CellAddress; dRow: number; dCol: number }
     return findDataEdge(sheet, a.from, a.dRow, a.dCol, { rowHidden: (r) => sheet.hiddenRows.has(r), colHidden: (c) => sheet.hiddenCols.has(c) })

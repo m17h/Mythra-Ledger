@@ -30,7 +30,7 @@ import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations
 import { serialToParts } from '../model/dates'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
-import { adjustSheetState } from './sheetState'
+import { adjustSheetState, moveWatches } from './sheetState'
 import { captureFormats, captureValidations, pasteFormats, pasteValidations, type ClipRule, type PasteTiles } from './rangeRules'
 
 export { parseInput } from './input'
@@ -48,6 +48,7 @@ export * from './pasteSpecial'
 export * from './advancedFilter'
 export * from './names'
 export * from './goToSpecial'
+export * from './watches'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -1350,6 +1351,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     // Sparklines drawn in the moved cells travel with them.
     moveSparklineLocations(wb, fromSheetId, from, toSheetId, dRow, dCol)
     moveTables(wb, fromSheetId, from, toSheetId, dRow, dCol)
+    moveWatches(wb, fromSheetId, from, toSheetId, dRow, dCol)
     const change: StructuralChange = { kind: 'moveRange', sheetId: fromSheetId, from, toSheetId, dRow, dCol }
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)

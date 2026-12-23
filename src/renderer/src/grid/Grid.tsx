@@ -230,7 +230,7 @@ export function Grid(): React.JSX.Element {
         selection: st.selection,
         showSelection: !(e && e.sheetId !== st.sheet.id),
         showFillHandle: !e,
-        ants: st.clip && st.clip.sheetId === st.sheet.id ? { range: st.clip.range, phase: antsPhase.current } : null,
+        ants: st.clip && st.clip.sheetId === st.sheet.id ? { range: st.clip.range, ranges: st.clip.ranges, phase: antsPhase.current } : null,
         refs,
         fillPreview: previewRef.current.fill,
         movePreview: previewRef.current.move,

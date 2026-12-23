@@ -4,7 +4,8 @@
  */
 import { MAX_COLS, MAX_ROWS, type RangeAddress } from '@core/model/address'
 import { cmd } from '../host/cmd'
-import type * as cmdTypes from '@core/commands'
+import * as cmdTypes from '@core/commands'
+import { MULTI_COPY_ERROR } from '@core/commands/pasteSpecial'
 import type { CellStyle } from '@core/model/types'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
@@ -19,40 +20,28 @@ import { growTables } from '../tables/growTables'
 
 const normalize = (s: string) => s.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
 
-function copySource(): RangeAddress | null {
-  const doc = useDoc.getState()
-  const sel = doc.selection
-  if (sel.ranges.length !== 1) {
-    void useUi.getState().showMessage('Mythra Ledger', "This action won't work on multiple selections.")
+const say = (message: string) => void useUi.getState().showMessage('Mythra Ledger', message)
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+function copySource(cut: boolean): RangeAddress[] | null {
+  const { ranges } = useDoc.getState().selection
+  if (cut && ranges.length !== 1) {
+    say(MULTI_COPY_ERROR)
     return null
   }
-  let r = sel.ranges[0]
-  if (isWholeCols(r) || isWholeRows(r)) {
-    const used = activeSheet().usedRange()
-    const clipped = clipToUsed(r, used ? { start: { row: 0, col: 0 }, end: used.end } : null)
-    if (!clipped) return { start: r.start, end: r.start }
-    r = clipped
-  }
-  return r
+  const used = activeSheet().usedRange()
+  return ranges.map((r) => (!isWholeCols(r) && !isWholeRows(r) ? r
+    : clipToUsed(r, used ? { start: { row: 0, col: 0 }, end: used.end } : null) ?? { start: r.start, end: r.start }))
 }
-
-/** Build TSV + HTML payloads for a range. */
-export function buildClipboardPayload(range: RangeAddress): { text: string; html: string } {
-  return copyPayload(useDoc.getState().workbook, activeSheet(), range)
-}
-
 
 /** Copy (or cut) the selection. If `event` is given, data is written into it (native copy event). */
 export async function copySelection(cut: boolean, event?: ClipboardEvent): Promise<void> {
   // Cut removes cells: while loading it copies only (and says why).
   if (cut && blockIfLoading()) cut = false
-  const range = copySource()
-  if (!range) return
-  const cells = (range.end.row - range.start.row + 1) * (range.end.col - range.start.col + 1)
-  if (cells > 2_000_000) {
-    void useUi.getState().showMessage('Mythra Ledger', 'The selection is too large to copy.')
-    return
-  }
+  const ranges = copySource(cut)
+  if (!ranges) return
+  const cells = ranges.reduce((n, r) => n + (r.end.row - r.start.row + 1) * (r.end.col - r.start.col + 1), 0)
+  if (cells > 2_000_000) return say('The selection is too large to copy.')
   const doc = useDoc.getState()
   const host = hostFor(doc.workbook)
   if (host && event?.clipboardData) {
@@ -62,16 +51,22 @@ export async function copySelection(cut: boolean, event?: ClipboardEvent): Promi
   }
   let data: cmdTypes.ClipboardData
   let text: string, html: string
-  if (host) {
-    // DocumentHost: the snapshot stays on the host; the UI keeps a reference (and the payload).
-    const r = await host.query<{ text: string; html: string; ref: cmdTypes.ClipboardData }>('copy', { range }, { sheetId: doc.activeSheetId, selection: doc.selection })
-    ;({ text, html } = r)
-    data = r.ref
-  } else {
-    data = cmd.snapshotRange(doc.workbook, doc.activeSheetId, range)
-    ;({ text, html } = buildClipboardPayload(range))
+  try {
+    if (host) {
+      // DocumentHost: the snapshot stays on the host; the UI keeps a reference (and the payload).
+      const r = await host.query<{ text: string; html: string; ref: cmdTypes.ClipboardData }>('copy', { ranges, all: cut }, { sheetId: doc.activeSheetId, selection: doc.selection })
+      ;({ text, html } = r)
+      data = r.ref
+    } else {
+      // A filter's hidden rows are not copied; a cut moves every cell.
+      data = cut ? cmd.snapshotRange(doc.workbook, doc.activeSheetId, ranges[0]) : cmd.copyRanges(doc.workbook, doc.activeSheetId, ranges)
+      ;({ text, html } = copyPayload(doc.workbook, activeSheet(), data.source, data))
+    }
+  } catch (e) {
+    event?.preventDefault()
+    return say(errorText(e))
   }
-  useUi.getState().set({ clip: { data, cut, sheetId: doc.activeSheetId, range, text } })
+  useUi.getState().set({ clip: { data, cut, sheetId: doc.activeSheetId, range: ranges[0], ranges, text }, lastPaste: null })
   if (event?.clipboardData) {
     event.clipboardData.setData('text/plain', text)
     event.clipboardData.setData('text/html', html)
@@ -93,9 +88,13 @@ export async function copySelection(cut: boolean, event?: ClipboardEvent): Promi
 }
 
 export interface PasteOptions {
-  mode?: cmdTypes.PasteMode
+  mode?: cmdTypes.PasteWhat
+  operation?: cmdTypes.PasteOperation
   transpose?: boolean
   skipBlanks?: boolean
+  link?: boolean
+  /** Where to paste (the paste-options button repeats a paste at the same place); default: the selection. */
+  dest?: RangeAddress
 }
 
 async function readSystemClipboard(): Promise<{ text: string; html: string }> {
@@ -144,7 +143,7 @@ export function pasteInternal(opts: PasteOptions = {}): void {
   const doc = useDoc.getState()
   const wb = doc.workbook
   const sheetId = doc.activeSheetId
-  const dest = doc.selection.ranges[doc.selection.ranges.length - 1]
+  const dest = opts.dest ?? doc.selection.ranges[doc.selection.ranges.length - 1]
   if (!wb.getSheet(clip.sheetId)) {
     ui.set({ clip: null })
     return
@@ -157,7 +156,7 @@ export function pasteInternal(opts: PasteOptions = {}): void {
     selectRange({ start: dest.start, end: { row: dest.start.row + rows, col: dest.start.col + cols } }, dest.start)
     return
   }
-  const arg: PasteClipArg = { data: clip.data, dest, mode: opts.mode, transpose: opts.transpose, skipBlanks: opts.skipBlanks }
+  const arg: PasteClipArg = { data: clip.data, dest, what: opts.mode, operation: opts.operation, link: opts.link, transpose: opts.transpose, skipBlanks: opts.skipBlanks }
   const host = hostFor(wb)
   const done: Maybe<unknown> = host
     ? host.op('pasteClip', arg).then((r) => r.value)
@@ -166,9 +165,10 @@ export function pasteInternal(opts: PasteOptions = {}): void {
     const result = r as RangeAddress | undefined
     if (!result) return
     selectRange(result, result.start)
-    if (opts.mode !== 'formats') growTables(sheetId, [result])
+    if (opts.link || cmdTypes.pasteWritesContents(opts.mode ?? 'all')) growTables(sheetId, [result])
+    useUi.getState().set({ lastPaste: { sheetId, dest, target: result } })
   })
-  if (isPromise(done)) done.catch((e: unknown) => void useUi.getState().showMessage('Mythra Ledger', e instanceof Error ? e.message : String(e)))
+  if (isPromise(done)) done.catch((e: unknown) => say(errorText(e)))
 }
 
 export function pasteExternal(text: string, html: string, opts: PasteOptions = {}): void {
@@ -176,9 +176,11 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
   const doc = useDoc.getState()
   const wb = doc.workbook
   const sheetId = doc.activeSheetId
-  const dest = doc.selection.ranges[doc.selection.ranges.length - 1].start
+  const dest = (opts.dest ?? doc.selection.ranges[doc.selection.ranges.length - 1]).start
   const table = html ? parseHTMLTable(html) : null
-  const valuesOnly = opts.mode === 'values' || opts.mode === 'formulas'
+  const what = opts.mode ?? 'all'
+  const contents = cmdTypes.pasteWritesContents(what)
+  const looks = ['all', 'formats', 'valuesAndFormats', 'noBorders', 'allAndColumnWidths', 'allMergingConditionalFormats'].includes(what)
   let grid: string[][]
   let styles: ((CellStyle & { nf?: string }) | null)[][] = []
   let merges: RangeAddress[] = []
@@ -200,17 +202,17 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
   const rows = grid.length
   const cols = Math.max(...grid.map((r) => r.length))
   if (dest.row + rows > MAX_ROWS || dest.col + cols > MAX_COLS) {
-    void useUi.getState().showMessage('Mythra Ledger', "The data you're pasting doesn't fit in the sheet.")
-    return
+    return say("The data you're pasting doesn't fit in the sheet.")
   }
   wb.transact('Paste', () => {
     const inputs: cmdTypes.CellInput[][] = grid.map((row) => row.map((t) => (opts.skipBlanks && t === '' ? (undefined as unknown as cmdTypes.CellInput) : t)))
-    if (opts.skipBlanks) {
+    if (!contents) { /* formats only */ }
+    else if (opts.skipBlanks) {
       inputs.forEach((row, i) => row.forEach((v, j) => {
         if (v !== undefined) cmd.setCellInput(wb, sheetId, dest.row + i, dest.col + j, String(v))
       }))
     } else cmd.setRangeInputs(wb, sheetId, dest, inputs)
-    if (!valuesOnly && opts.mode !== 'formulas') {
+    if (looks) {
       styles.forEach((row, i) =>
         row.forEach((s, j) => {
           if (!s) return
@@ -228,7 +230,8 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
   })
   const pasted = { start: dest, end: { row: dest.row + rows - 1, col: dest.col + cols - 1 } }
   selectRange(pasted, dest)
-  if (opts.mode !== 'formats') growTables(sheetId, [pasted])
+  if (contents) growTables(sheetId, [pasted])
+  useUi.getState().set({ lastPaste: { sheetId, dest: { start: dest, end: dest }, target: pasted, external: { text, html } } })
 }
 
 export function clearClipboardMarquee(): void {

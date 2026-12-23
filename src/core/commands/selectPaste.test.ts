@@ -341,3 +341,24 @@ describe('names', () => {
     expect(b.wb.names.map((n) => n.name + n.formula.slice(6))).toEqual(['h!$A$2:$A$3', 'i!$B$2:$B$3', 'bot!$A$2:$A$3', 'bot2_!$B$2:$B$3'])
   })
 })
+
+describe('watches', () => {
+  it('follow their cells through edits, and the list shows names, values and formulas', () => {
+    const { wb, s } = book([[5], ['=A1*2']])
+    cmd.formatRange(wb, s.id, R('A2'), { numberFormat: '0.00' })
+    cmd.defineName(wb, { name: 'Twice', formula: '=Sheet1!$A$2' })
+    undoable(wb, () => cmd.addWatches(wb, s.id, [R('A1:A2'), R('A2'), R('C5')]))
+    expect(cmd.watchRows(wb).map((w) => [w.sheet, w.row, w.col, w.name, w.value, w.formula])).toEqual([
+      ['Sheet1', 0, 0, '', '5', ''], ['Sheet1', 1, 0, 'Twice', '10.00', '=A1*2'], ['Sheet1', 4, 2, '', '', '']])
+    undoable(wb, () => cmd.insertRows(wb, s.id, 1, 2))
+    expect(s.props.watches).toEqual([A('A1'), A('A4'), A('C7')])
+    undoable(wb, () => cmd.deleteCols(wb, s.id, 2, 1))
+    expect(s.props.watches).toEqual([A('A1'), A('A4')])
+    const t = cmd.addSheet(wb, 'Other')
+    undoable(wb, () => cmd.moveRange(wb, s.id, R('A4'), t.id, A('B2')))
+    expect([s.props.watches, t.props.watches]).toEqual([[A('A1')], [A('B2')]])
+    undoable(wb, () => cmd.deleteWatches(wb, [{ sheetId: t.id, row: 1, col: 1 }, { sheetId: s.id, row: 0, col: 0 }]))
+    expect(cmd.watchRows(wb)).toEqual([])
+    expect(() => cmd.addWatches(wb, s.id, [R('A1:Z100')])).toThrow('at most 1000')
+  })
+})

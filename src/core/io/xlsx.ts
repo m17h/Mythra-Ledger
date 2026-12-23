@@ -19,7 +19,7 @@ import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFro
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 import { outlineLevels } from '../model/outline'
 import { advancedFilterFrom, advancedFilterNames, withFilterMode } from './advancedFilterXml'
-import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, hideTableFilters, ignoredErrorsFrom, ignoredErrorsXml, outlineToFile, readOutline, sortStateFrom, sortStateXml, spliceSheetState, tableFrom, tableXml, type AddDxf } from './tableXml'
+import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, hideTableFilters, ignoredErrorsFrom, ignoredErrorsXml, outlineToFile, readOutline, sortStateFrom, sortStateXml, spliceSheetState, tableFrom, tableXml, watchesFrom, watchesXml, type AddDxf } from './tableXml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { sanitizePivotDef } from '../pivot/validate'
 import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceHeaderFooterFlags } from './printXml'
@@ -536,6 +536,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       if (sorted) p.sortState = sorted
       const ignored = ignoredErrorsFrom(rawXml)
       if (ignored) p.ignoredErrors = ignored
+      const watches = watchesFrom(rawXml)
+      if (watches) p.watches = watches
       p.tables = ws.getTables().flatMap((table: Xml) => {
         const t = tables.get(String(table.table.displayName ?? table.table.name).toLowerCase())
         return t ? [t] : []
@@ -871,7 +873,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       return cf?.stopIfTrue ? block.replace(/<cfRule\b/g, '<cfRule stopIfTrue="1"') : block
     })
     if (sheet.props.advancedFilter) xml = withFilterMode(xml)
-    xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print), sortState, ignoredErrorsXml(sheet.props))
+    xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print), sortState, watchesXml(sheet.props) + ignoredErrorsXml(sheet.props))
     if (sheet.props.charts.length) {
       // Real DrawingML charts so Excel shows them; the sidecar keeps the full Cellar definition.
       const res = await writeSheetCharts(output.zip, entry.path, xml, wb, sheet.id, sheet.props.charts, imageZOf.get(sheet) ?? [], chartCounter)

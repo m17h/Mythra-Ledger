@@ -138,6 +138,10 @@ export function shiftCells(wb: Workbook, sheetId: string, s: CellShift, own?: Ta
       wb.setSheetProp(sheetId, 'autoFilter', range ? { ...af, range } : undefined)
     }
     if (p.ignoredErrors?.some((e) => e.ranges.some((r) => touched(r, s)))) setIgnoredErrors(wb, sheetId, p.ignoredErrors.map((e) => ({ ...e, ranges: set(e.ranges) })))
+    if (p.watches?.some((w) => touched({ start: w, end: w }, s))) {
+      const left = p.watches.flatMap((w) => shiftRange({ start: w, end: w }, s).map((r) => r.start))
+      wb.setSheetProp(sheetId, 'watches', left.length ? left : undefined)
+    }
     if (p.sparklines?.length) {
       // only the sparklines on the moved lines
       const groups = p.sparklines.map((g) => {

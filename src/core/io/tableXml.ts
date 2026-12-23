@@ -3,7 +3,7 @@
  * import paths and both export paths.
  */
 import type JSZip from 'jszip'
-import { formatRange, parseRange, type RangeAddress } from '../model/address'
+import { formatAddress, formatRange, parseAddress, parseRange, type CellAddress, type RangeAddress } from '../model/address'
 import { groupsFromFile, groupsToFile, outlineLevels } from '../model/outline'
 import { lastDataRow } from '../model/tables'
 import { newId } from '../model/workbook'
@@ -246,7 +246,17 @@ export function ignoredErrorsFrom(sheetXml: string): SheetProps['ignoredErrors']
   return list.length ? list : undefined
 }
 
-/** Put a finished <sortState> and <ignoredErrors> into a worksheet that lacks them, at their place in the schema order. */
+export function watchesXml(p: Pick<SheetProps, 'watches'>): string {
+  return p.watches?.length ? `<cellWatches>${p.watches.map((w) => `<cellWatch r="${formatAddress(w)}"/>`).join('')}</cellWatches>` : ''
+}
+
+export function watchesFrom(sheetXml: string): SheetProps['watches'] {
+  if (!sheetXml.includes('cellWatch')) return undefined
+  const list = elements(sheetXml, 'cellWatch').map((e) => parseAddress(e.attrs.r ?? '')).filter((a): a is CellAddress => !!a)
+  return list.length ? list : undefined
+}
+
+/** Put a finished <sortState> and <cellWatches> / <ignoredErrors> into a worksheet that lacks them, at their place in the schema order. */
 export function spliceSheetState(xml: string, sortState: string, ignoredErrors: string): string {
   const data = /<\/sheetData>|<sheetData\s*\/>/.exec(xml)?.index ?? 0
   const put = (text: string, before: RegExp) => {

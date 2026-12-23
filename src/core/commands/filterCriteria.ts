@@ -4,7 +4,7 @@
  */
 import type { RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import type { AutoFilter, CellValue, ColumnFilter, DateGroup, IconRef } from '../model/types'
+import type { AutoFilter, CellValue, ColumnFilter, DateGroup, IconRef, SortKey } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { dateToSerial, nowSerial, serialToParts } from '../model/dates'
 import { CfEvaluator, type CfResult } from '../format/conditional'
@@ -198,6 +198,33 @@ export function filterChoices(wb: Workbook, sheet: Sheet, range: RangeAddress, c
   }
 }
 const noneLast = (a: string | null, b: string | null) => (a === null ? 1 : b === null ? -1 : a < b ? -1 : 1)
+
+/** The criterion that keeps rows looking like this cell (Filter > By Selected Cell's ...); null = no icon here. */
+export function filterByCell(wb: Workbook, sheet: Sheet, row: number, col: number, by: 'value' | 'cell' | 'font' | 'icon'): ColumnFilter | null {
+  const look = new LookReader(wb, sheet)
+  if (by === 'icon') return look.icon(row, col) ? { icon: look.icon(row, col) } : null
+  if (by === 'cell' || by === 'font') {
+    const color = by === 'cell' ? look.fill(row, col) : look.font(row, col)
+    return { color: { by, ...(color ? { color } : {}) } }
+  }
+  const v = sheet.getValue(row, col)
+  if (isDateCell(wb, sheet, row, col, v)) {
+    const p = serialToParts(Math.floor(v))
+    return { dateGroups: [{ year: p.year, month: p.month, day: p.day }] }
+  }
+  return { values: [v === null ? '' : formatCellValue(v, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat).text] }
+}
+
+/** The sort key that brings this cell's look to the top; null = no icon here. */
+export function sortKeyFromCell(wb: Workbook, sheet: Sheet, row: number, col: number, by: 'cellColor' | 'fontColor' | 'icon'): SortKey | null {
+  const look = new LookReader(wb, sheet)
+  if (by === 'icon') {
+    const icon = look.icon(row, col)
+    return icon ? { col, by, icon } : null
+  }
+  const color = by === 'cellColor' ? look.fill(row, col) : look.font(row, col)
+  return { col, by, ...(color ? { color } : {}) }
+}
 
 /** Dynamic criteria of a filter with today's bounds. */
 export function refreshDynamic(sheet: Sheet, af: AutoFilter): AutoFilter {
