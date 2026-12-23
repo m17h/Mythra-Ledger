@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { auditRegistry, filterColumns, sortKeys } from './auditSchemas'
+import { borderSchema, color, edge, fillSchema, fontSchema, formatRegistry } from './formatSchemas'
 import { expandTables, tableRegistry } from './tableSchemas'
 
 // Browser-safe contracts: main registers these exact shapes with MCP; renderer validates again.
@@ -7,13 +8,10 @@ const sheet = z.string().optional().describe('Sheet name or id; defaults to acti
 const range = z.string().describe('A1 reference, e.g. A1:D20 or \'Sales 2026\'!A1:D20.')
 const input = z.union([z.string(), z.number(), z.boolean(), z.null(), z.object({ formula: z.string() }), z.object({ value: z.union([z.string(), z.number(), z.boolean(), z.null()]) })])
 const grid = z.array(z.array(input).max(10000)).min(1).max(10000)
-const color = z.string().regex(/^#[0-9a-f]{6}$/i)
-const borderStyle = z.enum(['thin', 'medium', 'thick', 'dashed', 'dotted', 'double', 'hair', 'mediumDashed', 'dashDot', 'mediumDashDot', 'dashDotDot', 'mediumDashDotDot', 'slantDashDot'])
-const edge = z.object({ style: borderStyle, color: color.optional() })
 export const styleSchema = z.object({
-  font: z.object({ name: z.string().optional(), size: z.number().positive().max(409).optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.enum(['single', 'double', 'singleAccounting', 'doubleAccounting']).optional(), strike: z.boolean().optional(), color: color.optional(), vertAlign: z.enum(['superscript', 'subscript']).optional() }).optional(),
-  fill: z.object({ color: color.optional(), pattern: z.string().optional(), patternColor: color.optional() }).optional(),
-  border: z.object({ top: edge.optional(), bottom: edge.optional(), left: edge.optional(), right: edge.optional(), diagonal: edge.optional() }).optional(),
+  font: fontSchema.optional(),
+  fill: fillSchema.optional(),
+  border: borderSchema.optional(),
   alignment: z.object({ horizontal: z.enum(['general', 'left', 'center', 'right', 'fill', 'justify', 'centerContinuous', 'distributed']).optional(), vertical: z.enum(['top', 'middle', 'bottom', 'justify', 'distributed']).optional(), wrapText: z.boolean().optional(), shrinkToFit: z.boolean().optional(), indent: z.number().int().min(0).max(250).optional(), textRotation: z.number().min(-90).max(255).optional() }).optional(),
   numberFormat: z.string().optional(), protection: z.object({ locked: z.boolean().optional(), hidden: z.boolean().optional() }).optional()
 })
@@ -26,12 +24,12 @@ const record = z.record(z.string(), z.unknown())
 const registry = {
   get_workbook_overview: { description: 'List sheets, used ranges, defined names, tables, charts and current selection.', schema: z.object({}) },
   get_selection: { description: 'Get active sheet, selected A1 ranges, active cell and a small preview.', schema: z.object({}) },
-  read_range: { description: 'Read compact row-major values/formulas. Paginate with offset (cells) and limit <=2000. Formats optional. Long strings are marked truncated; raise textLimit to read them in full. Payload also capped at about 100KB.', schema: z.object({ sheet, range, mode: z.enum(['values', 'formulas', 'both']).default('both'), formats: z.boolean().default(false), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(2000).default(500), textLimit: z.number().int().min(32).max(32767).default(1000) }) },
+  read_range: { description: 'Read compact row-major values/formulas. Paginate with offset (cells) and limit <=2000. Formats optional (style; runs when parts of the text look different). Long strings are marked truncated; raise textLimit to read them in full. Payload also capped at about 100KB.', schema: z.object({ sheet, range, mode: z.enum(['values', 'formulas', 'both']).default('both'), formats: z.boolean().default(false), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(2000).default(500), textLimit: z.number().int().min(32).max(32767).default(1000) }) },
   write_range: { description: 'Write a rectangular 2D grid starting at range top-left. Strings parse like typed input (= formulas, dates, percentages); apostrophe forces text. Max 10000 cells. Cells written directly below or right of a table join it (expandTables:false to prevent), and one formula in a table column fills the column.', schema: z.object({ sheet, range, values: grid, expandTables }) },
   set_formulas: { description: 'Write a rectangular 2D array of formulas starting at top-left; leading = optional. Syntax checked before writing.', schema: z.object({ sheet, range, formulas: z.array(z.array(z.string())).min(1), expandTables }) },
   fill: { description: 'Tile source into destination range, translating relative formula references (absolute references preserved).', schema: z.object({ sheet, source: range, range }) },
   clear_range: { description: 'Clear contents, formats, comments, hyperlinks or all. Confirm destructive bulk deletion with user first.', schema: z.object({ sheet, range, what: z.enum(['all', 'contents', 'formats', 'comments', 'hyperlinks']).default('contents') }) },
-  format_range: { description: 'Deep-merge font, fill, border, alignment (wrapText), protection and Excel numberFormat style patch.', schema: z.object({ sheet, range, style: styleSchema }) },
+  format_range: { description: 'Deep-merge font, fill (pattern, gradient), border (diagonals), alignment (wrapText), protection and Excel numberFormat style patch. Colours: #RRGGBB, or theme:accent1 / theme:accent1:0.6 (slots lt1, dk1, lt2, dk2, accent1-6, hlink, folHlink; tint -1 to 1), which follow the workbook theme. For parts of a cell\'s text use rich_text.', schema: z.object({ sheet, range, style: styleSchema }) },
   set_borders: { description: 'Apply a border preset to the specified A1 range.', schema: z.object({ sheet, range, preset: z.enum(['all', 'outside', 'inside', 'top', 'bottom', 'left', 'right', 'none', 'thickOutside']), edge: edge.optional() }) },
   merge_cells: { description: 'Merge, merge-and-center, merge-across or unmerge. Merging discards all but top-left contents; confirm first.', schema: z.object({ sheet, range, mode: z.enum(['merge', 'center', 'across', 'unmerge']).default('merge') }) },
   insert_delete: { description: 'Insert/delete rows or columns. at is a ONE-based row number or column letters. Confirm destructive deletes first.', schema: z.object({ sheet, axis: z.enum(['row', 'col']), action: z.enum(['insert', 'delete']), at: z.union([z.number().int().positive(), z.string()]), count: z.number().int().positive().max(10000).default(1) }) },
@@ -49,6 +47,7 @@ const registry = {
   defined_name: { description: 'Add/update/list/remove a defined name. Formula is a reference or expression without =; use absolute references (Sheet1!$A$1:$A$9). sheetScoped restricts scope. create_from_selection names the cells of range after their labels (from: top, left, bottom, right; default guessed).', schema: z.object({ action: z.enum(['add', 'update', 'remove', 'list', 'create_from_selection']), range: range.optional(), from: z.array(z.enum(['top', 'left', 'bottom', 'right'])).min(1).optional(), comment: z.string().max(255).optional(), name: z.string().optional(), formula: z.string().optional(), sheet, sheetScoped: z.boolean().default(false) }) },
   ...tableRegistry,
   ...auditRegistry,
+  ...formatRegistry(styleSchema),
   chart: { description: 'Add/update/list/remove chart definitions. data:{type:column|bar|line|area|pie|doughnut|scatter|bubble|radar|stock|combo,title?,series:[{name?,values:"Sheet1!B2:B10",categories?}],anchor:{from:{row,col},to:{row,col}},legend?,...}. Anchor indices zero-based.', schema: z.object({ sheet, action: op, id: z.string().optional(), data: record.optional() }) },
   comment: { description: 'Set/remove a comment on range top-left (omit text to remove).', schema: z.object({ sheet, range, text: z.string().optional(), author: z.string().optional() }) },
   hyperlink: { description: 'Set/remove hyperlink on range top-left. target is https/mailto URL or #Sheet!A1; omit to remove.', schema: z.object({ sheet, range, target: z.string().optional(), tooltip: z.string().optional() }) },

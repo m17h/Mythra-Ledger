@@ -689,7 +689,6 @@ export function registerActions(): void {
     D('format.unhideRows', 'Unhide Rows', () => hideBands('row', false), 'Mod+Shift+9'),
     D('format.hideCols', 'Hide Columns', () => hideBands('col', true), 'Mod+0'),
     D('format.unhideCols', 'Unhide Columns', () => hideBands('col', false), 'Mod+Shift+0'),
-    D('format.styleSet', 'Cell Style', (style) => formatSelection(style as CellStyle, 'Cell style')),
 
     // ----- cell styles and themes -----
     D('style.apply', 'Cell Style', (name) => { const { wb, sheetId, sel } = ctx(); cmd.applyCellStyle(wb, sheetId, sel.ranges, String(name)) }),

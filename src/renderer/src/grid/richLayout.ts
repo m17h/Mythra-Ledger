@@ -2,7 +2,6 @@
  * Layout of rich text for the canvas: the runs of a cell's text as positioned pieces, on one line
  * or wrapped. No DOM, so the DocumentHost worker can use it for AutoFit too.
  */
-import { fontNameOf } from '@core/model/theme'
 import type { DeepReadonly } from '@core/model/styles'
 import type { FontStyle } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
@@ -76,6 +75,3 @@ export function layoutRuns(text: string, runs: Runs, cellFont: DeepReadonly<Font
   }
   return { lines, w: Math.max(0, ...lines.map((l) => l.w)), h: lines.reduce((n, l) => n + l.px * 1.2, 0), px: Math.max(...lines.map((l) => l.px)) }
 }
-
-/** A theme font by its name, for `FontOf` implementations. */
-export const nameOfFont = (f: DeepReadonly<FontStyle> | undefined, wb: Workbook): string | undefined => fontNameOf(f, wb.theme)

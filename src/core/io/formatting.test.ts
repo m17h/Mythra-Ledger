@@ -20,7 +20,7 @@ const lean = async (wb: Workbook): Promise<Uint8Array> => {
   const zip = new JSZip()
   for (const p of await exportLeanPackage(wb)) {
     const list = Array.isArray(p.data) ? p.data : [p.data]
-    zip.file(p.name, await new Blob(list as BlobPart[]).arrayBuffer())
+    zip.file(p.name, await new Blob(list as never[]).arrayBuffer())
   }
   return zip.generateAsync({ type: 'uint8array' })
 }

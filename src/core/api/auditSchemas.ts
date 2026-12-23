@@ -1,9 +1,9 @@
 /** Schemas of Claude's auditing, selection, paste and advanced-filter tools, and the shared shapes for filters and sorts. */
 import { z } from 'zod'
+import { color } from './formatSchemas'
 
 const sheet = z.string().optional().describe('Sheet name; default active sheet')
 const range = z.string().describe('A1 range, optionally Sheet!A1:B2')
-const color = z.string().regex(/^#[0-9a-f]{6}$/i)
 /** A conditional-format icon, 0 = lowest. */
 const icon = z.object({ set: z.string().describe('Icon set such as 3TrafficLights1, 3Arrows, 5Rating'), id: z.number().int().min(0).max(4).optional().describe('0 = lowest icon; omit for cells without an icon') })
 /** The names of DYNAMIC_TYPES in commands/filterCriteria.ts (a test compares them); written out so that main loads no commands. */

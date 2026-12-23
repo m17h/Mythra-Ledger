@@ -362,6 +362,8 @@ button { cursor: default; }
 .edge-btn[aria-pressed='true'] { background: var(--pressed); border-color: var(--accent); }
 .fc-fill { display: flex; gap: 16px; align-items: flex-start; }
 .fc-fill-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.fc-fill-right > fieldset { min-width: 0; }
+.fc-gradient .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .fc-fill-right > .btn { align-self: flex-start; }
 .fill-sample { display: block; border: 1px solid var(--border); object-fit: fill; }
 .fc-variants { display: flex; gap: 6px; }
