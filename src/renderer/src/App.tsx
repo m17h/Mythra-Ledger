@@ -25,6 +25,8 @@ import { registerFeatureActions } from './commands/featureActions'
 import { registerAnalysisActions } from './analysis/analysisActions'
 import { registerTableActions } from './tables/tableActions'
 import { registerAuditActions } from './audit/auditActions'
+import { registerWhatIfActions } from './whatif/whatifActions'
+import { QuickAnalysisPanel } from './whatif/QuickAnalysis'
 import { installAuditTracking } from './audit/state'
 import { WatchWindow } from './audit/WatchWindow'
 import { PivotFieldsPane } from './analysis/PivotPane'
@@ -47,6 +49,7 @@ registerFeatureActions()
 registerAnalysisActions()
 registerTableActions()
 registerAuditActions()
+registerWhatIfActions()
 installAuditTracking()
 installFlashTracking()
 answerStyleRequests()
@@ -216,6 +219,7 @@ export function App(): React.JSX.Element {
       <ContextMenu />
       <FilterMenu />
       <PivotMenu />
+      <QuickAnalysisPanel />
       <Dialogs />
       <Backstage />
     </div>

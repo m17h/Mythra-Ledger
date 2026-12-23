@@ -518,6 +518,8 @@ const smoothChart = (wb: Workbook, b: Block, s: Series, title: string) => {
 // ----- the command ------------------------------------------------------------------------
 
 export class OutputInUse extends Error {}
+/** Also when it comes from the document's thread, where only the text of an error survives. */
+export const isOutputInUse = (e: unknown): boolean => e instanceof Error && /^The output would replace data in /.test(e.message)
 
 /** Run a tool; returns where the result is. Throws `OutputInUse` when it would replace cells and `overwrite` is not set. */
 export function runAnalysis(wb: Workbook, sheetId: string, r: AnalysisRequest, opts?: CmdOpts): { sheetId: string; range: RangeAddress } {

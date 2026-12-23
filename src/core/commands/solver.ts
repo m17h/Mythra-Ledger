@@ -149,6 +149,13 @@ export function saveSolverModel(wb: Workbook, sheetId: string, at: CellAddress, 
   return range
 }
 
+/** Is something in the cells a saved model would take? */
+export function solverCellsUsed(wb: Workbook, sheetId: string, at: CellAddress, rows: number): boolean {
+  const sheet = wb.getSheet(sheetId)!
+  for (let row = at.row; row < at.row + rows; row++) { const c = sheet.getCell(row, at.col); if (c && (c.value !== null || c.formula !== undefined)) return true }
+  return false
+}
+
 /** Read a model back from cells. */
 export function loadSolverModel(wb: Workbook, sheetId: string, range: RangeAddress): SolverModel {
   const sheet = wb.getSheet(sheetId)!, m = emptyModel()

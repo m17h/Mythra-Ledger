@@ -1,0 +1,64 @@
+/* What-If Analysis, Solver, Forecast Sheet, Consolidate, Data Analysis and Quick Analysis. */
+.wi-list { min-height: 60px; }
+.wi-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wi-side { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 10px; align-items: start; }
+.wi-side > :first-child { min-width: 0; }
+.wi-buttons { display: flex; flex-direction: column; gap: 6px; }
+.wi-buttons .btn { width: 100%; min-width: 0; }
+.wi-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; font-size: 12px; margin: 0; }
+.wi-facts dt { color: var(--text-muted); }
+.wi-facts dd { margin: 0; overflow-wrap: anywhere; }
+.wi-values { max-height: 190px; overflow: auto; }
+.wi-values table input { width: 100%; }
+.wi-values th, .wi-scroll th { position: sticky; top: 0; background: var(--surface); }
+.wi-scroll { max-height: 200px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+.wi-num { text-align: right; font-variant-numeric: tabular-nums; }
+.wi-short { width: 90px; }
+.wi-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; align-items: start; }
+.wi-cols .field input, .wi-cols .field select, .modal-body > .field input { width: 100%; }
+
+/* Solver */
+.sv-constraint { display: grid; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr) auto auto; gap: 6px; align-items: end; padding: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; }
+.sv-constraint .btn { min-width: 0; padding: 0 10px; }
+.sv-constraint .field input, .sv-constraint .field select { width: 100%; }
+.sv-progress { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-variant-numeric: tabular-nums; }
+.sv-progress span:nth-child(odd) { color: var(--text-muted); }
+.sv-bar { height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.sv-bar::before { content: ''; display: block; width: 30%; height: 100%; border-radius: 2px; background: var(--accent); animation: sv-run 1.4s ease-in-out infinite; }
+@keyframes sv-run { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .sv-bar::before { animation: none; width: 100%; opacity: .6; } }
+
+/* Forecast preview */
+.fc-chart { width: 100%; height: 210px; display: block; }
+.fc-chart text { fill: var(--text-muted); font-size: 10.5px; }
+.fc-chart .axis { stroke: var(--border); }
+.fc-chart path { fill: none; stroke-width: 1.8; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.fc-values { stroke: #156082; }
+.fc-forecast { stroke: #c4500f; stroke-width: 2.2; }
+.fc-bound { stroke: #c4500f; opacity: .55; stroke-dasharray: 4 3; }
+[data-theme='dark'] .fc-values { stroke: #5fb0d6; }
+[data-theme='dark'] .fc-forecast, [data-theme='dark'] .fc-bound { stroke: #f09a62; }
+.fc-legend { display: flex; gap: 16px; font-size: 11.5px; color: var(--text-muted); }
+.fc-legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid #156082; vertical-align: middle; margin-right: 5px; }
+.fc-legend i.f { border-top-color: #c4500f; }
+.fc-legend i.b { border-top: 2px dashed #c4500f; opacity: .6; }
+[data-theme='dark'] .fc-legend i { border-top-color: #5fb0d6; }
+[data-theme='dark'] .fc-legend i.f, [data-theme='dark'] .fc-legend i.b { border-top-color: #f09a62; }
+
+/* Quick Analysis */
+.qa-button { width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--accent-strong); }
+.qa-button:hover { background: var(--hover); }
+[data-theme='dark'] .qa-button { color: var(--text); }
+.qa-panel { position: fixed; z-index: 700; width: 430px; max-width: calc(100vw - 16px); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, .25); padding: 4px 8px 8px; }
+.qa-items { display: flex; flex-wrap: wrap; gap: 4px; min-height: 64px; padding: 4px 0; }
+.qa-item { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 5px; width: 64px; min-height: 60px; padding: 6px 2px 4px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text); font-size: 11px; line-height: 1.2; text-align: center; }
+.qa-item:hover, .qa-item:focus-visible { background: var(--hover); border-color: var(--border-strong); }
+.qa-item svg { color: var(--accent-strong); flex: none; }
+[data-theme='dark'] .qa-item svg { color: #6cc495; }
+.qa-ask { display: flex; gap: 6px; align-items: center; padding: 8px 2px; }
+.qa-ask input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
+.qa-hint { color: var(--text-muted); font-size: 11.5px; margin: 2px 2px 0; }
+.fc-bar-v { color: #156082; }
+.fc-bar-f { color: #c4500f; }
+[data-theme='dark'] .fc-bar-v { color: #5fb0d6; }
+[data-theme='dark'] .fc-bar-f { color: #f09a62; }

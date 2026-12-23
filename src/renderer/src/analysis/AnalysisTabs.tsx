@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeftRight, CalendarRange, Columns3, Database, Eraser, Files, Grid2x2, Group, Heading, LayoutList, ListMinus, ListPlus, ListTree, MousePointerClick, Move, Palette,
+  ArrowLeftRight, Brain, CalendarRange, ChartNoAxesCombined, ChartSpline, Columns3, Database, Eraser, Files, Grid2x2, Group, Heading, LayoutList, ListMinus, ListPlus, ListTree, MousePointerClick, Move, Palette,
   RefreshCw, Rows3, Settings2, Sigma, SquareFunction, SquarePen, SquarePlus, Table2, Target, Ungroup, Zap
 } from 'lucide-react'
 import { PIVOT_STYLE_GROUPS, pivotCellStyle, pivotStyle, pivotStyleLabel } from '@core/pivot/styles'
@@ -41,11 +41,25 @@ export function FlashFillButton(): React.JSX.Element {
   return <RButton icon={Zap} label="Flash Fill" command="data.flashFill" large title="Flash Fill (Ctrl+E): fill the column from the pattern in your examples" />
 }
 
-/** Data › Forecast: What-If Analysis. */
+/** Data › Forecast: What-If Analysis and Forecast Sheet. */
 export function ForecastGroup(): React.JSX.Element {
   return (
     <RGroup label="Forecast" icon={Target}>
-      <RDropdown icon={Target} label="What-If Analysis" large items={(): MenuItem[] => [{ label: 'Goal Seek…', command: 'data.goalSeek' }]} />
+      <RDropdown icon={Target} label="What-If Analysis" large items={(): MenuItem[] => [{ label: 'Scenario Manager…', command: 'data.scenarios' }, { label: 'Goal Seek…', command: 'data.goalSeek' }, { label: 'Data Table…', command: 'data.dataTable' }]} />
+      <RButton icon={ChartSpline} label="Forecast Sheet" command="data.forecastSheet" large title="Forecast Sheet: a new sheet that carries a series of values on into the future" />
+    </RGroup>
+  )
+}
+
+/** Data › Analyze: Data Analysis and Solver. */
+export function AnalyzeGroup(): React.JSX.Element {
+  return (
+    <RGroup label="Analyze" icon={ChartNoAxesCombined}>
+      <RStack>
+        <RButton icon={ChartNoAxesCombined} label="Data Analysis" command="data.analysis" showLabel title="Data Analysis: statistics, regression, tests, histograms and more" />
+        <RButton icon={Brain} label="Solver" command="data.solver" showLabel title="Solver: find the best value for a formula by changing other cells" />
+        <RButton icon={Zap} label="Quick Analysis" command="data.quickAnalysis" showLabel title="Quick Analysis (Ctrl+Q): formats, charts and totals for the selection" />
+      </RStack>
     </RGroup>
   )
 }

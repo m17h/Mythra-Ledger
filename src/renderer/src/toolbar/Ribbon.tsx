@@ -24,11 +24,11 @@ import { focusGrid } from '../grid/controller'
 import { ClaudeLogo } from '../claude/ClaudeLogo'
 import { PageLayoutTab, ReviewTab } from './FeatureTabs'
 import { ContextualTabBody, ContextualTabs, InsertObjectGroups, type RibbonTabId } from '../objects/ObjectTabs'
-import { FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
+import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
 import { filterButtonsOn } from '../grid/tableLook'
 import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
-import { SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
+import { Combine, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 
@@ -336,9 +336,11 @@ function DataTab(): React.JSX.Element {
         <FlashFillButton />
         <RButton icon={Trash2} label="Remove Duplicates" command="data.removeDuplicates" large />
         <RButton icon={ShieldCheck} label="Data Validation" command="data.validation" large />
+        <RButton icon={Combine} label="Consolidate" command="data.consolidate" large title="Consolidate: one summary out of several ranges" />
       </RGroup>
       <ForecastGroup />
       <OutlineGroup />
+      <AnalyzeGroup />
     </>
   )
 }

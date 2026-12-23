@@ -36,6 +36,7 @@ import { cellMenu, colHeaderMenu, openMenu, rowHeaderMenu } from '../menus/menus
 import { CellEditor } from '../editing/CellEditor'
 import { GridOverlays } from './GridOverlays'
 import { AuditLayer } from '../audit/AuditLayer'
+import { QuickAnalysisButton } from '../whatif/QuickAnalysis'
 import { useAudit } from '../audit/state'
 import { arrowAt, DARK_COLORS, drawAudit, layoutArrows, LIGHT_COLORS } from '../audit/draw'
 import { followArrow } from '../audit/auditActions'
@@ -1016,6 +1017,7 @@ export function Grid(): React.JSX.Element {
         <ObjectLayer />
         <GridOverlays />
         <AuditLayer />
+        <QuickAnalysisButton />
         <TotalsButton />
         <ResizeTip setter={resizeTip} />
         <Exit>{hoverTip && (

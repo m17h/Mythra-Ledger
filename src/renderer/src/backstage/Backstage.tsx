@@ -205,6 +205,7 @@ function OptionsPage(): React.JSX.Element {
       <section className="bs-card bs-options">
         <h3>Editing</h3>
         <Toggle label="Show the Paste Options button when content is pasted" hint="Offers other ways to paste beside the pasted cells. Press Ctrl to open it." checked={settings.showPasteOptions} onChange={(v) => settings.update({ showPasteOptions: v })} />
+        <Toggle label="Show the Quick Analysis button when cells are selected" hint="Formats, charts, totals, tables and sparklines for the selection. Ctrl+Q opens it at any time." checked={settings.showQuickAnalysis} onChange={(v) => settings.update({ showQuickAnalysis: v })} />
       </section>
       <section className="bs-card bs-options">
         <h3>Save</h3>

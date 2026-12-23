@@ -71,6 +71,12 @@ export type DialogState =
   | { type: 'spelling' }
   | { type: 'functionArgs'; name: string; args?: string[]; replace?: { start: number; end: number } }
   | { type: 'goalSeek' }
+  | { type: 'dataTable' }
+  | { type: 'scenarios' }
+  | { type: 'solver' }
+  | { type: 'forecastSheet' }
+  | { type: 'consolidate' }
+  | { type: 'dataAnalysis' }
   | { type: 'createTable'; styleName?: string }
   | { type: 'resizeTable'; tableId: string }
   | { type: 'removeDuplicates' }

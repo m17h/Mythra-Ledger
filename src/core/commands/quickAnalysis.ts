@@ -1,5 +1,6 @@
 /** The Quick Analysis button of a selection: formats, totals and sparklines for it in one step. */
-import { formatAddress, formatRange, MAX_COLS, MAX_ROWS, type RangeAddress } from '../model/address'
+import { formatAddress, formatRange, MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '../model/address'
+import { currentRegion } from '../model/region'
 import { guessLayout } from '../charts/fromRange'
 import type { CellStyle, ConditionalFormatRule, SparklineType } from '../model/types'
 import { newId, type Workbook } from '../model/workbook'
@@ -39,6 +40,12 @@ export function quickInfo(wb: Workbook, sheetId: string, range: RangeAddress): Q
   if (!numbers.length && !texts) return null
   numbers.sort((a, b) => a - b)
   return { data, header, labels, numeric: numbers.length > 0 && numbers.length >= texts, middle: numbers.length ? numbers[Math.floor(numbers.length / 2)] : 0 }
+}
+
+/** The data around one cell. */
+export function quickRegion(wb: Workbook, sheetId: string, at: CellAddress): RangeAddress | null {
+  const sheet = wb.getSheet(sheetId)
+  return sheet ? currentRegion(sheet, at) : null
 }
 
 const need = (wb: Workbook, sheetId: string, range: RangeAddress): QuickInfo => {

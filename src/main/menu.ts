@@ -13,7 +13,8 @@ const labels: Partial<Record<AppCommand, string>> = {
   'view.pageBreaks': 'Page Break Preview', 'review.spelling': 'Spelling…', 'review.newComment': 'New Note', 'review.deleteComment': 'Delete Note', 'review.protectSheet': 'Protect Sheet…',
   'insert.table': 'Table…', 'data.reapplyFilter': 'Reapply Filter', 'data.group': 'Group…', 'data.ungroup': 'Ungroup…', 'data.subtotal': 'Subtotal…',
   'edit.goToSpecial': 'Go To Special…', 'data.advancedFilter': 'Advanced Filter…', 'formulas.defineName': 'Define Name…', 'formulas.createNames': 'Create Names from Selection…',
-  'formulas.errorChecking': 'Error Checking…', 'formulas.evaluate': 'Evaluate Formula…'
+  'formulas.errorChecking': 'Error Checking…', 'formulas.evaluate': 'Evaluate Formula…',
+  'data.scenarios': 'Scenario Manager…', 'data.goalSeek': 'Goal Seek…', 'data.dataTable': 'Data Table…', 'data.forecastSheet': 'Forecast Sheet…', 'data.consolidate': 'Consolidate…', 'data.analysis': 'Data Analysis…', 'data.solver': 'Solver…', 'data.quickAnalysis': 'Quick Analysis'
 }
 const accelerators: Partial<Record<AppCommand, string>> = {
   'file.new': 'CmdOrCtrl+N', 'file.open': 'CmdOrCtrl+O', 'file.save': 'CmdOrCtrl+S', 'file.saveAs': 'CmdOrCtrl+Shift+S', 'file.print': 'CmdOrCtrl+P', 'file.close': 'CmdOrCtrl+W',
