@@ -83,7 +83,7 @@ export function SheetTabs(): React.JSX.Element {
             role="tab"
             aria-selected={s.id === activeId}
             className={`sheet-tab ${s.id === activeId ? 'active' : ''} ${dropIndex === i && dragId ? 'drop-before' : ''}`}
-            style={s.props.tabColor ? ({ '--tab-color': s.props.tabColor } as React.CSSProperties) : undefined}
+            style={s.props.tabColor ? ({ '--tab-color': useDoc.getState().workbook.color(s.props.tabColor) } as React.CSSProperties) : undefined}
             draggable={renaming !== s.id}
             onMouseDown={(e) => {
               if (useUi.getState().editing && renaming !== s.id) e.preventDefault()

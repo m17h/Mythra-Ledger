@@ -142,18 +142,19 @@ export function drawPaint(ctx: CanvasRenderingContext2D, paint: Paint, x: number
 
 let ids = 0
 /** The same fill as an SVG image of w×h, for print. */
+const safe = (c: string) => (/^#[0-9a-f]{3,8}$/i.test(c) ? c : '#000000')
 export function paintSvg(paint: Exclude<Paint, string>, w: number, h: number): string {
   const id = `f${++ids}`, n = (v: number) => Math.round(v * 100) / 100
   let defs = '', body = ''
   if ('pattern' in paint) {
     const rows = PATTERNS[paint.pattern]
     const dots = rows.map((row, y) => [...row].map((v, x) => (v === '1' ? `M${x} ${y}h1v1h-1z` : '')).join('')).join('')
-    defs = `<pattern id="${id}" width="${rows[0].length}" height="${rows.length}" patternUnits="userSpaceOnUse">${paint.back ? `<rect width="8" height="8" fill="${paint.back}"/>` : ''}<path d="${dots}" fill="${paint.lines}"/></pattern>`
+    defs = `<pattern id="${id}" width="${rows[0].length}" height="${rows.length}" patternUnits="userSpaceOnUse">${paint.back ? `<rect width="8" height="8" fill="${safe(paint.back)}"/>` : ''}<path d="${dots}" fill="${safe(paint.lines)}"/></pattern>`
     body = `<rect width="100%" height="100%" fill="url(#${id})"/>`
   } else {
     gradientAreas(paint, w, h).forEach((a, i) => {
       const [x1, y1, x2, y2] = a.line
-      defs += `<linearGradient id="${id}-${i}" gradientUnits="userSpaceOnUse" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}">${paint.stops.map((s) => `<stop offset="${s.position}" stop-color="${s.color}"/>`).join('')}</linearGradient>`
+      defs += `<linearGradient id="${id}-${i}" gradientUnits="userSpaceOnUse" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}">${paint.stops.map((s) => `<stop offset="${Number(s.position)}" stop-color="${safe(s.color)}"/>`).join('')}</linearGradient>`
       body += `<polygon points="${a.points.map(([px, py]) => `${n(px)},${n(py)}`).join(' ')}" fill="url(#${id}-${i})"${paint.type === 'path' ? ` stroke="url(#${id}-${i})"` : ''}/>`
     })
   }

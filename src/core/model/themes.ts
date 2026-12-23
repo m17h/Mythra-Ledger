@@ -1,5 +1,5 @@
 /** Excel's built-in themes, colour sets and font pairs, for Page Layout > Themes. */
-import { DEFAULT_THEME, OFFICE_THEME, THEME_SLOTS, type ThemeColors, type WorkbookTheme } from './theme'
+import { DEFAULT_THEME, OFFICE_THEME, parseThemeRef, THEME_SLOTS, TINTS, type ThemeColors, type WorkbookTheme } from './theme'
 
 const colorsOf = (list: string): ThemeColors => Object.fromEntries(list.split(' ').map((c, i) => [THEME_SLOTS[i], `#${c}`])) as Record<keyof ThemeColors, string>
 
@@ -105,3 +105,28 @@ export const SLOT_LABELS: Record<keyof ThemeColors, string> = {
   accent1: 'Accent 1', accent2: 'Accent 2', accent3: 'Accent 3', accent4: 'Accent 4', accent5: 'Accent 5', accent6: 'Accent 6',
   hlink: 'Hyperlink', folHlink: 'Followed Hyperlink'
 }
+
+const T = { 5: 0.049989318521683403, 10: 0.099978637043366805, 15: 0.14999847407452621, 25: 0.249977111117893, 35: 0.34998626667073579, 50: 0.499984740745262, 75: 0.749992370372631, 90: 0.89999084444715716 }
+/** The five tints a colour picker offers under a theme colour, top to bottom: they depend on how light the colour is. */
+export function tintRow(hex: string): number[] {
+  const n = parseInt(hex.slice(1), 16)
+  const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+  const l = (Math.max(...rgb) + Math.min(...rgb)) / 510
+  if (l === 0) return [T[50], T[35], T[25], T[15], T[5]]
+  if (l === 1) return [-T[5], -T[15], -T[25], -T[35], -T[50]]
+  if (l < 0.2) return [T[90], T[75], T[50], T[25], T[10]]
+  if (l > 0.8) return [-T[10], -T[25], -T[50], -T[75], -T[90]]
+  return [TINTS['0.8'], TINTS['0.6'], TINTS['0.4'], TINTS['-0.25'], TINTS['-0.5']]
+}
+
+/** What to call a colour of the model: "Accent 1, Lighter 80%", or its code. */
+export function colorLabel(color: string): string {
+  const ref = parseThemeRef(color)
+  if (!ref) return STANDARD_COLORS.find((c) => c[0] === color.toUpperCase())?.[1] ?? color
+  return SLOT_LABELS[ref.slot] + (ref.tint ? `, ${ref.tint > 0 ? 'Lighter' : 'Darker'} ${Math.round(Math.abs(ref.tint) * 100)}%` : '')
+}
+
+export const STANDARD_COLORS: [hex: string, name: string][] = [
+  ['#C00000', 'Dark Red'], ['#FF0000', 'Red'], ['#FFC000', 'Orange'], ['#FFFF00', 'Yellow'], ['#92D050', 'Light Green'],
+  ['#00B050', 'Green'], ['#00B0F0', 'Light Blue'], ['#0070C0', 'Blue'], ['#002060', 'Dark Blue'], ['#7030A0', 'Purple']
+]

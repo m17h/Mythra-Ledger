@@ -17,7 +17,8 @@ import { applyAutoFilter, detectFilterRange } from '../filter/logic'
 import { checkValidation, listValues, validationAt } from '../grid/validation'
 import { selectionStats } from '../statusbar/selectionStats'
 import { formatCellValue } from '@core/format'
-import { styleToCss, toHTML, toTSV, type HtmlCell } from '../clipboard/format'
+import { runsToHtml, styleToCss, toHTML, toTSV, type HtmlCell } from '../clipboard/format'
+import { runsOf } from '@core/model/richText'
 import { resolveChartData } from '@core/charts/data'
 import { chartFromRange, recommendType, type SeriesLayout } from '@core/charts/fromRange'
 import { measureColumnWidthsWith, offscreenMeasure } from '../grid/measure'
@@ -228,7 +229,7 @@ export function copyPayload(wb: Workbook, sheet: Sheet, range: RangeAddress, onl
     for (let c = range.start.col; c <= range.end.col; c++) {
       if (sheet.hiddenCols.has(c) || (colSet && !colSet.has(c))) continue
       const cell = sheet.cells.peek(r * MAX_COLS + c)
-      const st = wb.styles.get(sheet.styleIdAt(r, c))
+      const st = wb.shownStyle(sheet.styleIdAt(r, c))
       let text = ''
       if (cell) {
         try {
@@ -239,7 +240,8 @@ export function copyPayload(wb: Workbook, sheet: Sheet, range: RangeAddress, onl
       }
       row.push(text)
       const m = sheet.mergeAt(r, c)
-      const hc: HtmlCell = { text, css: styleToCss(st) || undefined }
+      const runs = cell && runsOf(st, cell.value, cell.formula)
+      const hc: HtmlCell = runs ? { text, css: styleToCss({ ...st, font: undefined }) || undefined, runs: runsToHtml(text, runs, st.font, wb.props.defaultFont) } : { text, css: styleToCss(st) || undefined }
       if (m && m.start.row === r && m.start.col === c) {
         hc.colspan = Math.min(m.end.col, range.end.col) - c + 1
         hc.rowspan = Math.min(m.end.row, range.end.row) - r + 1

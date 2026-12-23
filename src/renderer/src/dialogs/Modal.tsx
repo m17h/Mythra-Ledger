@@ -20,14 +20,8 @@ export function closeDialog(): void {
   setTimeout(() => {
     // Another dialog opened in the same step keeps its focus.
     if (useUi.getState().dialog) return
-    const edit = useUi.getState().editing
-    if (edit) {
-      // Validation/formula error dialogs leave the edit open. focusGrid cannot
-      // focus in that state, so restore the input rather than stranding focus
-      // on document.body after the alert's button unmounts.
-      const label = edit.source === 'bar' ? 'Formula bar' : 'Cell editor'
-      document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)?.focus({ preventScroll: true })
-    } else focusGrid()
+    // Dialogs over an open edit leave it open: focusGrid returns to it.
+    focusGrid()
   }, 0)
 }
 
@@ -36,7 +30,8 @@ export function Modal(props: {
   children: React.ReactNode
   onOk?: () => void | boolean
   okLabel?: string
-  onCancel?: () => void
+  /** Return false to keep the dialog open. */
+  onCancel?: () => void | boolean
   cancelLabel?: string
   width?: number
   footer?: React.ReactNode
@@ -47,8 +42,7 @@ export function Modal(props: {
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
   const closing = useDialogClosing()
   const cancel = () => {
-    props.onCancel?.()
-    closeDialog()
+    if (props.onCancel?.() !== false) closeDialog()
   }
   const ok = () => {
     if (!props.onOk) return closeDialog()

@@ -5,6 +5,8 @@ import { normalizeRange, type CellAddress } from '@core/model/address'
 import { cmd } from '../host/cmd'
 import { fillCmd } from '../host/cmd'
 const { fillSelectionInput } = fillCmd
+import { sameFormat } from '@core/model/styles'
+import { spliceRuns } from '@core/model/richText'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi, type EditState } from '../state/ui'
 import { canInsertRef, refText } from '../formula/tokens'
@@ -43,6 +45,10 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
   }
   const original = shownText(sheet, row, col, cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat))
   const text = opts.text ?? original
+  // Formatting inside the text; an apostrophe shown in front of the text is not part of it.
+  const own = opts.text === undefined ? cmd.cellRuns(doc.workbook, sheet.id, row, col) : undefined
+  const value = own && (sheet.getValue(row, col) as string)
+  const runs = own && (text === value ? own : text === "'" + value ? spliceRuns(own, value!.length, 0, 0, 1) : undefined)
   const caret = opts.caret ?? text.length
   const e: EditState = {
     sheetId: sheet.id,
@@ -54,7 +60,10 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
     mode: opts.mode ?? (opts.text !== undefined ? 'enter' : 'edit'),
     source: opts.source ?? 'cell',
     point: null,
-    original
+    original,
+    runs,
+    originalRuns: runs,
+    cellFont: doc.workbook.styles.get(sheet.styleIdAt(row, col)).font
   }
   ui.set({ editing: e, menu: null })
   revealCell({ row, col })
@@ -104,7 +113,8 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
   let text = e.text
   const isFormula = text.length > 1 && text.startsWith('=')
   if (isFormula) text = autoCloseParens(text)
-  if (text === e.original && !opts.fill) {
+  const runs = isFormula ? undefined : e.runs
+  if (text === e.original && !opts.fill && (!runs || sameFormat(runs, e.originalRuns ?? []))) {
     finish(e)
     if (dir) moveAfterCommit(dir)
     return true
@@ -147,7 +157,8 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
   }
   const sel = doc.selection
   wb.transact('Typing', () => {
-    if (opts.fill) fillSelectionInput(wb, e.sheetId, sel.ranges, { row: e.row, col: e.col }, text)
+    if (opts.fill) fillSelectionInput(wb, e.sheetId, sel.ranges, { row: e.row, col: e.col }, text, undefined, runs)
+    else if (runs) cmd.setCellRich(wb, e.sheetId, e.row, e.col, text, runs)
     else cmd.setCellInput(wb, e.sheetId, e.row, e.col, text)
     if (!isFormula && text.includes('\n')) {
       const r = { start: { row: e.row, col: e.col }, end: { row: e.row, col: e.col } }

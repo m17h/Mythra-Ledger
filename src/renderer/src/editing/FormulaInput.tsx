@@ -120,7 +120,7 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
 
   // focus when this input owns the edit
   useLayoutEffect(() => {
-    if (focused && ta.current && document.activeElement !== ta.current) ta.current.focus({ preventScroll: true })
+    if (focused && ta.current && document.activeElement !== ta.current && !document.activeElement?.closest('.modal, .floating-layer, .rb-combo, .mini-toolbar')) ta.current.focus({ preventScroll: true })
   }, [focused])
 
   // push caret from store into the textarea
@@ -203,6 +203,7 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
         <textarea
           ref={ta}
           className="fx-textarea"
+          data-editor={source}
           defaultValue={text}
           // Native spellcheck (squiggles + right-click suggestions) for text, never for formulas.
           spellCheck={!/^[=+\-@]/.test(text)}

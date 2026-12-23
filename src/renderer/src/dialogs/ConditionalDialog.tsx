@@ -8,6 +8,9 @@ import { cmd } from '../host/cmd'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule } from '@core/model/types'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
+import { ColorField } from '../toolbar/ColorPalette'
+import { styleCss } from '../toolbar/CellStylesButton'
+import { FormatCellsDialog } from './FormatCellsDialog'
 import { Field, Modal } from './Modal'
 import { ctx } from '../commands/actions'
 import { cfRangesText } from '../grid/cf'
@@ -87,12 +90,17 @@ function RuleForm({ kind, onDone }: { kind: string; onDone: () => void }): React
   const [scale, setScale] = useState(0)
   const [iconSet, setIconSet] = useState('3Arrows')
   const [reverse, setReverse] = useState(false)
-  const style = STYLES[styleIdx][1]
+  const [custom, setCustom] = useState<CellStyle | null>(null)
+  const [formatting, setFormatting] = useState(false)
+  const style = custom ?? STYLES[styleIdx][1]
+  const theme = ctx().wb.theme
   const styleSel = (
     <Field label="with">
-      <select value={styleIdx} onChange={(e) => setStyleIdx(+e.target.value)}>
+      <select value={custom ? 'custom' : styleIdx} onChange={(e) => { if (e.target.value === 'custom') setFormatting(true); else { setCustom(null); setStyleIdx(+e.target.value) } }}>
         {STYLES.map(([l], i) => <option key={i} value={i}>{l}</option>)}
+        <option value="custom">Custom Format…</option>
       </select>
+      {custom && <span className="row gap"><span className="cf-custom" style={styleCss({ name: '', parts: [], style: custom }, theme)}>AaBbCc</span><button type="button" className="btn" onClick={() => setFormatting(true)}>Format…</button></span>}
     </Field>
   )
   const submit = (): boolean => {
@@ -145,8 +153,9 @@ function RuleForm({ kind, onDone }: { kind: string; onDone: () => void }): React
     onDone()
     return true
   }
+  if (formatting) return <FormatCellsDialog key="format" tab="fill" parts={['number', 'font', 'border', 'fill']} base={custom ?? {}} onApply={(s) => { setCustom(s); setFormatting(false); return false }} onCancel={() => { setFormatting(false); return false }} />
   return (
-    <Modal title={QUICK[kind] ?? 'New Formatting Rule'} width={440} onOk={submit}>
+    <Modal key="rule" title={QUICK[kind] ?? 'New Formatting Rule'} width={440} onOk={submit}>
       {(kind === 'greaterThan' || kind === 'lessThan' || kind === 'equal') && (
         <>
           <div>Format cells that are {QUICK[kind].toUpperCase()}:</div>
@@ -223,6 +232,7 @@ function RuleForm({ kind, onDone }: { kind: string; onDone: () => void }): React
                 <span style={{ background: gradient ? `linear-gradient(90deg, ${c}, #fff)` : c }} />
               </button>
             ))}
+            <ColorField label="Bar color" value={barColor} onChange={(c) => c && setBarColor(c)} />
           </div>
           <label className="check"><input type="checkbox" checked={gradient} onChange={(e) => setGradient(e.target.checked)} /> Gradient fill</label>
         </>

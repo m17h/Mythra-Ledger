@@ -11,8 +11,6 @@ import { insertItems, tableItems } from '../tables/tableMenu'
 
 const sep: MenuItem = { separator: true }
 
-const TAB_COLORS = ['#C00000', '#FF0000', '#FFC000', '#FFFF00', '#92D050', '#00B050', '#00B0F0', '#0070C0', '#002060', '#7030A0']
-
 function pasteItems(): MenuItem[] {
   const hasClip = !!useUi.getState().clip
   return [
@@ -135,13 +133,7 @@ export function sheetTabMenu(sheetId: string): MenuItem[] {
     { label: 'Rename', command: 'sheet.rename', arg: sheetId },
     { label: 'Duplicate', command: 'sheet.duplicate', arg: sheetId },
     sep,
-    {
-      label: 'Tab Color',
-      submenu: [
-        { label: 'No Color', command: 'sheet.tabColor', arg: { sheetId, color: undefined } },
-        ...TAB_COLORS.map((c) => ({ label: c, command: 'sheet.tabColor', arg: { sheetId, color: c } }))
-      ]
-    },
+    { label: 'Tab Color…', action: () => useUi.getState().openDialog({ type: 'tabColor', sheetId }) },
     { label: 'Hide', command: 'sheet.hide', arg: sheetId, disabled: visible <= 1 },
     { label: 'Unhide…', command: 'sheet.unhide', disabled: !isEnabled('sheet.unhide') },
     sep,

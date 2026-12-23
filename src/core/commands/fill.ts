@@ -12,6 +12,8 @@ import type { Workbook } from '../model/workbook'
 import { parseInput } from './input'
 import { verifiedTranslator } from './translateFast'
 import type { CmdOpts } from './index'
+import type { Runs } from '../model/richText'
+import { typedStyle } from './richText'
 import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere } from './arrays'
 
 // ---------------------------------------------------------------------------
@@ -397,12 +399,13 @@ export function fillRight(wb: Workbook, sheetId: string, range: RangeAddress, op
  * Ctrl+Enter: write the same typed input into every selected cell. Formulas are
  * translated relative to `active` (like Excel).
  */
-export function fillSelectionInput(wb: Workbook, sheetId: string, ranges: RangeAddress[], active: CellAddress, raw: string, opts?: CmdOpts): void {
+export function fillSelectionInput(wb: Workbook, sheetId: string, ranges: RangeAddress[], active: CellAddress, raw: string, opts?: CmdOpts, runs?: Runs): void {
   const sheet = wb.getSheet(sheetId)!
   const parsed = parseInput(raw, {
     isName: (name) => wb.names.some((n) => n.name.toUpperCase() === name.toUpperCase() && (!n.scopeSheetId || n.scopeSheetId === sheetId)) || wb.sheets.some((s) => s.props.tables.some((t) => t.name.toUpperCase() === name.toUpperCase()))
   })
   const engine = wb.engine
+  const typed = new Map<number, number>()
   // part of a legacy array is refused (Excel); a one-cell selection as typing (its anchor is editable)
   for (const r of ranges) {
     if (r.start.row === r.end.row && r.start.col === r.end.col) assertCellEditable(sheet, r.start.row, r.start.col)
@@ -421,6 +424,11 @@ export function fillSelectionInput(wb: Workbook, sheetId: string, ranges: RangeA
             if (parsed.impliedFormat) {
               const fmt = wb.styles.get(styleId).numberFormat
               if (!fmt || fmt === 'General') styleId = wb.styles.apply(styleId, { numberFormat: parsed.impliedFormat })
+            }
+            if (runs && parsed.formula === undefined) {
+              let id = typed.get(styleId)
+              if (id === undefined) typed.set(styleId, (id = wb.styles.intern(typedStyle(wb.styles.get(styleId), raw, parsed.value, runs))))
+              styleId = id
             }
             const data: CellData = { value: parsed.value }
             if (parsed.formula !== undefined)

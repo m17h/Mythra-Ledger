@@ -14,7 +14,8 @@ export function ribbonFormat(s: DocState) {
     style: s.workbook.styles.get(sheet.styleIdAt(a.row, a.col)),
     merged: !!sheet.mergeAt(a.row, a.col),
     fontName: s.workbook.props.defaultFont.name,
-    fontSize: s.workbook.props.defaultFont.size
+    fontSize: s.workbook.props.defaultFont.size,
+    theme: s.workbook.theme
   }
 }
 
@@ -27,7 +28,7 @@ export function formulaDisplay(s: DocState): string {
 }
 
 export function sheetTabDisplay(s: DocState): string {
-  return JSON.stringify(s.workbook.sheets.map(sheet => [sheet.id, sheet.name, sheet.props.hidden, sheet.props.tabColor]))
+  return JSON.stringify(s.workbook.sheets.map(sheet => [sheet.id, sheet.name, sheet.props.hidden, s.workbook.color(sheet.props.tabColor)]))
 }
 
 /** The Name Box subscribes to its label, not to the whole selection/ranges object. */

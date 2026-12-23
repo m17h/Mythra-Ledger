@@ -31,6 +31,8 @@ import { RecoveryPane } from './recovery/RecoveryPane'
 import { getCommand, run, setErrorReporter } from './commands/registry'
 import { handleShortcut } from './commands/keyboard'
 import { commitEdit } from './editing/session'
+import { answerStyleRequests } from './toolbar/shareStyles'
+import { undoEdit } from './editing/richEdit'
 import { installFlashTracking } from './state/flash'
 import { focusGrid } from './grid/controller'
 import { installQuitGate } from './lifecycle/quitGate'
@@ -46,6 +48,7 @@ registerTableActions()
 registerAuditActions()
 installAuditTracking()
 installFlashTracking()
+answerStyleRequests()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))
 
 /** Commit any in-progress cell / formula-bar edit (used before save/close). */
@@ -83,6 +86,8 @@ export function handleAppCommand(id: string): void {
   const active = document.activeElement
   const native = TEXT_EDIT_CMDS[id as AppCommand]
   if (native && isTextField(active)) {
+    // Formatted text in the cell editor keeps its own undo list.
+    if (useUi.getState().editing?.runs && active!.matches('[data-editor]') && (native === 'undo' || native === 'redo')) return void undoEdit(native === 'undo' ? -1 : 1)
     // Text inputs (cell editor, formula bar, dialogs, Claude panel) get native editing behaviour.
     try {
       if (native === 'paste') {
