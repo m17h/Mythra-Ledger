@@ -339,6 +339,10 @@ function titleXml(ctx: Ctx): string {
 /** Name of a PivotTable as charts give it: "[Book.xlsx]Sheet 1!PivotTable1". Excel fills in the file. */
 export const pivotSourceName = (sheet: string, pivot: string): string => `[]${quoteSheetName(sheet)}!${pivot}`
 
+/** The extension that shows every field button of a PivotChart. */
+export const pivotButtonsExt = (p: string): string =>
+  `<${p}ext uri="${EXT.pivot}" xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"><c14:pivotOptions>${['dropZoneFilter', 'dropZoneCategories', 'dropZoneData', 'dropZoneSeries', 'dropZonesVisible'].map((z) => `<c14:${z} val="1"/>`).join('')}</c14:pivotOptions></${p}ext>`
+
 /** The <c:chartSpace> part for a chart. */
 export function classicChartXml(wb: Workbook, sheetId: string, input: ChartDef): string {
   const def = input.pivot ? followPivot(wb, input) : input
@@ -351,8 +355,7 @@ export function classicChartXml(wb: Workbook, sheetId: string, input: ChartDef):
   const table = t && !pie && !isXY(def.type) && def.type !== 'radar' && def.type !== 'surface' ? `<c:dTable>${flag('showHorzBorder', t.horizontal !== false)}${flag('showVertBorder', t.vertical !== false)}${flag('showOutline', t.outline !== false)}${flag('showKeys', t.keys !== false)}<c:spPr><a:noFill/>${lnXml(undefined, AUTO.grid)}</c:spPr>${txPrXml(T(ctx, t.text), TEXT_PT, AUTO.text)}</c:dTable>` : ''
   const hit = def.pivot ? pivotOfChart(wb, def) : null
   const pivot = hit ? `<c:pivotSource><c:name>${escapeXml(pivotSourceName(hit.sheet.name, hit.pivot.name))}</c:name><c:fmtId val="0"/></c:pivotSource>` : ''
-  const buttons = hit && def.pivot!.buttons !== false ? ['dropZoneFilter', 'dropZoneCategories', 'dropZoneData', 'dropZoneSeries', 'dropZonesVisible'].map((z) => `<c14:${z} val="1"/>`).join('') : ''
-  const ext = buttons ? `<c:extLst><c:ext uri="${EXT.pivot}" xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"><c14:pivotOptions>${buttons}</c14:pivotOptions></c:ext></c:extLst>` : ''
+  const ext = hit && def.pivot!.buttons !== false ? `<c:extLst>${pivotButtonsExt('c:')}</c:extLst>` : ''
   const l = def.plotLayout
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${NS_R}">${flag('roundedCorners', def.area?.rounded)}${pivot}<c:chart>${title}<c:autoTitleDeleted val="${title ? 0 : 1}"/><c:plotArea>${l ? layoutXml(l, l.outer ? 'outer' : 'inner') : '<c:layout/>'}${plot}${table}${spPrXml(def.plotArea, null, null)}</c:plotArea>${legend}<c:plotVisOnly val="${def.plotHidden ? 0 : 1}"/><c:dispBlanksAs val="${def.blanks ?? 'gap'}"/></c:chart><c:spPr>${fillXml(def.area?.fill, 'bg1')}${lnXml(def.area?.line, AUTO.border)}</c:spPr>${chartText(def)}${ext}</c:chartSpace>`

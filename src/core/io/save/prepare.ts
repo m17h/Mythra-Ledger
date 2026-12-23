@@ -69,7 +69,8 @@ export function beginHostSave(wb: Workbook, mirror: SaveMirror, opts: { yieldFn?
   // Lean path (no ExcelJS): every sheet's cells come from blocks and the skeleton is hand-written.
   const lean = (opts.lean ?? true) && !opts.isHost && leanUnsupported(wb) === null
   const isHost = lean ? () => true : opts.isHost ?? ((sheet: Sheet) => sheet.cells.size > exportLimits.largeSheetCells)
-  const hostSheets = wb.sheets.filter(isHost)
+  // Chart sheets have no cells to write.
+  const hostSheets = wb.sheets.filter((s) => !s.props.chartSheet && isHost(s))
   const host = new Set(hostSheets.map(s => s.id))
   const token = wb.historyToken
   const shadow = standIn(wb, host)

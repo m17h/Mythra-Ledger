@@ -5,7 +5,8 @@
  */
 import type { ChartDef, ChartSeries } from '../model/types'
 import { CHARTEX } from '../charts/defaults'
-import { AXIS_IDS, NS_A, NS_C, NS_R } from './chartWrite'
+import { AXIS_IDS, NS_A, NS_C, NS_R, pivotButtonsExt } from './chartWrite'
+import { escapeXml, unescapeXml } from './ooxml'
 import { NS_CX } from './chartexXml'
 import type { AxisId } from '../charts/types'
 import { attr, clone, elementsOf, kid, kidsNamed, local, merge3, parseEl, serialize, setAttr, sortKids, walk, type El } from './preserve/xml'
@@ -156,6 +157,42 @@ export function mergeChartXml(m: MergeInput): string | null {
     sortKids(plot.kids as El[], plotOrder(plot))
   }
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${serialize(out)}`
+}
+
+/**
+ * The part with its link to a PivotTable as it is now: under its present name, or without one.
+ * Undefined: the table is not one of the model's, so what the file says stays.
+ */
+export function relinkPivot(xml: string, link: { name: string; buttons?: boolean } | null | undefined): string {
+  if (link === undefined || !/<(?:[\w.-]+:)?pivotSource\b/.test(xml)) return xml
+  const root = parseEl(xml), source = kid(root, 'pivotSource'), ext = kid(root, 'extLst')
+  if (!source) return xml
+  const text = (el: El | undefined) => (el ? el.kids.filter((k) => typeof k === 'string').join('') : ''), name = kid(source, 'name')
+  if (link && link.buttons === undefined && name && unescapeXml(text(name)).replace(/\[[^\]]*\]/, '[]') === link.name) return xml
+  if (link && name) name.kids = [escapeXml(link.name)]
+  else {
+    root.kids = root.kids.filter((k) => k !== source)
+    const chart = kid(root, 'chart')
+    if (chart) chart.kids = chart.kids.filter((k) => typeof k === 'string' || local(k.name) !== 'pivotFmts')
+  }
+  if (ext && (!link || link.buttons !== undefined)) {
+    ext.kids = ext.kids.filter((k) => typeof k === 'string' || !elementsOf(k).some((o) => local(o.name) === 'pivotOptions'))
+    if (link?.buttons) ext.kids.push(parseEl(pivotButtonsExt(kidPrefix(ext))))
+    if (!elementsOf(ext).length) root.kids = root.kids.filter((k) => k !== ext)
+  } else if (link?.buttons) root.kids.push({ name: root.name.replace('chartSpace', 'extLst'), attrs: {}, kids: [parseEl(pivotButtonsExt(kidPrefix(root)))] })
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${serialize(root)}`
+}
+const kidPrefix = (el: El) => (el.name.includes(':') ? el.name.slice(0, el.name.indexOf(':') + 1) : '')
+
+/** What a chart part has that the model does not, in words (for the save warning). */
+export function chartDetails(xml: string): string[] {
+  const has = (tag: string) => new RegExp(`<(?:[\\w.-]+:)?(?:${tag})\\b`).test(xml)
+  return [
+    ...(has('view3D') ? ['3-D view'] : []),
+    ...(has('gradFill|blipFill|pattFill') ? ['gradient, picture and pattern fills'] : []),
+    ...(/<(?:[\w.-]+:)?(?:effectLst|scene3d|sp3d)\b[^>]*[^/]>/.test(xml) ? ['effects'] : []),
+    ...(has('userShapes') ? ['shapes drawn inside'] : [])
+  ]
 }
 
 /** Local names of the plot area's children with groups and axes kept in the order they have. */

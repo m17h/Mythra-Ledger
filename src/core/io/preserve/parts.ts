@@ -28,7 +28,7 @@ export interface PartContext {
 export type PartHandler = (xml: string, part: PreservedPart, ctx: PartContext) => string | undefined
 
 /** Names our writer uses; parts from the file with such a name get a letter before the number. */
-const GENERATED = /^(xl\/(?:worksheets\/sheet|charts\/chart|drawings\/(?:drawing|vmlDrawing)|comments|tables\/table|media\/image))(\d+\.[a-z]+)$/i
+const GENERATED = /^(xl\/(?:worksheets\/sheet|charts\/chart(?:Ex)?|chartsheets\/sheet|drawings\/(?:drawing|vmlDrawing)|comments|tables\/table|media\/image))(\d+\.[a-z]+)$/i
 const FIXED = ['xl/workbook.xml', 'xl/styles.xml', 'xl/metadata.xml', 'xl/theme/theme1.xml', 'docProps/core.xml', 'docProps/app.xml', '[Content_Types].xml', '_rels/.rels']
 /** Already compressed formats: storing them is as small and faster. */
 const COMPRESSED = /\.(png|jpe?g|gif|emz|wmz|docx|xlsx|pptx|docm|xlsm|pptm|xlsb|zip|mp4|mp3|m4a|data)$/i

@@ -15,7 +15,8 @@ import { decodeText, parseSharedStrings, runText } from './fast/xmlText'
 import { materializeDefaultXf, materializeDefaultReferences } from './defaultXf'
 import { readCentralDirectory } from './fast/zipReader'
 import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
-import { mergeCharts, readSheetCharts, writeSheetCharts, type NativeChart } from './chartsXml'
+import { mapNativeNames, mergeCharts, readChartSheets, readSheetCharts, writeSheetCharts, type NativeChart } from './chartsXml'
+import { setChartTheme } from '../charts/colors'
 import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFrom, outlineRowSignature, snapshotCells, writeSheetData, type CellSnapshot, type NativeRow } from './sheetWriter'
 import type { RichTexts } from './preserve/richTexts'
 import { StyleSource, markRich } from './preserve/styles'
@@ -29,6 +30,7 @@ import { advancedFilterFrom, advancedFilterNames, withFilterMode } from './advan
 import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, hideTableFilters, ignoredErrorsFrom, ignoredErrorsXml, outlineToFile, readOutline, sortStateFrom, sortStateXml, spliceSheetState, tableFrom, tableXml, watchesFrom, watchesXml, type AddDxf } from './tableXml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { sanitizePivotDef } from '../pivot/validate'
+import { linkPivotCharts } from '../charts/pivotChart'
 import { findTable } from '../model/tables'
 import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceHeaderFooterFlags } from './printXml'
 
@@ -502,13 +504,14 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
 }
 
 /** What the model does not hold is kept on the side; trouble with that never fails the open. */
-async function openCapture(ctx: ImportContext): Promise<{ sheet(...a: Parameters<Capture['sheet']>): void; finish(): void }> {
+async function openCapture(ctx: ImportContext): Promise<{ sheet(...a: Parameters<Capture['sheet']>): void; chartSheet(...a: Parameters<Capture['chartSheet']>): void; finish(): void }> {
   const module = await import('./preserve/capture')
   let capture: Capture | null = null, failure: unknown
   const attempt = (fn: () => void) => { if (!failure) try { fn() } catch (e) { failure = e; console.warn('Could not keep all content of the opened file:', e) } }
   try { capture = await module.Capture.open(ctx.bytes, ctx.source, ctx.styleSource ?? StyleSource.of(ctx.stylesXml), ctx.rich) } catch (e) { failure = e }
   return {
     sheet: (...a) => attempt(() => capture!.sheet(...a)),
+    chartSheet: (...a) => attempt(() => capture!.chartSheet(...a)),
     finish: () => { attempt(() => capture!.finish(ctx.wb)); if (failure) module.Capture.unreadable(ctx.wb, ctx.rich, failure) }
   }
 }
@@ -520,6 +523,7 @@ async function openCapture(ctx: ImportContext): Promise<{ sheet(...a: Parameters
 export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: Xml) => SheetCellSource): Promise<void> {
   const { x, source, stylesXml, tableXml, palette, wb } = ctx
   const keep = await openCapture(ctx)
+  setChartTheme(wb, palette)
   const defaultFontXml = elements(stylesXml, 'fonts')[0]?.body ?? ''
   const defaultFont = elements(defaultFontXml, 'font')[0]?.body ?? ''
   const calc = elements(source.workbook, 'calcPr')[0]?.attrs ?? {}
@@ -530,10 +534,16 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   // Native charts (DrawingML) per sheet name; merged with the sidecar's chart definitions below.
   const nativeCharts = new Map<string, NativeChart[]>()
   for (const s of source.sheets) if (s.path) { const list = await readSheetCharts(source.zip, s.path).catch(() => []); if (list.length) nativeCharts.set(s.name, list) }
+  const chartSheets = await readChartSheets(source.zip, source.workbook, wb).catch(() => [])
+  // Newer charts name their cells by way of hidden names.
+  const chartNames = new Map(elements(source.workbook, 'definedName').filter(n => /^_xlchart\./i.test(n.attrs.name)).map(n => [n.attrs.name.toLowerCase(), unescapeXml(n.body)]))
+  if (chartNames.size) for (const n of [...nativeCharts.values()].flat().concat(chartSheets.map(s => s.chart))) mapNativeNames(n, chartNames)
   // Cellar PivotTable definitions (sidecar), resolved once every sheet exists.
   const pendingPivots: { sheet: Sheet; pivots: Xml[] }[] = []
   /** Definitions that were also written as real PivotTables: id -> how (see pivotHash). */
   const pivotMarks = new Map<string, string>()
+  /** Charts of PivotTables by the names in the file: chart id -> table. */
+  const pivotCharts = new Map<string, { sheet: string; name: string }>()
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
     wb.setWorkbookProps({ ...wb.props, title: x.title || undefined, author: x.creator || undefined, defaultFont: { name: elements(defaultFont, 'name')[0]?.attrs.val ?? 'Calibri', size: Number(elements(defaultFont, 'sz')[0]?.attrs.val ?? 11) }, calcMode: calc.calcMode === 'manual' ? 'manual' : 'automatic', ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
@@ -661,6 +671,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       // Charts: native parts are authoritative for position (and content when edited in Excel).
       const native = nativeCharts.get(ws.name) ?? []
       if (native.length || p.charts.some(c => (c as Xml).nativeName)) p.charts = mergeCharts(native, p.charts as Xml[], () => newId('chart'))
+      p.charts.slice(p.charts.length - native.length).forEach((c, i) => { if (native[i].pivot && !c.pivot?.id) pivotCharts.set(c.id, native[i].pivot!) })
       // Sparklines: native x14 worksheet extension.
       const sparks = sparklinesFromXml(rawXml, a => color({ argb: a.rgb, theme: a.theme === undefined ? undefined : Number(a.theme), tint: a.tint ? Number(a.tint) : undefined, indexed: a.indexed === undefined ? undefined : Number(a.indexed) }, palette))
       if (sparks.length) p.sparklines = sparks
@@ -668,6 +679,16 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       // mergeCharts puts the native ones last, in file order.
       const charts = p.charts.slice(p.charts.length - native.length)
       keep.sheet(sheet, { xml: cells.rawXml, charts: native.map((n, i) => ({ native: n, id: charts[i].id })) })
+    }
+    // Chart sheets, at their place among the tabs.
+    for (const c of chartSheets) {
+      const before = source.sheets.slice(0, source.sheets.findIndex(s => s.name === c.name)).reverse().find(s => wb.getSheetByName(s.name))
+      const index = before ? wb.sheetIndex(wb.getSheetByName(before.name)!.id) + 1 : 0
+      const sheet = new Sheet(newId('sheet'), c.name)
+      Object.assign(sheet.props, c.props, { chartSheet: true, hidden: !!c.state && c.state !== 'visible', charts: [{ ...c.chart.def, id: newId('chart') }] })
+      wb.insertSheet(sheet, index)
+      if (c.chart.pivot) pivotCharts.set(sheet.props.charts[0].id, c.chart.pivot)
+      keep.chartSheet(sheet, index, c.chart)
     }
     // Pivot sources are saved by sheet name; map them back to the new sheet ids.
     for (const { sheet, pivots } of pendingPivots) {
@@ -682,12 +703,13 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       if (list.length) wb.setSheetProp(sheet.id, 'pivots', list)
     }
     if (!wb.sheets.length) wb.insertSheet(new Sheet(newId('sheet'), 'Sheet1'))
-    const nativeNames = elements(source.workbook, 'definedName').filter(n => !n.attrs.name.startsWith('_xlnm.')).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment }))
+    const nativeNames = elements(source.workbook, 'definedName').filter(n => !/^_xl(nm|chart)\./i.test(n.attrs.name)).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment }))
     wb.setNames(nativeNames)
     keep.finish()
   })
   // PivotTables of the file: their parts are kept above, these are the live definitions.
   if (wb.preserved || pivotMarks.size) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml), pivotMarks)
+  linkPivotCharts(wb, pivotCharts)
 }
 
 /** One OOXML package part, uncompressed (big sheet data stays split into chunks). */
@@ -740,7 +762,7 @@ const STORED_MEDIA = /.(?:png|jpe?g|gif)$/i
  */
 export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptions; format?: 'xlsx' | 'xlsm' } = {}): Promise<XlsxPart[]> {
   // Only the lean writer can put back what the model does not hold, and write .xlsm.
-  if ((wb.preserved || opts.format === 'xlsm' || wb.sheets.some(s => s.props.pivots?.length)) && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
+  if ((wb.preserved || opts.format === 'xlsm' || wb.sheets.some(s => s.props.pivots?.length || s.props.chartSheet)) && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
   const host = opts.host
   const hostSet = new Set<Sheet>()
   const x: Xml = new ExcelJS.Workbook()

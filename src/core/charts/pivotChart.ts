@@ -34,6 +34,16 @@ export function pivotOfChart(wb: Workbook, chart: ChartDef): { sheet: Sheet; piv
   return null
 }
 
+/** Charts of an opened file name their PivotTable: link them to its definition. */
+export function linkPivotCharts(wb: Workbook, names: ReadonlyMap<string, { sheet: string; name: string }>): void {
+  if (!names.size) return
+  for (const sheet of wb.sheets) sheet.props.charts = sheet.props.charts.map((c) => {
+    const to = names.get(c.id), home = to && wb.getSheetByName(to.sheet)
+    const pivot = home?.props.pivots?.find((p) => p.name.toLowerCase() === to!.name.toLowerCase())
+    return pivot ? { ...c, pivot: { ...c.pivot, id: pivot.id } } : c
+  })
+}
+
 function mapOf(wb: Workbook, def: PivotDef): PivotReportMap | null {
   if (def.report) return def.report
   try {

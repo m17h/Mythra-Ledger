@@ -13,12 +13,16 @@
  */
 import type JSZip from 'jszip'
 import type { ChartDef } from '../model/types'
+import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
 import { CHARTEX } from '../charts/defaults'
 import { readClassicChart, type ReadChart } from './chartRead'
 import { classicChartXml, NS_A, NS_C, NS_R } from './chartWrite'
 import { chartexXml, CT_CHARTEX, isGeneratedChartex, NS_CX, NS_CX2, readChartex, REL_CHARTEX } from './chartexXml'
-import { escapeXml } from './ooxml'
+import { chartTheme } from '../charts/colors'
+import { mapChartRefs } from '../charts/refs'
+import { chartSheetXml, CT_CHARTSHEET, readChartSheet, type ChartSheetProps } from './chartSheetXml'
+import { elements, escapeXml, unescapeXml } from './ooxml'
 import { child, findAll, local, parseXml, path, type XNode } from './xmlTree'
 
 const NS_XDR = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
@@ -169,6 +173,18 @@ async function addContentType(zip: JSZip, partName: string, type: string): Promi
   zip.file('[Content_Types].xml', types.replace('</Types>', () => `<Override PartName="${partName}" ContentType="${type}"/></Types>`))
 }
 
+/** The parts of a chart sheet made here, relationships included. */
+export function newChartSheet(wb: Workbook, sheet: Sheet, target: string, chartPart: string, drawing: string): { name: string; data: string; type: string }[] {
+  const def = sheet.props.charts[0], kind = chartPartKind(def), part = chartPart.replace(/chart(\d+\.xml)$/, `${kind.name}$1`)
+  return [
+    { name: part, data: chartSpaceXml(wb, sheet.id, def), type: kind.type },
+    { name: drawing, data: chartSheetDrawing(def, 'Chart 1', 'rId1'), type: CT_DRAWING },
+    { name: relsPathOf(drawing), data: relsAdd(undefined, [{ id: 'rId1', type: kind.rel, target: `../charts/${part.split('/').pop()}` }]), type: '' },
+    { name: target, data: chartSheetXml(sheet.props, 'rId1'), type: CT_CHARTSHEET },
+    { name: relsPathOf(target), data: relsAdd(undefined, [{ id: 'rId1', type: REL_DRAWING, target: `../drawings/${drawing.split('/').pop()}` }]), type: '' }
+  ]
+}
+
 // ---------------------------------------------------------------------------
 // import
 // ---------------------------------------------------------------------------
@@ -250,6 +266,32 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
     out.push({ def: { ...parsed.def, ...(props.descr ? { alt: props.descr } : {}), ...(props.title ? { altTitle: props.title } : {}), anchor: { from, to } }, nativeName: props.name ?? '', nativeHash: chartFingerprint(xml), at, rel: rid, part, ...(parsed.pivot ? { pivot: parsed.pivot } : {}) })
   }
   return out
+}
+
+export interface NativeChartSheet { name: string; state?: string; chart: NativeChart; props: ChartSheetProps }
+
+/** Chart sheets whose chart the model can hold; the others stay in the file as they are. */
+export async function readChartSheets(zip: JSZip, workbookXml: string, wb: Workbook): Promise<NativeChartSheet[]> {
+  if (!zip.file(/^xl\/chartsheets\//i).length) return []
+  const rels = elements((await zip.file('xl/_rels/workbook.xml.rels')?.async('string')) ?? '', 'Relationship')
+  const out: NativeChartSheet[] = []
+  for (const s of elements(workbookXml, 'sheet')) {
+    const rel = rels.find((r) => r.attrs.Id === s.attrs['r:id'])
+    if (!rel || !/\/chartsheet$/.test(rel.attrs.Type ?? '')) continue
+    const part = resolvePart('xl/workbook.xml', rel.attrs.Target), xml = await zip.file(part)?.async('string')
+    const charts = xml ? await readSheetCharts(zip, part) : []
+    // Anything drawn next to the chart would have no place in the model.
+    if (charts.length !== 1) continue
+    out.push({ name: unescapeXml(s.attrs.name), state: s.attrs.state, chart: charts[0], props: readChartSheet(xml!, chartTheme(wb)) })
+  }
+  return out
+}
+
+/** Replace the hidden names newer charts use for their cells by the cells. */
+export function mapNativeNames(n: NativeChart, names: ReadonlyMap<string, string>): void {
+  n.def = mapChartRefs({ ...n.def, id: '' }, (ref) => names.get(ref.replace(/^=/, '').toLowerCase()) ?? ref)
+  n.def.series = n.def.series.map((s) => ({ ...s, name: names.get(s.name?.toLowerCase() ?? '') ?? s.name }))
+  delete (n.def as { id?: string }).id
 }
 
 /** Cellar-only chart fields kept from the sidecar when a chart was edited in Excel. */

@@ -29,7 +29,8 @@ import { escapeXml } from '../ooxml'
 import { encodeXString, splitString } from '../strings'
 import { META_MARKER, cloneJson, fingerprint, listSourceToFile, nativeExtrasOf, pixelsToChars, ruleFormulaToFile, ruleToExcel, signatures, type HostSheet, type SidecarMetadata, type XlsxPart } from '../xlsx'
 import { outlineRowSignature, type NativeRow } from '../sheetWriter'
-import { writeSheetCharts } from '../chartsXml'
+import { newChartSheet, writeSheetCharts } from '../chartsXml'
+import { REL_CHARTSHEET } from '../chartSheetXml'
 import { writeSparklinesXml } from '../sparklinesXml'
 import { excelPageSetup, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
 import { THEME1_XML } from './theme1'
@@ -305,8 +306,19 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     return `../media/${media}`
   }
 
+  /** Parts of chart sheets, by sheet. */
+  const chartSheets = new Map<string, string>()
   for (const [i, sheet] of wb.sheets.entries()) {
     const p = sheet.props
+    if (p.chartSheet && p.charts.length) {
+      const target = `xl/chartsheets/sheet${chartSheets.size + 1}.xml`, own = () => `xl/charts/chart${++chartCounter.chart}.xml`, drawing = () => `xl/drawings/drawing${++chartCounter.drawing}.xml`
+      chartSheets.set(sheet.id, keep ? await keep.chartSheet(sheet, target, own, drawing) : target)
+      if (!keep) for (const c of newChartSheet(wb, sheet, target, own(), drawing())) {
+        zip.file(c.name, c.data)
+        if (c.type) types.push(`<Override PartName="/${c.name}" ContentType="${c.type}"/>`)
+      }
+      continue
+    }
     const kept = keep?.sheet(sheet.id)
     const path = `xl/worksheets/sheet${i + 1}.xml`
     const rels: { id: string; type: string; target: string; external?: boolean }[] = []
@@ -445,7 +457,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: 'rId2', type: `${REL}/styles`, target: 'styles.xml' },
     ...(hasDynamic ? [{ id: 'rId3', type: `${REL}/sheetMetadata`, target: 'metadata.xml' }] : []),
-    ...tabs.map((t, i) => ({ id: t.rid, type: `${REL}/worksheet`, target: `worksheets/sheet${i + 1}.xml` })),
+    ...tabs.map((t, i) => (chartSheets.has(t.id) ? { id: t.rid, type: REL_CHARTSHEET, target: chartSheets.get(t.id)!.slice(3) } : { id: t.rid, type: `${REL}/worksheet`, target: `worksheets/sheet${i + 1}.xml` })),
     ...(pivots?.bookRels() ?? [])
   ]
   const rootRels: typeof wbRels = [{ id: 'rId1', type: `${REL}/officeDocument`, target: 'xl/workbook.xml' }, { id: 'rId2', type: `${PKG_REL}/metadata/core-properties`, target: 'docProps/core.xml' }, { id: 'rId3', type: `${REL}/extended-properties`, target: 'docProps/app.xml' }]
@@ -485,13 +497,14 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const sidecarXml = `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}"><dimension ref="A1:A${metaRows.length}"/><sheetData>${metaRows.join('')}</sheetData>${DEFAULT_PAGE}</worksheet>`
 
   const mediaTypes: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', vml: 'application/vnd.openxmlformats-officedocument.vmlDrawing' }
-  const contentTypes = `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...defaults].sort().map(e => `<Default Extension="${e}" ContentType="${mediaTypes[e]}"/>`).join('')}<Override PartName="/xl/workbook.xml" ContentType="${WORKBOOK_TYPE[format]}"/>${tabs.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`).join('')}<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>${hasDynamic ? `<Override PartName="/xl/metadata.xml" ContentType="${CT}.sheetMetadata+xml"/>` : ''}${types.join('')}${keptParts.filter(k => k.contentType).map(k => `<Override PartName="/${escapeXml(k.name)}" ContentType="${escapeXml(k.contentType)}"/>`).join('')}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`
+  const contentTypes = `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...defaults].sort().map(e => `<Default Extension="${e}" ContentType="${mediaTypes[e]}"/>`).join('')}<Override PartName="/xl/workbook.xml" ContentType="${WORKBOOK_TYPE[format]}"/>${tabs.map((t, i) => (chartSheets.has(t.id) ? '' : `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`)).join('')}<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>${hasDynamic ? `<Override PartName="/xl/metadata.xml" ContentType="${CT}.sheetMetadata+xml"/>` : ''}${types.join('')}${keptParts.filter(k => k.contentType).map(k => `<Override PartName="/${escapeXml(k.name)}" ContentType="${escapeXml(k.contentType)}"/>`).join('')}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
   const ownCore = wb.preserved?.core ?? []
   const created = ownCore.some(x => x.startsWith('<dcterms:created')) ? '' : `<dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created>`
   const core = `${HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:creator>${escapeXml(wb.props.author ?? 'Mythra Ledger')}</dc:creator><dc:title>${escapeXml(wb.props.title ?? '')}</dc:title>${ownCore.join('')}${created}<dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`
-  const titlesOf = tabs.map(t => t.name)
-  const app = `${HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Mythra Ledger</Application><HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr></vt:variant><vt:variant><vt:i4>${titlesOf.length}</vt:i4></vt:variant></vt:vector></HeadingPairs><TitlesOfParts><vt:vector size="${titlesOf.length}" baseType="lpstr">${titlesOf.map(t => `<vt:lpstr>${escapeXml(t)}</vt:lpstr>`).join('')}</vt:vector></TitlesOfParts>${(wb.preserved?.app ?? []).join('')}</Properties>`
+  const sheetTitles = tabs.filter(t => !chartSheets.has(t.id)).map(t => t.name), chartTitles = tabs.filter(t => chartSheets.has(t.id)).map(t => t.name), titlesOf = [...sheetTitles, ...chartTitles]
+  const pair = (kind: string, n: number) => (n ? `<vt:variant><vt:lpstr>${kind}</vt:lpstr></vt:variant><vt:variant><vt:i4>${n}</vt:i4></vt:variant>` : '')
+  const app = `${HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Mythra Ledger</Application><HeadingPairs><vt:vector size="${chartTitles.length ? 4 : 2}" baseType="variant">${pair('Worksheets', sheetTitles.length)}${pair('Charts', chartTitles.length)}</vt:vector></HeadingPairs><TitlesOfParts><vt:vector size="${titlesOf.length}" baseType="lpstr">${titlesOf.map(t => `<vt:lpstr>${escapeXml(t)}</vt:lpstr>`).join('')}</vt:vector></TitlesOfParts>${(wb.preserved?.app ?? []).join('')}</Properties>`
 
   const parts: XlsxPart[] = [part('[Content_Types].xml', contentTypes), part('_rels/.rels', relsXml(rootRels)), part('docProps/core.xml', core), part('docProps/app.xml', app), part('xl/workbook.xml', workbook), part('xl/_rels/workbook.xml.rels', relsXml(wbRels)), part('xl/styles.xml', styles), part('xl/theme/theme1.xml', theme.xml)]
   if (theme.rels.length) parts.push(part('xl/theme/_rels/theme1.xml.rels', relsXml(theme.rels)))
