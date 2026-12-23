@@ -12,6 +12,7 @@ import type { PivotDef } from '../pivot/types'
 import type { CmdOpts } from './index'
 
 export { PivotError } from '../pivot/compute'
+export { pivotAt } from '../pivot/getPivotData'
 
 /** The report would overwrite cells that hold data; retry with `force` after the user confirms. */
 export class PivotConflictError extends PivotError {
@@ -33,16 +34,6 @@ export interface PivotLocation {
 /** All pivots in the workbook with the sheet holding each report. */
 export function allPivots(wb: Workbook): PivotLocation[] {
   return wb.sheets.flatMap((s) => (s.props.pivots ?? []).map((pivot) => ({ sheetId: s.id, pivot })))
-}
-
-/** The pivot whose report covers a cell (null when none). */
-export function pivotAt(wb: Workbook, sheetId: string, row: number, col: number): PivotDef | null {
-  const s = wb.getSheet(sheetId)
-  for (const p of s?.props.pivots ?? []) {
-    const r = p.output
-    if (r && row >= r.start.row && row <= r.end.row && col >= r.start.col && col <= r.end.col) return p
-  }
-  return null
 }
 
 export function findPivot(wb: Workbook, idOrName: string): PivotLocation | null {

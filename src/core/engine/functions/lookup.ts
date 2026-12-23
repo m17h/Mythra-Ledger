@@ -6,8 +6,7 @@ import type { Ctx } from '../evaluator'
 import { colLetters } from '../tokenizer'
 import { quoteSheetName } from '../../model/address'
 import { define } from './registry'
-import { pivotAt } from '../../commands/pivot'
-import { pivotLookup } from '../../pivot/compute'
+import { pivotAt, pivotLookup } from '../../pivot/getPivotData'
 import {
   ERR,
   isErr,

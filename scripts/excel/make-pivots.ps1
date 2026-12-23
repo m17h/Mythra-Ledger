@@ -80,6 +80,40 @@ try {
   Pivot 'ShowAsCol' { Field Rep $ROW; Field Region $COL; $v = Val Qty 'c1'; $v.Calculation = 5; $v.BaseField = 'Region'; $v = Val Qty 'c2'; $v.Calculation = 11; $v = Val Qty 'c3'; $v.Calculation = 4; $v.BaseField = 'Region'; $v.BaseItem = '(previous)' } $shared
   Pivot 'Functions' { Field Region $ROW; $k = 0; foreach ($fn in $COUNT, $AVG, $MAX, -4139, -4149, 9999, -4155, -4156, -4164, -4165) { $k++; try { [void](Val Qty "f$k" $fn) } catch {} } } $shared
   Pivot 'Empty' { Field Rep $ROW; Field Product $COL; Field Online $COL; [void](Val Qty 'Units'); $pt.PivotFields('Region').Orientation = $PAGE; $pt.PivotFields('Region').CurrentPage = 'East'; $pt.NullString = 'none'; $pt.DisplayErrorString = $true; $pt.ErrorString = 'oops'; $pt.PivotFields('Product').ShowAllItems = $true; $pt.PivotFields('Online').ShowAllItems = $true } $shared 'A4'
+  Pivot 'VRowsCompact' { Field Region $ROW; Field Online $ROW; [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Orientation = $ROW; $pt.RowAxisLayout(0) } $shared
+  Pivot 'VRowsOutline' { Field Region $ROW; Field Online $ROW; [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Orientation = $ROW; $pt.RowAxisLayout(2) } $shared
+  Pivot 'VRowsTabular' { Field Region $ROW; Field Online $ROW; [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Orientation = $ROW; $pt.RowAxisLayout(1) } $shared
+  Pivot 'VRowsMiddle' { Field Region $ROW; Field Online $ROW; [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Orientation = $ROW; $pt.DataPivotField.Position = 2; $pt.RowAxisLayout(0) } $shared
+  Pivot 'VRowsMidTab' { Field Region $ROW; Field Online $ROW; [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Orientation = $ROW; $pt.DataPivotField.Position = 2; $pt.RowAxisLayout(1) } $shared
+  Pivot 'VRowsFirst' { Field Region $ROW; Field Online $ROW; [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Orientation = $ROW; $pt.DataPivotField.Position = 1; $pt.RowAxisLayout(0) } $shared
+  Pivot 'VRowsOnly' { [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Orientation = $ROW } $shared
+  Pivot 'VColsOuter' { Field Region $ROW; Field Product $COL; Field Online $COL; [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Position = 1 } $shared
+  Pivot 'VColsMiddle' { Field Region $ROW; Field Product $COL; Field Online $COL; [void](Val Revenue 'Rev'); [void](Val Qty 'Units'); $pt.DataPivotField.Position = 2 } $shared
+  Pivot 'CustomCols' { Field Region $ROW; Field Product $COL; Field Online $COL; [void](Val Qty 'Units'); $pt.PivotFields('Product').Subtotals = @($false, $true, $true, $false, $false, $false, $false, $false, $false, $false, $false, $false) } $shared
+  Pivot 'CustomTab' { Field Region $ROW; Field Online $ROW; [void](Val Qty 'Units'); [void](Val Revenue 'Rev' $AVG); $pt.RowAxisLayout(1); $pt.PivotFields('Region').Subtotals = @($false, $true, $true, $false, $false, $false, $false, $false, $false, $false, $false, $false) } $shared
+  Pivot 'Mixed' { Field Region $ROW; Field Online $ROW; Field Product $ROW; [void](Val Qty 'Units'); $pt.RowAxisLayout(0); $pt.PivotFields('Region').LayoutForm = 0; $pt.PivotFields('Region').LayoutCompactRow = $false } $shared
+  Pivot 'Mixed2' { Field Region $ROW; Field Online $ROW; Field Product $ROW; [void](Val Qty 'Units'); $pt.RowAxisLayout(0); $pt.PivotFields('Online').LayoutForm = 0 } $shared
+  Pivot 'Collapsed' { Field Region $ROW; Field Online $ROW; Field Product $ROW; Field Rep $COL; Field Date $COL; $pt.PivotFields('Date').Orientation = 0; [void](Val Qty 'Units'); $pt.RowAxisLayout(1); $pt.PivotFields('Online').ShowDetail = $false } $shared
+  Pivot 'CollapsedCols' { Field Region $ROW; Field Product $COL; Field Online $COL; [void](Val Qty 'Units'); [void](Val Revenue 'Rev'); $pt.PivotFields('Product').PivotItems('Fig').ShowDetail = $false } $shared
+  Pivot 'NoData' { Field Region $ROW; Field Product $ROW; [void](Val Qty 'Units'); $pt.PivotFields('Product').ShowAllItems = $true } $shared
+  Pivot 'BlankTab' { Field Region $ROW; Field Online $ROW; [void](Val Qty 'Units'); $pt.RowAxisLayout(1); $pt.PivotFields('Region').LayoutBlankLine = $true; $pt.PivotFields('Region').Subtotals(1) = $false } $shared
+  Pivot 'RepeatOutline' { Field Region $ROW; Field Online $ROW; Field Product $ROW; [void](Val Qty 'Units'); $pt.RowAxisLayout(2); $pt.RepeatAllLabels(2) } $shared
+  Pivot 'Pages' { Field Region $PAGE; Field Product $PAGE; Field Online $PAGE; Field Rep $ROW; [void](Val Qty 'Units'); $pt.PageFieldWrapCount = 2 } $shared 'A5'
+  Pivot 'PagesOver' { Field Region $PAGE; Field Product $PAGE; Field Online $PAGE; Field Rep $ROW; [void](Val Qty 'Units'); $pt.PageFieldWrapCount = 2; $pt.PageFieldOrder = 2 } $shared 'A5'
+  Pivot 'ShowAsEdge' {
+    Field Region $ROW; Field Product $COL
+    $k = 0
+    foreach ($m in @(@(2, 'Product', 'Apple'), @(3, 'Product', 'Apple'), @(4, 'Product', 'Apple'), @(5, 'Product', ''), @(13, 'Product', ''), @(14, 'Product', ''), @(15, 'Product', ''), @(12, 'Product', ''), @(2, 'Region', '(previous)'), @(3, 'Region', '(next)'))) { $k++; $v = Val Qty "e$k"; $v.Calculation = $m[0]; if ($m[1]) { $v.BaseField = $m[1] }; if ($m[2]) { $v.BaseItem = $m[2] } }
+  } $shared
+  Pivot 'ShowAsDeep' {
+    Field Region $ROW; Field Online $ROW; Field Product $COL; Field Rep $COL
+    $k = 0
+    foreach ($m in @(@(10, '', ''), @(11, '', ''), @(12, 'Region', ''), @(12, 'Online', ''), @(12, 'Product', ''))) { $k++; $v = Val Qty "d$k"; $v.Calculation = $m[0]; if ($m[1]) { $v.BaseField = $m[1] } }
+  } $shared
+  Pivot 'TopSum' { Field Rep $ROW; Field Region $ROW; [void](Val Qty 'Units'); $v = $pt.DataFields(1); [void]$pt.PivotFields('Rep').PivotFilters().Add2(5, $v, 500); [void]$pt.PivotFields('Region').PivotFilters().Add2(3, $v, 60) } $shared
+  Pivot 'BottomCount' { Field Region $ROW; Field Rep $COL; [void](Val Qty 'Units'); $v = $pt.DataFields(1); [void]$pt.PivotFields('Region').PivotFilters().Add2(2, $v, 2); [void]$pt.PivotFields('Rep').PivotFilters().Add2(13, $v, 40, 80) } $shared
+  Pivot 'LabelBetween' { Field Rep $ROW; Field Qty $COL; [void](Val Revenue 'Rev'); [void]$pt.PivotFields('Rep').PivotFilters().Add2(27, $none, 'B', 'Dee'); [void]$pt.PivotFields('Qty').PivotFilters().Add2(23, $none, '15') } $shared
+  Pivot 'DateFilter' { Field Date $ROW; [void](Val Qty 'Units'); [void]$pt.PivotFields('Date').PivotFilters().Add2(35, $none, '2023-02-01', '2023-05-15') } $shared
   Pivot 'Dates' { Field Date $ROW; [void](Val Qty 'Units') } $shared
 
   # Grouping changes the cache, so each of these has its own.
@@ -96,6 +130,13 @@ try {
   } (Own)
   Pivot 'CalcField' { Field Region $ROW; [void]$pt.CalculatedFields().Add('Tax', '=Revenue* 0.2', $true); [void]$pt.CalculatedFields().Add('Avg price', "=IF(Qty>150,Revenue/Qty,Tax-1)", $true); [void](Val Revenue 'Rev'); [void](Val Tax 'Sum of Tax'); [void](Val 'Avg price' 'Avg') } (Own)
   Pivot 'CalcItem' { Field Product $ROW; Field Region $COL; [void]$pt.PivotFields('Product').CalculatedItems().Add('Pome', "=Apple+Pear*2", $true); [void]$pt.PivotFields('Region').CalculatedItems().Add('NS', '=North-South', $true); [void](Val Qty 'Units') } (Own)
+  Pivot 'PriceGroups' { Field Price $ROW; [void](Val Qty 'Units'); [void]$pt.PivotFields('Price').DataRange.Cells(1, 1).Group($true, $true, 1) } (Own)
+  Pivot 'PriceGroups2' { Field Price $ROW; [void](Val Qty 'Units'); [void]$pt.PivotFields('Price').DataRange.Cells(1, 1).Group(1.5, 4, 0.5) } (Own)
+  Pivot 'QtyAuto' { Field Qty $ROW; [void](Val Revenue 'Rev'); [void]$pt.PivotFields('Qty').DataRange.Cells(1, 1).Group($true, $true, 10) } (Own)
+  Pivot 'TimeGroups' { Field Date $ROW; [void](Val Qty 'Units'); [void]$pt.PivotFields('Date').DataRange.Cells(1, 1).Group($true, $true, $none, @($true, $true, $true, $true, $true, $false, $false)) } (Own)
+  Pivot 'DateSpan' { Field Date $ROW; [void](Val Qty 'Units'); [void]$pt.PivotFields('Date').DataRange.Cells(1, 1).Group([datetime]'2023-03-10', [datetime]'2024-02-20', $none, @($false, $false, $false, $false, $true, $false, $true)) } (Own)
+  Pivot 'GroupTwice' { Field Rep $ROW; Field Region $ROW; [void](Val Qty 'Units'); $pt.PivotFields('Rep').ShowDetail = $false; [void]$s.Range('A4:A5').Group(); $pt.PivotFields('Rep2').ShowDetail = $false; [void]$s.Range('A5:A6').Group() } (Own)
+  Pivot 'CalcItemDeep' { Field Region $ROW; Field Product $ROW; Field Online $COL; [void]$pt.PivotFields('Product').CalculatedItems().Add('AF', "=Apple-Fig", $true); [void](Val Qty 'Units') } (Own)
   Pivot 'RangeSource' { Field Region $ROW; [void](Val N 'Sum of N') } $null 'B4' "Data!R1C10:R6C12"
   Pivot 'NameSource' { Field Who $ROW; [void](Val N 'Sum of N') } $null 'A3' 'Small'
   Pivot 'OnlyValues' { [void](Val Qty 'Units') } $shared
