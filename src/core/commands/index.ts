@@ -40,6 +40,9 @@ export * from './tables'
 export * from './outline'
 export * from './subtotal'
 export * from './sort'
+export * from './errorCheck'
+export * from './evaluateSteps'
+export * from './trace'
 
 export interface CmdOpts {
   origin?: ChangeOrigin

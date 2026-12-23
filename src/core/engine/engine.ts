@@ -3741,8 +3741,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   /** Direct precedents of a formula cell (for trace-precedents arrows). */
   getPrecedents(sheetId: string, row: number, col: number): PrecedentRef[] {
-    const n = this.states.get(sheetId)?.nodeAt(row, col)
-    if (!n) return []
+    const host = this.states.get(sheetId)
+    const n = host?.nodeAt(row, col)
+    if (!n) {
+      const fg = host && this.groupAt(host, row, col)
+      return fg ? this.memberPrecedents(fg, row) : []
+    }
     const out: PrecedentRef[] = []
     const seen = new Set<string>()
     const cd = n.cellDeps ?? []
@@ -3767,6 +3771,56 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       out.push({ sheetId: ss.id, range: { start: { row: g.r1, col: g.c1 }, end: { row: g.r2, col: g.c2 } } })
     }
     return out
+  }
+
+  /** Precedents of one member of a formula group (it has no node of its own). */
+  private memberPrecedents(g: FGroup, row: number): PrecedentRef[] {
+    const host = g.ss as SheetState
+    const out: PrecedentRef[] = []
+    const seen = new Set<string>()
+    for (const ref of g.refs) {
+      const ts = (ref.target ?? host) as SheetState
+      const r1 = ref.rel1 ? row + ref.d1 : ts.sheet.rows.pos(ref.d1)
+      const r2 = ref.rel2 ? row + ref.d2 : ts.sheet.rows.pos(ref.d2)
+      const c1 = ts.sheet.cols.pos(ref.c1)
+      const c2 = ts.sheet.cols.pos(ref.c2)
+      if (Math.min(r1, r2, c1, c2) < 0 || Math.max(r1, r2) >= MAX_ROWS) continue
+      const range = { start: { row: Math.min(r1, r2), col: Math.min(c1, c2) }, end: { row: Math.max(r1, r2), col: Math.max(c1, c2) } }
+      const id = `${ts.id}:${range.start.row},${range.start.col},${range.end.row},${range.end.col}`
+      if (!seen.has(id)) out.push({ sheetId: ts.id, range })
+      seen.add(id)
+    }
+    return out
+  }
+
+  /** Rows of the members of `g` that read the cell (row, col) of `ts`, added to `out`. */
+  private memberReaders(g: FGroup, ts: SheetState, row: number, col: number, out: Set<number>): void {
+    const host = g.ss as SheetState
+    if (g.removed) return
+    for (const ref of g.refs) {
+      if ((ref.target ?? host) !== ts) continue
+      const a = ts.sheet.cols.pos(ref.c1)
+      const b = ts.sheet.cols.pos(ref.c2)
+      if (a < 0 || b < 0 || col < Math.min(a, b) || col > Math.max(a, b)) continue
+      let lo = g.row1
+      let hi = g.row2
+      if (ref.rel1 && ref.rel2) {
+        lo = Math.max(lo, row - Math.max(ref.d1, ref.d2))
+        hi = Math.min(hi, row - Math.min(ref.d1, ref.d2))
+      } else if (!ref.rel1 && !ref.rel2) {
+        const p = ts.sheet.rows.pos(ref.d1)
+        const q = ts.sheet.rows.pos(ref.d2)
+        if (p < 0 || q < 0 || row < Math.min(p, q) || row > Math.max(p, q)) continue
+      } else {
+        // from a fixed row to the member's own row + d
+        const f = ts.sheet.rows.pos(ref.rel1 ? ref.d2 : ref.d1)
+        const d = ref.rel1 ? ref.d1 : ref.d2
+        if (f < 0) continue
+        if (row > f) lo = Math.max(lo, row - d)
+        else if (row < f) hi = Math.min(hi, row - d)
+      }
+      for (let r = lo; r <= hi; r++) out.add(r)
+    }
   }
 
   /**
@@ -3848,12 +3902,23 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   getDependents(sheetId: string, row: number, col: number): CellRef[] {
     const ss = this.states.get(sheetId)
     if (!ss) return []
-    const set = new Set<FNode>()
+    const set = new Set<Vertex>()
     const e = ss.cellDeps.get(ss.pk(row, col))
     if (e instanceof FNode) set.add(e)
     else e?.forEach((n) => set.add(n))
     ss.ranges.queryCell(row, col, (g) => g.deps.forEach((n) => set.add(n)))
-    return [...set].map((n) => ({ sheetId: n.ss.id, row: n.row, col: n.col }))
+    // chained groups do not register reads of their own column (see linkGroup)
+    for (const g of ss.groupsByCol.get(ss.sheet.cols.id(col)) ?? []) if (g.selfDown) set.add(g)
+    const out: CellRef[] = []
+    for (const n of set) {
+      if (n instanceof FNode) out.push({ sheetId: n.ss.id, row: n.row, col: n.col })
+      else if (n instanceof FGroup) {
+        const rows = new Set<number>()
+        this.memberReaders(n, ss, row, col, rows)
+        for (const r of rows) out.push({ sheetId: n.ss.id, row: r, col: n.col })
+      }
+    }
+    return out
   }
 
   /** The spill range anchored at a cell, if it currently spills. */
