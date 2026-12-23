@@ -854,6 +854,28 @@ function fillCalculated(wb: Workbook, sheet: Sheet, t: TableDef, edited: RangeAd
   return changed
 }
 
+/** Make a column a calculated column: every data cell gets `formula` (as written in the first data row). '' keeps the cells and only ends the automatic fill. */
+export function setCalculatedColumn(wb: Workbook, id: string, column: string | number, formula: string, opts?: CmdOpts): void {
+  const { sheet, table: t } = need(wb, id)
+  const i = typeof column === 'number' ? column : columnIndex(t, column)
+  if (!t.columns[i]) throw new Error(`Table ${t.name} has no column "${column}".`)
+  wb.transact(opts?.label ?? 'Calculated column', () => {
+    const calc = qualifyStructured(formula.replace(/^\s*=/, ''), t.name) || undefined
+    const d1 = firstDataRow(t)
+    const col = t.range.start.col + i
+    if (calc !== undefined) for (let r = d1; r <= lastDataRow(t); r++) write(wb, sheet, r, col, { formula: translate(wb, calc, d1, r, col) })
+    put(wb, sheet, id, {
+      ...t,
+      columns: t.columns.map((c, k) => {
+        if (k !== i) return c
+        const next = { ...c, calculatedFormula: calc }
+        if (calc === undefined) delete next.calculatedFormula
+        return next
+      })
+    })
+  }, o(opts))
+}
+
 /** Tab in the last cell of a table: a new row at the end. Returns the cell to go to. */
 export function appendTableRow(wb: Workbook, id: string, opts?: CmdOpts): CellAddress {
   const { table: t } = need(wb, id)

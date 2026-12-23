@@ -5,8 +5,10 @@ import type { Sheet } from '../model/sheet'
 import type { CellValue } from '../model/types'
 import { formatCellValue } from '../format'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
-import { chartSchema, ruleSchema, tableSchema, validationSchema } from './definitions'
+import { chartSchema, ruleSchema, validationSchema } from './definitions'
 import type { PivotDef } from '../pivot/types'
+import { applyAutoFilter } from '../commands/filter'
+import { outlineTool, subtotalTool, tableTool } from './tableTools'
 
 export interface ToolContext {
   wb: Workbook
@@ -23,12 +25,12 @@ const labels = new WeakMap<Workbook, Set<string>>()
 const reads = new Set(['get_workbook_overview', 'get_selection', 'read_range', 'find', 'evaluate_formula'])
 const outside = new Set([...reads, 'undo', 'redo', 'create_new_workbook', 'select_range', 'recalculate'])
 const CAP = 10000
-function sheetFor(ctx: ToolContext, name?: string): Sheet {
+export function sheetFor(ctx: ToolContext, name?: string): Sheet {
   const s = name ? ctx.wb.getSheet(name) ?? ctx.wb.getSheetByName(name) : ctx.wb.getSheet(ctx.activeSheetId)
   if (!s) throw new Error(`Sheet not found: ${name ?? ctx.activeSheetId}. Use get_workbook_overview.`)
   return s
 }
-function target(ctx: ToolContext, ref: string, name?: string): { s: Sheet; r: RangeAddress } {
+export function target(ctx: ToolContext, ref: string, name?: string): { s: Sheet; r: RangeAddress } {
   const p = parseSheetRange(ref)
   if (!p || p.range.end.row >= MAX_ROWS || p.range.end.col >= MAX_COLS) throw new Error(`Invalid or out-of-bounds A1 range: ${ref}`)
   const s = sheetFor(ctx, p.sheet ?? name)
@@ -36,13 +38,13 @@ function target(ctx: ToolContext, ref: string, name?: string): { s: Sheet; r: Ra
   return { s, r: p.range }
 }
 function bounded(r: RangeAddress, cap = CAP): void { const { rows, cols } = rangeSize(r); if (rows * cols > cap) throw new Error(`Range exceeds ${cap} cells. Split into smaller ranges.`) }
-function index(v: string | number, axis: 'row' | 'col'): number {
+export function index(v: string | number, axis: 'row' | 'col'): number {
   const n = typeof v === 'number' ? v - 1 : axis === 'col' ? lettersToCol(v) : /^\d+$/.test(v) ? Number(v) - 1 : -1
   if (!Number.isInteger(n) || n < 0 || n >= (axis === 'row' ? MAX_ROWS : MAX_COLS)) throw new Error(`Invalid ${axis} index: ${v}`)
   return n
 }
-function need<T>(v: T | undefined, label: string): T { if (v === undefined) throw new Error(`${label} is required`); return v }
-function validateFormula(wb: Workbook, f: string): string { const clean = f.replace(/^=/, ''); const error = wb.engine?.validate(clean); if (error) throw new Error(`Invalid formula: ${error}`); return clean }
+export function need<T>(v: T | undefined, label: string): T { if (v === undefined) throw new Error(`${label} is required`); return v }
+export function validateFormula(wb: Workbook, f: string): string { const clean = f.replace(/^=/, ''); const error = wb.engine?.validate(clean); if (error) throw new Error(`Invalid formula: ${error}`); return clean }
 function matcher(text: string, regex: boolean, caseSensitive: boolean): RegExp {
   // Avoid pathological regex backtracking on the renderer thread. Simple regex remains useful.
   if (regex && (/[(){}\\]/.test(text) || /[+*?]{2}/.test(text))) throw new Error('Regex supports character classes, anchors, dots and simple quantifiers; groups, braces and escapes are disabled for safety.')
@@ -168,7 +170,10 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       if ((r.end.row !== r.start.row || r.end.col !== r.start.col) && (r.end.row !== dest.end.row || r.end.col !== dest.end.col)) throw new Error('Grid dimensions must match the supplied range (or use just its top-left cell).')
       for (const row of values) for (const value of row) { if (typeof value === 'string' && value.length > 1 && value.startsWith('=')) validateFormula(wb, value); else if (value && typeof value === 'object' && 'formula' in value) validateFormula(wb, value.formula) }
       cmd.setRangeInputs(wb, s.id, r.start, values, opts)
-      return { message: `Wrote ${values.length * cols} cells to ${s.name}!${formatRange(dest)}`, sheet: s.name, range: formatRange(dest) }
+      const before = a.expandTables ? s.props.tables : []
+      if (a.expandTables) cmd.autoExpandTables(wb, s.id, dest, opts)
+      const grown = before.length ? s.props.tables.filter(t => { const old = before.find(x => x.id === t.id); return old && formatRange(old.range) !== formatRange(t.range) }) : []
+      return { message: `Wrote ${values.length * cols} cells to ${s.name}!${formatRange(dest)}`, sheet: s.name, range: formatRange(dest), ...(grown.length ? { expandedTables: grown.map(t => ({ name: t.name, range: formatRange(t.range) })) } : {}) }
     }
     case 'fill': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const src = target(ctx, a.source, s.id)
@@ -223,7 +228,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     }
     case 'select_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (s.props.hidden) throw new Error('Unhide sheet first.'); ctx.setActiveSheet(s.id); ctx.setSelection({ active: r.start, ranges: [r] }); return { message: 'Selected range', sheet: s.name, range: formatRange(r) } }
     case 'sort_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); const keys = a.keys.map(k => ({ col: index(k.column, 'col'), descending: k.descending })); if (keys.some(k => k.col < r.start.col || k.col > r.end.col)) throw new Error('Sort columns must lie within range.'); cmd.sortRange(wb, s.id, r, keys, a.hasHeader, opts); return { message: 'Sorted range', sheet: s.name, range: formatRange(r) } }
-    case 'set_autofilter': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([k, v]) => { const i = index(k, 'col'); if (i < r.start.col || i > r.end.col) throw new Error('Filter column outside range.'); return [i, v] })); wb.setSheetProp(s.id, 'autoFilter', a.enabled ? { range: r, columns } : undefined); return { message: 'Updated autofilter' } }
+    case 'set_autofilter': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([k, v]) => { const i = index(k, 'col'); if (i < r.start.col || i > r.end.col) throw new Error('Filter column outside range.'); return [i, v] })); if (a.enabled && s.props.tables.some(t => rangesIntersect(t.range, r))) throw new Error('This range belongs to a table: use the table tool with action filter.'); applyAutoFilter(wb, s.id, a.enabled ? { range: r, columns } : undefined, 'Filter', undefined, 'claude'); return { message: 'Updated autofilter' } }
     case 'find': case 'replace': {
       const a = name === 'find' ? toolRegistry.find.schema.parse(raw) : toolRegistry.replace.schema.parse(raw); const s0 = sheetFor(ctx, a.sheet)
       const { s, r } = a.range ? target(ctx, a.range, a.sheet) : { s: s0, r: s0.usedRange() ?? { start: { row: 0, col: 0 }, end: { row: 0, col: 0 } } }
@@ -255,26 +260,22 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       const { s: dest, r } = target(ctx, need(a.range, 'range'), a.sheet); const rules = need(a.rules, 'rules').map(x => ruleSchema.parse(x)); if (!rules.length) throw new Error('At least one rule required.')
       const id = newId('cf'); wb.setSheetProp(dest.id, 'conditionalFormats', [...dest.props.conditionalFormats, { id, ranges: [r], rules, priority: a.priority ?? dest.props.conditionalFormats.length + 1, stopIfTrue: a.stopIfTrue }]); return { message: 'Added conditional format', id }
     }
-    case 'data_validation': case 'table': case 'chart': {
+    case 'table': return tableTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'outline': return outlineTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'subtotal': return subtotalTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'data_validation': case 'chart': {
       const a = toolRegistry[name].schema.parse(raw)
       const dest = 'range' in a && typeof a.range === 'string' ? target(ctx, a.range, a.sheet) : { s: sheetFor(ctx, a.sheet), r: undefined }
-      const s = dest.s; const key = name === 'data_validation' ? 'dataValidations' : name === 'table' ? 'tables' : 'charts'
+      const s = dest.s; const key = name === 'data_validation' ? 'dataValidations' : 'charts'
       const list = s.props[key]
       if (a.action === 'list') return { items: list }
       const existing = list.find(x => x.id === a.id)
       if (a.action !== 'add' && !existing) throw new Error(`${name} id not found.`)
-      if (a.action === 'remove') { if (key === 'tables') wb.setSheetProp(s.id, 'tables', s.props.tables.filter(x => x.id !== a.id)); else if (key === 'charts') wb.setSheetProp(s.id, 'charts', s.props.charts.filter(x => x.id !== a.id)); else wb.setSheetProp(s.id, 'dataValidations', s.props.dataValidations.filter(x => x.id !== a.id)); return { message: `Removed ${name}` } }
+      if (a.action === 'remove') { if (key === 'charts') wb.setSheetProp(s.id, 'charts', s.props.charts.filter(x => x.id !== a.id)); else wb.setSheetProp(s.id, 'dataValidations', s.props.dataValidations.filter(x => x.id !== a.id)); return { message: `Removed ${name}` } }
       const id = existing?.id ?? newId(name)
       const data = { ...existing, ...need(a.data, 'data'), id }
       if (name === 'chart') { const item = { ...chartSchema.parse(data), id }; wb.setSheetProp(s.id, 'charts', [...s.props.charts.filter(x => x.id !== id), item]) }
-      else if (name === 'table') {
-        const r = dest.r ?? (existing && 'range' in existing ? existing.range : undefined); need(r, 'range')
-        const item = { ...tableSchema.parse(data), id, range: r! }
-        if (item.columns.length !== rangeSize(r!).cols) throw new Error('Table columns must match range width.')
-        if (parseAddress(item.name) || wb.sheets.some(sh => sh.props.tables.some(t => t.id !== id && t.name.toLowerCase() === item.name.toLowerCase()))) throw new Error('Table name must be unique and not a cell reference.')
-        if (s.props.tables.some(t => t.id !== id && rangesIntersect(t.range, r!))) throw new Error('Tables cannot overlap.')
-        wb.setSheetProp(s.id, 'tables', [...s.props.tables.filter(x => x.id !== id), item])
-      } else { const ranges = dest.r ? [dest.r] : existing && 'ranges' in existing ? existing.ranges : undefined; const parsed = validationSchema.parse(data); const item = { ...parsed, formulas: parsed.type === 'list' ? parsed.formulas.map(listSource) : parsed.formulas, id, ranges: need(ranges, 'range') }; wb.setSheetProp(s.id, 'dataValidations', [...s.props.dataValidations.filter(x => x.id !== id), item]) }
+      else { const ranges = dest.r ? [dest.r] : existing && 'ranges' in existing ? existing.ranges : undefined; const parsed = validationSchema.parse(data); const item = { ...parsed, formulas: parsed.type === 'list' ? parsed.formulas.map(listSource) : parsed.formulas, id, ranges: need(ranges, 'range') }; wb.setSheetProp(s.id, 'dataValidations', [...s.props.dataValidations.filter(x => x.id !== id), item]) }
       return { message: `${a.action}: ${name}`, id, sheet: s.name }
     }
     case 'defined_name': {
