@@ -145,17 +145,26 @@ export function fontPx(pt: number, zoom: number): number {
 }
 
 export function cssFont(style: DeepReadonly<CellStyle>, wb: Workbook, zoom: number, scale = 1): { font: string; px: number } {
-  return fontCss(style.font ?? {}, wb, zoom, scale)
+  return fontCss(style.font ?? NO_FONT, wb, zoom, scale)
 }
+const NO_FONT: FontStyle = Object.freeze({})
+interface CssFont { zoom: number; scale: number; theme: object; def: object; css: { font: string; px: number } }
+/** The last answer per font (fonts are never changed in place): most cells of a frame share a few. */
+const cssFonts = new WeakMap<object, CssFont>()
 export function fontCss(f: DeepReadonly<FontStyle>, wb: Workbook, zoom: number, scale = 1): { font: string; px: number } {
-  const pt = f.size ?? wb.props.defaultFont.size
+  const theme = wb.theme, def = wb.props.defaultFont, hit = cssFonts.get(f)
+  if (hit && hit.zoom === zoom && hit.scale === scale && hit.theme === theme && hit.def === def) return hit.css
+  const pt = f.size ?? def.size
   const px = fontPx(pt, zoom) * scale * (f.vertAlign ? 0.75 : 1)
-  return { font: `${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${px.toFixed(2)}px ${fontFamily(fontNameOf(f, wb.theme), wb.props.defaultFont.name)}`, px }
+  const css = { font: `${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${px.toFixed(2)}px ${fontFamily(fontNameOf(f, theme), def.name)}`, px }
+  cssFonts.set(f, { zoom, scale, theme, def, css })
+  return css
 }
 
 /** Colour of text without one: the default font's, else the sheet's ink, readable on the cell's own fill. */
 export function autoInk(st: DeepReadonly<CellStyle>, wb: Workbook, theme: Pick<Theme, 'text'>, cfFill?: string): string {
   const own = wb.color(wb.props.defaultFont.color)
+  if (!own && theme.text === '#000000') return theme.text
   if (own && own.toUpperCase() !== '#000000') return own
   const fill = cfFill ?? mainColor(st.fill)
   return fill && /^#[0-9a-f]{6}/i.test(fill) && theme.text.toUpperCase() !== '#000000' && !isDark(fill) ? '#000000' : theme.text
@@ -166,7 +175,7 @@ export function autoInk(st: DeepReadonly<CellStyle>, wb: Workbook, theme: Pick<T
  * dark grid, without a fill behind them, they are drawn light. Every other colour is kept.
  */
 export function shownInk(color: string, st: DeepReadonly<CellStyle>, wb: Workbook, theme: Pick<Theme, 'text'>, cfFill?: string): string {
-  if (theme.text.toUpperCase() === '#000000' || cfFill || mainColor(st.fill)) return color
+  if (theme.text === '#000000' || theme.text.toUpperCase() === '#000000' || cfFill || mainColor(st.fill)) return color
   const { dk1, dk2 } = wb.theme.colors, c = color.toUpperCase()
   return c === dk2.toUpperCase() ? (isDark(dk2) ? tintColor(dk2, 0.6) : color) : c === dk1.toUpperCase() ? theme.text : color
 }
