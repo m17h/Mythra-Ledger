@@ -691,7 +691,7 @@ export function registerActions(): void {
     D('format.unhideCols', 'Unhide Columns', () => hideBands('col', false), 'Mod+Shift+0'),
 
     // ----- cell styles and themes -----
-    D('style.apply', 'Cell Style', (name) => { const { wb, sheetId, sel } = ctx(); cmd.applyCellStyle(wb, sheetId, sel.ranges, String(name)) }),
+    D('style.apply', 'Cell Style', (name) => { const { wb, sheetId, sel } = ctx(); cmd.applyCellStyle(wb, sheetId, sel.ranges, String(name)) }, undefined, notEditing),
     D('style.new', 'New Cell Style…', () => useUi.getState().openDialog({ type: 'cellStyle', mode: 'new' }), undefined, notEditing),
     D('style.modify', 'Modify Cell Style…', (name) => useUi.getState().openDialog({ type: 'cellStyle', mode: 'modify', name: String(name) }), undefined, notEditing),
     D('style.duplicate', 'Duplicate Cell Style…', (name) => useUi.getState().openDialog({ type: 'cellStyle', mode: 'duplicate', name: String(name) }), undefined, notEditing),
