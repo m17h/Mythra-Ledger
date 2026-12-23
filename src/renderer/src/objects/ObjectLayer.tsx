@@ -16,9 +16,10 @@ import { useUi } from '../state/ui'
 import { gridCtl, subscribeViewport, viewportTick, focusGrid } from '../grid/controller'
 import { panes, type Pane, type Viewport } from '../grid/layout'
 import { placeInPanes } from './placement'
-import { ChartView } from './LazyChartView'
+import { ChartObject } from '../charts/ChartObject'
+import { ChartButtons } from '../charts/ChartButtons'
 import { useObjects } from './state'
-import { objectKeyDown, objectMenu, openChartDialog } from './objectActions'
+import { objectKeyDown, objectMenu } from './objectActions'
 import { openMenu } from '../menus/menus'
 import { run } from '../commands/registry'
 import { modKey } from '../state/ui'
@@ -104,6 +105,7 @@ export function ObjectLayer(): React.JSX.Element | null {
         return
       }
       if (useUi.getState().editing || useUi.getState().dialog) return
+      if (useDoc.getState().workbook.getSheet(useDoc.getState().activeSheetId)?.props.chartSheet) return // ChartSheetView
       const t = e.target as HTMLElement | null
       const fromGrid = !t || t === document.body || !!t.classList?.contains('grid-focus-sink') || !!t.closest?.('.obj-focus')
       if (!fromGrid) return
@@ -137,7 +139,7 @@ export function ObjectLayer(): React.JSX.Element | null {
     setObjectAnchors(useDoc.getState().workbook, useDoc.getState().activeSheetId, new Map([[d.id, anchor]]), { label: d.mode === 'move' ? 'Move object' : 'Resize object' })
   }, [])
 
-  if (!vp || !sheet) return null
+  if (!vp || !sheet || sheet.props.chartSheet) return null
   const objs = sheetObjects(wb, sheetId)
   if (!objs.length) return <div className="objects-layer" ref={layerRef} />
   const g = vp.geom
@@ -197,15 +199,11 @@ export function ObjectLayer(): React.JSX.Element | null {
       if (!at) continue
       const { x, y } = at
       const common = {
-        key: obj.id,
         className: `obj obj-${kind}${isSel(obj.id) ? ' selected' : ''}${drag?.id === obj.id && drag.moved ? ' dragging' : ''}`,
         style: { left: x, top: y, width: r.w, height: r.h },
         onPointerDown: (e: React.PointerEvent) => onPointerDown(e, kind, obj),
         ...pointerHandlers,
-        onDoubleClick: (e: React.MouseEvent) => {
-          e.stopPropagation()
-          if (kind === 'chart') openChartDialog(sheetId, obj.id, 'design')
-        },
+        onDoubleClick: (e: React.MouseEvent) => e.stopPropagation(),
         onContextMenu: (e: React.MouseEvent) => {
           e.preventDefault()
           e.stopPropagation()
@@ -216,14 +214,14 @@ export function ObjectLayer(): React.JSX.Element | null {
       if (kind === 'chart') {
         const c = obj as ChartDef
         items.push(
-          <div {...common}>
-            <ChartView wb={wb} sheetId={sheetId} chart={c} width={r.w / g.zoom} height={r.h / g.zoom} pxWidth={r.w} pxHeight={r.h} version={version} />
+          <div key={obj.id} {...common}>
+            <ChartObject wb={wb} sheetId={sheetId} chart={c} pxWidth={r.w} pxHeight={r.h} zoom={g.zoom} version={version} selected={isSel(obj.id) && !editing} />
           </div>
         )
       } else {
         const im = obj as ImageDef
         items.push(
-          <div {...common}>
+          <div key={obj.id} {...common}>
             <img src={im.src} alt={im.alt ?? im.name ?? 'Picture'} draggable={false} />
           </div>
         )
@@ -240,6 +238,8 @@ export function ObjectLayer(): React.JSX.Element | null {
   // transform and clip (an object spanning a frozen split gets its frame split the same way).
   const selObj = selected && selected.sheetId === sheetId ? objs.find((o) => o.obj.id === selected.id) : undefined
   const showFrame = !!selObj && !editing
+  // The buttons beside a chart show once, in the pane its right edge is in.
+  const buttonsPane = selObj?.kind === 'chart' ? (() => { const r = rectOf(selObj.obj), at = placeInPanes(vp, r); return at.length ? at[at.length - 1].index : -1 })() : -1
   const frames = (pane: Pane, i: number) => {
     if (!selObj) return null
     const o = selObj.obj
@@ -253,6 +253,7 @@ export function ObjectLayer(): React.JSX.Element | null {
           {HANDLES.map((h) => (
             <span key={h} className={`obj-handle h-${h}`} onPointerDown={(e) => onPointerDown(e, selObj.kind, o, h)} {...pointerHandlers} />
           ))}
+          {selObj.kind === 'chart' && !drag && i === buttonsPane && <ChartButtons />}
         </div>
       </div>
     )

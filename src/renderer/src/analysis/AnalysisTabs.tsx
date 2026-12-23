@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { PIVOT_STYLE_GROUPS, pivotCellStyle, pivotStyle, pivotStyleLabel } from '@core/pivot/styles'
 import type { PivotDef, PivotStyleOptions } from '@core/pivot/types'
-import { cmd } from '../host/cmd'
+import { useActivePivot } from './pivotCalls'
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem, type UiState } from '../state/ui'
 import { RButton, RDropdown, RStack } from '../toolbar/controls'
@@ -64,14 +64,6 @@ export function AnalyzeGroup(): React.JSX.Element {
   )
 }
 
-function useActivePivot() {
-  const wb = useDoc((s) => s.workbook)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  const sel = useDoc((s) => s.selection)
-  useDoc((s) => s.version)
-  return cmd.pivotAt(wb, sheetId, sel.active.row, sel.active.col)
-}
-
 /** Which totals show, in the words of the Grand Totals menu. */
 const grandTotals = (p: PivotDef | undefined) => {
   const [rg, cg] = [p?.rowGrandTotals !== false, p?.colGrandTotals !== false]
@@ -105,7 +97,7 @@ function PivotNameBox({ pivot }: { pivot: PivotDef }): React.JSX.Element {
 }
 
 export function PivotAnalyzeTab(): React.JSX.Element | null {
-  const p = useActivePivot()
+  const p = useActivePivot()?.pivot
   const hidden = useAnalysis((s) => s.fieldListHidden)
   if (!p) return null
   return (
@@ -202,7 +194,7 @@ function PivotStyleGallery({ pivot }: { pivot: PivotDef }): React.JSX.Element {
 }
 
 export function PivotDesignTab(): React.JSX.Element | null {
-  const p = useActivePivot()
+  const p = useActivePivot()?.pivot
   if (!p) return null
   const layout = p.layout ?? 'compact'
   const subtotals = p.subtotals ?? (layout === 'tabular' ? 'bottom' : 'top')
@@ -245,7 +237,7 @@ export function PivotTabBody({ tab }: { tab: TabId }): React.JSX.Element | null 
 
 /** "PivotTable Analyze" and "Design" at the end of the tab row while a pivot cell is active. */
 export function PivotContextualTab({ tab, collapsed }: { tab: TabId; collapsed: boolean }): React.JSX.Element | null {
-  const p = useActivePivot()
+  const p = useActivePivot()?.pivot
   const ours = tab === 'pivotAnalyze' || tab === 'pivotDesign'
   useEffect(() => {
     if (ours && !p) useUi.getState().set({ ribbonTab: 'insert' })

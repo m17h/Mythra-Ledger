@@ -205,16 +205,21 @@ describe('preserved content and other edits', { timeout: 60_000 }, () => {
     expect(x).toContain('inline </t></r>') // new fill, same text
   })
 
-  it('writes an edited chart from the model and says what that costs', async () => {
+  it('writes an edited chart into its own part, with every detail the edit did not touch', async () => {
     const wb = await open(), s = wb.getSheetByName('Data')!
+    const chart = (p: Package) => p.text.get(p.related(p.related(p.sheetPart('Data'), 'drawing')[0], 'chart')[0])!
+    const before = chart(await saved(wb))
     obj.updateChart(wb, s.id, s.props.charts[0].id, { title: 'New title' })
-    const losses = await saveLosses(wb)
-    expect(losses).toHaveLength(1)
-    expect(lossText(losses[0])).toBe('Details of charts you changed here: trendlines, error bars, axis scale (on “Data”)')
+    expect(await saveLosses(wb)).toEqual([])
     const p = await saved(wb)
     expect(drawingOf(p, 'Data')).toContain('name="Back Shape"')
+    expect(chart(p)).toContain('New title')
+    // The part still has its style part, and the plot is as it was.
+    expect(p.related(p.related(p.related(p.sheetPart('Data'), 'drawing')[0], 'chart')[0], 'chartStyle')).toHaveLength(1)
+    const plot = (x: string) => /<c:trendline>[\s\S]*?<\/c:trendline>/.exec(x)![0]
+    expect(plot(chart(p))).toBe(plot(before))
     wb.undo()
-    expect(await saveLosses(wb)).toEqual([])
+    expect(chart(await saved(wb))).toBe(before)
   })
 
   it('moves a chart without touching its details', async () => {

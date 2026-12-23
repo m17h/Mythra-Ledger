@@ -18,7 +18,7 @@ import { tableXml } from '../tableXml'
 import { isGeneratedChart, type NativeChart } from '../chartsXml'
 import { CLAIMED, MERGED_SHEET_ELEMENTS, relKind } from './claims'
 import type { StyleSource } from './styles'
-import type { PreservedAnchor, PreservedLoss, PreservedPackage, PreservedRel, PreservedSheet } from './types'
+import type { PreservedAnchor, PreservedForeignSheet, PreservedLoss, PreservedPackage, PreservedRel, PreservedSheet } from './types'
 import { attr, elementEnd, elementsOf, kid, kidsNamed, local, parseEl, serialize, sliceKids, walk, type El, type Slices } from './xml'
 
 const NO_ROOT: Slices = { open: { name: '', attrs: {}, kids: [] }, kids: [] }
@@ -102,7 +102,7 @@ export class Capture {
       if (k === 'comments' || k === 'table' || k === 'vmlDrawing') wanted.add(r.part)
       if (k !== 'drawing') continue
       wanted.add(r.part)
-      for (const d of c.rels(r.part)) if (d.part && relKind(d.type) === 'chart') wanted.add(d.part)
+      for (const d of c.rels(r.part)) if (d.part && /^chart(Ex)?$/.test(relKind(d.type))) wanted.add(d.part)
     }
     for (const name of wanted) c.texts.set(name, await c.text(name))
     return c
@@ -243,7 +243,7 @@ export class Capture {
       const z = at
       let el: El
       try { el = parseEl(k.xml) } catch { continue }
-      const pic = kid(el, 'pic'), frame = kid(el, 'graphicFrame')
+      const pic = kid(el, 'pic')
       const text = serialize(el)
       const blip = pic && kid(kid(pic, 'blipFill'), 'blip')
       const embed = blip && Object.entries(blip.attrs).find(([a]) => local(a) === 'embed')?.[1]
@@ -259,14 +259,14 @@ export class Capture {
           continue
         }
       }
-      const chart = frame && src.charts.find((c) => c.native.at === at)
+      const chart = src.charts.find((c) => c.native.at === at)
       if (chart) {
         const partXml = this.texts.get(chart.native.part) ?? ''
         const def = p.charts.find((c) => c.id === chart.id)
         if (def && !isGeneratedChart(partXml)) {
-          anchors.push({ kind: 'chart', z, xml: text, id: chart.id, rel: chart.native.rel, was: chartKey(def), anchor: JSON.stringify(def.anchor), details: chartDetails(partXml) })
+          anchors.push({ kind: 'chart', z, xml: text, id: chart.id, rel: chart.native.rel, was: chartKey(def), anchor: JSON.stringify(def.anchor) })
           significant = true
-        } else anchors.push({ kind: 'chart', z, xml: '', id: chart.id, rel: '', was: '', anchor: '', details: [] })
+        } else anchors.push({ kind: 'chart', z, xml: '', id: chart.id, rel: '', was: '', anchor: '' })
         continue
       }
       anchors.push({ kind: 'opaque', z, xml: text, label: describe(el) })
@@ -332,6 +332,13 @@ export class Capture {
 
   // ---- workbook ---------------------------------------------------------------------------------
 
+  private chartSheets = new Map<string, NonNullable<PreservedForeignSheet['model']>>()
+  /** A chart sheet that became one of the model. Called in tab order, after the worksheets. */
+  chartSheet(sheet: Sheet, index: number, native: NativeChart): void {
+    this.out.order.splice(index, 0, { id: sheet.id, name: sheet.name })
+    this.chartSheets.set(sheet.name, { id: sheet.id, part: native.part, was: chartKey(sheet.props.charts[0]), props: JSON.stringify({ tabColor: sheet.props.tabColor, print: sheet.props.print }) })
+  }
+
   /** After every sheet: workbook-level content. Sets wb.preserved when there is anything to keep. */
   finish(wb: Workbook): void {
     const { out, workbook } = this, book = out.book
@@ -342,14 +349,16 @@ export class Capture {
     let last: string | undefined
     const tabIds = list.map((s) => {
       const name = attr(s, 'name') ?? '', rel = wbRels.find((r) => r.id === idAttr(s)), id = byName.get(name.toLowerCase())
-      if (id && (!rel || relKind(rel.type) === 'worksheet')) { book.sheetIds[id] = attr(s, 'sheetId') ?? ''; last = id; return id }
+      const model = this.chartSheets.get(name)
+      if (id && (model || !rel || relKind(rel.type) === 'worksheet')) { book.sheetIds[id] = attr(s, 'sheetId') ?? ''; last = id }
+      if (id && !model && (!rel || relKind(rel.type) === 'worksheet')) return id
       if (rel && relKind(rel.type) !== 'worksheet' && this.keep(rel.part)) {
-        const f = { name, state: attr(s, 'state'), sheetId: attr(s, 'sheetId') ?? '', rel, after: last }
+        const f: PreservedForeignSheet = { name, state: attr(s, 'state'), sheetId: attr(s, 'sheetId') ?? '', rel, after: last, ...(model ? { model } : {}) }
         book.foreign.push(f)
         this.significant = true
         if (/macrosheet$/i.test(rel.type)) out.macros = true
       }
-      return undefined
+      return model?.id
     })
     for (const k of workbook.kids) {
       if (CLAIMED.workbookElements.has(k.tag)) continue
@@ -372,7 +381,8 @@ export class Capture {
       if (name.startsWith('_xlnm.')) {
         // Print names are in the model and the filter's name is implied by <autoFilter>.
         if (!/^_xlnm\.(Print_Area|Print_Titles|_FilterDatabase)$/i.test(name)) { book.builtinNames.push({ name, scope, formula, attrs: rest }); this.significant = true }
-      } else if (Object.keys(rest).length) {
+      } else if (/^_xlchart\./i.test(name)) (book.chartNames ??= {})[name] = formula
+      else if (Object.keys(rest).length) {
         book.nameAttrs[`${scope ?? ''}|${unescapeXml(name).toLowerCase()}`] = rest
         this.significant = true
       }
@@ -448,25 +458,16 @@ function generatedOnly(r: PreservedRel, anchors: PreservedAnchor[], src: SheetSo
   return !!c && anchors.some((a) => a.kind === 'chart' && a.id === c.id && !a.xml)
 }
 
-/** What "the user has not changed this chart" compares: the definition without place and identity. */
-export function chartKey(def: { id: string; anchor: unknown; z?: number }): string {
-  const { id: _id, anchor: _anchor, z: _z, ...rest } = def
-  return JSON.stringify(rest)
+/**
+ * What "the user has not changed this chart" compares: the definition without place and identity.
+ * The text also is what `was` keeps, so everything the part itself says is in it.
+ */
+export function chartKey(def: { id: string; anchor: unknown; z?: number; alt?: string; altTitle?: string; pivot?: { id: string } }): string {
+  const { id: _id, anchor: _anchor, z: _z, alt: _alt, altTitle: _title, ...rest } = def
+  // PivotTables get their id after the charts were read.
+  return JSON.stringify(rest.pivot ? { ...rest, pivot: { ...rest.pivot, id: '' } } : rest)
 }
 
-/** Parts of a chart our own chart model has no field for, in words (for the save warning). */
-function chartDetails(xml: string): string[] {
-  const has = (tag: string) => new RegExp(`<(?:[\\w.-]+:)?${tag}\\b`).test(xml)
-  const out: string[] = []
-  if (has('trendline')) out.push('trendlines')
-  if (has('errBars')) out.push('error bars')
-  if (has('dTable')) out.push('data table')
-  if (has('logBase') || has('majorUnit') || has('minorUnit') || /<(?:[\w.-]+:)?(?:max|min) val=/.test(xml)) out.push('axis scale')
-  if (has('view3D')) out.push('3-D view')
-  if (has('userShapes')) out.push('shapes drawn inside')
-  if (!out.length) out.push('formatting details')
-  return out
-}
 
 /** A drawing object in plain words. */
 function describe(el: El): string {

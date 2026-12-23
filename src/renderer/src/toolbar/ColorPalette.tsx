@@ -36,7 +36,7 @@ export function readHex(text: string): string | null {
 
 const TEN = THEME_SLOTS.slice(0, 10)
 
-export function ColorPalette(props: { value?: string; onPick: (c: string | undefined) => void; noneLabel?: string }): React.JSX.Element {
+export function ColorPalette(props: { value?: string; onPick: (c: string | undefined) => void; noneLabel?: string; /** Offers "Automatic" next to "none". */ onAuto?: () => void }): React.JSX.Element {
   const theme = useDoc((s) => s.workbook.theme.colors)
   const recent = useRecentColors((s) => s.colors)
   const [more, setMore] = useState(false)
@@ -63,8 +63,9 @@ export function ColorPalette(props: { value?: string; onPick: (c: string | undef
   const columns = TEN.map((slot) => [themeRef(slot), ...tintRow(theme[slot]).map((t) => themeRef(slot, t))])
   return (
     <div className="color-palette" role="group" aria-label="Colors" onKeyDown={onKey}>
+      {props.onAuto && <button type="button" className="cp-none" onMouseDown={(e) => e.preventDefault()} onClick={props.onAuto}>Automatic</button>}
       {props.noneLabel && (
-        <button type="button" className={`cp-none ${props.value ? '' : 'active'}`} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onPick(undefined)}>{props.noneLabel}</button>
+        <button type="button" className={`cp-none ${props.value || props.onAuto ? '' : 'active'}`} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onPick(undefined)}>{props.noneLabel}</button>
       )}
       <div className="cp-title">Theme Colors</div>
       <div className="cp-grid cp-theme">{[0, 1, 2, 3, 4, 5].map((row) => columns.map((c) => swatch(c[row])))}</div>

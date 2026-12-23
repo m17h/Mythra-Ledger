@@ -1,7 +1,9 @@
 /**
  * Native Excel charts (DrawingML, ECMA-376 Part 1 §21.2): Cellar charts are written as real
  * xl/charts/chartN.xml parts anchored in the sheet's drawing, so Excel (and LibreOffice, Numbers)
- * show them; native charts in opened files are read into Cellar's chart model.
+ * show them; native charts in opened files are read into Cellar's chart model. This file is the
+ * package side of it; the chart parts themselves: chartWrite.ts, chartRead.ts, chartexXml.ts (types
+ * of Excel 2016), chartMerge.ts (edits written back into the part of an opened file).
  *
  * Cellar's sidecar stays the source of truth for Cellar-only styling: each written chart records its
  * drawing name and a fingerprint of the chart XML. Unedited charts come back exactly from the
@@ -10,19 +12,21 @@
  * Pure TS (no DOM, no Node) apart from the JSZip instance passed in.
  */
 import type JSZip from 'jszip'
-import { parseSheetRange } from '../model/address'
-import type { ChartDef, ChartSeries, ChartType } from '../model/types'
+import type { ChartDef } from '../model/types'
+import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
-import { readRef, seriesName, effectiveType } from '../charts/data'
-import { seriesColorRef } from '../charts/palette'
-import { drawingColor, schemeColor } from './colorXml'
-import { escapeXml } from './ooxml'
-import { child, children, findAll, local, parseXml, path, type XNode } from './xmlTree'
+import { CHARTEX } from '../charts/defaults'
+import { readClassicChart, type ReadChart } from './chartRead'
+import { CHART_COLORS_XML, CHART_STYLE_XML, CT_CHART_COLORS, CT_CHART_STYLE, REL_CHART_COLORS, REL_CHART_STYLE } from './chartStyleXml'
+import { classicChartXml, NS_A, NS_C, NS_R } from './chartWrite'
+import { chartexXml, CT_CHARTEX, isGeneratedChartex, NS_CX, NS_CX2, readChartex, REL_CHARTEX } from './chartexXml'
+import { mapChartRefs } from '../charts/refs'
+import { chartSheetXml, CT_CHARTSHEET, readChartSheet, type ChartSheetProps } from './chartSheetXml'
+import { elements, escapeXml, unescapeXml } from './ooxml'
+import { child, findAll, local, parseXml, path, type XNode } from './xmlTree'
 
-const NS_C = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
-const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
-const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const NS_XDR = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+const NS_MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006'
 export const REL_CHART = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart'
 export const REL_DRAWING = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing'
 export const CT_CHART = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml'
@@ -37,166 +41,54 @@ export function chartFingerprint(s: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// export: ChartDef -> chartSpace XML
+// export
 // ---------------------------------------------------------------------------
 
-const ref = (f: string) => escapeXml(f.replace(/^=/, ''))
-const isCellRef = (s: string | undefined) => !!s && (/!/.test(s) || /^\$?[A-Z]{1,3}\$?\d+$/.test(s)) && !!parseSheetRange(s.replace(/^=/, ''))
-const solid = (c: string) => `<c:spPr><a:solidFill>${drawingColor(c)}</a:solidFill></c:spPr>`
-const line = (c: string, w = 28575) => `<c:spPr><a:ln w="${w}" cap="rnd"><a:solidFill>${drawingColor(c)}</a:solidFill><a:round/></a:ln></c:spPr>`
+/** The part of a chart, in the format its type needs. */
+export const chartSpaceXml = (wb: Workbook, sheetId: string, def: ChartDef): string => (CHARTEX.has(def.type) ? chartexXml(wb, sheetId, def) : classicChartXml(wb, sheetId, def))
 
-function rich(text: string, size = 1400): string {
-  return `<c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0"/></a:pPr><a:r><a:rPr lang="en-US" sz="${size}" b="0"/><a:t>${escapeXml(text)}</a:t></a:r></a:p></c:rich></c:tx>`
-}
-
-function numCache(values: (number | null)[], fmt = 'General'): string {
-  const pts = values.map((v, i) => (v === null || !Number.isFinite(v) ? '' : `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)).join('')
-  return `<c:numCache><c:formatCode>${escapeXml(fmt)}</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`
-}
-function strCache(values: string[]): string {
-  return `<c:strCache><c:ptCount val="${values.length}"/>${values.map((v, i) => `<c:pt idx="${i}"><c:v>${escapeXml(v)}</c:v></c:pt>`).join('')}</c:strCache>`
-}
-
-interface Ctx {
-  wb: Workbook
-  sheetId: string
-}
-
-function numRef(ctx: Ctx, f: string): string {
-  const cells = readRef(ctx.wb, ctx.sheetId, f)
-  const vals = (cells?.values ?? []).map((v) => (typeof v === 'number' ? v : null))
-  const fmt = cells?.formats.find((x) => x) ?? 'General'
-  return `<c:numRef><c:f>${ref(f)}</c:f>${numCache(vals, fmt)}</c:numRef>`
-}
-function catRef(ctx: Ctx, f: string): string {
-  const cells = readRef(ctx.wb, ctx.sheetId, f)
-  const vals = cells?.values ?? []
-  if (vals.length && vals.every((v) => typeof v === 'number' || v === null)) return `<c:numRef><c:f>${ref(f)}</c:f>${numCache(vals as (number | null)[])}</c:numRef>`
-  return `<c:strRef><c:f>${ref(f)}</c:f>${strCache(vals.map((v) => (v === null ? '' : typeof v === 'object' ? v.code : String(v))))}</c:strRef>`
-}
-function seriesTx(ctx: Ctx, s: ChartSeries, i: number): string {
-  if (s.name && isCellRef(s.name)) return `<c:tx><c:strRef><c:f>${ref(s.name)}</c:f>${strCache([seriesName(ctx.wb, ctx.sheetId, s.name, i)])}</c:strRef></c:tx>`
-  return `<c:tx><c:v>${escapeXml(seriesName(ctx.wb, ctx.sheetId, s.name, i))}</c:v></c:tx>`
-}
-
-type Group = 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter' | 'bubble' | 'radar' | 'stock'
-
-function serXml(ctx: Ctx, def: ChartDef, s: ChartSeries, i: number, group: Group, labels: boolean): string {
-  const color = s.color ?? seriesColorRef(i, def.palette, ctx.wb.theme.colors)
-  let x = `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${seriesTx(ctx, s, i)}`
-  if (group === 'line' || group === 'radar') x += line(color) + `<c:marker><c:symbol val="${def.style?.markers === true || group === 'radar' ? 'circle' : 'none'}"/></c:marker>`
-  else if (group === 'scatter') x += (def.style?.lines === true ? line(color, 19050) : '<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr>') + `<c:marker><c:symbol val="circle"/><c:size val="5"/>${solid(color)}</c:marker>`
-  else if (group === 'stock') x += '<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="none"/></c:marker>'
-  else if (group === 'pie' || group === 'doughnut') {
-    const n = readRef(ctx.wb, ctx.sheetId, s.values)?.values.length ?? 0
-    for (let k = 0; k < n; k++) x += `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/>${solid(seriesColorRef(k, def.palette, ctx.wb.theme.colors))}</c:dPt>`
-  } else x += solid(color)
-  if (group === 'bar') x += '<c:invertIfNegative val="0"/>'
-  if (labels) x += `<c:dLbls><c:showLegendKey val="0"/><c:showVal val="${group === 'pie' || group === 'doughnut' ? 0 : 1}"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${group === 'pie' || group === 'doughnut' ? 1 : 0}"/><c:showBubbleSize val="0"/></c:dLbls>`
-  if (group === 'scatter' || group === 'bubble') {
-    if (s.xValues) x += `<c:xVal>${catRef(ctx, s.xValues)}</c:xVal>`
-    x += `<c:yVal>${numRef(ctx, s.values)}</c:yVal>`
-    if (group === 'bubble') x += `<c:bubbleSize>${numRef(ctx, s.sizes ?? s.values)}</c:bubbleSize><c:bubble3D val="0"/>`
-    else x += '<c:smooth val="0"/>'
-  } else {
-    if (s.categories) x += `<c:cat>${catRef(ctx, s.categories)}</c:cat>`
-    x += `<c:val>${numRef(ctx, s.values)}</c:val>`
-    if (group === 'line') x += '<c:smooth val="0"/>'
-  }
-  return x + '</c:ser>'
-}
-
-function axes(def: ChartDef, cat: number, val: number, opts: { xy?: boolean; horizontal?: boolean; secondary?: boolean; deleteCat?: boolean }): string {
-  const grid = def.gridlines !== false && !opts.secondary ? '<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>' : ''
-  const title = (t: string | undefined) => (t ? `<c:title>${rich(t, 1000)}<c:overlay val="0"/></c:title>` : '')
-  const catPos = opts.horizontal ? 'l' : 'b'
-  const valPos = opts.horizontal ? 'b' : opts.secondary ? 'r' : 'l'
-  const xTitle = opts.secondary ? undefined : def.xAxisTitle
-  const yTitle = opts.secondary ? undefined : def.yAxisTitle
-  const catAx = opts.xy
-    ? `<c:valAx><c:axId val="${cat}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>${title(xTitle)}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="${val}"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>`
-    : `<c:catAx><c:axId val="${cat}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="${opts.deleteCat ? 1 : 0}"/><c:axPos val="${catPos}"/>${title(opts.horizontal ? yTitle : xTitle)}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="${val}"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>`
-  const valAx = `<c:valAx><c:axId val="${val}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${valPos}"/>${grid}${title(opts.horizontal ? xTitle : yTitle)}<c:numFmt formatCode="${def.stacked === 'percent' ? '0%' : 'General'}" sourceLinked="${def.stacked === 'percent' ? 0 : 1}"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="${cat}"/><c:crosses val="${opts.secondary ? 'max' : 'autoZero'}"/><c:crossBetween val="${opts.xy ? 'midCat' : 'between'}"/></c:valAx>`
-  return catAx + valAx
-}
-
-/** The <c:chartSpace> part for a chart. */
-export function chartSpaceXml(wb: Workbook, sheetId: string, def: ChartDef): string {
-  const ctx: Ctx = { wb, sheetId }
-  const grouping = def.stacked === 'stacked' ? 'stacked' : def.stacked === 'percent' ? 'percentStacked' : null
-  const labels = !!def.dataLabels
-  const AX1 = 500000001
-  const AX2 = 500000002
-  const AX3 = 500000003
-  const AX4 = 500000004
-  let plot = ''
-  const idx = def.series.map((_, i) => i)
-  const ser = (group: Group, list: number[]) => list.map((i) => serXml(ctx, def, def.series[i], i, group, labels)).join('')
-  const axIds = (a: number, b: number) => `<c:axId val="${a}"/><c:axId val="${b}"/>`
-  switch (def.type) {
-    case 'column':
-    case 'bar':
-      plot = `<c:barChart><c:barDir val="${def.type === 'bar' ? 'bar' : 'col'}"/><c:grouping val="${grouping ?? 'clustered'}"/><c:varyColors val="0"/>${ser('bar', idx)}<c:gapWidth val="${grouping ? 150 : 219}"/>${grouping ? '<c:overlap val="100"/>' : '<c:overlap val="-27"/>'}${axIds(AX1, AX2)}</c:barChart>` + axes(def, AX1, AX2, { horizontal: def.type === 'bar' })
-      break
-    case 'line':
-      plot = `<c:lineChart><c:grouping val="${grouping ?? 'standard'}"/><c:varyColors val="0"/>${ser('line', idx)}<c:marker val="1"/>${axIds(AX1, AX2)}</c:lineChart>` + axes(def, AX1, AX2, {})
-      break
-    case 'area':
-      plot = `<c:areaChart><c:grouping val="${grouping ?? 'standard'}"/><c:varyColors val="0"/>${ser('area', idx)}${axIds(AX1, AX2)}</c:areaChart>` + axes(def, AX1, AX2, {})
-      break
-    case 'pie':
-      plot = `<c:pieChart><c:varyColors val="1"/>${ser('pie', idx.slice(0, 1))}<c:firstSliceAng val="0"/></c:pieChart>`
-      break
-    case 'doughnut':
-      plot = `<c:doughnutChart><c:varyColors val="1"/>${ser('doughnut', idx.slice(0, 1))}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>`
-      break
-    case 'scatter':
-      plot = `<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>${ser('scatter', idx)}${axIds(AX1, AX2)}</c:scatterChart>` + axes(def, AX1, AX2, { xy: true })
-      break
-    case 'bubble':
-      plot = `<c:bubbleChart><c:varyColors val="0"/>${ser('bubble', idx)}<c:bubbleScale val="100"/><c:showNegBubbles val="0"/>${axIds(AX1, AX2)}</c:bubbleChart>` + axes(def, AX1, AX2, { xy: true })
-      break
-    case 'radar':
-      plot = `<c:radarChart><c:radarStyle val="${def.style?.filled ? 'filled' : 'marker'}"/><c:varyColors val="0"/>${ser('radar', idx)}${axIds(AX1, AX2)}</c:radarChart>` + axes(def, AX1, AX2, {})
-      break
-    case 'stock':
-      plot = `<c:stockChart>${ser('stock', idx)}<c:hiLowLines/>${idx.length === 4 ? '<c:upDownBars><c:gapWidth val="150"/><c:upBars/><c:downBars/></c:upDownBars>' : ''}${axIds(AX1, AX2)}</c:stockChart>` + axes(def, AX1, AX2, {})
-      break
-    case 'combo': {
-      const by = (t: ChartType, secondary: boolean) => idx.filter((i) => effectiveType(def, i) === t && !!def.series[i].secondaryAxis === secondary)
-      const groups: string[] = []
-      const secondaryUsed = def.series.some((s) => s.secondaryAxis)
-      for (const secondary of secondaryUsed ? [false, true] : [false]) {
-        const [a, b] = secondary ? [AX3, AX4] : [AX1, AX2]
-        const cols = [...by('column', secondary), ...by('bar', secondary)]
-        if (cols.length) groups.push(`<c:barChart><c:barDir val="col"/><c:grouping val="${grouping ?? 'clustered'}"/><c:varyColors val="0"/>${ser('bar', cols)}<c:gapWidth val="219"/>${grouping ? '<c:overlap val="100"/>' : '<c:overlap val="-27"/>'}${axIds(a, b)}</c:barChart>`)
-        const areas = by('area', secondary)
-        if (areas.length) groups.push(`<c:areaChart><c:grouping val="${grouping ?? 'standard'}"/><c:varyColors val="0"/>${ser('area', areas)}${axIds(a, b)}</c:areaChart>`)
-        const lines = by('line', secondary)
-        if (lines.length) groups.push(`<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${ser('line', lines)}<c:marker val="1"/>${axIds(a, b)}</c:lineChart>`)
-      }
-      plot = groups.join('') + axes(def, AX1, AX2, {}) + (secondaryUsed ? axes(def, AX3, AX4, { secondary: true, deleteCat: true }) : '')
-      break
-    }
-  }
-  const titleText = def.title === undefined ? (def.series.length === 1 ? null : 'Chart Title') : def.title
-  const title = def.title === '' ? '' : titleText === null ? '<c:title><c:overlay val="0"/></c:title>' : `<c:title>${rich(titleText)}<c:overlay val="0"/></c:title>`
-  const pie = def.type === 'pie' || def.type === 'doughnut'
-  const legendPos = def.legend ?? (pie || def.series.length > 1 ? 'bottom' : 'none')
-  const legend = legendPos === 'none' ? '' : `<c:legend><c:legendPos val="${{ right: 'r', left: 'l', top: 't', bottom: 'b' }[legendPos]}"/><c:overlay val="0"/></c:legend>`
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${NS_R}"><c:roundedCorners val="0"/><c:chart>${title}<c:autoTitleDeleted val="${def.title === '' ? 1 : 0}"/><c:plotArea><c:layout/>${plot}</c:plotArea>${legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:chartSpace>`
-}
+/** How a chart part is stored in the package. */
+const chartPartKind = (def: Pick<ChartDef, 'type'>): { name: 'chart' | 'chartEx'; type: string; rel: string } =>
+  CHARTEX.has(def.type) ? { name: 'chartEx', type: CT_CHARTEX, rel: REL_CHARTEX } : { name: 'chart', type: CT_CHART, rel: REL_CHART }
 
 /** Whether a chart part was written by chartSpaceXml (nothing in it is unknown to the model). */
 export const isGeneratedChart = (xml: string): boolean =>
-  xml.includes(`<c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${NS_R}"><c:roundedCorners val="0"/><c:chart>`)
+  xml.includes(`<c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${NS_R}"><c:roundedCorners val="`) || isGeneratedChartex(xml)
 
-/** xdr:twoCellAnchor holding a chart graphic frame. */
-export function chartAnchorXml(def: ChartDef, frameId: number, name: string, relId: string): string {
-  const pt = (tag: string, a: ChartDef['anchor']['from']) => `<xdr:${tag}><xdr:col>${a.col}</xdr:col><xdr:colOff>${Math.round((a.dx ?? 0) * EMU_PER_PX)}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${Math.round((a.dy ?? 0) * EMU_PER_PX)}</xdr:rowOff></xdr:${tag}>`
-  return `<xdr:twoCellAnchor editAs="oneCell">${pt('from', def.anchor.from)}${pt('to', def.anchor.to)}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${frameId}" name="${escapeXml(name)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS_C}"><c:chart xmlns:c="${NS_C}" xmlns:r="${NS_R}" r:id="${relId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`
+export interface NewPart { name: string; data: string; type: string }
+
+/** The parts of chart number `n` of the package: the chart itself and what has to stand beside it. */
+export function chartParts(wb: Workbook, sheetId: string, def: ChartDef, n: number): { target: string; rel: string; xml: string; parts: NewPart[] } {
+  const kind = chartPartKind(def), file = `${kind.name}${n}.xml`, xml = chartSpaceXml(wb, sheetId, def)
+  const parts: NewPart[] = [{ name: `xl/charts/${file}`, data: xml, type: kind.type }]
+  if (kind.name === 'chartEx') parts.push(
+    { name: `xl/charts/chartExStyle${n}.xml`, data: CHART_STYLE_XML, type: CT_CHART_STYLE },
+    { name: `xl/charts/chartExColors${n}.xml`, data: CHART_COLORS_XML, type: CT_CHART_COLORS },
+    { name: `xl/charts/_rels/${file}.rels`, data: relsAdd(undefined, [{ id: 'rId1', type: REL_CHART_STYLE, target: `chartExStyle${n}.xml` }, { id: 'rId2', type: REL_CHART_COLORS, target: `chartExColors${n}.xml` }]), type: '' }
+  )
+  return { target: `../charts/${file}`, rel: kind.rel, xml, parts }
 }
+
+/** The anchor of a chart: where its corners are. */
+const cornersXml = (a: ChartDef['anchor']): string => (['from', 'to'] as const).map((tag) => `<xdr:${tag}><xdr:col>${a[tag].col}</xdr:col><xdr:colOff>${Math.round((a[tag].dx ?? 0) * EMU_PER_PX)}</xdr:colOff><xdr:row>${a[tag].row}</xdr:row><xdr:rowOff>${Math.round((a[tag].dy ?? 0) * EMU_PER_PX)}</xdr:rowOff></xdr:${tag}>`).join('')
+
+/** The graphic frame holding a chart. */
+export function chartFrameXml(def: ChartDef, frameId: number, name: string, relId: string): string {
+  const alt = `${def.alt ? ` descr="${escapeXml(def.alt)}"` : ''}${def.altTitle ? ` title="${escapeXml(def.altTitle)}"` : ''}`, props = `<xdr:cNvPr id="${frameId}" name="${escapeXml(name)}"${alt}/>`
+  const frame = (uri: string, chart: string) => `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr>${props}<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${uri}">${chart}</a:graphicData></a:graphic></xdr:graphicFrame>`
+  if (!CHARTEX.has(def.type)) return frame(NS_C, `<c:chart xmlns:c="${NS_C}" xmlns:r="${NS_R}" r:id="${relId}"/>`)
+  // Programs without these types show the text instead, as with files of Excel itself.
+  const cx = def.type === 'funnel' ? 'cx2' : 'cx1', ns = cx === 'cx2' ? NS_CX2 : 'http://schemas.microsoft.com/office/drawing/2015/9/8/chartex'
+  return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:${cx}="${ns}" Requires="${cx}">${frame(NS_CX, `<cx:chart xmlns:cx="${NS_CX}" xmlns:r="${NS_R}" r:id="${relId}"/>`)}</mc:Choice><mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="4572000" cy="2743200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="white"/></a:solidFill><a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1100"/><a:t>This chart isn't available in your version of Excel.</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent>`
+}
+
+/** xdr:twoCellAnchor holding a chart. */
+export const chartAnchorXml = (def: ChartDef, frameId: number, name: string, relId: string): string =>
+  `<xdr:twoCellAnchor editAs="oneCell">${cornersXml(def.anchor)}${chartFrameXml(def, frameId, name, relId)}<xdr:clientData/></xdr:twoCellAnchor>`
+
+/** The drawing of a chart sheet: one chart filling the page. */
+export const chartSheetDrawing = (def: ChartDef, name: string, relId: string): string =>
+  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="${NS_XDR}" xmlns:a="${NS_A}"><xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="8677275" cy="6286500"/>${chartFrameXml(def, 2, name, relId).replace(/<xdr:cNvGraphicFramePr\/>/, '<xdr:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></xdr:cNvGraphicFramePr>')}<xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>`
 
 function relsAdd(rels: string | undefined, entries: { id: string; type: string; target: string }[]): string {
   const base = rels ?? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
@@ -263,24 +155,21 @@ export async function writeSheetCharts(
   const relEntries: { id: string; type: string; target: string }[] = []
   const written: WrittenChart[] = []
   const anchors: { z: number; order: number; xml: string }[] = []
-  const parts: string[] = []
+  const parts: [string, string][] = []
   // Existing anchors (ExcelJS pictures, in p.images order).
   const body = /<xdr:wsDr\b[^>]*>([\s\S]*)<\/xdr:wsDr>/.exec(drawingXml)?.[1] ?? ''
   const existing = [...body.matchAll(/<xdr:(twoCellAnchor|oneCellAnchor|absoluteAnchor)\b[\s\S]*?<\/xdr:\1>/g)].map((m) => m[0])
   existing.forEach((a, i) => anchors.push({ z: imageZ[i] ?? i, order: anchors.length, xml: a }))
   charts.forEach((def, i) => {
-    const n = ++counter.chart
-    const part = `xl/charts/chart${n}.xml`
-    const chartXml = chartSpaceXml(wb, sheetId, def)
-    zip.file(part, chartXml)
-    parts.push(part)
+    const n = ++counter.chart, made = chartParts(wb, sheetId, def, n)
+    for (const p of made.parts) { zip.file(p.name, p.data); if (p.type) parts.push([p.name, p.type]) }
     const relId = `rIdCellarChart${n}`
-    relEntries.push({ id: relId, type: REL_CHART, target: `../charts/chart${n}.xml` })
+    relEntries.push({ id: relId, type: made.rel, target: made.target })
     const nativeName = `Chart ${n}`
     anchors.push({ z: def.z ?? existing.length + i, order: anchors.length, xml: chartAnchorXml(def, 1000 + n, nativeName, relId) })
-    written.push({ id: def.id, nativeName, nativeHash: chartFingerprint(chartXml) })
+    written.push({ id: def.id, nativeName, nativeHash: chartFingerprint(made.xml) })
   })
-  for (const part of parts) await addContentType(zip, "/" + part, CT_CHART)
+  for (const [part, type] of parts) await addContentType(zip, '/' + part, type)
   anchors.sort((a, b) => a.z - b.z || a.order - b.order)
   const open = /<xdr:wsDr\b[^>]*>/.exec(drawingXml)![0]
   const withC = open.includes('xmlns:a=') ? open : open.replace('>', ` xmlns:a="${NS_A}">`)
@@ -295,8 +184,20 @@ async function addContentType(zip: JSZip, partName: string, type: string): Promi
   zip.file('[Content_Types].xml', types.replace('</Types>', () => `<Override PartName="${partName}" ContentType="${type}"/></Types>`))
 }
 
+/** The parts of a chart sheet made here, relationships included. */
+export function newChartSheet(wb: Workbook, sheet: Sheet, target: string, n: number, drawing: string): NewPart[] {
+  const def = sheet.props.charts[0], made = chartParts(wb, sheet.id, def, n)
+  return [
+    ...made.parts,
+    { name: drawing, data: chartSheetDrawing(def, 'Chart 1', 'rId1'), type: CT_DRAWING },
+    { name: relsPathOf(drawing), data: relsAdd(undefined, [{ id: 'rId1', type: made.rel, target: made.target }]), type: '' },
+    { name: target, data: chartSheetXml(sheet.props, 'rId1'), type: CT_CHARTSHEET },
+    { name: relsPathOf(target), data: relsAdd(undefined, [{ id: 'rId1', type: REL_DRAWING, target: `../drawings/${drawing.split('/').pop()}` }]), type: '' }
+  ]
+}
+
 // ---------------------------------------------------------------------------
-// import: chart XML -> ChartDef
+// import
 // ---------------------------------------------------------------------------
 
 export interface NativeChart {
@@ -307,97 +208,17 @@ export interface NativeChart {
   at: number
   rel: string
   part: string
+  /** The PivotTable it belongs to; linked once the PivotTables are read. */
+  pivot?: ReadChart['pivot']
 }
 
-const val = (n: XNode | undefined, name: string) => child(n, name)?.attrs.val
-const textOf = (n: XNode | undefined): string =>
-  n ? findAll(n, 't').map((t) => t.text).join('') : ''
-
-function seriesFrom(ser: XNode, kind: string, index: number): ChartSeries {
-  const s: ChartSeries = { values: '' }
-  const tx = child(ser, 'tx')
-  const txRef = path(tx, 'strRef', 'f')?.text
-  if (txRef) s.name = txRef.trim()
-  else if (child(tx, 'v')) s.name = child(tx, 'v')!.text
-  const fOf = (n: XNode | undefined) => (n ? path(n, 'numRef', 'f')?.text ?? path(n, 'strRef', 'f')?.text ?? path(n, 'multiLvlStrRef', 'f')?.text : undefined)?.trim()
-  if (kind === 'scatter' || kind === 'bubble') {
-    s.values = fOf(child(ser, 'yVal')) ?? ''
-    const x = fOf(child(ser, 'xVal'))
-    if (x) s.xValues = x
-    const z = fOf(child(ser, 'bubbleSize'))
-    if (z) s.sizes = z
-  } else {
-    s.values = fOf(child(ser, 'val')) ?? ''
-    const c = fOf(child(ser, 'cat'))
-    if (c) s.categories = c
-  }
-  if (kind !== 'pie' && kind !== 'doughnut') {
-    const fill = path(ser, 'spPr', 'solidFill') ?? path(ser, 'spPr', 'ln', 'solidFill'), rgb = child(fill, 'srgbClr')?.attrs.val, scheme = child(fill, 'schemeClr')
-    const color = rgb ? '#' + rgb.toUpperCase() : scheme && schemeColor(scheme.attrs.val ?? '', scheme.children.map((m) => ({ name: local(m.name), val: Number(m.attrs.val) })))
-    // The colour the series would get by itself is no choice of the user's.
-    if (color && color !== seriesColorRef(index)) s.color = color
-  }
-  return s
-}
-
-const KINDS: Record<string, ChartType> = {
-  barChart: 'column', bar3DChart: 'column', lineChart: 'line', line3DChart: 'line', areaChart: 'area', area3DChart: 'area',
-  pieChart: 'pie', pie3DChart: 'pie', ofPieChart: 'pie', doughnutChart: 'doughnut', scatterChart: 'scatter', bubbleChart: 'bubble', radarChart: 'radar', stockChart: 'stock'
-}
-
-/** Parse a chartSpace part into a Cellar chart definition (anchor filled in by the caller). */
+/** Parse a chart part into a Cellar chart definition (anchor filled in by the caller). */
 export function chartFromXml(xml: string): Omit<ChartDef, 'id' | 'anchor'> | null {
-  const root = parseXml(xml)
-  const chart = child(root, 'chart')
-  const plot = child(chart, 'plotArea')
-  if (!plot) return null
-  const groups = plot.children.filter((c) => KINDS[local(c.name)])
-  if (!groups.length) return null
-  const series: ChartSeries[] = []
-  const types = new Set<ChartType>()
-  let stacked: ChartDef['stacked']
-  const axisIds = groups.map((g) => children(g, 'axId').map((a) => a.attrs.val))
-  for (const [gi, g] of groups.entries()) {
-    const kind = local(g.name)
-    let type = KINDS[kind]
-    if (kind.startsWith('bar') && val(g, 'barDir') === 'bar') type = 'bar'
-    types.add(type)
-    const grouping = val(g, 'grouping')
-    if (grouping === 'stacked') stacked = 'stacked'
-    if (grouping === 'percentStacked') stacked = 'percent'
-    for (const ser of children(g, 'ser')) {
-      const s = seriesFrom(ser, KINDS[kind], series.length)
-      if (!s.values) continue
-      if (groups.length > 1) {
-        s.chartType = type
-        if (gi > 0 && axisIds[gi].join() !== axisIds[0].join()) s.secondaryAxis = true
-      }
-      series.push(s)
-    }
-  }
-  const def: Omit<ChartDef, 'id' | 'anchor'> = { type: types.size > 1 ? 'combo' : [...types][0], series }
-  if (stacked && def.type !== 'pie' && def.type !== 'doughnut') def.stacked = stacked
-  const t = child(chart, 'title')
-  const deleted = val(chart, 'autoTitleDeleted') === '1'
-  if (t && child(t, 'tx')) def.title = textOf(child(t, 'tx'))
-  else if (!t && deleted) def.title = ''
-  const legend = child(chart, 'legend')
-  const pos = val(legend, 'legendPos')
-  def.legend = !legend ? 'none' : pos === 'r' || pos === 'tr' ? 'right' : pos === 'l' ? 'left' : pos === 't' ? 'top' : 'bottom'
-  const axTitle = (ax: XNode | undefined) => (ax && child(child(ax, 'title'), 'tx') ? textOf(child(child(ax, 'title'), 'tx')) : undefined)
-  const catAx = child(plot, 'catAx') ?? child(plot, 'dateAx')
-  const valAxes = children(plot, 'valAx')
-  const horizontal = def.type === 'bar'
-  const xAx = def.type === 'scatter' || def.type === 'bubble' ? valAxes.find((a) => val(a, 'axPos') === 'b') ?? valAxes[0] : catAx
-  const yAx = def.type === 'scatter' || def.type === 'bubble' ? valAxes.find((a) => a !== xAx) : valAxes[0]
-  const xt = axTitle(horizontal ? yAx : xAx)
-  const yt = axTitle(horizontal ? xAx : yAx)
-  if (xt) def.xAxisTitle = xt
-  if (yt) def.yAxisTitle = yt
-  if (yAx && !child(yAx, 'majorGridlines') && def.type !== 'pie' && def.type !== 'doughnut') def.gridlines = false
-  if (groups.some((g) => val(child(g, 'dLbls'), 'showVal') === '1' || val(child(g, 'dLbls'), 'showPercent') === '1') || findAll(plot, 'ser').some((s) => val(child(s, 'dLbls'), 'showVal') === '1' || val(child(s, 'dLbls'), 'showPercent') === '1')) def.dataLabels = true
-  if (groups.some((g) => local(g.name) === 'lineChart') && findAll(plot, 'symbol').some((s) => s.attrs.val && s.attrs.val !== 'none')) def.style = { markers: true }
-  return def
+  return readChart(xml)?.def ?? null
+}
+function readChart(xml: string): Pick<ReadChart, 'def' | 'pivot'> | null {
+  if (xml.includes(NS_CX) && /<(?:[\w.-]+:)?chartSpace\b[^>]*2014\/chartex/.test(xml)) { const def = readChartex(xml); return def && { def } }
+  return readClassicChart(xml)
 }
 
 /** Native charts of a sheet (via its drawing), in drawing order. Damaged parts are skipped. */
@@ -407,7 +228,7 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
   if (!drawingTarget) return []
   const drawingPath = resolvePart(sheetPath, drawingTarget[1] ?? drawingTarget[2])
   const drawingXml = await zip.file(drawingPath)?.async('string')
-  if (!drawingXml || !drawingXml.includes('drawingml/2006/chart')) return []
+  if (!drawingXml || !/drawingml\/2006\/chart|2014\/chartex/.test(drawingXml)) return []
   const drels = (await zip.file(relsPathOf(drawingPath))?.async('string')) ?? ''
   const targets = new Map([...drels.matchAll(/<Relationship\b([^>]*)\/?>/g)].map((m) => [/\bId="([^"]+)"/.exec(m[1])?.[1], /\bTarget="([^"]+)"/.exec(m[1])?.[1]]))
   const out: NativeChart[] = []
@@ -417,10 +238,14 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
   } catch {
     return []
   }
-  for (const [at, anchor] of root.children.entries()) {
+  for (const [at, outer] of root.children.entries()) {
+    // Newer charts stand in an alternate for programs that do not know them.
+    const choice = (n: XNode): XNode => (local(n.name) === 'AlternateContent' ? child(n, 'Choice') ?? n : n)
+    const anchor = local(outer.name) === 'AlternateContent' ? choice(outer).children[0] ?? outer : outer
     const kind = local(anchor.name)
-    if (kind !== 'twoCellAnchor' && kind !== 'oneCellAnchor') continue
-    const frame = child(anchor, 'graphicFrame')
+    if (kind !== 'twoCellAnchor' && kind !== 'oneCellAnchor' && kind !== 'absoluteAnchor') continue
+    const alternate = child(anchor, 'AlternateContent')
+    const frame = child(anchor, 'graphicFrame') ?? (alternate && child(choice(alternate), 'graphicFrame'))
     const chartEl = frame && findAll(frame, 'chart').find((c) => Object.keys(c.attrs).some((a) => local(a) === 'id'))
     if (!chartEl) continue
     const rid = Object.entries(chartEl.attrs).find(([a]) => local(a) === 'id')![1]
@@ -429,9 +254,9 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
     const part = resolvePart(drawingPath, target)
     const xml = await zip.file(part)?.async('string')
     if (!xml) continue
-    let parsed: ReturnType<typeof chartFromXml>
+    let parsed: ReturnType<typeof readChart>
     try {
-      parsed = chartFromXml(xml)
+      parsed = readChart(xml)
     } catch {
       continue
     }
@@ -443,14 +268,45 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
       const ext = child(anchor, 'ext')
       to = { ...from, dx: (from.dx ?? 0) + Number(ext?.attrs.cx ?? 0) / EMU_PER_PX, dy: (from.dy ?? 0) + Number(ext?.attrs.cy ?? 0) / EMU_PER_PX }
     }
-    const nativeName = path(frame, 'nvGraphicFramePr', 'cNvPr')?.attrs.name ?? ''
-    out.push({ def: { ...parsed, anchor: { from, to } }, nativeName, nativeHash: chartFingerprint(xml), at, rel: rid, part })
+    if (kind === 'absoluteAnchor') {
+      const ext = child(anchor, 'ext'), pos = child(anchor, 'pos'), px = (v: string | undefined) => Number(v ?? 0) / EMU_PER_PX
+      from.dx = px(pos?.attrs.x); from.dy = px(pos?.attrs.y)
+      to = { row: 0, col: 0, dx: from.dx + px(ext?.attrs.cx), dy: from.dy + px(ext?.attrs.cy) }
+    }
+    const props = path(frame, 'nvGraphicFramePr', 'cNvPr')?.attrs ?? {}
+    out.push({ def: { ...parsed.def, ...(props.descr ? { alt: props.descr } : {}), ...(props.title ? { altTitle: props.title } : {}), anchor: { from, to } }, nativeName: props.name ?? '', nativeHash: chartFingerprint(xml), at, rel: rid, part, ...(parsed.pivot ? { pivot: parsed.pivot } : {}) })
   }
   return out
 }
 
+export interface NativeChartSheet { name: string; state?: string; chart: NativeChart; props: ChartSheetProps }
+
+/** Chart sheets whose chart the model can hold; the others stay in the file as they are. */
+export async function readChartSheets(zip: JSZip, workbookXml: string, wb: Workbook): Promise<NativeChartSheet[]> {
+  if (!zip.file(/^xl\/chartsheets\//i).length) return []
+  const rels = elements((await zip.file('xl/_rels/workbook.xml.rels')?.async('string')) ?? '', 'Relationship')
+  const out: NativeChartSheet[] = []
+  for (const s of elements(workbookXml, 'sheet')) {
+    const rel = rels.find((r) => r.attrs.Id === s.attrs['r:id'])
+    if (!rel || !/\/chartsheet$/.test(rel.attrs.Type ?? '')) continue
+    const part = resolvePart('xl/workbook.xml', rel.attrs.Target), xml = await zip.file(part)?.async('string')
+    const charts = xml ? await readSheetCharts(zip, part) : []
+    // Anything drawn next to the chart would have no place in the model.
+    if (charts.length !== 1) continue
+    out.push({ name: unescapeXml(s.attrs.name), state: s.attrs.state, chart: charts[0], props: readChartSheet(xml!) })
+  }
+  return out
+}
+
+/** Replace the hidden names newer charts use for their cells by the cells. */
+export function mapNativeNames(n: NativeChart, names: ReadonlyMap<string, string>): void {
+  n.def = mapChartRefs({ ...n.def, id: '' }, (ref) => names.get(ref.replace(/^=/, '').toLowerCase()) ?? ref)
+  n.def.series = n.def.series.map((s) => ({ ...s, name: names.get(s.name?.toLowerCase() ?? '') ?? s.name }))
+  delete (n.def as { id?: string }).id
+}
+
 /** Cellar-only chart fields kept from the sidecar when a chart was edited in Excel. */
-const CELLAR_ONLY: (keyof ChartDef)[] = ['palette', 'style', 'z']
+const CELLAR_ONLY: (keyof ChartDef)[] = ['palette', 'z']
 
 /**
  * Combine native charts with sidecar charts (which carry nativeName/nativeHash when Cellar wrote

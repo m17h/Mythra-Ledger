@@ -74,7 +74,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Duplicated sheets do not copy slicers. Pivots: "merge and center labels" and custom styles are not shown.
 - Quick Analysis has no preview on hover. Consolidate cannot browse to other workbooks (wave 5A).
 - Formulas to other workbooks keep their last value (wave 5A).
-- A React "key" warning appears in the dev console when a chart is on screen.
+- Map charts are kept in files but not shown. Chart gradients show as their first colour.
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
 the identity the repo already uses, e.g.
@@ -87,6 +87,7 @@ instance and close only that one:
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/excel/make-fixture.ps1 out.xlsx` writes
   a workbook with a table, PivotTable, slicer, rich text, shapes, comments, trendline, waterfall chart...
 - `... -File scripts/excel/check.ps1 a.xlsx b.xlsx` opens files and reports errors, repairs and counts.
+- `make-charts.ps1 out.xlsx` and `check-charts.ps1 file.xlsx [-Png folder]` do the same for charts, one line per chart.
 Any change to file output must be checked this way: open a real Excel file, save it with our writer,
 and have Excel accept the result. Run one Excel script at a time, with a time limit (Start-Process +
 WaitForExit); if it hangs, stop only the EXCEL process the script started. Extend the fixture script

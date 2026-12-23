@@ -21,7 +21,9 @@ const InsertCellsDialog = lazy(() => import('./MiscDialogs').then(m => ({ defaul
 const MessageDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.MessageDialog })))
 const SizeDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.SizeDialog })))
 const UnhideSheetDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.UnhideSheetDialog })))
-const ChartDialog = lazy(() => import('../objects/ObjectDialogs').then(m => ({ default: m.ChartDialog })))
+const ChartDialog = lazy(() => import('../charts/ChartDialog').then(m => ({ default: m.ChartDialog })))
+const MoveChartDialog = lazy(() => import('../charts/ChartDialogs').then(m => ({ default: m.MoveChartDialog })))
+const ChartTemplateDialog = lazy(() => import('../charts/ChartDialogs').then(m => ({ default: m.ChartTemplateDialog })))
 const SparklineDialog = lazy(() => import('../objects/ObjectDialogs').then(m => ({ default: m.SparklineDialog })))
 const FunctionArgsDialog = lazy(() => import('../analysis/FunctionDialogs').then(m => ({ default: m.FunctionArgsDialog })))
 const InsertFunctionDialog = lazy(() => import('../analysis/FunctionDialogs').then(m => ({ default: m.InsertFunctionDialog })))
@@ -86,6 +88,8 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'pageSetup': return <PageSetupDialog tab={d.tab} />
     case 'spelling': return <SpellingDialog />
     case 'chart': return <ChartDialog sheetId={d.sheetId} chartId={d.chartId} page={d.page} />
+    case 'moveChart': return <MoveChartDialog sheetId={d.sheetId} chartId={d.chartId} />
+    case 'chartTemplate': return <ChartTemplateDialog sheetId={d.sheetId} chartId={d.chartId} />
     case 'sparklines': return <SparklineDialog sparkType={d.sparkType} />
     case 'functionArgs': return <FunctionArgsDialog name={d.name} args={d.args} replace={d.replace} />
     case 'goalSeek': return <GoalSeekDialog />
@@ -95,7 +99,7 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'forecastSheet': return <ForecastDialog />
     case 'consolidate': return <ConsolidateDialog />
     case 'dataAnalysis': return <AnalysisDialog />
-    case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} />
+    case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} chart={d.chart} />
     case 'pivot': return <PivotDialog d={d} />
     case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} showAs={d.showAs} />
     case 'createTable': return <CreateTableDialog styleName={d.styleName} />

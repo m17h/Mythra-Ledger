@@ -8,7 +8,7 @@
 .pp-content { position: absolute; overflow: hidden; }
 .pp-sheet { position: absolute; transform-origin: 0 0; }
 .pp-block { position: absolute; overflow: hidden; }
-.pp-fill, .pp-gv, .pp-gh, .pp-b, .pp-cell, .pp-img, .pp-head { position: absolute; box-sizing: border-box; }
+.pp-fill, .pp-gv, .pp-gh, .pp-b, .pp-cell, .pp-img, .pp-chart, .pp-head { position: absolute; box-sizing: border-box; }
 .pp-gv { top: 0; width: 1px; background: #a6a6a6; }
 .pp-gh { left: 0; height: 1px; background: #a6a6a6; }
 .pp-b { width: 0; height: 0; }
@@ -17,6 +17,8 @@
 .pp-cell.wrap .pp-t { display: block; width: 100%; }
 .pp-fillrow { display: flex; justify-content: space-between; width: 100%; }
 .pp-img { object-fit: fill; }
+.pp-chart svg { display: block; overflow: hidden; }
+.pp-chart svg text { white-space: pre; }
 .pp-head { display: flex; align-items: center; justify-content: center; background: #fff; border-right: 1px solid #a6a6a6; border-bottom: 1px solid #a6a6a6; font-size: 9pt; color: #000; }
 .pp-hf { position: absolute; display: flex; gap: 8px; white-space: pre-wrap; font-size: 11pt; color: #000; }
 .pp-hf > div { flex: 1 1 0; min-width: 0; overflow: hidden; }

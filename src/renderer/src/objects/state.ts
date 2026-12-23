@@ -71,8 +71,8 @@ export function installObjectSelectionTracking(): void {
   // Leave a contextual ribbon tab when its object goes away.
   useObjects.subscribe((s, prev) => {
     if (prev.selected && !s.selected) {
-      const tab = useUi.getState().ribbonTab as string
-      if (tab === 'chartDesign' || tab === 'pictureFormat') useUi.getState().set({ ribbonTab: 'insert' })
+      const tab = useUi.getState().ribbonTab
+      if (tab === 'chartDesign' || tab === 'chartFormat' || tab === 'pictureFormat') useUi.getState().set({ ribbonTab: 'insert' })
     }
   })
 }

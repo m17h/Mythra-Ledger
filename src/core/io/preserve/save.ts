@@ -9,7 +9,13 @@ import type { Sheet } from '../../model/sheet'
 import type { Workbook } from '../../model/workbook'
 import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
 import { sheetObjects } from '../../commands/objects'
-import { chartAnchorXml, chartFingerprint, chartSpaceXml, CT_CHART, CT_DRAWING } from '../chartsXml'
+import { mapChartRefs } from '../../charts/refs'
+import { chartAnchorXml, chartFingerprint, chartParts, chartSpaceXml, newChartSheet, CT_DRAWING } from '../chartsXml'
+import { chartDetails, mergeChartXml, relinkPivot } from '../chartMerge'
+import { readClassicChart } from '../chartRead'
+import { pivotSourceName } from '../chartWrite'
+import { chartSheetXml, type ChartSheetProps } from '../chartSheetXml'
+import { followPivot, pivotOfChart } from '../../charts/pivotChart'
 import { escapeXml, unescapeXml, unprefixMain } from '../ooxml'
 import { themeToXml } from '../themeXml'
 import { ruleFormulaToFile } from '../xlsx'
@@ -227,12 +233,15 @@ export class Keeper {
 
   private handlers(): Record<string, PartHandler> {
     const refs: PartHandler = (xml, _p, ctx) => {
-      if (ctx.adj.idle) return xml
+      const names = this.kept.book.chartNames
+      if (ctx.adj.idle && !names) return xml
       const root = parseEl(xml)
       let changed = false
-      walk(root, (e) => { if (local(e.name) === 'f') { const f = textOf(e), g = ctx.adj.formula(f); if (g !== f) { setText(e, g); changed = true } } })
+      walk(root, (e) => { if (local(e.name) === 'f') { const f = textOf(e), g = ctx.adj.formula(names?.[f] ?? f); if (g !== f) { setText(e, g); changed = true } } })
       return changed ? prolog(root) : xml
     }
+    const chart: PartHandler = (xml, p, ctx) => this.charts.get(`${p.name}@${ctx.sheetId}`) ?? refs(xml, p, ctx)
+    const chartsheet: PartHandler = (xml, p, ctx) => tab(this.tabs.get(ctx.sheetId) ?? xml, p, ctx)
     const slicers: PartHandler = (xml, _p, ctx) => {
       if (ctx.copy) return undefined
       if (!this.deadSlicers.size) return xml
@@ -257,12 +266,12 @@ export class Keeper {
     // The sheet shown first is always one of the model's; two selected tabs would open as a group.
     const tab: PartHandler = (xml) => xml.replace(/(<(?:[\w.-]+:)?sheetView\b[^>]*?)\s+tabSelected="[^"]*"/g, '$1')
     return {
-      chartsheet: tab,
+      chartsheet,
       dialogsheet: tab,
       xlMacrosheet: tab,
       xlIntlMacrosheet: tab,
-      chart: refs,
-      chartEx: refs,
+      chart,
+      chartEx: chart,
       slicer: slicers,
       timeline: slicers,
       slicerCache,
@@ -334,6 +343,67 @@ export class Keeper {
     }
   }
 
+  // ---- charts ---------------------------------------------------------------------------------------
+
+  /** Chart parts as they are now, by `part@sheet` (see chart()). */
+  private charts = new Map<string, string>()
+  /** Chart sheets with other settings than in the file, by sheet. */
+  private tabs = new Map<string, string>()
+
+  /**
+   * Bring the file's part of a chart up to date and have it written so. Undefined when nothing of
+   * the part fits the chart any more: it needs a new one.
+   */
+  async chart(part: string, ctx: PartContext, read: string, def: ChartDef, where: string): Promise<string | undefined> {
+    const p = this.kept.parts.get(part)
+    if (!p) return undefined
+    this.charts.delete(`${part}@${ctx.sheetId}`)
+    const raw = this.out.handlers.chart(await this.out.text(part), p, ctx)!
+    const file = { ...(JSON.parse(read) as ChartDef), id: def.id, anchor: def.anchor }
+    const was = ctx.adj.idle ? file : mapChartRefs(file, (s) => ctx.adj.formula(s))
+    const home = pivotOfChart(this.wb, def)
+    // A report laid out anew has other series; otherwise the file's own references to it are right.
+    const relaid = !!home && (!home.pivot.native || !!home.pivot.native.edited)
+    let xml: string | null = raw
+    if (relaid || chartKey(was) !== chartKey(def)) {
+      const found = readClassicChart(raw)
+      const plain = (d: ChartDef): ChartDef => ({ ...d, pivot: undefined })
+      const now = relaid ? followPivot(this.wb, def) : def
+      xml = mergeChartXml({ raw, was: plain(was), now: plain(now), write: (d) => chartSpaceXml(this.wb, ctx.sheetId, d), axisIds: found?.axisIds ?? {}, series: found?.series ?? [] })
+    }
+    const lost = chartDetails(raw)
+    if (xml === null) {
+      if (lost.length) this.lose('chart', `Details of charts you changed to another type here: ${lost.join(', ')}`, where)
+      return undefined
+    }
+    if (lost.includes('3-D view') && !chartDetails(xml).includes('3-D view')) this.lose('chart', 'The 3-D view of charts you changed to another type here', where)
+    const buttons = def.pivot && (def.pivot.buttons !== false) !== (was.pivot?.buttons !== false) ? def.pivot.buttons !== false : undefined
+    xml = relinkPivot(xml, home ? { name: pivotSourceName(home.sheet.name, home.pivot.name), buttons } : def.pivot ? undefined : null)
+    this.charts.set(`${part}@${ctx.sheetId}`, xml)
+    return xml
+  }
+
+  /**
+   * The part of a chart sheet, for the workbook's relationships. The file's own while there is one,
+   * with the chart as it is now.
+   */
+  async chartSheet(sheet: Sheet, target: string, chartNumber: () => number, drawing: () => string): Promise<string> {
+    const def = sheet.props.charts[0], origin = this.history.origin(sheet.id)
+    const f = this.kept.book.foreign.find((x) => x.model?.id === origin.id), ctx: PartContext = { sheetId: sheet.id, adj: this.history.adjuster(sheet.id), copy: origin.copy }
+    if (f?.model && (await this.chart(f.model.part, ctx, f.model.was, def, sheet.name)) !== undefined) {
+      const was = JSON.parse(f.model.props) as ChartSheetProps, now: ChartSheetProps = { tabColor: sheet.props.tabColor, print: sheet.props.print }
+      if (JSON.stringify(now) !== f.model.props) {
+        const raw = parseEl(unprefixMain(await this.out.text(f.rel.part!)))
+        const own = (p: ChartSheetProps) => { const el = parseEl(chartSheetXml(p, 'x')); el.kids = elementsOf(el).filter((k) => !['sheetViews', 'drawing'].includes(local(k.name))); return el }
+        this.tabs.set(sheet.id, prolog(merge3(raw, own(was), own(now), { order: { chartsheet: CHARTSHEET_ORDER } })))
+      }
+      const name = await this.out.part(f.rel, ctx)
+      if (name) return name
+    }
+    for (const c of newChartSheet(this.wb, sheet, target, chartNumber(), drawing())) this.out.add(c.name, c.data, c.type)
+    return target
+  }
+
   // ---- workbook -----------------------------------------------------------------------------------
 
   /** sheetId attribute of a model sheet (stable: slicers, custom views and macros refer to it). */
@@ -344,7 +414,7 @@ export class Keeper {
   private ids(): Map<string, number> {
     if (this.idCache) return this.idCache
     const out = new Map<string, number>()
-    const used = new Set(this.kept.book.foreign.map((f) => Number(f.sheetId)))
+    const used = new Set(this.kept.book.foreign.filter((f) => !f.model).map((f) => Number(f.sheetId)))
     for (const s of this.wb.sheets) { const n = Number(this.kept.book.sheetIds[s.id]); if (n > 0 && !used.has(n)) { out.set(s.id, n); used.add(n) } }
     let next = Math.max(0, ...used)
     for (const s of this.wb.sheets) if (!out.has(s.id)) out.set(s.id, ++next)
@@ -375,6 +445,7 @@ export class Keeper {
     const names = new Set(this.wb.sheets.map((s) => s.name.toLowerCase()))
     const foreign = async (after: string | undefined) => {
       for (const f of book.foreign) {
+        if (f.model) continue // one of the model's sheets
         // Behind the sheet it stood behind, or the nearest one before that which is still there.
         let at = this.kept.order.findIndex((o) => o.id === f.after)
         while (at >= 0 && !this.wb.getSheet(this.kept.order[at].id)) at--
@@ -833,7 +904,7 @@ export class SheetKeeper {
    * The sheet's drawing with everything in one stacking order: the model's charts and pictures plus
    * the objects it does not know. `pictures.write` stores a bitmap and returns its part name.
    */
-  async drawing(part: string, pictures: { writable(im: ImageDef): boolean; write(im: ImageDef): string; anchor(im: ImageDef, id: number, rel: string): string }, chartPart: () => string): Promise<Map<string, { nativeName: string; nativeHash: string }> | null> {
+  async drawing(part: string, pictures: { writable(im: ImageDef): boolean; write(im: ImageDef): string; anchor(im: ImageDef, id: number, rel: string): string }, chartNumber: () => number): Promise<Map<string, { nativeName: string; nativeHash: string }> | null> {
     const d = this.raw?.drawing ?? { root: {} as Record<string, string>, anchors: [] as PreservedAnchor[], rels: [] as PreservedRel[] }, { wb } = this.k
     const rels: OutRel[] = [], ids = new Map<string, string>(), charts = new Map<string, { nativeName: string; nativeHash: string }>()
     const prefixes = new Set(['r', ...Object.entries(d.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
@@ -900,27 +971,27 @@ export class SheetKeeper {
       else items.push({ z, own: 1, make: async () => {
         const def = o.obj as ChartDef
         if (e?.kind === 'chart' && e.xml) {
-          if (chartKey(this.movedChart(JSON.parse(e.was) as ChartDef)) === chartKey(def)) {
-            const el = parseEl(e.xml)
+          const rel = d.rels.find((r) => r.id === e.rel)
+          const xml = rel?.part && await this.k.chart(rel.part, this.ctx, e.was, def, this.sheet.name)
+          if (xml) {
+            const el = parseEl(e.xml), props = findName(el)
+            if (props) for (const [a, v] of [['descr', def.alt], ['title', def.altTitle]] as const) if ((attr(props, a) ?? '') !== (v ?? '')) setAttr(props, a, v || undefined)
             this.moveAnchor(el)
             if (JSON.stringify(this.movedAnchor(JSON.parse(e.anchor) as ChartDef['anchor'])) !== JSON.stringify(def.anchor)) placeAnchor(el, def.anchor)
-            const rel = d.rels.find((r) => r.id === e.rel)
-            if (rel?.part && (await linkAll(el))) {
-              const xml = this.k.out.handlers.chart(await this.k.out.text(rel.part), this.k.kept.parts.get(rel.part)!, this.ctx)!
+            if (await linkAll(el)) {
               charts.set(def.id, { nativeName: attr(findName(el), 'name') ?? '', nativeHash: chartFingerprint(xml) })
               return serialize(el)
             }
-          } else this.k.lose('chart', `Details of charts you changed here: ${e.details.join(', ')}`, this.sheet.name)
+          }
         }
-        const target = chartPart(), n = Number(/(\d+)\.xml$/.exec(target)?.[1])
-        const xml = chartSpaceXml(wb, this.sheet.id, def)
-        this.k.out.add(target, xml, CT_CHART)
+        const n = chartNumber(), made = chartParts(wb, this.sheet.id, def, n)
+        for (const p of made.parts) this.k.out.add(p.name, p.data, p.type)
         const rid = `rIdCellarChart${n}`
-        rels.push({ id: rid, type: REL.chart, target: `../charts/${target.split('/').pop()}` })
+        rels.push({ id: rid, type: made.rel, target: made.target })
         let name = `Chart ${n}`
         for (let j = n + 1; usedNames.has(name); j++) name = `Chart ${j}`
         usedNames.add(name)
-        charts.set(def.id, { nativeName: name, nativeHash: chartFingerprint(xml) })
+        charts.set(def.id, { nativeName: name, nativeHash: chartFingerprint(made.xml) })
         return chartAnchorXml(def, freeId(1000 + n), name, rid)
       } })
     }
@@ -951,12 +1022,6 @@ export class SheetKeeper {
     if (this.adj.idle) return a
     const pt = (p: ChartDef['anchor']['from'], end: boolean) => ({ ...p, row: this.adj.line('row', p.row, end), col: this.adj.line('col', p.col, end) })
     return { from: pt(a.from, false), to: pt(a.to, true) }
-  }
-  /** The definition a chart has when only its cells moved (same rules as adjustAllFormulas). */
-  private movedChart(def: ChartDef): ChartDef {
-    if (this.adj.idle) return def
-    const f = (s: string) => this.adj.formula(s)
-    return { ...def, series: def.series.map((s) => ({ ...s, values: f(s.values), categories: s.categories && f(s.categories), xValues: s.xValues && f(s.xValues), sizes: s.sizes && f(s.sizes), ...(s.name && /!\$?[A-Z]{1,3}\$?\d+$/i.test(s.name) ? { name: f(s.name) } : {}) })) }
   }
 
   // ---- notes and legacy drawing -------------------------------------------------------------------------
@@ -1063,6 +1128,7 @@ export class SheetKeeper {
   }
 }
 
+const CHARTSHEET_ORDER = ['sheetPr', 'sheetViews', 'sheetProtection', 'customSheetViews', 'pageMargins', 'pageSetup', 'headerFooter', 'drawing', 'legacyDrawing', 'legacyDrawingHF', 'drawingHF', 'picture', 'webPublishItems', 'extLst']
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 const startTag = (attrs: Record<string, string>) => `<worksheet${attrText(attrs)}>`
 

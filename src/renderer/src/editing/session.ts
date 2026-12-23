@@ -36,6 +36,7 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
   // Read-only while a workbook is still opening: hint instead of starting an edit.
   if (blockIfLoading()) return false
   const sheet = activeSheet()
+  if (sheet.props.chartSheet) return false
   let { row, col } = doc.selection.active
   const m = sheet.mergeAt(row, col)
   if (m) ({ row, col } = m.start)

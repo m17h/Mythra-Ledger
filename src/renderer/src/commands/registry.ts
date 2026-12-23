@@ -30,8 +30,12 @@ export function allCommands(): CommandDef[] {
   return [...registry.values()]
 }
 
+let gate: ((id: string) => boolean) | null = null
+/** Commands the active sheet cannot take (a chart sheet has no cells) are off everywhere. */
+export function setCommandGate(fn: ((id: string) => boolean) | null): void { gate = fn }
+
 export function isEnabled(id: string): boolean {
-  if (isQuitPending()) return false
+  if (isQuitPending() || (gate && !gate(id))) return false
   const c = registry.get(id)
   if (!c) return false
   // While a workbook streams in, only commands that cannot change it stay enabled.
@@ -52,7 +56,7 @@ export function run(id: string, arg?: unknown): boolean {
     return false
   }
   if (isDocumentLoading() && !commandAllowedWhileLoading(id)) { blockIfLoading(); return false }
-  if (c.enabled && !c.enabled()) return false
+  if ((gate && !gate(id)) || (c.enabled && !c.enabled())) return false
   try {
     const r = c.run(arg)
     if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch((err) => reportError(id, err))

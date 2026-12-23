@@ -42,7 +42,7 @@ function Body({ m, closing }: { m: PivotMenuState; closing: boolean }): React.JS
   const f = hit?.pivot[m.area][which] as (PivotAxisField & PivotFilterField) | undefined
   if (!hit || !f) return null
   const left = Math.max(4, Math.min(m.x, window.innerWidth - 270))
-  const top = Math.max(4, Math.min(m.y, window.innerHeight - 440))
+  const top = Math.max(4, Math.min(m.y, window.innerHeight - 500))
   return (
     <div className="filter-menu pv-menu" ref={ref} style={{ left, top }} role="dialog" aria-label={`${f.name ?? f.field}`} data-motion="pop" data-state={motionState(closing)} inert={closing}
       onKeyDown={(e) => {

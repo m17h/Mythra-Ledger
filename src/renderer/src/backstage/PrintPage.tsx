@@ -11,10 +11,11 @@ import { isFitToPage } from '@core/print/pagination'
 import type { PrintSettings } from '@core/model/types'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
-import { jobPage, pageRanges, rangeCount, renderPage, type PrintJobOptions } from '../print/printRender'
-import { hydrationKey, useHydrated } from '../host/useDocValue'
+import { selectedObject } from '../objects/state'
+import { jobPage, pageRanges, printOf, rangeCount, renderPage, type PrintJobOptions } from '../print/printRender'
+import { hydrationKey, useDocValue, useHydrated } from '../host/useDocValue'
 import { nextPrintOptions, rememberedPrintOptions } from '../print/printOptions'
-import { currentJob, exportPdf, printJob, renderContext } from '../print/printJob'
+import { chartsOf, currentJob, exportPdf, printJob, renderContext } from '../print/printJob'
 import '../styles/features.css'
 
 
@@ -44,7 +45,7 @@ export function PrintPage(): React.JSX.Element {
   const stage = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState({ w: 600, h: 700 })
   const sheet = wb.getSheet(sheetId) ?? wb.sheets[0]
-  const print = sheet.props.print
+  const print = printOf(sheet), chartPage = !!sheet.props.chartSheet, [chosen] = useState(() => selectedObject()?.kind === 'chart')
 
   const update = (patch: Partial<typeof opts>) => setOpts((o) => nextPrintOptions(o, patch))
   const job = useMemo(() => currentJob({ what: opts.what, ignorePrintArea: opts.ignorePrintArea }), [wb, version, sheetId, selection, opts.what, opts.ignorePrintArea]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -57,7 +58,8 @@ export function PrintPage(): React.JSX.Element {
   // DocumentHost: the previewed page's cells are hydrated first (they may be far off screen).
   const previewRanges = useMemo(() => (current ? pageRanges(current) : []), [current])
   const hydrated = useHydrated(wb, current?.sheet.id, previewRanges, hydrationKey(wb, current?.sheet.id, previewRanges, version))
-  const html = useMemo(() => (current && hydrated ? renderPage(current, renderContext(job.total)) : ''), [current, job.total, version, hydrated]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { value: charts, pending } = useDocValue(() => (current ? chartsOf(current) : undefined), [current, version], undefined)
+  const html = useMemo(() => (current && hydrated && !pending ? renderPage(current, { ...renderContext(job.total), charts }) : ''), [current, job.total, version, hydrated, charts, pending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => {
     const el = stage.current
@@ -97,7 +99,7 @@ export function PrintPage(): React.JSX.Element {
             <select value={opts.what} onChange={(e) => { update({ what: e.target.value as PrintJobOptions['what'] }); setPage(0) }}>
               <option value="active">Print Active Sheets</option>
               <option value="workbook">Print Entire Workbook</option>
-              <option value="selection">Print Selection</option>
+              <option value="selection">{chosen && !chartPage ? 'Print Selected Chart' : 'Print Selection'}</option>
             </select>
           </label>
           <label className="print-check"><input type="checkbox" checked={!!opts.ignorePrintArea} disabled={opts.what === 'selection'} onChange={(e) => update({ ignorePrintArea: e.target.checked })} /> Ignore Print Area</label>
@@ -109,7 +111,7 @@ export function PrintPage(): React.JSX.Element {
             </div>
           </div>
           <label className="print-field"><span>Orientation</span>
-            <select value={print?.orientation ?? 'portrait'} onChange={(e) => set({ orientation: e.target.value === 'landscape' ? 'landscape' : undefined })}>
+            <select value={print?.orientation ?? 'portrait'} onChange={(e) => set({ orientation: e.target.value === 'landscape' ? 'landscape' : chartPage ? 'portrait' : undefined })}>
               <option value="portrait">Portrait Orientation</option>
               <option value="landscape">Landscape Orientation</option>
             </select>
@@ -130,7 +132,7 @@ export function PrintPage(): React.JSX.Element {
             </select>
           </label>
           <label className="print-field"><span>Scaling</span>
-            <select value={scaling} title={SCALING.find((s) => s[0] === scaling)?.[2]} onChange={(e) => {
+            <select value={chartPage ? 'none' : scaling} disabled={chartPage} title={SCALING.find((s) => s[0] === scaling)?.[2]} onChange={(e) => {
               const v = e.target.value as Scaling
               if (v === 'none') set({ scale: undefined, fitToWidth: undefined, fitToHeight: undefined })
               else if (v === 'sheet') set({ scale: undefined, fitToWidth: 1, fitToHeight: 1 })

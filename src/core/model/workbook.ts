@@ -164,6 +164,8 @@ export function newId(prefix = 'id'): string {
  */
 export const commitHooks: ((wb: Workbook, cs: ChangeSet) => void)[] = []
 
+export const CHART_SHEET_HAS_NO_CELLS = 'This sheet only holds a chart and has no cells. Choose a worksheet.'
+
 /**
  * The single source of truth for a document.
  *
@@ -309,6 +311,13 @@ export class Workbook {
   private sheetOrThrow(id: string): Sheet {
     const s = this.getSheet(id)
     if (!s) throw new Error(`Unknown sheet id ${id}`)
+    return s
+  }
+
+  /** The sheet, for a change to its cells or lines: chart sheets have none. */
+  private cellSheet(id: string): Sheet {
+    const s = this.sheetOrThrow(id)
+    if (s.props.chartSheet) throw new Error(CHART_SHEET_HAS_NO_CELLS)
     return s
   }
 
@@ -529,7 +538,7 @@ export class Workbook {
 
   /** Set (or clear with `undefined`) a cell's user data. */
   setCell(sheetId: string, row: number, col: number, data: CellData | undefined): void {
-    const sheet = this.sheetOrThrow(sheetId)
+    const sheet = this.cellSheet(sheetId)
     checkCell(row, col)
     const key = cellKey(row, col)
     // peek: comparing (or a no-op write) never turns a typed cell into an object
@@ -945,7 +954,7 @@ export class Workbook {
     value: V | undefined,
     kind: 'layout' | 'cell'
   ): void {
-    const map = pick(this.sheetOrThrow(sheetId))
+    const map = pick(this.cellSheet(sheetId))
     const before = map.get(key)
     if (before === value) return
     const write = (v: V | undefined) => (v === undefined ? map.delete(key) : map.set(key, v))
@@ -958,7 +967,7 @@ export class Workbook {
   }
 
   private setSetEntry(sheetId: string, pick: (s: Sheet) => Set<number>, key: number, present: boolean): void {
-    const set = pick(this.sheetOrThrow(sheetId))
+    const set = pick(this.cellSheet(sheetId))
     if (set.has(key) === present) return
     const write = (p: boolean) => (p ? set.add(key) : set.delete(key))
     this.record({ redo: () => write(present), undo: () => write(!present), mark: (cs) => cs.layout.add(sheetId) })
@@ -1064,7 +1073,7 @@ export class Workbook {
    * Does NOT rewrite formulas, merges, CF etc. — `commands.insertRows` does that.
    */
   insertBand(sheetId: string, axis: 'row' | 'col', at: number, count: number): StructuralChange | undefined {
-    const sheet = this.sheetOrThrow(sheetId)
+    const sheet = this.cellSheet(sheetId)
     const order = sheet.order(axis)
     checkBand(axis, at, count, order.length)
     count = Math.min(count, order.length - at)
@@ -1097,7 +1106,7 @@ export class Workbook {
    * the undo entry (released when the entry is dropped), and comes back unchanged on undo.
    */
   deleteBand(sheetId: string, axis: 'row' | 'col', at: number, count: number): StructuralChange | undefined {
-    const sheet = this.sheetOrThrow(sheetId)
+    const sheet = this.cellSheet(sheetId)
     const order = sheet.order(axis)
     checkBand(axis, at, count, order.length)
     count = Math.min(count, order.length - at)
@@ -1132,7 +1141,7 @@ export class Workbook {
    * throws an IdSpaceError, before anything changes. Commands call this before their transaction.
    */
   reserveIds(sheetId: string, axis: 'row' | 'col', count: number): void {
-    const sheet = this.sheetOrThrow(sheetId)
+    const sheet = this.cellSheet(sheetId)
     if (sheet.order(axis).canAllocate(count)) return
     if (!this.current && !this.canUndo && !this.canRedo) {
       this.compactIds()

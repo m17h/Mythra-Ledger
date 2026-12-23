@@ -58,7 +58,25 @@ const refDuplicateSheet: typeof liveCmd.duplicateSheet = (wb, sheetId, opts) => 
     if (c.styleId) cells.set(k, { value: null, styleId: c.styleId })
     else cells.delete(k)
   }
-  return (refCmd as unknown as typeof liveCmd).duplicateSheet(wb, sheetId, opts)
+  return wb.transact('Duplicate sheet', () => {
+    const copy = (refCmd as unknown as typeof liveCmd).duplicateSheet(wb, sheetId, opts)
+    repointCharts(wb, wb.getSheet(sheetId)!.name, copy)
+    return copy
+  }, opts?.origin ?? 'user')
+}
+
+/**
+ * v1 bug, corrected in the live core: the charts of a duplicated sheet kept plotting the ORIGINAL
+ * sheet's cells; in Excel they plot the copy's. Written apart from the live code (plain text), so
+ * both cores must still agree exactly.
+ */
+function repointCharts(wb: Parameters<typeof liveCmd.duplicateSheet>[0], from: string, copy: ReturnType<typeof liveCmd.duplicateSheet>): void {
+  if (!copy.props.charts.length) return
+  const heads = [`'${from.replace(/'/g, "''")}'!`, ...(/^[A-Za-z_][\w.]*$/.test(from) ? [`${from}!`] : [])]
+  const to = `'${copy.name.replace(/'/g, "''")}'!`
+  const move = (f: string | undefined) => { const h = f?.endsWith('#REF!') ? undefined : heads.find((x) => f?.startsWith(x)); return h ? to + f!.slice(h.length) : f }
+  const next = copy.props.charts.map((c) => ({ ...c, series: c.series.map((s) => { const o = { ...s } as Record<string, unknown>; for (const k of ['name', 'values', 'categories', 'xValues', 'sizes']) if (typeof o[k] === 'string') o[k] = move(o[k] as string); return o as unknown as typeof s }) }))
+  if (JSON.stringify(next) !== JSON.stringify(copy.props.charts)) wb.setSheetProp(copy.id, 'charts', next)
 }
 
 export const REF: Impl = {

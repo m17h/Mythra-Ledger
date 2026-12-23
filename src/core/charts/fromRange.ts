@@ -9,6 +9,7 @@ import type { Sheet } from '../model/sheet'
 import type { CellValue, ChartDef, ChartSeries, ChartType } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { isDateFormat } from '../commands/fill'
+import { ONE_SERIES, typeDefaults } from './variants'
 
 export interface SeriesLayout {
   /** true = each column is a series (Excel "Series in Columns"). */
@@ -17,6 +18,8 @@ export interface SeriesLayout {
   headerRow: boolean
   /** First column holds category labels (when byColumns) / series names (when by rows). */
   labelCol: boolean
+  /** Number of label columns when there are several (levels of categories); only with byColumns. */
+  labelCols?: number
 }
 
 const isText = (v: CellValue | undefined) => typeof v === 'string' && v !== ''
@@ -37,6 +40,16 @@ export function guessLayout(sheet: Sheet, r: RangeAddress): SeriesLayout {
   }
   const dataRows = rows - (headerRow ? 1 : 0)
   const dataCols = cols - (labelCol ? 1 : 0)
+  // More columns of text beside the first: levels of the categories.
+  const bodyRow = r.start.row + (headerRow ? 1 : 0), last = Math.min(r.end.row, bodyRow + 999)
+  let labels = 1
+  if (labelCol) for (let c = r.start.col + 1; c < r.end.col; c++) {
+    let text = false, other = false
+    for (let row = bodyRow; row <= last && !other; row++) { const x = v(row, c); if (isText(x)) text = true; else if (!isBlank(x)) other = true }
+    if (!text || other) break
+    labels++
+  }
+  if (labels > 1 && dataRows >= cols - labels) return { byColumns: true, headerRow, labelCol, labelCols: labels }
   return { byColumns: dataRows >= dataCols, headerRow, labelCol }
 }
 
@@ -49,8 +62,9 @@ function ref(sheetName: string, r: RangeAddress): string {
 /** Series definitions for a block. Scatter/bubble use the first data column/row as X values. */
 export function seriesFromRange(sheet: Sheet, r: RangeAddress, type: ChartType, layout: SeriesLayout = guessLayout(sheet, r)): ChartSeries[] {
   const { byColumns, headerRow, labelCol } = layout
+  const labels = byColumns && labelCol ? Math.min(layout.labelCols ?? 1, r.end.col - r.start.col) : 1
   // Normalize to "lines" (series) and "points" along the other axis.
-  const lineStart = byColumns ? r.start.col + (labelCol ? 1 : 0) : r.start.row + (headerRow ? 1 : 0)
+  const lineStart = byColumns ? r.start.col + (labelCol ? labels : 0) : r.start.row + (headerRow ? 1 : 0)
   const lineEnd = byColumns ? r.end.col : r.end.row
   const ptStart = byColumns ? r.start.row + (headerRow ? 1 : 0) : r.start.col + (labelCol ? 1 : 0)
   const ptEnd = byColumns ? r.end.row : r.end.col
@@ -63,7 +77,7 @@ export function seriesFromRange(sheet: Sheet, r: RangeAddress, type: ChartType, 
   }
   const hasCats = byColumns ? labelCol : headerRow
   const categories = hasCats
-    ? ref(sheet.name, byColumns ? { start: { row: ptStart, col: r.start.col }, end: { row: ptEnd, col: r.start.col } } : { start: { row: r.start.row, col: ptStart }, end: { row: r.start.row, col: ptEnd } })
+    ? ref(sheet.name, byColumns ? { start: { row: ptStart, col: r.start.col }, end: { row: ptEnd, col: r.start.col + labels - 1 } } : { start: { row: r.start.row, col: ptStart }, end: { row: r.start.row, col: ptEnd } })
     : undefined
   const xy = type === 'scatter' || type === 'bubble'
   const out: ChartSeries[] = []
@@ -128,8 +142,9 @@ export function chartFromRange(wb: Workbook, sheet: Sheet, r: RangeAddress, type
   const t = type ?? recommendType(wb, sheet, r)
   const layout = { ...guessLayout(sheet, r), ...opts }
   const plotType: ChartType = t === 'combo' ? 'column' : t
-  const series = seriesFromRange(sheet, r, plotType, layout)
-  const def: Omit<ChartDef, 'id' | 'anchor'> = { type: t, series }
+  let series = seriesFromRange(sheet, r, plotType, layout)
+  if (ONE_SERIES.has(t)) series = series.slice(0, 1)
+  const def: Omit<ChartDef, 'id' | 'anchor'> = { type: t, series, ...typeDefaults(t, series) }
   if (t === 'combo' && series.length > 1) series.forEach((s, i) => (s.chartType = i === series.length - 1 ? 'line' : 'column'))
   return def
 }

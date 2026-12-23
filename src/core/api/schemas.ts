@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { auditRegistry, filterColumns, sortKeys } from './auditSchemas'
 import { borderSchema, color, edge, fillSchema, fontSchema, formatRegistry } from './formatSchemas'
+import { chartRegistry } from './chartSchemas'
 import { pivotRegistry } from './pivotSchemas'
 import { expandTables, tableRegistry } from './tableSchemas'
 import { whatifRegistry } from './whatifSchemas'
@@ -47,7 +48,6 @@ const registry = {
   ...auditRegistry,
   ...whatifRegistry,
   ...formatRegistry(styleSchema),
-  chart: { description: 'Add/update/list/remove chart definitions. data:{type:column|bar|line|area|pie|doughnut|scatter|bubble|radar|stock|combo,title?,series:[{name?,values:"Sheet1!B2:B10",categories?}],anchor:{from:{row,col},to:{row,col}},legend?,...}. Anchor indices zero-based.', schema: z.object({ sheet, action: op, id: z.string().optional(), data: record.optional() }) },
   comment: { description: 'Set/remove a comment on range top-left (omit text to remove).', schema: z.object({ sheet, range, text: z.string().optional(), author: z.string().optional() }) },
   hyperlink: { description: 'Set/remove hyperlink on range top-left. target is https/mailto URL or #Sheet!A1; omit to remove.', schema: z.object({ sheet, range, target: z.string().optional(), tooltip: z.string().optional() }) },
   evaluate_formula: { description: 'Evaluate a scratch formula without writing any cell. at defaults to active cell.', schema: z.object({ sheet, formula: z.string(), at: z.string().optional() }) },
@@ -55,7 +55,7 @@ const registry = {
   undo: { description: 'Undo only if the top undo step belongs to a Mythra Ledger Claude tool; never silently undoes the user\'s later edits.', schema: z.object({}) },
   redo: { description: 'Redo only if the top redo step belongs to a Mythra Ledger Claude tool.', schema: z.object({}) },
   create_new_workbook: { description: 'Replace an EMPTY or SAVED workbook only. Unsaved nonempty workbooks must be saved by user first. confirmed must be true after asking user.', schema: z.object({ confirmed: z.literal(true) }) },
-  ...pivotRegistry,
+  ...pivotRegistry, ...chartRegistry,
   apply_operations: { description: 'Execute up to 50 mutating Mythra Ledger operations atomically in ONE undo step. No nested batches, undo/redo, selection/sheet activation, reads, recalculate or new workbook.', schema: z.object({ operations: z.array(z.object({ tool: z.string(), args: record })).min(1).max(50) }) }
 }
 export const toolRegistry = registry

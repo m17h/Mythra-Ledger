@@ -32,8 +32,8 @@ export type PreservedAnchor =
   | { kind: 'opaque'; z: number; xml: string; label: string }
   /** A picture the model has (`id` = ImageDef.id). `embed` is the relationship of its bitmap. */
   | { kind: 'image'; z: number; xml: string; id: string; embed: string; was: string }
-  /** A chart the model has (`id` = ChartDef.id). `was` is the definition read from `part`. */
-  | { kind: 'chart'; z: number; xml: string; id: string; rel: string; was: string; anchor: string; details: string[] }
+  /** A chart the model has (`id` = ChartDef.id). `was` is the definition read from its part. */
+  | { kind: 'chart'; z: number; xml: string; id: string; rel: string; was: string; anchor: string }
 
 export interface PreservedNote {
   row: number
@@ -67,7 +67,7 @@ export interface PreservedSheet {
   notes: PreservedNote[]
 }
 
-/** A chart / dialog / macro sheet: a tab the model has no sheet for. */
+/** A chart / dialog / macro sheet: a tab that is no worksheet. */
 export interface PreservedForeignSheet {
   name: string
   state?: string
@@ -75,6 +75,8 @@ export interface PreservedForeignSheet {
   rel: PreservedRel
   /** Model sheet it stood behind (undefined: it was first). */
   after?: string
+  /** A chart sheet the model has: its id there, the chart part and what was read from the two. */
+  model?: { id: string; part: string; was: string; props: string }
 }
 
 export interface PreservedBook {
@@ -88,6 +90,8 @@ export interface PreservedBook {
   activeSheet?: string
   /** Attributes of defined names the model has no field for (hidden, function, …) by `scope|name`. */
   nameAttrs: Record<string, Record<string, string>>
+  /** Hidden names newer charts refer to their cells by (they are written directly instead). */
+  chartNames?: Record<string, string>
   /** Built-in names other than print area / titles: [name, scope sheet id, formula, attributes]. */
   builtinNames: { name: string; scope?: string; formula: string; attrs: Record<string, string> }[]
 }

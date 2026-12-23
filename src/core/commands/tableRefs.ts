@@ -4,6 +4,7 @@ import { tableAt } from '../model/tables'
 import type { CellData, TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
+import { mapChartRefs } from '../charts/refs'
 import { formatStructured, mapStructured, structuredToA1 } from '../engine/structured'
 import type { StructSpec } from '../engine/parser'
 
@@ -47,16 +48,7 @@ export function rewriteFormulas(wb: Workbook, maybe: (formula: string) => boolea
       const here = { ...at, row: dv.ranges[0]?.start.row ?? null, col: dv.ranges[0]?.start.col ?? null }
       return { ...dv, formulas: dv.formulas.map((f) => (dv.type === 'list' && !f.trimStart().startsWith('=') ? f : run(f, here))) }
     }))
-    set('charts', p.charts.map((ch) => ({
-      ...ch,
-      series: ch.series.map((s) => ({
-        ...s,
-        values: run(s.values, at),
-        ...(s.categories ? { categories: run(s.categories, at) } : {}),
-        ...(s.xValues ? { xValues: run(s.xValues, at) } : {}),
-        ...(s.sizes ? { sizes: run(s.sizes, at) } : {})
-      }))
-    })))
+    set('charts', p.charts.map((ch) => mapChartRefs(ch, (f) => run(f, at))))
     if (p.sparklines) set('sparklines', p.sparklines.map((g) => ({ ...g, sparklines: g.sparklines.map((s) => ({ ...s, source: run(s.source, at) })) })))
     if (p.tables.some((t) => t.columns.some((c) => c.calculatedFormula !== undefined || c.totalsFormula !== undefined))) {
       const next = p.tables.map((t) => ({

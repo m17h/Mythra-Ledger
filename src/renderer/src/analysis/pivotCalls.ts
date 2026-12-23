@@ -12,6 +12,9 @@ import { docCall, type Maybe } from '../host/route'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { keepValueRefs } from './logic'
+import { pivotOfChart } from '@core/charts/pivotChart'
+import type { ChartDef } from '@core/model/types'
+import { selectedObject, useObjects } from '../objects/state'
 
 export interface PivotHit {
   sheetId: string
@@ -24,8 +27,28 @@ function ctx() {
   return { wb: doc.workbook, sheet, sheetId: sheet.id, sel: doc.selection }
 }
 
+/** The PivotTable of the selected PivotChart. */
+export function selectedChartPivot(): PivotHit | null {
+  const s = selectedObject(), chart = s?.kind === 'chart' ? (s.obj as ChartDef) : null
+  if (!chart?.pivot) return null
+  const hit = pivotOfChart(ctx().wb, chart)
+  return hit && { sheetId: hit.sheet.id, pivot: hit.pivot }
+}
+
+/** The pivot of the selected PivotChart, or the one under the active cell, if any. */
+export const activePivot = (): PivotHit | null => selectedChartPivot() ?? cellPivot()
+
+export function useActivePivot(): PivotHit | null {
+  useDoc((s) => s.workbook)
+  useDoc((s) => s.activeSheetId)
+  useDoc((s) => s.selection)
+  useDoc((s) => s.version)
+  useObjects((s) => s.selected)
+  return activePivot()
+}
+
 /** The pivot under the active cell, if any. */
-export function activePivot(): PivotHit | null {
+export function cellPivot(): PivotHit | null {
   const { wb, sheetId, sel } = ctx()
   const p = cmd.pivotAt(wb, sheetId, sel.active.row, sel.active.col)
   return p ? { sheetId, pivot: p } : null
