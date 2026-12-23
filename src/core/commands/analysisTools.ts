@@ -413,11 +413,13 @@ const TOOLS: Record<AnalysisTool, Tool> = {
     const m = regression(y.values, x.map((s) => s.values), r.constantZero)
     if (m.dfReg < 1) throw new Error('Input X Range: the X values are all the same.')
     const total = m.ssReg + m.ssRes, r2 = total === 0 ? 1 : m.ssReg / total, ms = m.ssRes / m.dfRes, df = N - (r.constantZero ? 0 : 1), f = m.ssReg / m.dfReg / ms
+    // Without a constant the ToolPak still counts one for these two numbers. Statistically doubtful, but the report is Excel's.
+    const adjusted = r.constantZero ? (r2 * (N - 1) - m.dfReg) / m.dfRes : 1 - ((1 - r2) * df) / m.dfRes, pF = fTail(f, m.dfReg, m.dfRes - (r.constantZero ? 1 : 0))
     b.title(0, 0, 'SUMMARY OUTPUT').put(2, 0, 'Regression Statistics', { ...HEAD, alignment: { horizontal: 'centerContinuous' } }).put(2, 1, null, { ...HEAD, alignment: { horizontal: 'centerContinuous' } })
-    ;([['Multiple R', Math.sqrt(Math.max(0, r2))], ['R Square', r2], ['Adjusted R Square', n(1 - ((1 - r2) * df) / m.dfRes)], ['Standard Error', n(Math.sqrt(ms))], ['Observations', N]] as [string, CellValue][]).forEach((l, i) => b.row(3 + i, 0, l))
+    ;([['Multiple R', Math.sqrt(Math.max(0, r2))], ['R Square', r2], ['Adjusted R Square', n(adjusted)], ['Standard Error', n(Math.sqrt(ms))], ['Observations', N]] as [string, CellValue][]).forEach((l, i) => b.row(3 + i, 0, l))
     b.end(7, 0, 2)
     b.title(9, 0, 'ANOVA').head(10, 0, [null, 'df', 'SS', 'MS', 'F', 'Significance F'])
-    b.row(11, 0, ['Regression', m.dfReg, m.ssReg, m.ssReg / m.dfReg, n(f, NUM), n(fTail(f, m.dfReg, m.dfRes), NUM)]).row(12, 0, ['Residual', m.dfRes, m.ssRes, n(ms, NUM)]).row(13, 0, ['Total', df, total]).end(13, 0, 6)
+    b.row(11, 0, ['Regression', m.dfReg, m.ssReg, m.ssReg / m.dfReg, n(f, NUM), n(pF, NUM)]).row(12, 0, ['Residual', m.dfRes, m.ssRes, n(ms, NUM)]).row(13, 0, ['Total', df, total]).end(13, 0, 6)
     b.head(15, 0, [null, 'Coefficients', 'Standard Error', 't Stat', 'P-value', 'Lower 95%', 'Upper 95%', `Lower ${level.toFixed(1)}%`, `Upper ${level.toFixed(1)}%`])
     const t95 = tCrit(0.025, m.dfRes), tOwn = tCrit((1 - level / 100) / 2, m.dfRes)
     ;['Intercept', ...x.map((s) => s.name)].forEach((name, i) => {

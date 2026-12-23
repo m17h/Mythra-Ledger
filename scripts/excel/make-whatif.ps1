@@ -104,12 +104,9 @@ try {
   Step 'Anova2' { [void]$xl.Run('ATPVBAEN.XLAM!Anova2', $a.Range('E1:G7'), (At 20 21), 2, 0.05) }
   Step 'Anova3' { [void]$xl.Run('ATPVBAEN.XLAM!Anova3', $a.Range('E1:G7'), (At 60 21), $true, 0.05) }
   Step 'Histogram' { [void]$xl.Run('ATPVBAEN.XLAM!Histogram', $a.Range('A1:A9'), (At 1 30), $a.Range('I1:I4'), $true, $true, $true, $true) }
-  Step 'save' { $wb.SaveAs($path, 51) }
-  Step 'Moveavg' { [void]$xl.Run('ATPVBAEN.XLAM!Moveavg', $a.Range('A2:A9'), (At 20 30), 3, $true, $false, $false) }
-  Step 'Expon' { [void]$xl.Run('ATPVBAEN.XLAM!Expon', $a.Range('A2:A9'), (At 30 30), 0.3, $true, $false, $false) }
-  Step 'RankPerc' { [void]$xl.Run('ATPVBAEN.XLAM!Rankperc', $a.Range('A1:C9'), (At 40 30), 'C', $true) }
-  Step 'Fourier' { [void]$xl.Run('ATPVBAEN.XLAM!Fourier', $a.Range('A2:A9'), (At 60 30), $false, $false) }
-  Step 'Sample' { [void]$xl.Run('ATPVBAEN.XLAM!Sample', $a.Range('A1:A9'), (At 70 30), 'P', 3, $true) }
+  # Moveavg, Expon, Rankperc, Fourier and Sample wait for a dialog when run like this, so they are left out.
+  # Solver turns the alerts on again; with them a save would wait for an answer.
+  $xl.DisplayAlerts = $false
   Step 'save' { $wb.SaveAs($path, 51) }
   $wb.Close($false)
 } finally {

@@ -117,6 +117,12 @@ describe('analysis tools', () => {
     expect(z('B18')).toBeCloseTo((2.1 + 7.8 + 18.6 + 31.2) / 30, 12)
     expect(z('B17')).toBe(0)
     expect([z('B13'), z('B14')]).toEqual([3, 4])
+    // Excel's own numbers for the sample without a constant, and for an F-test with the smaller variance first.
+    const s = sample(), w = (r: AnalysisRequest) => { const o = cmd.runAnalysis(s.wb, s.sheetId, r); return (a: string) => s.wb.getSheet(o.sheetId)!.getValue(A(a).row, A(a).col) }
+    const e = w({ tool: 'regression', input: 'A1:A9', input2: 'B1:C9', labels: true, constantZero: true })
+    for (const [a, x] of [['B5', 0.985179113704878], ['B6', 0.816042299322357], ['B7', 3.21974232437507], ['E12', 199.417044450795], ['F12', 1.70575860194749e-5], ['C18', 0.38783191076946], ['E19', 0.0280523575026856], ['G19', 2.06600330098995]] as const) expect((e(a) as number) / x).toBeCloseTo(1, 9)
+    const f = w({ tool: 'fTest', input: 'B1:B9', input2: 'A1:A9', labels: true })
+    for (const [a, x] of [['B8', 0.124260814574018], ['B9', 0.00668388680857679], ['B10', 0.264058226280386]] as const) expect((f(a) as number) / x).toBeCloseTo(1, 9)
     const d = v({ tool: 'regression', input: 'A2:D2', input2: 'A1:D1' })
     expect(d('B18')).toBeCloseTo(b.wb.engine!.evaluate('SLOPE(A2:D2,A1:D1)', b.sheetId, A('A1')) as number, 12)
     expect(d('C18')).toBeCloseTo(b.wb.engine!.evaluate('INDEX(LINEST(A2:D2,A1:D1,TRUE,TRUE),2,1)', b.sheetId, A('A1')) as number, 12)
