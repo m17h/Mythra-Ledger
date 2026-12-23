@@ -95,8 +95,8 @@ describe('scenarios and hidden names in files', { timeout: 60_000 }, () => {
     const wb = tables(), id = wb.sheets[0].id
     cmd.addScenario(wb, id, { name: 'Best & "worst"', cells: [{ row: 0, col: 0, value: 150 }, { row: 1, col: 0, value: '1 < 2' }, { row: 2, col: 1, value: true }], comment: 'two\nlines', user: 'Ann' })
     cmd.addScenario(wb, id, { name: 'Free', cells: [{ row: 0, col: 0, value: -1.5 }], locked: false, hidden: true })
-    wb.setSheetProp(id, 'protection', { enabled: true })
     wb.transact('filter', () => wb.setSheetProp(id, 'autoFilter', { range: R('H1:J2'), columns: {} }))
+    wb.setSheetProp(id, 'protection', { enabled: true })
     wb.setNames([{ name: 'solver_num', formula: '0', scopeSheetId: id, hidden: true }, { name: 'Shown', formula: 'Sheet1!$A$1' }])
     const bytes = await write(wb), xml = await part(bytes, 'xl/worksheets/sheet1.xml')
     expect(xml).toMatch(/<sheetProtection[^>]*\/><scenarios current="0" show="0"><scenario name="Best &amp; &quot;worst&quot;" locked="1" count="3" user="Ann" comment="two&#10;lines"><inputCells r="A1" val="150"\/>/)

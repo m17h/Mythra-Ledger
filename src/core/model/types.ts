@@ -463,7 +463,7 @@ export interface SparklineGroup {
  * file until the user changes it. `legacy` is Excel 2010's 16-bit hash (4 hex digits).
  */
 export type PasswordCheck =
-  | { algorithm: string; hash: string; salt?: string; spin?: number }
+  | { algorithm: string; hash: string; salt?: string; spin?: number; /** 16-bit hash a file holds besides. */ also?: string }
   | { legacy: string }
 
 /** Review > Protect Sheet. `allow...`: what may still be done; absent = not allowed (selecting: allowed). */

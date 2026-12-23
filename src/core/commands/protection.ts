@@ -23,15 +23,17 @@ function checkPassword(p: { password?: PasswordCheck; passwordHash?: string }, p
 /** Excel's dialog starts with selecting allowed and everything else not. */
 export const DEFAULT_PERMISSIONS: readonly Permission[] = ['allowSelectLockedCells', 'allowSelectUnlockedCells']
 
+const SELECTING: ReadonlySet<Permission> = new Set(DEFAULT_PERMISSIONS)
+
 export function protectSheet(wb: Workbook, sheetId: string, allow: readonly Permission[] = DEFAULT_PERMISSIONS, password?: PasswordCheck, opts?: CmdOpts): void {
   const sheet = wb.getSheet(sheetId)
   if (!sheet) throw new Error('That sheet no longer exists.')
   if (protectionOf(sheet)) throw new Error(`The sheet “${sheet.name}” is already protected.`)
   const next: SheetProtection = { enabled: true, ...(password ? { password } : {}) }
-  for (const [k] of PERMISSIONS) if (allow.includes(k)) next[k] = true
-  // Only selecting has to be switched off; locked cells cannot be selected without unlocked ones.
-  if (!next.allowSelectUnlockedCells) next.allowSelectUnlockedCells = next.allowSelectLockedCells = false
-  else if (!next.allowSelectLockedCells) next.allowSelectLockedCells = false
+  // Selecting is allowed unless switched off; locked cells cannot be selected without unlocked ones.
+  for (const [k] of PERMISSIONS) if (allow.includes(k) && !SELECTING.has(k)) next[k] = true
+  if (!allow.includes('allowSelectUnlockedCells')) next.allowSelectUnlockedCells = next.allowSelectLockedCells = false
+  else if (!allow.includes('allowSelectLockedCells')) next.allowSelectLockedCells = false
   wb.transact(opts?.label ?? 'Protect sheet', () => wb.setSheetProp(sheetId, 'protection', next), origin(opts))
 }
 

@@ -2,6 +2,7 @@
 // exceljs's Node entry here (it pulls fs/stream into the renderer).
 import ExcelJS from 'exceljs/dist/exceljs.min.js'
 import JSZip from 'jszip'
+import { applyFinal, readBookProtection, readFinal, readSheetProtection, sheetProtectionXml, withBookProtection } from './protectionXml'
 import { Workbook, newId } from '../model/workbook'
 import { Sheet } from '../model/sheet'
 import { MAX_COLS, cellKey, keyToAddress, formatAddress, formatRange, parseRange, iterateRange, parseAddress, type RangeAddress } from '../model/address'
@@ -555,9 +556,10 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   const pendingPivots: { sheet: Sheet; pivots: Xml[] }[] = []
   /** Definitions that were also written as real PivotTables: id -> how (see pivotHash). */
   const pivotMarks = new Map<string, string>()
+  const final = readFinal(await source.zip.file('docProps/custom.xml')?.async('string'))
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
-    wb.setWorkbookProps({ ...wb.props, title: x.title || undefined, author: x.creator || undefined, defaultFont: base.font, ...(sameTheme(base.theme, DEFAULT_THEME) ? {} : { theme: base.theme }), ...(cellStyles.length ? { cellStyles } : {}), calcMode: calcModeFromFile(calc.calcMode), ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
+    wb.setWorkbookProps({ ...wb.props, ...readBookProtection(source.workbook), ...(final ? { final } : {}), title: x.title || undefined, author: x.creator || undefined, defaultFont: base.font, ...(sameTheme(base.theme, DEFAULT_THEME) ? {} : { theme: base.theme }), ...(cellStyles.length ? { cellStyles } : {}), calcMode: calcModeFromFile(calc.calcMode), ...(calc.iterate ? { iterativeCalc: { enabled: calc.iterate === '1' || calc.iterate === 'true', maxIterations: Number(calc.iterateCount ?? 100), maxChange: Number(calc.iterateDelta ?? 0.001) } } : {}) })
     for (const ws of x.worksheets as Xml[]) {
       if (meta && ws.state === 'veryHidden' && ws.getCell('A1').value === META_MARKER) continue
       const extra = meta?.sheets[ws.name]
@@ -566,7 +568,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       const rawXml = cells.rawXml.includes('customSheetViews') ? cells.rawXml.replace(/<((?:[\w.-]+:)?)customSheetViews\b[\s\S]*?<\/\1customSheetViews>/, '') : cells.rawXml
       const dynamicCells = cells.dynamic
       const sheet = cells.sheet ?? new Sheet(newId('sheet'), ws.name)
-      nativeExtras.set(sheet, { protection: clone(ws.sheetProtection), protectionAttributes: elements(rawXml, 'sheetProtection')[0]?.attrs, state: ws.state, dynamic: dynamicCells.map(c => c.address), dynamicRanges: Object.fromEntries(dynamicCells.map(c => [c.address, c.ref])), ...(extra?.native ?? {}) })
+      nativeExtras.set(sheet, { state: ws.state, dynamic: dynamicCells.map(c => c.address), dynamicRanges: Object.fromEntries(dynamicCells.map(c => [c.address, c.ref])), ...(extra?.native ?? {}), protection: undefined, protectionAttributes: undefined })
       if (!cells.sheet) wb.insertSheet(sheet)
       const view = ws.views?.[0] ?? {}, p = sheet.props
       p.hidden = ws.state !== 'visible'; p.tabColor = modelColor(ws.properties.tabColor)
@@ -644,8 +646,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
         const t = tables.get(String(table.table.displayName ?? table.table.name).toLowerCase())
         return t ? [t] : []
       })
-      const prot = ws.sheetProtection
-      if (prot) p.protection = { enabled: !!prot.sheet, passwordHash: prot.hashValue ?? elements(rawXml, 'sheetProtection')[0]?.attrs.password, allowFormatCells: prot.formatCells, allowInsertRows: prot.insertRows, allowDeleteRows: prot.deleteRows, allowSort: prot.sort, allowAutoFilter: prot.autoFilter, allowSelectLockedCells: prot.selectLockedCells }
+      Object.assign(p, readSheetProtection(rawXml))
       p.print = printFromSheet(ws.pageSetup, ws.headerFooter, rawXml, { xml: source.workbook, sheetIndex: source.sheets.findIndex(s => s.name === ws.name) })
       for (const im of ws.getImages()) {
         const image = x.getImage(im.imageId), a = im.range
@@ -677,7 +678,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
         // cells/layout remain authoritative when edited by another application.
         const actual = signatures(cells.rawXml, tableXml, stylesXml, source.workbook)
         if (cells.rowSignature !== undefined) actual.rowGroups = cells.rowSignature
-        const allowed = new Set(['charts', 'rowGroups', 'colGroups', 'dataValidations', 'tables', 'conditionalFormats', 'protection', 'autoFilter', 'print'])
+        const allowed = new Set(['charts', 'rowGroups', 'colGroups', 'dataValidations', 'tables', 'conditionalFormats', 'autoFilter', 'print'])
         for (const [k, v] of Object.entries(extra.props ?? {})) if (allowed.has(k) && (!extra.signatures?.[k] || extra.signatures[k] === actual[k])) (p as Xml)[k] = clone(v)
         if (Array.isArray(extra.props?.pivots)) pendingPivots.push({ sheet, pivots: extra.props.pivots })
         for (const [key, comment] of extra.comments ?? []) if (sheet.comments.get(key)?.text === comment.text) sheet.comments.set(key, comment)
@@ -763,7 +764,7 @@ const needsLean = (wb: Workbook): boolean => !!wb.props.cellStyles?.length || wb
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(props: Workbook['props']): Workbook['props'] {
-  const { theme: _t, cellStyles: _c, ...rest } = props
+  const { theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, ...rest } = props
   return clone(rest)
 }
 
@@ -845,11 +846,6 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       tableRefs.set(t.name, t)
       ws.addTable({ name: t.name, ref: formatAddress(start), headerRow: t.headerRow, totalsRow: false, columns: t.columns.map(c => ({ name: c.name })), rows: [first], style: {} })
     }
-    if (p.protection?.enabled) {
-      const q = p.protection
-      ws.sheetProtection = { ...(nativeExtras.get(sheet)?.protection ?? {}), sheet: true, formatCells: q.allowFormatCells, insertRows: q.allowInsertRows, deleteRows: q.allowDeleteRows, sort: q.allowSort, autoFilter: q.allowAutoFilter, selectLockedCells: q.allowSelectLockedCells }
-      // A hash alone lacks salt/algorithm. Do not invent a password; retain in sidecar.
-    }
     if (p.print) {
       const q = p.print
       ws.pageSetup = excelPageSetup(q, ws.pageSetup)
@@ -864,7 +860,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       const anchor = (a: typeof image.anchor.from) => ({ nativeCol: a.col, nativeRow: a.row, nativeColOff: Math.round((a.dx ?? 0) * 9525), nativeRowOff: Math.round((a.dy ?? 0) * 9525) })
       ws.addImage(id, { tl: anchor(image.anchor.from), br: anchor(image.anchor.to), editAs: 'oneCell' })
     }
-    const unsupported: Partial<SheetProps> = { charts: p.charts, rowGroups: p.rowGroups, colGroups: p.colGroups, dataValidations: p.dataValidations, tables: p.tables, conditionalFormats: p.conditionalFormats, protection: p.protection, print: p.print }
+    const unsupported: Partial<SheetProps> = { charts: p.charts, rowGroups: p.rowGroups, colGroups: p.colGroups, dataValidations: p.dataValidations, tables: p.tables, conditionalFormats: p.conditionalFormats, print: p.print }
     if (p.autoFilter) unsupported.autoFilter = p.autoFilter
     // PivotTable reports are written as values; the definition rides in the sidecar (source by sheet name).
     if (p.pivots?.length) (unsupported as Xml).pivots = p.pivots.map((pv) => ({ ...clone(pv), source: { ...clone(pv.source), sheetId: wb.getSheet(pv.source.sheetId)?.name ?? '' } }))
@@ -917,6 +913,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   if (nativeNames || builtins) bookXml = bookXml.replace(/<calcPr\b|<\/workbook>/, m => `<definedNames>${nativeNames}${builtins}</definedNames>${m}`)
   const iteration = wb.props.iterativeCalc
   bookXml = bookXml.replace(/<calcPr\b[^>]*\/>/, `<calcPr calcId="171027" calcMode="${calcModeToFile(wb.props.calcMode)}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${iteration ? ` iterate="${iteration.enabled ? 1 : 0}" iterateCount="${iteration.maxIterations}" iterateDelta="${iteration.maxChange}"` : ''}/>`)
+  bookXml = withBookProtection(bookXml, wb.props)
   output.zip.file('xl/workbook.xml', bookXml)
   for (const entry of output.sheets) {
     const sheet = wb.getSheetByName(entry.name)
@@ -957,7 +954,8 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     })
     const original = nativeExtras.get(sheet)
     if (sheet.props.hidden && original?.state === 'veryHidden') bookXml = bookXml.replace(new RegExp(`(<sheet\\b[^>]*name="${escapeXml(sheet.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*state=")hidden("[^>]*>)`), '$1veryHidden$2')
-    if (sheet.props.protection?.enabled && original?.protectionAttributes?.password) xml = xml.replace(/<sheetProtection\b/, `<sheetProtection password="${escapeXml(original.protectionAttributes.password)}"`)
+    const locks = sheetProtectionXml(sheet.props)
+    if (locks) xml = xml.replace(/<\/sheetData>|<sheetData\s*\/>/, m => m + locks)
     const dynamic = new Set<string>(original?.dynamic ?? [])
     const dynamicRanges: Record<string, string> = { ...(original?.dynamicRanges ?? {}) }
     const snap = bigSheets.get(sheet)
@@ -1075,7 +1073,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     parts.push({ name: file.name, data: big ?? await file.async('uint8array'), ...(STORED_MEDIA.test(file.name) ? { store: true } : {}), ...(hostSheet ? { hostSheet } : {}) })
     if (big) await exportCo.yieldNow()
   }
-  return parts
+  return applyFinal(parts, !!wb.props.final)
 }
 
 /**

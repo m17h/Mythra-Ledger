@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseRange } from '../model/address'
 import { book } from '../engine/testutil'
 import type { Workbook } from '../model/workbook'
-import { legacyHash, newPasswordCheck, passwordProof, WRONG_PASSWORD } from '../crypto/passwords'
+import { spinHash } from '../../main/crypto/spin'
+import { legacyHash, newPasswordCheck, passwordProof, useSpinHash, WRONG_PASSWORD } from '../crypto/passwords'
 import { MARKED_FINAL, NEEDS_PASSWORD, PROTECTED_CELL, PROTECTED_WORKBOOK, type Permission } from '../model/protection'
 import type { PasswordCheck } from '../model/types'
 import * as cmd from './index'
@@ -168,6 +169,8 @@ describe('sheet protection', () => {
 })
 
 describe('passwords', () => {
+  afterEach(() => useSpinHash(null))
+
   it('asks for the right one', async () => {
     cmd.protectSheet(wb, id, undefined, await quick('test-pass'))
     const p = wb.getSheet(id)!.props.protection!
@@ -188,11 +191,15 @@ describe('passwords', () => {
   })
 
   it('makes SHA-512 checks with 100000 rounds and their own salt, and refuses algorithms it does not know', async () => {
+    const slow = await passwordProof(weak, 'x')
+    // As the app hashes, in its main process.
+    useSpinHash(spinHash)
+    expect(await passwordProof(weak, 'x')).toBe(slow)
     const a = await newPasswordCheck('x'), b = await newPasswordCheck('x')
     expect(a).toMatchObject({ algorithm: 'SHA-512', spin: 100000 })
     expect('hash' in a && 'hash' in b && a.hash !== b.hash && a.salt !== b.salt).toBe(true)
     await expect(passwordProof({ algorithm: 'WHIRLPOOL', hash: 'x' }, 'x')).rejects.toThrow(/cannot check/)
-  }, 60_000)
+  })
 })
 
 describe('workbook protection', () => {
