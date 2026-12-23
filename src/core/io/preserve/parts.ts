@@ -26,6 +26,9 @@ const FIXED = ['xl/workbook.xml', 'xl/styles.xml', 'xl/metadata.xml', 'xl/theme/
 /** Already compressed formats: storing them is as small and faster. */
 const COMPRESSED = /\.(png|jpe?g|gif|emz|wmz|docx|xlsx|pptx|docm|xlsm|pptm|xlsb|zip|mp4|mp3|m4a|data)$/i
 
+/** Relationship kinds of parts that belong to the workbook (or do not care), even below a sheet. */
+const WORKBOOK_WIDE = new Set(['pivotCacheDefinition', 'pivotCacheRecords', 'slicerCache', 'timelineCache', 'image', 'printerSettings'])
+
 export const relsXml = (rels: OutRel[]): string =>
   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.map((r) => `<Relationship Id="${escapeXml(r.id)}" Type="${escapeXml(r.type)}" Target="${escapeXml(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`
 
@@ -68,8 +71,10 @@ export class PartWriter {
   async part(rel: PreservedRel, ctx: PartContext): Promise<string | undefined> {
     const p = this.from.parts.get(rel.part!)
     if (!p) return undefined
-    const handler = this.handlers[relKind(rel.type)] as PartHandler | undefined
-    const key = handler ? `${p.name}@${ctx.sheetId}` : p.name
+    const kind = relKind(rel.type)
+    const handler = this.handlers[kind] as PartHandler | undefined
+    // Workbook-wide parts exist once, whoever asks first; a copied sheet gets its own of the rest.
+    const key = !WORKBOOK_WIDE.has(kind) && (handler || ctx.copy) ? `${p.name}@${ctx.sheetId}` : p.name
     if (this.done.has(key)) return this.done.get(key)
     let data: Uint8Array
     if (handler) {

@@ -18,6 +18,7 @@ import { exportLimits, yieldToEventLoop } from '../sheetWriter'
 import type { SaveMirror, MirrorSnapshot, SheetSnapshot } from './mirror'
 import type { BlockRef } from './assemble'
 import { exportLeanParts, leanUnsupported } from './leanPackage'
+import type { FileFormat } from '../preserve/save'
 
 export interface HostSaveRequestData {
   docId: string
@@ -35,11 +36,13 @@ export interface HostSaveJob {
 }
 
 /** Stand-in workbook with the snapshot of everything except big sheets' cells. */
-function standIn(wb: Workbook, host: Set<string>): Workbook {
+export function standIn(wb: Workbook, host: Set<string>): Workbook {
   const s = new Workbook({ empty: true })
   ;(s as { styles: Workbook['styles'] }).styles = wb.styles // append-only, frozen entries
   s.props = structuredClone(wb.props)
   s.names = structuredClone(wb.names)
+  s.preserved = wb.preserved // never edited
+  s.structuralLog = wb.structuralLog && [...wb.structuralLog]
   for (const sheet of wb.sheets) {
     const copy = new Sheet(sheet.id, sheet.name)
     copy.props = structuredClone(sheet.props)
@@ -62,7 +65,7 @@ function standIn(wb: Workbook, host: Set<string>): Workbook {
   return s
 }
 
-export function beginHostSave(wb: Workbook, mirror: SaveMirror, opts: { yieldFn?: () => Promise<void>; isHost?: (sheet: Sheet) => boolean; lean?: boolean; budgetMs?: number } = {}): HostSaveJob {
+export function beginHostSave(wb: Workbook, mirror: SaveMirror, opts: { yieldFn?: () => Promise<void>; isHost?: (sheet: Sheet) => boolean; lean?: boolean; budgetMs?: number; format?: FileFormat } = {}): HostSaveJob {
   // Lean path (no ExcelJS): every sheet's cells come from blocks and the skeleton is hand-written.
   const lean = (opts.lean ?? true) && !opts.isHost && leanUnsupported(wb) === null
   const isHost = lean ? () => true : opts.isHost ?? ((sheet: Sheet) => sheet.cells.size > exportLimits.largeSheetCells)
@@ -80,7 +83,7 @@ export function beginHostSave(wb: Workbook, mirror: SaveMirror, opts: { yieldFn?
       const dynamicFor = (id: string) => ({ dynamic: bySheet.get(id)?.dynamic ?? [], ranges: bySheet.get(id)?.ranges ?? {} })
       const blocks = Object.fromEntries(sheets.map(s => [s.sheetId, s.blocks]))
       if (lean) {
-        const { parts, hostSheets } = await exportLeanParts(shadow, dynamicFor)
+        const { parts, hostSheets } = await exportLeanParts(shadow, dynamicFor, { format: opts.format })
         return { docId: mirror.docId, parts, hostSheets, blocks }
       }
       const out: HostSheet[] = []
@@ -96,13 +99,13 @@ export function beginHostSave(wb: Workbook, mirror: SaveMirror, opts: { yieldFn?
  * The whole lean package in this thread (no io-host): host sheets assembled inline from a fresh
  * snapshot. For the fallback save when the io-host is unavailable; no ExcelJS involved.
  */
-export async function exportLeanPackage(wb: Workbook, yieldFn?: () => Promise<void>): Promise<HostSaveRequestData['parts']> {
+export async function exportLeanPackage(wb: Workbook, yieldFn?: () => Promise<void>, format?: FileFormat): Promise<HostSaveRequestData['parts']> {
   const { SaveMirror } = await import('./mirror')
   const { assembleSheet, HostCache, inlineRenderer } = await import('./assemble')
   const { toFileFormula } = await import('../../engine/fileformat')
   const mirror = new SaveMirror(wb)
   try {
-    const job = beginHostSave(wb, mirror, { yieldFn })
+    const job = beginHostSave(wb, mirror, { yieldFn, format })
     const req = await job.request()
     const cache = new HostCache()
     const render = inlineRenderer(toFileFormula)

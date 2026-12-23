@@ -21,7 +21,7 @@ import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { jsDateToSerial } from '../model/dates'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
 import { buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, themePalette, type SheetCellSource } from './xlsx'
-import { elements, openXml, unprefixMain } from './ooxml'
+import { withoutNotes, elements, openXml, unprefixMain } from './ooxml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { F_ARRAY, F_CM, F_FORMULA, F_STR_RESULT, K_BOOL, K_DATE, K_ERR, K_NUM, K_SST, K_STR, type Slab } from './fast/sheetScanner'
 import { relationships, scanPackage, startTags, type PackageMessage, type ScanMessage, type SheetEndMessage } from './fast/scanPackage'
@@ -118,7 +118,7 @@ export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workb
 }
 
 /** Cell comments of a worksheet (Excel "notes"), from its comments part. */
-async function readComments(zip: JSZip, sheetPath: string): Promise<{ row: number; col: number; text: string; author?: string }[]> {
+export async function readComments(zip: JSZip, sheetPath: string): Promise<{ row: number; col: number; text: string; author?: string }[]> {
   const relsXml = await zip.file(relsPathOf(sheetPath))?.async('string')
   if (!relsXml) return []
   const rel = [...relationships(relsXml).values()].find(r => r.type.endsWith('/comments'))
@@ -140,7 +140,7 @@ async function readComments(zip: JSZip, sheetPath: string): Promise<{ row: numbe
 }
 
 /** Hyperlink relationship targets of a worksheet (r:id -> URL). */
-async function linkTargets(zip: JSZip, sheetPath: string): Promise<Map<string, string>> {
+export async function linkTargets(zip: JSZip, sheetPath: string): Promise<Map<string, string>> {
   const relsXml = await zip.file(relsPathOf(sheetPath))?.async('string')
   const out = new Map<string, string>()
   if (!relsXml) return out
@@ -329,6 +329,9 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     for (const s of pkg.sheets) if (s.state === 'veryHidden' && s.path) sheetXml.set(s.name, await source.zip.file(s.path)?.async('string') ?? '')
     source.zip.remove('xl/sharedStrings.xml')
     source.zip.remove('xl/calcChain.xml')
+    const comments = new Map<number, Awaited<ReturnType<typeof readComments>>>()
+    for (const [i, s] of pkg.sheets.entries()) if (s.path) comments.set(i, await readComments(source.zip, s.path))
+    await withoutNotes(source.zip)
     const stylesXml = pkg.stylesXml
     const normal = materializeDefaultXf(unprefixMain(stylesXml))
     source.zip.file('xl/styles.xml', declareBuiltinNumFmts(normal.styles))
@@ -349,12 +352,10 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     ctx.palette = palette
     Object.assign(ctx, { bytes, rich, styleSource, nativeStyles: { ids: styles!.native, styleOf: styles!.styleOf } })
     const byName = new Map(pkg.sheets.map((s, i) => [s.name, i]))
-    const comments = new Map<number, Awaited<ReturnType<typeof readComments>>>()
     const links = new Map<number, Map<string, string>>()
     for (const i of byName.values()) {
       const path = pkg.sheets[i].path
       if (!path) continue
-      comments.set(i, await readComments(source.zip, path))
       links.set(i, await linkTargets(source.zip, path))
     }
     // Sheets with no cells yet, in workbook order.

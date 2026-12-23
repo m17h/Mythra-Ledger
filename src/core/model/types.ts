@@ -204,6 +204,8 @@ export interface DataValidation {
   errorTitle?: string
   errorMessage?: string
   errorStyle?: 'stop' | 'warning' | 'information'
+  /** False: invalid entries are accepted without a word (default: they get the error alert). */
+  showErrorAlert?: boolean
   promptTitle?: string
   prompt?: string
 }

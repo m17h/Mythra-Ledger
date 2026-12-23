@@ -50,6 +50,7 @@ export function ValidationDialog(): React.JSX.Element {
   const [dropdown, setDropdown] = useState(existing?.showDropdown ?? true)
   const [promptTitle, setPromptTitle] = useState(existing?.promptTitle ?? '')
   const [prompt, setPrompt] = useState(existing?.prompt ?? '')
+  const [showErr, setShowErr] = useState(existing?.showErrorAlert ?? true)
   const [errStyle, setErrStyle] = useState<NonNullable<DataValidation['errorStyle']>>(existing?.errorStyle ?? 'stop')
   const [errTitle, setErrTitle] = useState(existing?.errorTitle ?? '')
   const [errMsg, setErrMsg] = useState(existing?.errorMessage ?? '')
@@ -72,6 +73,7 @@ export function ValidationDialog(): React.JSX.Element {
             showDropdown: type === 'list' ? dropdown : undefined,
             promptTitle: promptTitle || undefined,
             prompt: prompt || undefined,
+            showErrorAlert: showErr ? undefined : false,
             errorStyle: errStyle,
             errorTitle: errTitle || undefined,
             errorMessage: errMsg || undefined
@@ -85,7 +87,7 @@ export function ValidationDialog(): React.JSX.Element {
       title="Data Validation"
       width={460}
       onOk={apply}
-      footer={<button className="btn" onClick={() => { setType('any'); setF1(''); setF2(''); setPrompt(''); setPromptTitle(''); setErrMsg(''); setErrTitle('') }}>Clear All</button>}
+      footer={<button className="btn" onClick={() => { setType('any'); setF1(''); setF2(''); setPrompt(''); setPromptTitle(''); setErrMsg(''); setErrTitle(''); setShowErr(true) }}>Clear All</button>}
     >
       <div className="tabs-row">
         <button className={`tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>Settings</button>
@@ -142,6 +144,7 @@ export function ValidationDialog(): React.JSX.Element {
       )}
       {tab === 'error' && (
         <>
+          <label className="check"><input type="checkbox" checked={showErr} onChange={(e) => setShowErr(e.target.checked)} /> Show error alert after invalid data is entered</label>
           <Field label="Style:">
             <select value={errStyle} onChange={(e) => setErrStyle(e.target.value as typeof errStyle)}>
               <option value="stop">Stop</option>

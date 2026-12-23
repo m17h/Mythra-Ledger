@@ -642,7 +642,7 @@ export class SheetKeeper {
    * The sheet's drawing with everything in one stacking order: the model's charts and pictures plus
    * the objects it does not know. `pictures.write` stores a bitmap and returns its part name.
    */
-  async drawing(part: string, pictures: { writable(im: ImageDef): boolean; write(im: ImageDef): string; anchor(im: ImageDef, id: number, rel: string): string }, chartPart: () => string): Promise<{ rels: OutRel[]; charts: Map<string, { nativeName: string; nativeHash: string }> } | null> {
+  async drawing(part: string, pictures: { writable(im: ImageDef): boolean; write(im: ImageDef): string; anchor(im: ImageDef, id: number, rel: string): string }, chartPart: () => string): Promise<Map<string, { nativeName: string; nativeHash: string }> | null> {
     const d = this.raw?.drawing ?? { root: {} as Record<string, string>, anchors: [] as PreservedAnchor[], rels: [] as PreservedRel[] }, { wb } = this.k
     const rels: OutRel[] = [], ids = new Map<string, string>(), charts = new Map<string, { nativeName: string; nativeHash: string }>()
     const prefixes = new Set(['r', ...Object.entries(d.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
@@ -730,7 +730,8 @@ export class SheetKeeper {
     if (!anchors.length) return null
     const root = { 'xmlns:xdr': 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', 'xmlns:a': 'http://schemas.openxmlformats.org/drawingml/2006/main', ...d.root }
     this.k.out.add(part, `${HEAD}<xdr:wsDr${attrText(root)}>${anchors.join('')}</xdr:wsDr>`, CT_DRAWING)
-    return { rels, charts }
+    this.k.out.addRels(part, rels)
+    return charts
   }
 
   /** Slicer shapes need their slicer; a copied sheet has none. */

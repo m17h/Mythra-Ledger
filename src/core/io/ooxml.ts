@@ -38,3 +38,19 @@ export function unprefixMain(xml: string): string {
   const p = m[1].replace(/[.]/g, '\\.')
   return xml.replace(new RegExp(`<(/?)${p}:`, 'g'), '<$1').replace(m[0], `xmlns="${MAIN_NS}"`)
 }
+
+/**
+ * Take notes and their legacy drawings out of a package before ExcelJS loads it. The importers read
+ * notes themselves; ExcelJS only fails on what it finds there (sloppy VML such as a bare <br>,
+ * drawings of form controls, comment threads). True when something was removed.
+ */
+export async function withoutNotes(zip: JSZip): Promise<boolean> {
+  const parts = zip.file(/^xl\/(?:comments[^/]*\.xml|drawings\/[^/]*\.vml)$/i)
+  if (!parts.length) return false
+  for (const f of parts) zip.remove(f.name)
+  for (const f of zip.file(/^xl\/worksheets\/_rels\/[^/]*\.rels$/)) {
+    const xml = await f.async('string')
+    zip.file(f.name, xml.replace(/<(?:[\w.-]+:)?Relationship\b[^>]*\bType="[^"]*\/(?:comments|vmlDrawing)"[^>]*?(?:\/>|>\s*<\/(?:[\w.-]+:)?Relationship>)/g, ''))
+  }
+  return true
+}

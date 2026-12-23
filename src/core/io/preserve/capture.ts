@@ -24,6 +24,8 @@ const NO_ROOT: Slices = { open: { name: '', attrs: {}, kids: [] }, kids: [] }
 
 /** Differences that say nothing worth keeping a file part for (window state, revision ids, defaults). */
 const TRIVIAL_ATTRS = new Set(['tabSelected', 'topLeftCell', 'zoomScaleNormal', 'colorId', 'defaultGridColor', 'workbookViewId', 'uid', 'dyDescent', 'horizontalDpi', 'verticalDpi', 'copies', 'count', 'space', 'filterPrivacy', 'defaultThemeVersion', 'date1904', 'xWindow', 'yWindow', 'windowWidth', 'windowHeight', 'activeTab', 'firstSheet', 'calcId'])
+/** Attributes that say what is the case without them. */
+const DEFAULT_ATTRS: Record<string, string> = { scale: '100', fitToWidth: '1', fitToHeight: '1', firstPageNumber: '1', summaryBelow: '1', summaryRight: '1', objects: '0', showGridLines: '1' }
 const TRIVIAL_TAGS = new Set(['selection'])
 
 /** True when `raw` holds something our writer's `was` does not. */
@@ -31,7 +33,7 @@ export function adds(raw: El, was: El | undefined, trivial: ReadonlySet<string> 
   for (const [k, v] of Object.entries(raw.attrs)) {
     if (k.startsWith('xmlns') || trivial.has(local(k)) || k === 'mc:Ignorable') continue
     const w = was?.attrs[k]
-    if (w === v || (w !== undefined && sameValue(v, w)) || (w === undefined && (v === '0' || v === 'false'))) continue
+    if (w === v || (w !== undefined && sameValue(v, w)) || (w === undefined && (v === '0' || v === 'false' || v === DEFAULT_ATTRS[local(k)]))) continue
     return true
   }
   const rest = elementsOf(was)
@@ -265,6 +267,8 @@ export class Capture {
       anchors.push({ kind: 'opaque', z, xml: text, label: describe(el) })
       significant = true
     }
+    // Pictures inside groups and alternates belong to an object that is kept whole.
+    if (free.length) p.images = p.images.filter((im) => !free.includes(im))
     if (!significant) return
     // File order is back to front for everything; give the model's objects their place in it.
     const zOf = new Map(anchors.flatMap((a) => (a.kind === 'opaque' ? [] : [[a.id, a.z] as const])))
@@ -385,7 +389,7 @@ export class Capture {
     out.app = kidsOfProps(this.texts.get('docProps/app.xml'), (t) => ['Company', 'Manager', 'HyperlinkBase'].includes(t))
     if (out.app.length || out.core.some((x) => !/^<dcterms:created\b/.test(x))) this.significant = true
     out.styles = this.styles.preserved(wb.props.defaultFont)
-    if (out.styles && (out.styles.styleXfs.length > 1 || out.styles.tableStyles || out.styles.colors || out.styles.ext)) this.significant = true
+    if (out.styles && (out.styles.styleXfs.length > 1 || out.styles.tableStyles || out.styles.colors || (out.styles.ext && elementsOf(parseEl(out.styles.ext)).some((x) => elementsOf(x).some((k) => elementsOf(k).length))))) this.significant = true
     if (out.rich.size || out.lost.length) this.significant = true
     if (!this.significant) return
     wb.preserved = out
@@ -429,7 +433,7 @@ function sameRanges(cf: ConditionalFormat, sqref: string): boolean {
 const richDxf = (xml: string | undefined): boolean => !!xml && (/\b(theme|tint)="/.test(xml) || /<(gradientFill|scheme|extLst)\b/.test(xml))
 
 const kidsOfProps = (xml: string | undefined, want: (tag: string) => boolean): string[] =>
-  xml ? sliceKids(xml).kids.filter((k) => want(k.tag) && !/^<[^>]*\/>$/.test(k.xml)).map((k) => k.xml) : []
+  xml ? sliceKids(xml).kids.filter((k) => want(k.tag) && !/^<[^>]*(?:\/>|><\/[^>]*>)$/.test(k.xml)).map((k) => k.xml) : []
 
 /** Relationships of charts our own writer made: they are written afresh. */
 function generatedOnly(r: PreservedRel, anchors: PreservedAnchor[], src: SheetSource): boolean {

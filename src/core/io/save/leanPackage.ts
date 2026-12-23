@@ -181,7 +181,8 @@ function dataValidationsXml(sheet: Sheet): string {
     // OOXML showDropDown="1" HIDES the in-cell arrow.
     if (dv.showDropdown !== undefined) a += ` showDropDown="${dv.showDropdown ? 0 : 1}"`
     if (dv.prompt) a += ` showInputMessage="1"${dv.promptTitle ? ` promptTitle="${escapeXml(dv.promptTitle)}"` : ''} prompt="${escapeXml(dv.prompt)}"`
-    if (dv.errorMessage) a += ` showErrorMessage="1"${dv.errorStyle ? ` errorStyle="${dv.errorStyle}"` : ''}${dv.errorTitle ? ` errorTitle="${escapeXml(dv.errorTitle)}"` : ''} error="${escapeXml(dv.errorMessage)}"`
+    if (dv.showErrorAlert !== false) a += ' showErrorMessage="1"' // also without a text of its own: Excel has a standard one
+    a += `${dv.errorStyle ? ` errorStyle="${dv.errorStyle}"` : ''}${dv.errorTitle ? ` errorTitle="${escapeXml(dv.errorTitle)}"` : ''}${dv.errorMessage ? ` error="${escapeXml(dv.errorMessage)}"` : ''}`
     a += ` sqref="${dv.ranges.map(formatRange).join(' ')}"`
     items.push(`<dataValidation${a}>${formulas.map((f, i) => `<formula${i + 1}>${escapeXml(f)}</formula${i + 1}>`).join('')}</dataValidation>`)
   }
@@ -375,7 +376,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
         const dn = ++chartCounter.drawing
         const drawn = await kept.drawing(`xl/drawings/drawing${dn}.xml`, { writable: im => IMAGE_SRC.test(im.src), write: writeMedia, anchor: pictureAnchor }, () => `xl/charts/chart${++chartCounter.chart}.xml`)
         if (drawn) {
-          chartsMeta = withNative(drawn.charts)
+          chartsMeta = withNative(drawn)
           rels.push({ id: 'rIdCellarPictures', type: `${REL}/drawing`, target: `../drawings/drawing${dn}.xml` })
           tail += '<drawing r:id="rIdCellarPictures"/>'
         }
