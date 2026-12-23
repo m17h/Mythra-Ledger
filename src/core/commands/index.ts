@@ -31,6 +31,7 @@ import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, rangeIns
 import { shiftBreaks } from './print'
 import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations } from './sparklines'
 import { serialToParts } from '../model/dates'
+import { mapChartRefs } from '../charts/refs'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
 import { adjustSheetState, moveWatches } from './sheetState'
@@ -680,19 +681,10 @@ export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void 
       formulas: dv.formulas.map((f) => (dv.type === 'list' && !f.trimStart().startsWith('=') ? f : engine.adjustFormula(f, sheet.id, change)))
     }))
     if (JSON.stringify(dvs) !== JSON.stringify(p.dataValidations)) wb.setSheetProp(sheet.id, 'dataValidations', dvs)
-    const charts = p.charts.map((ch) => ({
-      ...ch,
-      series: ch.series.map((s) => ({
-        ...s,
-        values: engine.adjustFormula(s.values, sheet.id, change),
-        categories: s.categories && engine.adjustFormula(s.categories, sheet.id, change),
-        xValues: s.xValues && engine.adjustFormula(s.xValues, sheet.id, change),
-        sizes: s.sizes && engine.adjustFormula(s.sizes, sheet.id, change),
-        // A series name that is a cell reference ("Sheet1!$B$1") follows its cell too.
-        ...(s.name && /!\$?[A-Z]{1,3}\$?\d+$/i.test(s.name) ? { name: engine.adjustFormula(s.name, sheet.id, change) } : {})
-      }))
-    }))
-    if (JSON.stringify(charts) !== JSON.stringify(p.charts)) wb.setSheetProp(sheet.id, 'charts', charts)
+    if (p.charts.length) {
+      const charts = p.charts.map((ch) => mapChartRefs(ch, (f) => engine.adjustFormula(f, sheet.id, change)))
+      if (charts.some((ch, i) => ch !== p.charts[i])) wb.setSheetProp(sheet.id, 'charts', charts)
+    }
     const tables = p.tables.map((t) => (!t.columns.some((c) => c.calculatedFormula !== undefined || c.totalsFormula !== undefined) ? t : { ...t, columns: t.columns.map((c) => ({
       ...c,
       ...(c.calculatedFormula !== undefined ? { calculatedFormula: engine.adjustFormula(c.calculatedFormula, sheet.id, change) } : {}),

@@ -3,6 +3,7 @@ import type { ChartDef, ChartType } from '../model/types'
 import { categoryGroups, crossPx, dateMarks, dateSlots, drawAxis, drawGrid, layoutAxes, place, px, valueMarks, type Axis, type AxisPair, type DateSlots } from './axes'
 import { chartColor } from './colors'
 import type { ChartData, SeriesData } from './data'
+import { autoBetween, autoGap, autoOverlap } from './defaults'
 import { barLabelAt, categoryName, pointFormats, pointLabelAt, SeriesLabels } from './labels'
 import { autoColor } from './palette'
 import { axisScale, type AxisScale } from './scale'
@@ -91,6 +92,8 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
   const mode = def.stacked ?? 'none', pct = mode === 'percent'
   const n = data.categories.length
   const stack = over.stack ?? stackSeries(data.series, n, mode)
+  // Lines of a combo chart are never piled up, whatever the columns do.
+  if (def.type === 'combo' && mode !== 'none' && !over.stack) data.series.forEach((s, k) => { if (s.type === 'line') { stack.lo[k] = s.values.slice(); stack.hi[k] = s.values.slice(); while (stack.hi[k].length < n) { stack.lo[k].push(null); stack.hi[k].push(null) } } })
   const stock = data.series.map((_, k) => k).filter((k) => data.series[k].type === 'stock')
   const isStock = def.type === 'stock' && (stock.length === 3 || stock.length === 4)
   const ax = def.axes ?? {}
@@ -128,7 +131,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
       valueMarks(x, data.xFormat)
       return x
     }
-    x.between = ax[id === 'cat' ? 'val' : 'val2']?.between ?? !(only('area') || (def.type === 'area'))
+    x.between = ax[id === 'cat' ? 'val' : 'val2']?.between ?? (autoBetween(def) && !only('area'))
     if (data.dates && x.f.type !== 'text' && !data.levels) dates = dateSlots(data.dates, x.f)
     x.slots = Math.max(1, (dates ? dates.slots : n) + shift + Math.ceil(forward))
     if (dates) x.marks = dateMarks(dates, x.f, data.categoryFormat, horizontal ? len.y : len.x, x.st.size).map((m) => ({ ...m, u: m.u + shift }))
@@ -309,8 +312,8 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
     const s = data.series[k], { c, v } = place2(k), look = looks(k), id = `series:${k}`
     const mine = data.series.map((_, j) => j).filter((j) => isBar(data.series[j].type) && group(j) === group(k))
     const side = mode === 'none' ? mine.length : 1, g = mode === 'none' ? mine.indexOf(k) : 0
-    const gap = ((group(k) ? def.gapWidth2 : undefined) ?? def.gapWidth ?? (mode === 'none' ? 150 : 100)) / 100
-    const lap = Math.max(-1, Math.min(1, ((group(k) ? def.overlap2 : undefined) ?? def.overlap ?? 0) / 100))
+    const gap = ((group(k) ? def.gapWidth2 : undefined) ?? def.gapWidth ?? autoGap(def, horizontal ? 'bar' : 'column')) / 100
+    const lap = Math.max(-1, Math.min(1, ((group(k) ? def.overlap2 : undefined) ?? def.overlap ?? autoOverlap(def, horizontal ? 'bar' : 'column')) / 100))
     const slot = Math.abs(c.b - c.a) / Math.max(1, c.slots), units = 1 + (side - 1) * (1 - lap)
     const w = slot / (units + gap), flip = c.b < c.a !== horizontal
     const from = (centre: number) => { const start = -(units * w) / 2 + g * w * (1 - lap); return centre + (flip ? -start - w : start) }

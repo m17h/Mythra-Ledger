@@ -9,6 +9,7 @@ import type { Sheet } from '../../model/sheet'
 import type { Workbook } from '../../model/workbook'
 import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
 import { sheetObjects } from '../../commands/objects'
+import { mapChartRefs } from '../../charts/refs'
 import { chartAnchorXml, chartFingerprint, chartSpaceXml, CT_CHART, CT_DRAWING } from '../chartsXml'
 import { escapeXml, unescapeXml, unprefixMain } from '../ooxml'
 import { ruleFormulaToFile } from '../xlsx'
@@ -953,8 +954,7 @@ export class SheetKeeper {
   /** The definition a chart has when only its cells moved (same rules as adjustAllFormulas). */
   private movedChart(def: ChartDef): ChartDef {
     if (this.adj.idle) return def
-    const f = (s: string) => this.adj.formula(s)
-    return { ...def, series: def.series.map((s) => ({ ...s, values: f(s.values), categories: s.categories && f(s.categories), xValues: s.xValues && f(s.xValues), sizes: s.sizes && f(s.sizes), ...(s.name && /!\$?[A-Z]{1,3}\$?\d+$/i.test(s.name) ? { name: f(s.name) } : {}) })) }
+    return mapChartRefs(def, (s) => this.adj.formula(s))
   }
 
   // ---- notes and legacy drawing -------------------------------------------------------------------------

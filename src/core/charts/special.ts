@@ -7,6 +7,7 @@ import type { ChartDef } from '../model/types'
 import { chartColor } from './colors'
 import { drawAxesChart, type Overrides } from './cartesian'
 import type { ChartData, SeriesData } from './data'
+import { autoGap } from './defaults'
 import { pointFormats, SeriesLabels, categoryName } from './labels'
 import { autoColor } from './palette'
 import { arcPath } from './pie'
@@ -60,7 +61,7 @@ export function drawWaterfall(p: Painter, box: Box): Drawn {
   const over: Overrides = { stack: { lo: [w.lo], hi: [w.hi] }, colors, tip: (_k, i) => `${categoryName(data, i)}: ${fmtNum(s.values[i] ?? w.hi[i]!, s.format ?? data.valueFormat)}${w.kind[i] === 'total' ? '' : `\nTotal so far: ${fmtNum(w.hi[i]!, s.format ?? data.valueFormat)}`}` }
   // The label of a total is its height, also when the cell is empty.
   const values = s.values.map((v, i) => (w.kind[i] === 'total' ? w.hi[i] : v))
-  const sub = p.with({ ...def, type: 'column', stacked: 'none', series: def.series.slice(0, 1), gapWidth: def.gapWidth ?? 50, style: { ...def.style, seriesLines: def.connectors !== false } }, { ...data, series: [{ ...s, values, type: 'column', secondary: false }] })
+  const sub = p.with({ ...def, type: 'column', stacked: 'none', series: def.series.slice(0, 1), gapWidth: def.gapWidth ?? autoGap(def), style: { ...def.style, seriesLines: def.connectors !== false } }, { ...data, series: [{ ...s, values, type: 'column', secondary: false }] })
   return drawAxesChart(sub, box, over)
 }
 
@@ -71,7 +72,7 @@ export function drawBox(p: Painter, box: Box): Drawn {
   const stats = data.series.map((s) => cats.map((c) => boxStats(s.values.filter((_, i) => (names[i] ?? '') === c), opts)))
   let lo = Infinity, hi = -Infinity
   for (const line of stats) for (const b of line) if (b) for (const v of [b.low, b.high, ...b.outliers]) { if (v < lo) lo = v; if (v > hi) hi = v }
-  const n = data.series.length, gap = (def.gapWidth ?? 50) / 100
+  const n = data.series.length, gap = (def.gapWidth ?? autoGap(def)) / 100
   const fmt = (v: number) => fmtNum(v, data.valueFormat)
   const draw: Overrides['draw'] = ({ x, y, slot }) => {
     const w = slot / (n + gap)
@@ -112,7 +113,7 @@ export function drawFunnel(p: Painter, box: Box): Drawn {
   p.as('plot', () => p.box(def.plotArea, plot))
   let most = 0
   for (const v of s.values) most = Math.max(most, Math.abs(v ?? 0))
-  const slot = plot.h / Math.max(1, n), h = slot / (1 + (def.gapWidth ?? 6) / 100)
+  const slot = plot.h / Math.max(1, n), h = slot / (1 + (def.gapWidth ?? autoGap(def)) / 100)
   const m: SceneMarks = { series: 0, index: [], x: [], y: [], w: [], h: [], tip: (j) => { const i = m.index[j]; return `${categoryName(data, i)}: ${fmtNum(s.values[i]!, s.format ?? data.valueFormat)}${s.values[0] ? ` (${fmtNum(s.values[i]! / s.values[0], '0%')})` : ''}` } }
   p.marks.push(m)
   s.values.forEach((v, i) => {

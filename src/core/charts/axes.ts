@@ -197,7 +197,7 @@ export function layoutAxes(p: Painter, box: Box, pairs: AxisPair[], table?: { h:
   const plot = { x: outerBox.x + margin.l, y: outerBox.y + margin.t, w: outerBox.w - margin.l - margin.r, h: outerBox.h - margin.t - margin.b }
   return { plot, margin }
 }
-const titleRoom = (p: Painter, x: Axis) => p.text(x.f.titleText, LABEL_SIZE, 'muted').size * 1.7
+const titleRoom = (p: Painter, x: Axis) => p.text(x.f.titleText, LABEL_SIZE * 1.1, 'muted').size * 1.7
 
 export function place(x: Axis, plot: Box): void {
   const [a, b] = x.runsX ? [plot.x, plot.x + plot.w] : [plot.y + plot.h, plot.y]
@@ -303,7 +303,7 @@ function drawOuter(p: Painter, x: Axis, start: number, far: number, out: number)
 
 function drawAxisTitle(p: Painter, x: Axis, plot: Box, far: number, out: number): void {
   if (!x.title) return
-  const st = p.text(x.f.titleText, LABEL_SIZE, 'muted'), id = `axisTitle:${x.id}`
+  const st = p.text(x.f.titleText, LABEL_SIZE * 1.1, 'muted'), id = `axisTitle:${x.id}`
   const text = ellipsize(x.title, st.size, x.runsX ? Math.max(40, plot.w) : Math.max(40, plot.h)), w = textWidth(text, st.size), h = st.size * 1.35
   let cx = x.runsX ? plot.x + plot.w / 2 : far + out * (h / 2 + 2), cy = x.runsX ? far + out * (h / 2 + 2) : plot.y + plot.h / 2
   const [bw, bh] = x.runsX ? [w + 8, h] : [h, w + 8]
