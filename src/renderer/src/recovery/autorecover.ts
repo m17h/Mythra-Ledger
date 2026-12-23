@@ -27,6 +27,8 @@ import { applyJournal, decodeJournal, encodeRecords, journalRecords, JournalStyl
 import { beginHostSave } from '@core/io/save/prepare'
 import { mirrorFor, withSaveLock } from '../files/backgroundSave'
 import { onDocChange, useDoc } from '../state/doc'
+import { templateName } from '../files/fidelity'
+import { stripExtension, WORKBOOK } from '../../../shared/fileTypes'
 import { useUi } from '../state/ui'
 import { useSettings } from '../state/settings'
 import { hostClient, hostFor, isStaleReplica, journalGenOf, journalTextOf } from '../host/current'
@@ -65,8 +67,10 @@ const bridge = (): RecoveryBridge | undefined => bridgeOverride ?? (globalThis a
 const recovered = new WeakMap<Workbook, { title: string; path: string | null }>()
 export function recoveredName(wb: Workbook): string | null {
   const r = recovered.get(wb)
-  return r ? `${r.title.replace(/\.xlsx$/i, '')} (Recovered)` : null
+  return r ? `${stripExtension(r.title)} (Recovered)` : null
 }
+/** Name shown for a document without a file, when it has a better one than Book1. */
+export const untitledName = (wb: Workbook): string | null => recoveredName(wb) ?? templateName(wb)
 export function recoverySuggestedPath(wb: Workbook): string | undefined {
   return recovered.get(wb)?.path ?? undefined
 }
@@ -154,7 +158,7 @@ function setStatus(on: boolean): void {
 const metaFor = (wb: Workbook): Meta => {
   const r = recovered.get(wb)
   const cur = useDoc.getState()
-  return { path: cur.filePath ?? r?.path ?? null, title: baseName(cur.filePath) ?? r?.title ?? 'Book1' }
+  return { path: cur.filePath ?? r?.path ?? null, title: baseName(cur.filePath) ?? r?.title ?? templateName(wb) ?? 'Book1' }
 }
 
 /** Incremental snapshot through the io-host; restarts the journal from it. */
@@ -347,10 +351,10 @@ export function recordChange(cs: Parameters<Parameters<typeof onDocChange>[0]>[0
   j.buffer += text
 }
 
-/** Clean -> dirty with a saved .xlsx on disk: the journal can replay onto that file. */
+/** Clean -> dirty with a saved workbook on disk: the journal can replay onto that file. */
 export function noteDirtyTransition(wb: Workbook, filePath: string | null): void {
   const j = journalFor(wb)
-  j.fileBase = !j.based && !recovered.has(wb) && filePath && /\.xlsx$/i.test(filePath) ? filePath : null
+  j.fileBase = !j.based && !recovered.has(wb) && filePath && WORKBOOK.test(filePath) ? filePath : null
 }
 
 /** Whether the current document's journal needs a snapshot to continue (tests / status). */

@@ -18,6 +18,7 @@ import { MAX_COLS, colToLetters, formatAddress, formatRange, parseRange } from '
 import type { Sheet } from '../model/sheet'
 import type { Cell, CellValue } from '../model/types'
 import { isError } from '../model/types'
+import { fileError } from './fileErrors'
 import { escapeXml } from './ooxml'
 import { encodeXString } from './strings'
 
@@ -173,7 +174,7 @@ function valueXml(v: CellValue, formulaResult: boolean): { t: string; v: string 
   if (v === null || v === undefined) return { t: '', v: null }
   if (typeof v === 'number') return Number.isFinite(v) ? { t: '', v: String(v) } : { t: 'e', v: '#NUM!' }
   if (typeof v === 'boolean') return { t: 'b', v: v ? '1' : '0' }
-  if (isError(v)) return { t: 'e', v: v.code }
+  if (isError(v)) { const code = fileError(v.code, formulaResult); return { t: code ? 'e' : '', v: code } }
   return { t: formulaResult ? 'str' : 'inlineStr', v }
 }
 

@@ -55,7 +55,7 @@ export type PortSaveOutcome =
  * Save through the worker's port. `approve` asks main for a token for the destination (null:
  * cancelled). A save the io-host lost its cached blocks for is retried once with everything.
  */
-export async function saveViaHostPort(host: DocClient, bridge: PortBridge, approve: () => Promise<{ token: string } | null>, opts: { journalReset?: boolean; nullApprovalFallsBack?: boolean; epoch?: number } = {}): Promise<PortSaveOutcome> {
+export async function saveViaHostPort(host: DocClient, bridge: PortBridge, approve: () => Promise<{ token: string } | null>, opts: { journalReset?: boolean; nullApprovalFallsBack?: boolean; epoch?: number; format?: 'xlsx' | 'xlsm' } = {}): Promise<PortSaveOutcome> {
   const epoch = opts.epoch ?? host.epoch
   if (host.epoch !== epoch) return { kind: 'stale' }
   if (!(await ensureHostIoPort(host, bridge).catch(() => false))) return { kind: 'fallback' }
@@ -64,7 +64,7 @@ export async function saveViaHostPort(host: DocClient, bridge: PortBridge, appro
     if (!approval) return { kind: opts.nullApprovalFallsBack ? 'fallback' : 'cancelled' }
     // Re-check after every wait: the save is for the document it started on, never its replacement.
     if (host.epoch !== epoch) return { kind: 'stale' }
-    const r = await host.saveToIo(approval.token, { journalReset: opts.journalReset, epoch }).catch((e: Error) => {
+    const r = await host.saveToIo(approval.token, { journalReset: opts.journalReset, epoch, format: opts.format }).catch((e: Error) => {
       if (host.epoch !== epoch) return { kind: 'stale' as const }
       throw e
     })

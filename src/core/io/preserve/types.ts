@@ -1,0 +1,142 @@
+/**
+ * What is kept of an opened file. Plain data, filled once by capture.ts and never changed
+ * afterwards: edits live in the model and in Workbook.structuralLog, and save.ts combines the
+ * three. See README.md in this folder for how a later feature takes ("claims") something over.
+ */
+
+/** A relationship of a preserved part (or of the workbook / a sheet / a drawing). */
+export interface PreservedRel {
+  id: string
+  type: string
+  /** Target as written (external relationships only). */
+  target?: string
+  /** Package part it points at (internal relationships). */
+  part?: string
+}
+
+/** One package part kept byte for byte, still compressed as it was in the file. */
+export interface PreservedPart {
+  name: string
+  contentType: string
+  /** 0 = stored, 8 = deflate. */
+  method: number
+  size: number
+  crc: number
+  data: Uint8Array
+  rels: PreservedRel[]
+}
+
+/** A drawing object in file order (back to front). */
+export type PreservedAnchor =
+  /** Something the model does not have: shape, text box, SmartArt, slicer, group, ink, chartex … */
+  | { kind: 'opaque'; z: number; xml: string; label: string }
+  /** A picture the model has (`id` = ImageDef.id). `embed` is the relationship of its bitmap. */
+  | { kind: 'image'; z: number; xml: string; id: string; embed: string; was: string }
+  /** A chart the model has (`id` = ChartDef.id). `was` is the definition read from `part`. */
+  | { kind: 'chart'; z: number; xml: string; id: string; rel: string; was: string; anchor: string; details: string[] }
+
+export interface PreservedNote {
+  row: number
+  col: number
+  text: string
+  author?: string
+  /** The <comment> element and the VML shape drawn for it. */
+  xml: string
+  shape?: string
+  /** The GUID of the comment thread this note stands in for. */
+  thread?: string
+}
+
+export interface PreservedSheet {
+  /** Prefix declarations + mc:Ignorable of <worksheet>, for the elements below. */
+  root: Record<string, string>
+  /** Relationships of the sheet that something below may use. */
+  rels: PreservedRel[]
+  /** Elements the model knows in part: file version + what our writer made of it at import. */
+  merge: { tag: string; raw: string; was: string }[]
+  /** Elements the model does not know, in document order. */
+  opaque: { tag: string; xml: string }[]
+  /** <ext> elements of the worksheet's extLst (sparklines and data validations are in the model). */
+  ext: { uri: string; xml: string }[]
+  /** Conditional formats whose file version says more than the model does. */
+  cf: { id: string; xml: string; was: string; rules: number[] }[]
+  tables: { id: string; xml: string; was: string; rels: PreservedRel[] }[]
+  drawing?: { root: Record<string, string>; anchors: PreservedAnchor[]; rels: PreservedRel[] }
+  /** Legacy (VML) drawing: everything in it that is not a cell note. */
+  vml?: { root: string; shapes: string[]; idmaps: number[]; rels: PreservedRel[] }
+  notes: PreservedNote[]
+}
+
+/** A chart / dialog / macro sheet: a tab the model has no sheet for. */
+export interface PreservedForeignSheet {
+  name: string
+  state?: string
+  sheetId: string
+  rel: PreservedRel
+  /** Model sheet it stood behind (undefined: it was first). */
+  after?: string
+}
+
+export interface PreservedBook {
+  root: Record<string, string>
+  rels: PreservedRel[]
+  /** Children of <workbook> the model does not own, plus those it owns in part. */
+  elements: { tag: string; xml: string }[]
+  /** sheetId attribute per model sheet: slicers and custom views refer to it. */
+  sheetIds: Record<string, string>
+  foreign: PreservedForeignSheet[]
+  activeSheet?: string
+  /** Attributes of defined names the model has no field for (hidden, function, …) by `scope|name`. */
+  nameAttrs: Record<string, Record<string, string>>
+  /** Built-in names other than print area / titles: [name, scope sheet id, formula, attributes]. */
+  builtinNames: { name: string; scope?: string; formula: string; attrs: Record<string, string> }[]
+}
+
+export interface PreservedStyles {
+  root: Record<string, string>
+  /** Font 0 (what "Normal" text uses), and what our writer makes of it. */
+  font?: { raw: string; was: string }
+  /** cellStyleXfs entries with their font / fill / border / number format (code or built-in id) spelled out. */
+  styleXfs: { attrs: Record<string, string>; font: string; fill: string; border: string; format: string | number; kids: string }[]
+  cellStyles: string[]
+  dxfs: string[]
+  tableStyles?: string
+  colors?: string
+  ext?: string
+}
+
+/** Formatting of parts of a text, by the text itself (see CellStyle.rich). */
+export interface RichVariant {
+  /** Content of the <is>/<si> element: runs, phonetic text. */
+  xml: string
+  /** Cell font the runs were written over, as our writer puts it. */
+  font: string
+}
+
+export interface PreservedLoss {
+  kind: string
+  message: string
+  count?: number
+  sheets?: string[]
+}
+
+export interface PreservedPackage {
+  /** Opaque parts by their name in the opened file. */
+  parts: Map<string, PreservedPart>
+  /** Relationships of the package itself (docProps/custom.xml, customUI, …). */
+  rootRels: PreservedRel[]
+  /** Model sheets at import, in order. */
+  order: { id: string; name: string }[]
+  book: PreservedBook
+  sheets: Map<string, PreservedSheet>
+  styles?: PreservedStyles
+  rich: Map<string, RichVariant[]>
+  /** Children of docProps/core.xml and app.xml the model has no field for. */
+  core: string[]
+  app: string[]
+  theme?: string
+  /** The file has a VBA project (or Excel 4 macro sheets). */
+  macros: boolean
+  /** Things that cannot be written back at all. */
+  lost: PreservedLoss[]
+}

@@ -1,7 +1,8 @@
 /** Validation of OOXML package parts received over IPC (Electron-free; shared by main and io-host). */
 import type { XlsxPart } from '../../core/io/xlsx'
 
-const MAX_PARTS = 10_000
+/** Zip archives without ZIP64 end at 65,535 entries; files from Excel can have thousands of parts. */
+const MAX_PARTS = 60_000
 const PART_NAME = /^(?:\[Content_Types\]\.xml|[A-Za-z0-9_\-.]+(?:\/[A-Za-z0-9_\-.[\]]+)*)$/
 
 /** Names are relative zip entry names (no traversal), data are bytes or byte chunks. */

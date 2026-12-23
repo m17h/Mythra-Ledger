@@ -112,5 +112,8 @@ describe('io-host background save', { timeout: 180_000 }, () => {
   it('rejects malformed requests', () => {
     expect(() => validRendererSave({ docId: 'x', parts: [{ name: '../evil', data: new Uint8Array(1) }], hostSheets: [], blocks: {} })).toThrow()
     expect(() => validRendererSave({ docId: 'x', parts: [{ name: 'a.xml', data: new Uint8Array(1), hostSheet: 's' }], hostSheets: [], blocks: {} })).toThrow()
+    const sheet = (rich: unknown) => ({ docId: 'x', parts: [{ name: 'a.xml', data: new Uint8Array(1), hostSheet: 's' }], hostSheets: [{ sheetId: 's', path: 'a.xml', head: '', tail: '', xf: [], nativeRows: [], dynamic: [], dynamicRanges: {}, rich }], blocks: { s: [] } })
+    expect(() => validRendererSave(sheet({ texts: [['k', 1, 't', '<r/>']], styles: [[1, 2, 'k']] }))).not.toThrow()
+    for (const bad of [null, {}, { texts: [['k', 1, 't']], styles: [] }, { texts: [], styles: [[-1, 2, 'k']] }, { texts: 'x', styles: [] }]) expect(() => validRendererSave(sheet(bad))).toThrow('rich')
   })
 })

@@ -9,7 +9,7 @@
  */
 import { fromFileFormula } from '../../engine/fileformat'
 import { translateFormulaText } from '../../engine/adjust'
-import { decodeText, findClose, runText, tagAttributes } from './xmlText'
+import { decodeText, findClose, hasRuns, runText, tagAttributes } from './xmlText'
 import { decodeXString } from '../strings'
 
 export const K_NULL = 0, K_NUM = 1, K_SST = 2, K_STR = 3, K_BOOL = 4, K_ERR = 5, K_DATE = 6
@@ -34,6 +34,8 @@ export interface Slab {
   aux: Int32Array
   flags: Uint8Array
   strings: string[]
+  /** Inline strings with formatting inside the text: [cell index, content of <is>]. */
+  rich?: [number, string][]
 }
 
 /** Row attributes (only rows that have any), 0-based rows. */
@@ -62,19 +64,21 @@ class SlabBuilder {
   aux = new Int32Array(CAP)
   flags = new Uint8Array(CAP)
   strings: string[] = []
+  rich: [number, string][] = []
   constructor(readonly sheet: number) {}
   get full() { return this.n === CAP }
   addString(s: string): number { this.strings.push(s); return this.strings.length - 1 }
   take(): Slab {
     const n = this.n
     const cut = <T extends { subarray(a: number, b: number): T; slice(a: number, b: number): T }>(a: T) => (n === CAP ? a : a.slice(0, n))
-    const slab: Slab = { sheet: this.sheet, n, rows: cut(this.rows), cols: cut(this.cols), kind: cut(this.kind), num: cut(this.num), xf: cut(this.xf), str: cut(this.str), fml: cut(this.fml), aux: cut(this.aux), flags: cut(this.flags), strings: this.strings }
+    const slab: Slab = { sheet: this.sheet, n, rows: cut(this.rows), cols: cut(this.cols), kind: cut(this.kind), num: cut(this.num), xf: cut(this.xf), str: cut(this.str), fml: cut(this.fml), aux: cut(this.aux), flags: cut(this.flags), strings: this.strings, ...(this.rich.length ? { rich: this.rich } : {}) }
     if (n === CAP) {
       this.rows = new Int32Array(CAP); this.cols = new Int32Array(CAP); this.kind = new Uint8Array(CAP); this.num = new Float64Array(CAP)
       this.xf = new Int32Array(CAP); this.str = new Int32Array(CAP); this.fml = new Int32Array(CAP); this.aux = new Int32Array(CAP); this.flags = new Uint8Array(CAP)
     }
     this.n = 0
     this.strings = []
+    this.rich = []
     return slab
   }
 }
@@ -318,6 +322,7 @@ export class SheetScanner {
     // body: <f>, <v>, <is>
     let v: string | undefined
     let inline: string | undefined
+    let runs: string | undefined
     let fText: string | undefined
     let fAttrs: Record<string, string> | undefined
     let p = 0
@@ -348,7 +353,7 @@ export class SheetScanner {
         }
         if (nm === 'f') { fAttrs = attrs; fText = text ? decodeText(text) : '' }
         else if (nm === 'v') v = text ? decodeText(text) : undefined
-        else inline = decodeXString(runText(text))
+        else { inline = decodeXString(runText(text)); if (hasRuns(text)) runs = text }
         p = next
         continue
       }
@@ -396,7 +401,7 @@ export class SheetScanner {
         else { kind = K_NUM; num = parseFloat(v) }
       }
     } else if (t === 'inlineStr') {
-      if (inline !== undefined) { kind = K_STR; b.str[i] = b.addString(inline) }
+      if (inline !== undefined) { kind = K_STR; b.str[i] = b.addString(inline); if (runs) b.rich.push([i, runs]) }
     } else if (v !== undefined && v !== '') {
       switch (t) {
         case 's': kind = K_SST; num = parseInt(v, 10); break

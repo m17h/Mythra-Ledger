@@ -143,7 +143,7 @@ function OpenPage(): React.JSX.Element {
 
 function ExportPage(): React.JSX.Element {
   const items: [string, string, string, typeof FileDown][] = [
-    ['file.saveAs', 'Excel Workbook (.xlsx)', 'Save a copy that opens in Microsoft Excel and other spreadsheet apps.', FileSpreadsheet],
+    ['file.saveAs', 'Excel Workbook (.xlsx, .xlsm)', 'Save a copy that opens in Microsoft Excel and other spreadsheet apps.', FileSpreadsheet],
     ['file.exportCsv', 'CSV (comma delimited)', 'Save the current sheet as plain values, one row per line.', FileText],
     ['file.exportPdf', 'PDF (.pdf)', 'Save the active sheet as a PDF with its page setup: margins, headers and footers, print titles and scaling.', FileDown]
   ]

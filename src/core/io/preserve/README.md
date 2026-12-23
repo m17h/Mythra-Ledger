@@ -1,0 +1,105 @@
+# Preserved file content
+
+Opening a file and saving it must not cost the user anything the app has no feature for. This
+folder keeps such content at import (`Workbook.preserved`) and writes it back on save. The rest of
+the app only uses `index.ts`.
+
+| File | Does |
+| --- | --- |
+| `claims.ts` | The lists of what the **model** owns. Everything not listed is preserved |
+| `capture.ts` | Import side. Fills `Workbook.preserved` (`types.ts`); leaves it undefined for plain files |
+| `styles.ts`, `richSst.ts`, `richTexts.ts` | `CellStyle.native` (theme/tint colours, gradients, named styles) and `CellStyle.rich` (runs) |
+| `changes.ts` | Replays `Workbook.structuralLog` over references (`Adjuster`) |
+| `parts.ts` | Writes kept parts under names that cannot collide with generated ones |
+| `save.ts` | Export side (`Keeper`, `SheetKeeper`), driven by `save/leanPackage.ts` |
+| `losses.ts` | `saveLosses` / `fileFacts`: what a save would lose, found by doing a save without cells |
+| `xml.ts` | A small XML tree that keeps prefixes and order; `merge3` |
+| `fixture.ts` | Tests: a file with everything in it, and `Package.problems()`, the validity checks |
+
+## How it works
+
+- **Nothing kept is ever edited.** `preserved` stays as it was at import (parts still compressed).
+  A save combines three things: what the file said, what the model said at import (`was`), and what
+  the model says now. Where the model still says `was`, the file's own XML is written; where the
+  user changed something, the model wins, attribute by attribute (`merge3`).
+- **Positions.** Structural commands append to `Workbook.structuralLog` (undo removes the entry).
+  On save every reference in preserved XML goes through the same adjustment as cell formulas.
+  Sheets are identified by id, so renames, moves, duplicates and deletions are covered too.
+- **Rich text** is found through the style's `rich` mark *and* the cell's text. Another text finds
+  nothing, which is how editing a cell drops its runs.
+- **Losses.** Whatever `save.ts` has to leave out it reports with `lose(kind, message, sheet)`. The
+  dialogs in `renderer/src/files/fidelity.ts` show those messages, so write them for users.
+- With any preserved content every save goes through the lean writer; ExcelJS's exporter is only used
+  for workbooks without it. `forExcelJS` (`../ooxml.ts`) keeps unknown parts away from ExcelJS on import.
+
+## Taking something over ("claiming")
+
+When the app gets a real model for something that is preserved today:
+
+1. Read it into the model at the end of the import (`buildImportedWorkbook` in `../xlsx.ts`, after
+   the capture ran; both importers use it).
+2. Write it in `../save/leanPackage.ts`.
+3. Stop preserving it, in one of two ways:
+   - The model covers **all** of it: add the relationship kind, element name or ext uri to the lists
+     in `claims.ts`.
+   - The model covers **some** of it (say, PivotTables but not OLAP ones): call the functions below
+     for each one that was read. The others keep being preserved.
+
+```ts
+import { keptParts, keptRels, keptText, claimPart, claimElement, claimExt, claimDrawingObjects } from '@core/io/preserve'
+
+for (const part of keptParts(wb, sheet.id, 'pivotTable')) {   // sheet id, or null for the workbook
+  const xml = await keptText(wb, part)                        // keptRels(wb, part): what it points at
+  if (!readPivot(sheet, xml)) continue                        // not one we can model: stays preserved
+  claimPart(wb, part)                                         // it, and what only it used, is gone
+}
+claimElement(wb, sheet.id, 'protectedRanges')                 // null instead of the id: <workbook>
+claimExt(wb, sheet.id, '{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}')
+const shapes = claimDrawingObjects(wb, sheet.id, (a) => a.label === 'shape') // give the model a.z
+```
+
+Claim **while importing**. Preserved XML has the positions of the opened file: once the user has
+edited, they no longer match the sheet.
+
+What later work replaces:
+
+| Feature | Preserved as | Replace |
+| --- | --- | --- |
+| PivotTables, slicers, timelines | parts below sheets and the workbook; `<pivotCaches>`, `extLst` | claim the parts; the `pivotTable`, `slicer*` handlers in `save.ts` go once nothing is left over |
+| Shapes, text boxes | `opaque` drawing anchors | `claimDrawingObjects` |
+| Chart details, new chart types | the chart part, used while the chart's definition is unchanged; `chartex` anchors | extend `ChartDef` and `chartsXml.ts`; shorten the list of `details` in `capture.ts` |
+| Rich text | `CellStyle.rich` + `preserved.rich` | real runs in the cell; remove `rich`, `richTexts.ts`, `richSst.ts` |
+| Theme colours, gradients, named styles | `CellStyle.native`, `preserved.styles`, `preserved.theme` | real fields in `CellStyle`; drop them from `native` |
+| Threaded comments | `threadedComment` / `person` parts + `PreservedNote.thread` | claim the parts, drop `PreservedNote` |
+| External links | `externalLink` parts, `[1]` left in formulas | claim the parts once the engine reads them |
+
+## What is not kept
+
+Each of these produces a line in the warning before the save: details of a chart that was edited here, a comment thread
+that was edited here (it becomes a note), PivotTables cut by an edit and slicers without their
+source, digital signatures, change history of legacy shared workbooks, linked data types and
+pictures in cells, pictures no Excel file can hold, macros when saving as .xlsx, and everything in
+files in the Strict Open XML format or with damaged relationships.
+
+Known limits without a warning: formulas that refer to other workbooks keep their last value and are
+not recalculated here; a duplicated sheet has no copies of its slicers and timelines, and
+its tables have only what the model knows; pictures inside
+groups are kept but not shown; what an opened file had already lost (its signature, say) is not
+remembered in a document recovered by AutoRecover.
+
+## Things Excel does not accept
+
+Found by opening saved files in Excel; `Package.problems()` checks for them. Add to it when you find
+another one.
+
+- Lists without entries (`<cellWatches/>`, `<x14:conditionalFormattings/>`), elements out of order,
+  a relationship id used twice.
+- Error values other than the classic ones in `<v>` (`../fileErrors.ts`): `#SPILL!` and `#CALC!`
+  formulas are written without a stored result.
+- `#REF!` in the source of a sparkline (the element is left out instead).
+- A table filled by a query whose columns, header row or range differ from the fields, `headers` and
+  hidden name (`ExternalData_1`) of its query: Excel refuses the whole file. `save.ts` rewrites all
+  three from the table (`queryFields`, `queryNames`). The name leaves out the totals row and columns
+  added at either side.
+- Accepted, but wrong: more than one tab with `tabSelected` (sheets open grouped), and control ids
+  used on two sheets (the control appears twice).

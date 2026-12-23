@@ -23,6 +23,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HostState, runHostSave } from '../../../main/io/ioHost/hostCore'
 import { validRendererSave } from '../../../main/io/ioHost/protocol'
+import { everythingFile, Package, VBA_BYTES } from '@core/io/preserve/fixture'
+import { THEME1_XML } from '@core/io/save/theme1'
 
 async function numberedXlsx(rows: number): Promise<Uint8Array> {
   const wb = new Workbook()
@@ -78,6 +80,30 @@ describe('DocumentHost in a real worker', { timeout: 120_000 }, () => {
     const back = (await writeAndRead(snap.request)).sheets[0]
     for (const r of [0, 4095, 4096, 40_000, 77_823, 77_824, ROWS - 1]) expect(back.getValue(r, 0)).toBe(r)
     expect(back.getValue(ROWS, 0)).toBeNull()
+  })
+
+  it('keeps content the app does not model: it never leaves the worker, and is saved from there', async () => {
+    host = await startRealHost()
+    const { client } = host
+    await client.load('xlsx', await everythingFile(THEME1_XML, { macros: true }), { name: 'Tool.xlsm' })
+    const view = client.view, id = view.getSheetByName('Data')!.id
+    client.setViewport(id, 0, 40, 0, 10)
+    expect(await client.query('fileFacts', {})).toEqual({ losses: [], macros: true })
+    expect(await client.query('fileFacts', { format: 'xlsx' })).toMatchObject({ losses: [{ kind: 'macros' }] })
+    cmd.insertRows(view, id, 1, 2)
+    expect(await client.barrier()).toBe(true)
+    const snap = await client.saveSnapshot()
+    const dir = await mkdtemp(join(tmpdir(), 'cellar-rw-'))
+    try {
+      const path = join(dir, 'Tool.xlsm')
+      await runHostSave({ ...validRendererSave(snap.request), path }, new HostState())
+      await client.saveDone(snap.jobId, true, { epoch: snap.epoch })
+      const p = await Package.open(new Uint8Array(await readFile(path)))
+      expect(p.problems()).toEqual([])
+      expect(p.bytes.get('xl/vbaProject.bin')).toEqual(VBA_BYTES)
+      expect(p.sheet('Data')).toContain('protectedRange sqref="B4:B8"')
+      expect(p.sheet('Data')).toContain('<t xml:space="preserve">inline </t></r>')
+    } finally { await rm(dir, { recursive: true, force: true }) }
   })
 
   it('#2 queued commands count as changes: a close check waits for them and sees the edit', async () => {

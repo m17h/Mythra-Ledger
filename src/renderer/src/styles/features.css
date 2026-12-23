@@ -102,6 +102,12 @@
 .sp-lang { display: flex; align-items: center; gap: 6px; }
 .sp-lang select { padding: 3px 5px; border: 1px solid var(--border-strong); border-radius: 3px; background: var(--surface); color: var(--text); }
 
+/* ---------------- File notice (files/FileNotice.tsx) ---------------- */
+.file-notice { display: flex; align-items: center; gap: 8px; flex: none; min-height: 32px; padding: 3px 8px 3px 12px; background: var(--accent-soft); border-bottom: 1px solid var(--border); color: var(--text); font-size: 12px; }
+.file-notice > span { flex: 0 1 auto; min-width: 0; }
+.file-notice > svg { flex: none; color: var(--accent-strong); }
+.file-notice > .icon-btn { margin-left: auto; }
+
 /* ---------------- Document Recovery ---------------- */
 .recovery-pane { width: 280px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--surface-2); border-right: 1px solid var(--border); overflow: auto; z-index: 5; }
 .recovery-head { display: flex; align-items: center; justify-content: space-between; }

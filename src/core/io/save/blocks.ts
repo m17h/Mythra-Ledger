@@ -12,6 +12,7 @@ import { MAX_COLS, colToLetters, formatRange } from '../../model/address'
 import type { Cell } from '../../model/types'
 import { isError } from '../../model/types'
 import { escapeXml } from '../ooxml'
+import { fileError } from '../fileErrors'
 import { encodeXString } from '../strings'
 import type { LongStringCell } from '../longStrings'
 import type { NativeRow } from '../sheetWriter'
@@ -157,6 +158,8 @@ export interface BlockXmlContext {
   /** Dynamic-array anchors (A1) -> spill ref. */
   dynamic: Set<string>
   dynamicRanges: Record<string, string>
+  /** Content of <is> for a text with formatting inside it. */
+  rich?: (styleId: number, text: string) => string | undefined
 }
 
 export interface BlockXml {
@@ -180,6 +183,7 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
   let longStringCount = 0
   const longStrings: LongStringCell[] = []
   let ni = 0
+  let inner: string | undefined
   const open = (r1: number) => { buf += `<row r="${r1}"${ctx.nativeRows.get(r1)?.attrs ?? ''}>` }
   let j = 0
   const n = b.n
@@ -206,10 +210,10 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
       const s = xf ? ` s="${xf}"` : ''
       const vk = b.vkind[j]
       const isStr = vk === V_STR
-      const vText = vk === V_NUM ? String(b.num[j]) : vk === V_BOOL ? (b.num[j] ? '1' : '0') : vk === V_ERR ? strings[b.str[j]] : vk === V_NONFINITE ? '#NUM!' : isStr ? strings[b.str[j]] : null
+      const vText = vk === V_NUM ? String(b.num[j]) : vk === V_BOOL ? (b.num[j] ? '1' : '0') : vk === V_ERR ? fileError(strings[b.str[j]], (b.flags[j] & B_FORMULA) !== 0) : vk === V_NONFINITE ? '#NUM!' : isStr ? strings[b.str[j]] : null
       if (isStr && vText!.length > 32767) { longStringCount++; if (longStrings.length < 20) longStrings.push({ address: ref, length: vText!.length }) }
       if (b.flags[j] & B_FORMULA) {
-        const t = isStr ? 'str' : vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''
+        const t = vText === null ? '' : isStr ? 'str' : vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''
         const isArray = (b.flags[j] & B_ARRAY) !== 0
         const dyn = !isArray && ctx.dynamic.has(ref)
         if (dyn) hasDynamic = true
@@ -217,6 +221,7 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
         const fTag = isArray ? `<f t="array" ref="${strings[b.arr[j]]}">` : dyn ? `<f t="array" ref="${escapeXml(ctx.dynamicRanges[ref] ?? ref)}" aca="1">` : '<f>'
         buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${dyn ? ' cm="1"' : ''}>${fTag}${f}</f>${vText === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(vText)) : vText}</v>`}</c>`
       } else if (vText === null) buf += `<c r="${ref}"${s}/>`
+      else if (isStr && ctx.rich && (inner = ctx.rich(sid, vText)) !== undefined) buf += `<c r="${ref}"${s} t="inlineStr"><is>${inner}</is></c>`
       else if (isStr) buf += `<c r="${ref}"${s} t="inlineStr"><is><t${/^\s|\s$/.test(vText) ? ' xml:space="preserve"' : ''}>${escapeXml(encodeXString(vText))}</t></is></c>`
       else {
         const t = vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''

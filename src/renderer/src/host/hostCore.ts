@@ -14,6 +14,7 @@ import { cachedValuesTrusted, importXlsx } from '@core/io/xlsx'
 import { ImportCancelled, importXlsxFast, inlineScan } from '@core/io/fastImport'
 import { exportXlsx } from '@core/io/xlsx'
 import { JournalStyles, applyJournal, decodeJournal, encodeRecords, journalRecords } from '@core/io/journal'
+import { fileFacts } from '@core/io/preserve'
 import { SaveMirror } from '@core/io/save/mirror'
 import { beginHostSave, type HostSaveJob } from '@core/io/save/prepare'
 import type { Comment, Hyperlink, StructuralChange } from '@core/model/types'
@@ -466,7 +467,9 @@ export class HostCore {
       case 'query': {
         this.checkEpoch(req.epoch)
         if (req.name === 'copy') return { value: this.reply({ value: this.copy(req) }) }
-        if (req.name === 'exportXlsx') return exportXlsx(this.wb).then((bytes) => ({ value: this.reply({ value: bytes }), transfer: [bytes.buffer as ArrayBuffer] }))
+        const format = (req.arg as { format?: 'xlsx' | 'xlsm' } | undefined)?.format
+        if (req.name === 'fileFacts') return fileFacts(this.wb, { format }).then((value) => ({ value: this.reply({ value }) }))
+        if (req.name === 'exportXlsx') return exportXlsx(this.wb, { format }).then((bytes) => ({ value: this.reply({ value: bytes }), transfer: [bytes.buffer as ArrayBuffer] }))
         if (req.name === 'sheetLines') {
           const sheet = this.wb.getSheet(String(req.arg))
           const meta: MetaDelta = { history: this.history(), sheets: sheet ? [this.sheetMeta(sheet, { props: false, lines: true, notes: false })] : [] }
@@ -503,7 +506,7 @@ export class HostCore {
     this.checkEpoch(req.epoch)
     if (!this.io.ready) return { value: this.reply({ value: { kind: 'noPort' } }) }
     this.mirror ??= new SaveMirror(this.wb)
-    const job = beginHostSave(this.wb, this.mirror)
+    const job = beginHostSave(this.wb, this.mirror, { format: req.format })
     if (req.journalReset && this.journal) this.resetJournal()
     const journalGen = this.journalGen
     const token = this.tokenOf(job.token)
@@ -527,7 +530,7 @@ export class HostCore {
     {
         this.checkEpoch(req.epoch)
         this.mirror ??= new SaveMirror(this.wb)
-        const job = beginHostSave(this.wb, this.mirror)
+        const job = beginHostSave(this.wb, this.mirror, { format: req.format })
         // AutoRecover: changes from here on belong to the journal that starts at this snapshot.
         if (req.journalReset && this.journal) this.resetJournal()
         const journalGen = this.journalGen

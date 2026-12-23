@@ -34,6 +34,7 @@ import { OBJ_SLOT as OBJ_SLOT_, type Sheet } from '../model/sheet'
 import { BlockKeySet } from '../model/blockKeys'
 import { RangeGroup as RangeGroup_, RangeIndex, type TarjanFields } from './depindex'
 import { Ctx, evalNode, finalizeResult, resolveStructured, type EngineHost, type TableHit } from './evaluator'
+import { isExternalFormula } from './fileformat'
 import { FormulaSyntaxError, parseFormula, type Node } from './parser'
 import { ERR as ERR_, isErr as isErr_, Matrix as Matrix_, type Area, type Scalar } from './values'
 import { getFunction } from './functions/registry'
@@ -220,6 +221,8 @@ export class FNode implements TarjanFields {
   /** Compiled kernel of the template (null: interpreter); its AST is only built on fallback. */
   kernel: Kernel | null = null
   parseError: string | null = null
+  /** Reads another workbook: keeps the value it was opened with. */
+  external = false
   /** Single-cell precedents as flat [sheet, key, sheet, key, ...] pairs (null: none). */
   cellDeps: (SheetState | number)[] | null = null
   /** Range precedents as flat [sheet, group, ...] pairs (null: none). */
@@ -599,7 +602,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   private states = new Map<string, SheetState>()
   private sheetByName = new Map<string, string>()
   private sheetSig = new Map<string, string>()
-  private nameMap = new Map<string, { def: DefinedName; ast: Node | null }>()
+  private nameMap = new Map<string, { def: DefinedName; ast: Node | null; external: boolean }>()
   private tableMap = new Map<string, TableHit>()
   private volatile = new Set<FNode>()
   /**
@@ -659,6 +662,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
    * then can its own spill change what it read beyond the cells tracked in trackedReads.
    */
   private trackedExtent = false
+  /** The formula being evaluated used a name that refers to another workbook. */
+  private usedExternal = false
   /** Anchors to re-evaluate in the next round (spills displaced or unblocked this round). */
   private lateSeeds: FNode[] = []
   /**
@@ -3987,7 +3992,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   lookupName(name: string, sheetId: string): { ast: Node | null } | undefined {
     const u = name.toUpperCase()
-    return this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(`|${u}`)
+    const hit = this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(`|${u}`)
+    if (hit?.external) this.usedExternal = true
+    return hit
   }
 
   findTable(name: string): TableHit | undefined {
@@ -4167,7 +4174,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       } catch {
         ast = null
       }
-      this.nameMap.set(`${def.scopeSheetId ?? ''}|${def.name.toUpperCase()}`, { def, ast })
+      this.nameMap.set(`${def.scopeSheetId ?? ''}|${def.name.toUpperCase()}`, { def, ast, external: isExternalFormula(def.formula) })
     }
   }
 
@@ -4183,6 +4190,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const n = new FNode(ss, sheet.rows.id(row), sheet.cols.id(col), cell.formula!)
     n.srcTok = this.tok
     n.astTok = this.tok
+    n.external = isExternalFormula(n.formula)
     if (cell.arrayRange) n.arrayRange = cell.arrayRange
     // Fast path: one parse and one dependency walk per formula shape.
     const shape = scanShape(n.formula)
@@ -4954,6 +4962,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const prevCol = this.trackedCol
     const prevE = this.trackedExtent
     this.trackedExtent = false
+    const prevX = this.usedExternal
+    this.usedExternal = n.external
     this.tracked = n
     this.trackedRow = row
     this.trackedCol = col
@@ -4963,7 +4973,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     this.nextVia = false
     try {
       let v: Scalar | typeof FALLBACK = FALLBACK
-      if (n.kernel !== null) {
+      if (n.external) v = ERR.REF
+      else if (n.kernel !== null) {
         // (compute is re-entrant through on-demand reads: one scratch array per depth)
         const depth = this.computeStack.length
         const scratch = (this.posScratch[depth] ??= [])
@@ -4984,6 +4995,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         result = ERR.CALC
       }
     }
+    // Values in other workbooks are only known to Excel: keep the last one, #REF! if there is none.
+    if (this.usedExternal) result = n.ss.sheet.getCell(row, col)?.value ?? ERR.REF
+    this.usedExternal = prevX
     this.computeStack.pop()
     this.computeVia.pop()
     const reads = this.trackedReads as Map<number, number> | null // (set by readCell during evaluation)

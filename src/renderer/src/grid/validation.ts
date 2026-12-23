@@ -74,7 +74,7 @@ export function listValues(wb: Workbook, sheet: Sheet, dv: DataValidation, at: C
  */
 export function checkValidation(wb: Workbook, sheet: Sheet, row: number, col: number, raw: string): DataValidation | null {
   const dv = validationAt(sheet, row, col)
-  if (!dv || dv.type === 'any') return null
+  if (!dv || dv.type === 'any' || dv.showErrorAlert === false) return null
   if (raw === '') return dv.allowBlank === false ? dv : null
   const parsed = parseInput(raw)
   if (parsed.formula !== undefined) return null // formulas are evaluated later; Excel validates result, skip here

@@ -12,6 +12,7 @@ import type { HostSheet } from '../xlsx'
 import type { NativeRow } from '../sheetWriter'
 import { BLOCK_ROWS, blockStrings, blockXml, nativeRowsInBlock, type EncodedBlock } from './blocks'
 import type { LongStringCell } from '../longStrings'
+import { richLookup, type RichTexts } from '../preserve/richTexts'
 
 export interface BlockBounds { minR: number; maxR: number; minC: number; maxC: number; hasDynamic: boolean; longStringCount?: number; longStrings?: LongStringCell[] }
 
@@ -77,6 +78,7 @@ export interface RenderJob {
   xf: [number, number][]
   dynamic: string[]
   dynamicRanges: Record<string, string>
+  rich?: RichTexts
 }
 export interface RenderResult { key: string; xml: Uint8Array; bounds: BlockBounds }
 /** Renders jobs (inline, or on a worker pool); results may come back in any order. */
@@ -88,7 +90,7 @@ const emptyBlock = (bi: number): EncodedBlock => ({ key: '', block: bi, n: 0, ro
 export function renderJob(job: RenderJob, formulaToFile: (f: string) => string): RenderResult {
   const nativeRows = new Map<number, NativeRow>(job.native.map(([r, attrs]) => [r, { attrs }]))
   const xfMap = new Map(job.xf)
-  const out = blockXml(job.block, blockStrings(job.block), job.native.map(n => n[0]), { xf: id => xfMap.get(id) ?? 0, nativeRows, formulaToFile, dynamic: new Set(job.dynamic), dynamicRanges: job.dynamicRanges })
+  const out = blockXml(job.block, blockStrings(job.block), job.native.map(n => n[0]), { xf: id => xfMap.get(id) ?? 0, nativeRows, formulaToFile, dynamic: new Set(job.dynamic), dynamicRanges: job.dynamicRanges, rich: richLookup(job.rich) })
   return { key: job.key, xml: new TextEncoder().encode(out.xml), bounds: { minR: out.minR, maxR: out.maxR, minC: out.minC, maxC: out.maxC, hasDynamic: out.hasDynamic, ...(out.longStringCount ? { longStringCount: out.longStringCount, longStrings: out.longStrings } : {}) } }
 }
 
@@ -109,6 +111,10 @@ export async function streamSheet(hs: HostSheet, refs: BlockRef[], cache: HostCa
   const sortedNative = [...nativeRows.keys()].sort((a, b) => a - b)
   let xfHash = 2166136261
   for (const [id, xf] of hs.xf) xfHash = fnv(xfHash, `${id}=${xf};`)
+  // Formatted texts: only blocks using one of their styles depend on them.
+  const richStyles = new Set(hs.rich?.styles.map(([id]) => id))
+  const richHash = hs.rich ? '|' + (fnv(2166136261, JSON.stringify(hs.rich)) >>> 0).toString(36) : ''
+  const hasRich = (b: EncodedBlock | undefined) => !!b && richStyles.size > 0 && b.style.some((s) => richStyles.has(s))
   // Dynamic anchors by block.
   const dynByBlock = new Map<number, string[]>()
   for (const a of [...hs.dynamic].sort()) {
@@ -141,11 +147,11 @@ export async function streamSheet(hs: HostSheet, refs: BlockRef[], cache: HostCa
     for (const [r, attrs] of native) nh = fnv(nh, `${r}${attrs};`)
     const dyn = dynByBlock.get(bi) ?? []
     const dh = fnv(2166136261, dyn.map(a => `${a}>${hs.dynamicRanges[a] ?? ''};`).join(''))
-    const key = `${b ? b.key : `${hs.sheetId}:native:${bi}`}|${(xfHash >>> 0).toString(36)}|${(nh >>> 0).toString(36)}|${(dh >>> 0).toString(36)}`
+    const key = `${b ? b.key : `${hs.sheetId}:native:${bi}`}|${(xfHash >>> 0).toString(36)}|${(nh >>> 0).toString(36)}|${(dh >>> 0).toString(36)}${hasRich(b) ? richHash : ''}`
     keys.push(key)
     const bounds = cache.bounds.get(key)
     if (bounds && compressedHas(key)) { inFlightBounds.set(key, bounds); placeholder.add(key); reused++; continue }
-    jobs.push({ key, block: b ?? emptyBlock(bi), native, xf: hs.xf, dynamic: dyn, dynamicRanges: Object.fromEntries(dyn.map(a => [a, hs.dynamicRanges[a]])) as Record<string, string> })
+    jobs.push({ key, block: b ?? emptyBlock(bi), native, xf: hs.xf, dynamic: dyn, dynamicRanges: Object.fromEntries(dyn.map(a => [a, hs.dynamicRanges[a]])) as Record<string, string>, ...(hasRich(b) ? { rich: hs.rich } : {}) })
   }
   const jobByKey = new Map(jobs.map(j => [j.key, j]))
   let minR = Infinity, maxR = -1, minC = Infinity, maxC = -1

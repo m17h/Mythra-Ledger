@@ -36,9 +36,13 @@ export function sheetObjects(wb: Workbook, sheetId: string): ({ kind: 'chart'; o
   return all.map((o, i) => ({ o, i })).sort((a, b) => (a.o.obj.z ?? a.i) - (b.o.obj.z ?? b.i) || a.i - b.i).map((x) => x.o)
 }
 
+/** Layers taken by objects of the opened file that are only preserved (shapes, slicers …; io/preserve). */
+const keptLayers = (wb: Workbook, sheetId: string): number[] =>
+  wb.preserved?.sheets.get(sheetId)?.drawing?.anchors.flatMap((a) => (a.kind === 'opaque' ? [a.z] : [])) ?? []
+
 function nextZ(wb: Workbook, sheetId: string): number {
   const objs = sheetObjects(wb, sheetId)
-  return objs.reduce((m, o, i) => Math.max(m, o.obj.z ?? i), -1) + 1
+  return Math.max(-1, ...keptLayers(wb, sheetId), ...objs.map((o, i) => o.obj.z ?? i)) + 1
 }
 
 export function findObject(wb: Workbook, sheetId: string, id: string): { kind: ObjectKind; obj: ChartDef | ImageDef } | null {
@@ -122,6 +126,15 @@ export function reorderObject(wb: Workbook, sheetId: string, id: string, action:
   order.splice(j, 0, id)
   if (j === i) return
   const z = new Map(order.map((oid, k) => [oid, k]))
+  const kept = keptLayers(wb, sheetId)
+  if (kept.length) {
+    // Our objects keep their layers among the preserved ones; only the moved one passes them.
+    const now = sheetObjects(wb, sheetId).map((o, k) => o.obj.z ?? k)
+    if (action === 'front' || action === 'back') now.splice(i, 1)
+    if (action === 'front') now.push(Math.max(...now, ...kept) + 1)
+    if (action === 'back') now.unshift(Math.min(...now, ...kept) - 1)
+    order.forEach((oid, k) => z.set(oid, now[k]))
+  }
   wb.transact(opts?.label ?? (action === 'front' ? 'Bring to front' : action === 'back' ? 'Send to back' : action === 'forward' ? 'Bring forward' : 'Send backward'), () => {
     const s = sheetOf(wb, sheetId)
     wb.setSheetProp(sheetId, 'charts', s.props.charts.map((c) => ({ ...c, z: z.get(c.id) })))

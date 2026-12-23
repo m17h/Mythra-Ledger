@@ -188,6 +188,10 @@ export function chartSpaceXml(wb: Workbook, sheetId: string, def: ChartDef): str
 <c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${NS_R}"><c:roundedCorners val="0"/><c:chart>${title}<c:autoTitleDeleted val="${def.title === '' ? 1 : 0}"/><c:plotArea><c:layout/>${plot}</c:plotArea>${legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:chartSpace>`
 }
 
+/** Whether a chart part was written by chartSpaceXml (nothing in it is unknown to the model). */
+export const isGeneratedChart = (xml: string): boolean =>
+  xml.includes(`<c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${NS_R}"><c:roundedCorners val="0"/><c:chart>`)
+
 /** xdr:twoCellAnchor holding a chart graphic frame. */
 export function chartAnchorXml(def: ChartDef, frameId: number, name: string, relId: string): string {
   const pt = (tag: string, a: ChartDef['anchor']['from']) => `<xdr:${tag}><xdr:col>${a.col}</xdr:col><xdr:colOff>${Math.round((a.dx ?? 0) * EMU_PER_PX)}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${Math.round((a.dy ?? 0) * EMU_PER_PX)}</xdr:rowOff></xdr:${tag}>`
@@ -299,6 +303,10 @@ export interface NativeChart {
   def: Omit<ChartDef, 'id'>
   nativeName: string
   nativeHash: string
+  /** Where it was read: position in the drawing, relationship id there, chart part. */
+  at: number
+  rel: string
+  part: string
 }
 
 const val = (n: XNode | undefined, name: string) => child(n, name)?.attrs.val
@@ -405,7 +413,7 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
   } catch {
     return []
   }
-  for (const anchor of root.children) {
+  for (const [at, anchor] of root.children.entries()) {
     const kind = local(anchor.name)
     if (kind !== 'twoCellAnchor' && kind !== 'oneCellAnchor') continue
     const frame = child(anchor, 'graphicFrame')
@@ -432,7 +440,7 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
       to = { ...from, dx: (from.dx ?? 0) + Number(ext?.attrs.cx ?? 0) / EMU_PER_PX, dy: (from.dy ?? 0) + Number(ext?.attrs.cy ?? 0) / EMU_PER_PX }
     }
     const nativeName = path(frame, 'nvGraphicFramePr', 'cNvPr')?.attrs.name ?? ''
-    out.push({ def: { ...parsed, anchor: { from, to } }, nativeName, nativeHash: chartFingerprint(xml) })
+    out.push({ def: { ...parsed, anchor: { from, to } }, nativeName, nativeHash: chartFingerprint(xml), at, rel: rid, part })
   }
   return out
 }

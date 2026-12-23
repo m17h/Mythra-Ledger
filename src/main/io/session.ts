@@ -15,6 +15,7 @@ import { ipcOwner as owner } from '../security'
 import { markApprovedClose } from '../recovery'
 import { registerImageIpc } from './images'
 import { isQuitPending } from '../quitState'
+import { isOpenable, OPENABLE, WORKBOOK } from '../../shared/fileTypes'
 
 interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
 const sessions = new Map<number, Session>()
@@ -24,15 +25,15 @@ const discardApprovals = new Map<number, number>()
 let recentFiles: string[] = []
 let onRecentChange = () => {}
 let recentWrite = Promise.resolve()
-const extensions = new Set(['.xlsx', '.csv', '.tsv'])
-const filters = [{ name: 'Spreadsheets', extensions: ['xlsx', 'csv', 'tsv'] }]
+const filters = [{ name: 'Spreadsheets', extensions: OPENABLE }]
+const TYPES = [{ name: 'Excel Workbook', extensions: ['xlsx'] }, { name: 'Excel Macro-Enabled Workbook', extensions: ['xlsm'] }]
 const recentPath = () => join(app.getPath('userData'), 'recent-files.json')
 export const getRecentFiles = () => [...recentFiles]
-export const supportedFile = (path: string) => extensions.has(extname(path).toLowerCase())
+export const supportedFile = (path: string) => isOpenable(path)
 
 function checkedPath(path: unknown, workbookOnly = false): string {
   if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) throw new Error('Expected an absolute file path')
-  if (workbookOnly ? extname(path).toLowerCase() !== '.xlsx' : !supportedFile(path)) throw new Error('Unsupported file type')
+  if (workbookOnly ? !WORKBOOK.test(path) : !supportedFile(path)) throw new Error('Unsupported file type')
   return resolve(path)
 }
 export { atomicWrite }
@@ -184,9 +185,11 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     const bytes = new Uint8Array(await readFile(path)); openedFiles.record(owner(event).id, path, contentHash(bytes)); await addRecent(path); return bytes
   })
   const saveDialog = async (win: BrowserWindow, suggested?: string, csv = false) => {
-    const result = await dialog.showSaveDialog(win, { defaultPath: suggested || join(app.getPath('documents'), csv ? 'Untitled.csv' : 'Untitled.xlsx'), filters: [{ name: csv ? 'CSV (UTF-8)' : 'Excel Workbook', extensions: [csv ? 'csv' : 'xlsx'] }], properties: ['showOverwriteConfirmation', 'createDirectory'] })
+    // The type a document has comes first: dialogs start with it.
+    const macros = !csv && !!suggested && /\.xlsm$/i.test(suggested)
+    const result = await dialog.showSaveDialog(win, { defaultPath: suggested || join(app.getPath('documents'), csv ? 'Untitled.csv' : 'Untitled.xlsx'), filters: csv ? [{ name: 'CSV (UTF-8)', extensions: ['csv'] }] : macros ? [...TYPES].reverse() : TYPES, properties: ['showOverwriteConfirmation', 'createDirectory'] })
     if (result.canceled || !result.filePath) return null
-    return extname(result.filePath) ? result.filePath : result.filePath + (csv ? '.csv' : '.xlsx')
+    return extname(result.filePath) ? result.filePath : result.filePath + (csv ? '.csv' : macros ? '.xlsm' : '.xlsx')
   }
   ipcMain.handle('files:save-as-dialog', (event, suggested?: string) => saveDialog(owner(event), suggested))
   ipcMain.handle('files:save', async (event, bytes: Uint8Array, path?: string) => {

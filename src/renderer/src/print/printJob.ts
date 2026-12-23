@@ -11,7 +11,7 @@ import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { buildJob, jobPage, pageRanges, pageSizes, rangeCount, renderPage, type JobPage, type PrintJob, type PrintJobOptions } from './printRender'
 import { isPromise, withRanges } from '../host/route'
-import { recoveredName } from '../recovery/autorecover'
+import { untitledName } from '../recovery/autorecover'
 import { paperOf } from '@core/print/paper'
 import '../styles/features.css'
 
@@ -32,7 +32,7 @@ export function fileNameOf(path: string | null): string {
 
 export function renderContext(total: number): { wb: ReturnType<typeof useDoc.getState>['workbook']; fileName: string; filePath: string | null; total: number; version: number } {
   const st = useDoc.getState()
-  return { wb: st.workbook, fileName: st.filePath ? fileNameOf(st.filePath) : (recoveredName(st.workbook) ?? 'Book1'), filePath: st.filePath, total, version: st.version }
+  return { wb: st.workbook, fileName: st.filePath ? fileNameOf(st.filePath) : (untitledName(st.workbook) ?? 'Book1'), filePath: st.filePath, total, version: st.version }
 }
 
 export function currentJob(opts: PrintJobOptions): PrintJob {
@@ -152,6 +152,6 @@ export async function exportPdf(opts: PrintJobOptions = { what: 'active' }, open
   const api = bridge()
   if (!api) return null
   const st = useDoc.getState()
-  const suggested = st.filePath ? fileNameOf(st.filePath) : (recoveredName(st.workbook) ?? 'Book1')
+  const suggested = st.filePath ? fileNameOf(st.filePath) : (untitledName(st.workbook) ?? 'Book1')
   return (await withPrintRoot(opts, () => api.pdf({ suggestedName: suggested, openAfter }))) ?? null
 }

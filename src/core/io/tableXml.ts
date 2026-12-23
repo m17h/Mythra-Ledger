@@ -58,7 +58,8 @@ export function filterColumnsXml(columns: AutoFilter['columns'], c0: number): st
       const and = f.custom.length > 1 && !f.custom.some((c) => c.operator.startsWith('or:'))
       body = `<customFilters${and ? ' and="1"' : ''}>${f.custom.slice(0, 2).map((c) => { const x = customToFile(c); return `<customFilter${x.op ? ` operator="${escapeXml(x.op)}"` : ''} val="${escapeXml(encodeXString(x.val))}"/>` }).join('')}</customFilters>`
     } else if (f.top10) body = `<top10 top="${f.top10.top ? 1 : 0}" percent="${f.top10.percent ? 1 : 0}" val="${f.top10.value}"/>`
-    return body ? `<filterColumn colId="${Number(index) - c0}">${body}</filterColumn>` : ''
+    // Criteria we cannot apply (colours, date groups) are an empty entry: the preserved part has the real one.
+    return `<filterColumn colId="${Number(index) - c0}"${body ? `>${body}</filterColumn>` : '/>'}`
   }).join('')
 }
 

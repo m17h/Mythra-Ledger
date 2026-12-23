@@ -131,11 +131,11 @@ export type HostRequest =
     } & DocContext)
   /** Shared cancel flags (Int32Array over a SharedArrayBuffer): set by the UI, read just before a tool runs. */
   | { type: 'cancelFlags'; flags: Int32Array }
-  | { type: 'save'; epoch: number; journalReset?: boolean }
+  | { type: 'save'; epoch: number; journalReset?: boolean; format?: 'xlsx' | 'xlsm' }
   /** The io-host port, handed to the host (null: drop it). */
   | { type: 'ioPort'; port: MessagePort | null }
   /** Snapshot and send it over the io-host port with a main-issued destination token. */
-  | { type: 'saveToIo'; epoch: number; token: string; journalReset?: boolean }
+  | { type: 'saveToIo'; epoch: number; token: string; journalReset?: boolean; format?: 'xlsx' | 'xlsm' }
   | { type: 'saveDone'; epoch: number; jobId: number; commit: boolean; invalidate?: boolean }
   | { type: 'recoverySnapshot'; epoch: number; mode: 'full' }
   | { type: 'ping' }

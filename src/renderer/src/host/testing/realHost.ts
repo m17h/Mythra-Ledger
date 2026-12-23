@@ -30,7 +30,7 @@ export function bundleHostWorker(): Promise<string> {
       resolve: { alias: { '@core': resolve(root, 'src/core'), '@renderer': resolve(root, 'src/renderer/src') } },
       logLevel: 'silent'
     })
-    await bundle.write({ file: out, format: 'esm' })
+    await bundle.write({ file: out, format: 'esm', codeSplitting: false })
     await bundle.close()
     return out
   })()
