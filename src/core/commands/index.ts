@@ -19,7 +19,7 @@ import {
 } from '../model/address'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
-import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
+import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, ConditionalFormat, DataValidation, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, duplicatePivots } from './pivot'
@@ -31,6 +31,7 @@ import { serialToParts } from '../model/dates'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
 import { adjustSheetState } from './sheetState'
+import { captureFormats, captureValidations, pasteFormats, pasteValidations, type ClipRule, type PasteTiles } from './rangeRules'
 
 export { parseInput } from './input'
 export * from './pivot'
@@ -43,6 +44,10 @@ export * from './sort'
 export * from './errorCheck'
 export * from './evaluateSteps'
 export * from './trace'
+export * from './pasteSpecial'
+export * from './advancedFilter'
+export * from './names'
+export * from './goToSpecial'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -1043,6 +1048,13 @@ export interface ClipboardData {
   merges: RangeAddress[]
   /** Comments (notes) and hyperlinks in the range, at offsets from the source top-left. Pasted by 'all' / 'noBorders'. */
   notes?: ClipboardNote[]
+  /** Only some lines were copied (visible cells): the sheet row / column of each clip row / column. */
+  rows?: number[]
+  cols?: number[]
+  formats?: ClipRule<ConditionalFormat>[]
+  validations?: ClipRule<DataValidation>[]
+  /** Width of each copied column (undefined = standard width). */
+  widths?: (number | undefined)[]
 }
 
 export interface ClipboardNote {
@@ -1053,36 +1065,65 @@ export interface ClipboardNote {
   link?: Hyperlink
 }
 
-export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress): ClipboardData {
+/** `lines`: copy only these rows / columns of the range (ascending); they land next to each other. */
+export function snapshotRange(wb: Workbook, sheetId: string, range: RangeAddress, lines?: { rows?: number[]; cols?: number[] }): ClipboardData {
   const sheet = wb.getSheet(sheetId)!
-  const { rows, cols } = rangeSize(range)
+  const size = rangeSize(range)
+  const rowsOnly = lines?.rows && lines.rows.length < size.rows ? lines.rows : undefined
+  const colsOnly = lines?.cols && lines.cols.length < size.cols ? lines.cols : undefined
+  const rows = rowsOnly?.length ?? size.rows
+  const cols = colsOnly?.length ?? size.cols
   const cells: (ClipboardCell | null)[][] = []
   for (let i = 0; i < rows; i++) {
     const row: (ClipboardCell | null)[] = []
+    const r = rowsOnly ? rowsOnly[i] : range.start.row + i
     for (let j = 0; j < cols; j++) {
+      const col = colsOnly ? colsOnly[j] : range.start.col + j
       // peek: a read never turns typed cells into objects
-      const c = sheet.cells.peek(cellKey(range.start.row + i, range.start.col + j))
+      const c = sheet.cells.peek(cellKey(r, col))
       if (!c) row.push(null)
       else {
         // The effective format (own, else row / column style): a paste reproduces how the cell looks.
-        const cc: ClipboardCell = { value: c.value, formula: c.formula, styleId: sheet.styleIdAt(range.start.row + i, range.start.col + j) || undefined }
+        const cc: ClipboardCell = { value: c.value, formula: c.formula, styleId: sheet.styleIdAt(r, col) || undefined }
         if (c.arrayRange) cc.arrayRange = structuredClone(c.arrayRange)
         row.push(cc)
       }
     }
     cells.push(row)
   }
+  /** Position in the copy, or -1 for a line left out. */
+  const at = (only: number[] | undefined, first: number, line: number) => (only ? only.indexOf(line) : line - first)
   const merges = sheet.props.merges.filter(
     (m) => m.start.row >= range.start.row && m.end.row <= range.end.row && m.start.col >= range.start.col && m.end.col <= range.end.col
-  )
-  const notes: ClipboardNote[] = collectKeyed(sheet, range).map((n) => ({
-    row: n.row - range.start.row,
-    col: n.col - range.start.col,
-    ...(n.comment ? { comment: structuredClone(n.comment) } : {}),
-    ...(n.link ? { link: { ...n.link } } : {})
-  }))
-  return { sourceSheetId: sheetId, source: range, cells, merges, notes }
+  ).flatMap((m) => {
+    if (!rowsOnly && !colsOnly) return [m]
+    const r1 = at(rowsOnly, range.start.row, m.start.row), r2 = at(rowsOnly, range.start.row, m.end.row)
+    const c1 = at(colsOnly, range.start.col, m.start.col), c2 = at(colsOnly, range.start.col, m.end.col)
+    // A merge survives when all its lines were copied.
+    if (r1 < 0 || c1 < 0 || r2 - r1 !== m.end.row - m.start.row || c2 - c1 !== m.end.col - m.start.col) return []
+    return [{ start: { row: range.start.row + r1, col: range.start.col + c1 }, end: { row: range.start.row + r2, col: range.start.col + c2 } }]
+  })
+  const notes: ClipboardNote[] = collectKeyed(sheet, range).flatMap((n) => {
+    const row = at(rowsOnly, range.start.row, n.row), col = at(colsOnly, range.start.col, n.col)
+    if (row < 0 || col < 0) return []
+    return [{ row, col, ...(n.comment ? { comment: structuredClone(n.comment) } : {}), ...(n.link ? { link: { ...n.link } } : {}) }]
+  })
+  const formats = captureFormats(wb, sheet.props.conditionalFormats, range, rowsOnly, colsOnly)
+  const validations = captureValidations(wb, sheet.props.dataValidations, range, rowsOnly, colsOnly)
+  const widths = Array.from({ length: cols }, (_, j) => sheet.colWidths.get(colsOnly ? colsOnly[j] : range.start.col + j))
+  return {
+    sourceSheetId: sheetId, source: range, cells, merges, notes,
+    ...(rowsOnly ? { rows: rowsOnly } : {}), ...(colsOnly ? { cols: colsOnly } : {}),
+    ...(formats.length ? { formats } : {}), ...(validations.length ? { validations } : {}),
+    ...(widths.some((w) => w !== undefined) ? { widths } : {})
+  }
 }
+
+/** The sheet cell a clip cell was copied from. */
+export const clipAddress = (clip: ClipboardData, row: number, col: number): CellAddress => ({
+  row: clip.rows ? clip.rows[row] : clip.source.start.row + row,
+  col: clip.cols ? clip.cols[col] : clip.source.start.col + col
+})
 
 /**
  * Paste a snapshot at `dest` (top-left). If `dest` is a larger range that is a
@@ -1115,7 +1156,7 @@ export function pasteRange(
   if (mode !== 'formats') assertWholeArrays(sheet, covered)
   /** A copied cell's array range at its paste position, when its whole array was copied (not transposed) and fits. */
   const pastedArray = (ar: RangeAddress | undefined, dr: number, dc: number): RangeAddress | undefined => {
-    if (!ar || transpose || !rangeInside(ar, clip.source)) return undefined
+    if (!ar || transpose || clip.rows || clip.cols || !rangeInside(ar, clip.source)) return undefined
     const r = shiftRange(ar, dr, dc)
     return r.end.row < MAX_ROWS && r.end.col < MAX_COLS ? r : undefined
   }
@@ -1128,7 +1169,7 @@ export function pasteRange(
             const row = dest.start.row + tr * h + i
             const col = dest.start.col + tc * w + j
             if (row >= MAX_ROWS || col >= MAX_COLS) continue
-            const srcAddr = { row: clip.source.start.row + (transpose ? j : i), col: clip.source.start.col + (transpose ? i : j) }
+            const srcAddr = clipAddress(clip, transpose ? j : i, transpose ? i : j)
             const existing = sheet.cells.peek(cellKey(row, col))
             let formula = src?.formula
             if (formula !== undefined && engine) formula = engine.translateFormula(formula, srcAddr, { row, col })
@@ -1200,6 +1241,11 @@ export function pasteRange(
           }
         }
       }
+    }
+    if (mode === 'all' || mode === 'noBorders' || mode === 'formats' || mode === 'valuesAndFormats') {
+      const tiles: PasteTiles = { start: dest.start, h, w, tilesR, tilesC, transpose, area: covered }
+      pasteFormats(wb, sheetId, clip.formats, tiles)
+      if (mode === 'all' || mode === 'noBorders') pasteValidations(wb, sheetId, clip.validations, tiles)
     }
   }, o(opts))
   return {

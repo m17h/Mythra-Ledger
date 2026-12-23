@@ -18,6 +18,7 @@ import type { Sheet } from '../../model/sheet'
 import type { CellStyle, ConditionalFormatRule, SheetProps } from '../../model/types'
 import { isError } from '../../model/types'
 import { colToLetters, formatAddress, formatRange, keyToAddress, parseAddress } from '../../model/address'
+import { advancedFilterNames } from '../advancedFilterXml'
 import { autoFilterXml, ignoredErrorsXml, outlinePrXml, outlineToFile, sortStateXml, tableXml } from '../tableXml'
 import { toFileFormula } from '../../engine/fileformat'
 import { BUILTIN_FORMATS } from '../../format'
@@ -175,7 +176,7 @@ function sheetHead(sheet: Sheet, index: number): string {
   }).join('')
   const fit = p.print && (p.print.fitToWidth !== undefined || p.print.fitToHeight !== undefined)
   const pr = (p.tabColor ? `<tabColor rgb="${argb(p.tabColor)}"/>` : '') + outlinePrXml(p) + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')
-  return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr ? `<sheetPr>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
+  return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr || p.advancedFilter ? `<sheetPr${p.advancedFilter ? ' filterMode="1"' : ''}>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
 }
 
 const LOCKED_BY_DEFAULT = [['formatCells', 'allowFormatCells'], ['insertRows', 'allowInsertRows'], ['deleteRows', 'allowDeleteRows'], ['sort', 'allowSort'], ['autoFilter', 'allowAutoFilter']] as const
@@ -443,7 +444,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   }).join('') + `<sheet sheetId="${n + 1}" name="${escapeXml(sidecarName)}" state="veryHidden" r:id="rId${n + 4}"/>`
   const it = wb.props.iterativeCalc
   const calc = `<calcPr calcId="171027" calcMode="${wb.props.calcMode === 'manual' ? 'manual' : 'auto'}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
-  const allNames = names + builtins
+  const allNames = names + builtins + advancedFilterNames(wb)
   const workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${sheetsXml}</sheets>${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}</workbook>`
   const styles = stylesXml(wb, dxfStyles)
   const finalTables = tableParts.join('')

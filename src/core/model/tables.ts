@@ -71,7 +71,9 @@ export function sheetFilters(props: Pick<SheetProps, 'autoFilter' | 'tables'>): 
  * outline group? The sheet's filter claims every hidden row of its data; a table's filter only while
  * it has criteria.
  */
-export function rowIsFiltered(props: Pick<SheetProps, 'autoFilter' | 'tables' | 'rowGroups'>, row: number): boolean {
+export function rowIsFiltered(props: Pick<SheetProps, 'autoFilter' | 'tables' | 'rowGroups' | 'advancedFilter'>, row: number): boolean {
+  const adv = props.advancedFilter?.range
+  if (adv && row > adv.start.row && row <= adv.end.row) return true
   const af = props.autoFilter
   if (af && row > af.range.start.row && row <= af.range.end.row && (Object.keys(af.columns).length || !props.rowGroups.some((g) => g.collapsed && row >= g.start && row <= g.end))) return true
   for (const t of props.tables) if (t.filter && t.headerRow && row > t.range.start.row && row <= lastDataRow(t) && Object.keys(t.filter.columns).length) return true

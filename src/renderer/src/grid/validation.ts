@@ -14,6 +14,17 @@ export function validationAt(sheet: Sheet, row: number, col: number): DataValida
   )
 }
 
+/** A formula of the validation as it reads for the cell at `at`: relative references follow the cell. */
+function formulaAt(wb: Workbook, dv: DataValidation, text: string, at: CellAddress): string {
+  const from = dv.ranges[0]?.start
+  if (!wb.engine || !from || (from.row === at.row && from.col === at.col) || !/[A-Za-z]/.test(text)) return text
+  try {
+    return wb.engine.translateFormula(text, from, at)
+  } catch {
+    return text
+  }
+}
+
 function evalOperand(wb: Workbook, sheet: Sheet, text: string, at: CellAddress): CellValue {
   const t = text.trim().replace(/^=/, '')
   if (t === '') return null
@@ -40,7 +51,8 @@ export function listValues(wb: Workbook, sheet: Sheet, dv: DataValidation, at: C
     const s = body.replace(/^"|"$/g, '')
     return s.split(/,|;/).map((x) => x.trim()).filter((x) => x !== '')
   }
-  const ref = parseSheetRange(body.replace(/\$/g, ''))
+  const own = formulaAt(wb, dv, body, at)
+  const ref = parseSheetRange(own.replace(/\$/g, ''))
   if (ref) {
     const src = ref.sheet ? wb.getSheetByName(ref.sheet) : sheet
     if (src) {
@@ -58,7 +70,7 @@ export function listValues(wb: Workbook, sheet: Sheet, dv: DataValidation, at: C
   const engine = wb.engine
   if (engine) {
     try {
-      const v = engine.evaluate(body, sheet.id, at)
+      const v = engine.evaluate(own, sheet.id, at)
       const flat = Array.isArray(v) ? v.flat() : [v]
       return flat.filter((x) => x !== null && x !== '').map((x) => (typeof x === 'object' && x ? x.code : String(x)))
     } catch {
@@ -85,8 +97,9 @@ export function checkValidation(wb: Workbook, sheet: Sheet, row: number, col: nu
     const text = String(typeof v === 'object' && v ? v.code : v)
     return items.some((i) => i.toLowerCase() === raw.trim().toLowerCase() || i.toLowerCase() === text.toLowerCase()) ? null : dv
   }
+  const operand = (t: string) => formulaAt(wb, dv, t.trim().replace(/^=/, ''), at)
   if (dv.type === 'custom') {
-    const res = evalOperand(wb, sheet, dv.formulas[0] ?? 'TRUE', at)
+    const res = evalOperand(wb, sheet, operand(dv.formulas[0] ?? 'TRUE'), at)
     return res === false || res === 0 ? dv : null
   }
   let n: number | null = null
@@ -97,8 +110,8 @@ export function checkValidation(wb: Workbook, sheet: Sheet, row: number, col: nu
   if (dv.type === 'time' && (n < 0 || n >= 1) && typeof v === 'number') {
     /* allow times > 1 day? Excel treats time as fraction; accept */
   }
-  const a = evalOperand(wb, sheet, dv.formulas[0] ?? '', at)
-  const b = evalOperand(wb, sheet, dv.formulas[1] ?? '', at)
+  const a = evalOperand(wb, sheet, operand(dv.formulas[0] ?? ''), at)
+  const b = evalOperand(wb, sheet, operand(dv.formulas[1] ?? ''), at)
   const x = typeof a === 'number' ? a : null
   const y = typeof b === 'number' ? b : null
   const op = dv.operator ?? 'between'

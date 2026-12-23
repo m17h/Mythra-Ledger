@@ -480,6 +480,8 @@ export interface SheetProps {
   sortState?: SortState
   /** Error indicators the user dismissed. Absent = none. */
   ignoredErrors?: IgnoredError[]
+  /** An advanced filter applied in place (it takes the place of `autoFilter`); its rows are hidden. */
+  advancedFilter?: { range: RangeAddress; criteria?: RangeAddress; unique?: boolean }
 }
 
 export interface DefinedName {

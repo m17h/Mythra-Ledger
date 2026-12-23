@@ -18,6 +18,7 @@ import { mergeCharts, readSheetCharts, writeSheetCharts, type NativeChart } from
 import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFrom, outlineRowSignature, snapshotCells, writeSheetData, type CellSnapshot, type NativeRow } from './sheetWriter'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 import { outlineLevels } from '../model/outline'
+import { advancedFilterFrom, advancedFilterNames, withFilterMode } from './advancedFilterXml'
 import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, hideTableFilters, ignoredErrorsFrom, ignoredErrorsXml, outlineToFile, readOutline, sortStateFrom, sortStateXml, spliceSheetState, tableFrom, tableXml, type AddDxf } from './tableXml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { sanitizePivotDef } from '../pivot/validate'
@@ -529,6 +530,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       })
       const af = autoFilterFrom(rawXml, dxfs)
       if (af) p.autoFilter = af
+      const advanced = advancedFilterFrom(rawXml, source.workbook, source.sheets.findIndex(s => s.name === ws.name))
+      if (advanced) p.advancedFilter = advanced
       const sorted = sortStateFrom(rawXml, dxfs)
       if (sorted) p.sortState = sorted
       const ignored = ignoredErrorsFrom(rawXml)
@@ -781,7 +784,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   let hasDynamic = false
   const nativeNames = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}>${escapeXml(excelFormula(n.formula))}</definedName>`).join('')
   // One _xlnm.Print_Area per sheet listing every area of a multi-area print range.
-  const builtins = printAreaNames(elements(output.workbook, 'definedName').filter(n => n.attrs.name.startsWith('_xlnm.')).map(n => n.source).join(''), wb.sheets.map(s => ({ name: s.name, print: s.props.print })))
+  const builtins = printAreaNames(elements(output.workbook, 'definedName').filter(n => n.attrs.name.startsWith('_xlnm.')).map(n => n.source).join(''), wb.sheets.map(s => ({ name: s.name, print: s.props.print }))) + advancedFilterNames(wb)
   let bookXml = output.workbook.replace(/<definedNames\b[^>]*>[\s\S]*?<\/definedNames>/g, '').replace(/<definedNames\s*\/>/g, '')
   // Function replacers throughout: user text such as "$"&A1 escapes to $&quot;, i.e. contains
   // the special `$&` replacement pattern, which would splice in the matched XML.
@@ -867,6 +870,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       const cf = sheet.props.conditionalFormats[cfIndex++]
       return cf?.stopIfTrue ? block.replace(/<cfRule\b/g, '<cfRule stopIfTrue="1"') : block
     })
+    if (sheet.props.advancedFilter) xml = withFilterMode(xml)
     xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print), sortState, ignoredErrorsXml(sheet.props))
     if (sheet.props.charts.length) {
       // Real DrawingML charts so Excel shows them; the sidecar keeps the full Cellar definition.

@@ -8,6 +8,7 @@ import type { ChangeOrigin, Workbook } from '../model/workbook'
 import { collapsedLines } from '../model/outline'
 import { findTable, sheetFilters, tableAutoFilter, toTableFilter } from '../model/tables'
 import { formatCellValue } from '../format'
+import { clearAdvancedFilter } from './advancedFilter'
 import { columnNumbers, filterChoices, hasCriterion, iconMatches, inDateGroup, isDateCell, LookReader, refreshDynamic, sameColor, testDynamic, type FilterChoices } from './filterCriteria'
 
 export * from './filterCriteria'
@@ -144,6 +145,9 @@ export function filteredRowsIn(wb: Workbook, sheet: Sheet, from: number, to: num
   }
   for (const f of sheetFilters(sheet.props)) if (!replaced || f.table?.id !== replaced.table) add(f.filter)
   if (replaced?.filter) add(replaced.filter)
+  // Rows an advanced filter hid stay hidden until it is cleared.
+  const adv = sheet.props.advancedFilter?.range
+  if (adv && replaced?.table) for (let r = Math.max(from, adv.start.row + 1); r <= Math.min(to, adv.end.row); r++) if (sheet.hiddenRows.has(r)) out.add(r)
   return out
 }
 
@@ -157,6 +161,8 @@ export function applyAutoFilter(wb: Workbook, sheetId: string, af: AutoFilter | 
   wb.transact(label, () => {
     const table = tableId === undefined ? undefined : findTable(wb, tableId)?.table
     if (tableId !== undefined && !table) throw new Error('That table no longer exists.')
+    // The sheet has one filter: its AutoFilter takes the place of an advanced one.
+    if (!table && af && sheet.props.advancedFilter) clearAdvancedFilter(wb, sheetId, { label, origin })
     const prev = table ? tableAutoFilter(table) : sheet.props.autoFilter
     const wanted = table ? { ...prev!, columns: af?.columns ?? {}, sort: af?.sort, sortCaseSensitive: af?.sortCaseSensitive } : af
     const next = wanted && refreshDynamic(sheet, wanted)

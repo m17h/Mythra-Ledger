@@ -12,7 +12,12 @@ export function setIgnoredErrors(wb: Workbook, sheetId: string, list: IgnoredErr
 
 /** After rows / columns were inserted or deleted. `range` / `line` give new positions, null when gone. */
 export function adjustSheetState(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', range: (r: RangeAddress) => RangeAddress | null, line: (i: number) => number | null): void {
-  const { ignoredErrors, sortState } = sheet.props
+  const { ignoredErrors, sortState, advancedFilter } = sheet.props
+  if (advancedFilter) {
+    const { criteria, ...rest } = advancedFilter
+    const list = range(rest.range), crit = criteria && range(criteria)
+    wb.setSheetProp(sheet.id, 'advancedFilter', list ? { ...rest, range: list, ...(crit ? { criteria: crit } : {}) } : undefined)
+  }
   if (ignoredErrors) setIgnoredErrors(wb, sheet.id, ignoredErrors.map((e) => ({ ...e, ranges: e.ranges.map(range).filter((r): r is RangeAddress => !!r) })))
   if (!sortState) return
   const next = range(sortState.range)
