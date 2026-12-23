@@ -36,6 +36,8 @@ insertion index, for accounting formats), `formatValue` (TEXT()), `formatNumber`
 
 - Spilled values live in `sheet.cells` as cells with `spillParent` (styles preserved). They are computed,
   so `toCellData()` reports them as `value: null`. Engine-owned: never write them yourself.
+- Data tables: a legacy array with the formula `TABLE(row,column)`, calculated by `whatif.ts` (a `Substitution` per
+  cell of the table, never through the document). `TABLE` cannot be typed as a formula.
 - Legacy CSE arrays: `arrayRange` + `formula` on the top-left cell; member cells get values (and `spillParent`
   if they have no formula of their own).
 - Formula results of blank become `0` in `cell.value`; `""` stays `""`.
