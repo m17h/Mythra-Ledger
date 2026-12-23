@@ -243,6 +243,24 @@ export function pivotCell(wb: Workbook, sheetId: string, row: number, col: numbe
   return out
 }
 
+/** The items of the active label's field among the selected cells (for grouping, hiding, keeping). */
+export function pivotItemsIn(wb: Workbook, sheetId: string, active: CellAddress, ranges: RangeAddress[]): { place: PivotPlace; items: string[] } | null {
+  const place = pivotCell(wb, sheetId, active.row, active.col)
+  if (!place?.field || place.item === undefined) return null
+  const { def, report } = readCell(wb, sheetId, active.row, active.col)!
+  const { info } = report.result
+  const items = new Map([[place.item.toLowerCase(), place.item]])
+  for (const g of ranges) {
+    for (let r = Math.max(0, g.start.row - def.location.row); r <= Math.min(info.length - 1, g.end.row - def.location.row); r++) {
+      for (let c = Math.max(0, g.start.col - def.location.col); c <= Math.min(info[r].length - 1, g.end.col - def.location.col); c++) {
+        const i = info[r][c]
+        if (i?.item !== undefined && sameName(i.field!, place.field)) items.set(i.item.toLowerCase(), i.item)
+      }
+    }
+  }
+  return { place, items: [...items.values()] }
+}
+
 /** The +/- button: open or close the group labelled in a cell. */
 export function togglePivotItem(wb: Workbook, sheetId: string, row: number, col: number, opts?: CmdOpts & { force?: boolean }): PivotDef {
   return wb.transact(opts?.label ?? 'Expand/Collapse', () => {

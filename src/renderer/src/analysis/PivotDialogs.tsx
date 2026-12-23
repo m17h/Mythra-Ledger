@@ -8,13 +8,19 @@ import { cmd } from '../host/cmd'
 import { docCall } from '../host/route'
 import type * as cmdTypes from '@core/commands'
 import { AGG_LABELS, valueFieldName } from '@core/pivot/compute'
-import type { PivotAggregation, PivotShowAs } from '@core/pivot/types'
+import type { PivotFieldInfo } from '@core/commands'
+import { DEFAULT_PIVOT_STYLE } from '@core/pivot/styles'
+import type { PivotAggregation, PivotDef, PivotShowAs, PivotValueField } from '@core/pivot/types'
+import { findTable } from '@core/model/tables'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { Field, Modal, closeDialog } from '../dialogs/Modal'
 import { dataRegion } from '../commands/actions'
 import { selectRange } from '../commands/nav'
-import { changePivot, rememberPivot, useAnalysis } from './analysisActions'
+import { useDocValue } from '../host/useDocValue'
+import { useAnalysis } from './analysisActions'
+import { changePivot, editPivot, fieldsOf, rememberPivot } from './pivotCalls'
+import { SHOW_AS } from './logic'
 import './analysis.css'
 
 function refText(sheetName: string, r: RangeAddress): string {
@@ -28,11 +34,30 @@ function defaultSource(): string {
   const sheet = doc.workbook.getSheet(doc.activeSheetId)!
   const a = doc.selection.active
   const t = sheet.props.tables.find((x) => a.row >= x.range.start.row && a.row <= x.range.end.row && a.col >= x.range.start.col && a.col <= x.range.end.col)
-  if (t) return refText(sheet.name, t.range)
+  if (t) return t.name
   const sel = doc.selection.ranges[doc.selection.ranges.length - 1]
   const multi = sel && (sel.start.row !== sel.end.row || sel.start.col !== sel.end.col)
   const r = multi ? sel : dataRegion()
   return r ? refText(sheet.name, r) : ''
+}
+
+/** A source as typed: a table or defined name, else a range. */
+function parseSource(text: string): PivotDef['source'] | null {
+  const name = text.trim().replace(/^=/, '')
+  const wb = useDoc.getState().workbook
+  const hit = findTable(wb, name)
+  if (hit) return { sheetId: hit.sheet.id, range: hit.table.range, table: hit.table.id }
+  if (wb.names.some((n) => n.name.toLowerCase() === name.toLowerCase())) {
+    const src = cmd.resolvePivotSource(wb, { sheetId: wb.sheets[0].id, range: { start: { row: 0, col: 0 }, end: { row: 0, col: 0 } }, name })
+    return src.broken ? null : src
+  }
+  return parseRef(text)
+}
+/** How a source is written in the dialog. */
+function sourceText(source: PivotDef['source']): string {
+  const wb = useDoc.getState().workbook
+  if (source.table !== undefined) return findTable(wb, source.table)?.table.name ?? ''
+  return source.name ?? refText(wb.getSheet(source.sheetId)?.name ?? '', source.range)
 }
 
 function parseRef(text: string): { sheetId: string; range: RangeAddress } | null {
@@ -47,8 +72,7 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
   const editing = pivotId ? cmd.findPivot(useDoc.getState().workbook, pivotId) : null
   const [source, setSource] = useState(() => {
     if (!editing) return defaultSource()
-    const wb = useDoc.getState().workbook
-    return refText(wb.getSheet(editing.pivot.source.sheetId)?.name ?? '', editing.pivot.source.range)
+    return sourceText(editing.pivot.source)
   })
   const [where, setWhere] = useState<'new' | 'existing'>('new')
   const [location, setLocation] = useState('')
@@ -56,9 +80,10 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
   const ok = async (): Promise<void> => {
     const ui = useUi.getState()
     const wb = useDoc.getState().workbook
-    const src = parseRef(source)
-    if (!src) return setError('The reference isn’t valid. Select a range of data with column headings.')
+    const src = parseSource(source)
+    if (!src) return setError('The reference isn’t valid. Type a range of data with column headings, a table name or a defined name.')
     if (editing) {
+      rememberPivot(editing.sheetId, editing.pivot.id)
       closeDialog()
       await changePivot({ source: src }, 'Change Data Source')
       return
@@ -69,7 +94,7 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
       if (!d) return setError('Destination reference is not valid.')
       dest = { sheetId: d.sheetId, location: d.range.start }
     }
-    const input: cmdTypes.CreatePivotInput = { source: src, newSheet: !dest, sheetId: dest?.sheetId, location: dest?.location }
+    const input: cmdTypes.CreatePivotInput = { source: src, style: DEFAULT_PIVOT_STYLE, newSheet: !dest, sheetId: dest?.sheetId, location: dest?.location }
     try {
       await docCall(wb, 'cmd', 'readPivotSource', cmd.readPivotSource, [src], true)
     } catch (e) {
@@ -77,7 +102,7 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
     }
     closeDialog()
     if (dest) {
-      const probe = { id: '', name: '', source: src, location: dest.location, rows: [], cols: [], values: [], filters: [] }
+      const probe = { id: '', name: '', source: src, style: DEFAULT_PIVOT_STYLE, location: dest.location, rows: [], cols: [], values: [], filters: [] }
       if (await docCall(wb, 'cmd', 'pivotConflicts', cmd.pivotConflicts, [dest.sheetId, probe], true)) {
         const b = await ui.showMessage('Mythra Ledger', 'There’s already data in the destination. Do you want to replace it?', ['OK', 'Cancel'])
         if (b !== 'OK') return
@@ -132,25 +157,31 @@ export function PivotCreateDialog({ pivotId }: { pivotId?: string }): React.JSX.
 
 const AGGS: PivotAggregation[] = ['sum', 'count', 'average', 'max', 'min', 'product', 'countNumbers', 'stdev', 'stdevp', 'var', 'varp']
 const AGG_TEXT: Record<PivotAggregation, string> = { ...AGG_LABELS, countNumbers: 'Count Numbers' }
-const SHOW_AS: [PivotShowAs, string][] = [
-  ['normal', 'No Calculation'],
-  ['percentOfGrandTotal', '% of Grand Total'],
-  ['percentOfColumnTotal', '% of Column Total'],
-  ['percentOfRowTotal', '% of Row Total'],
-  ['percentOfParentRowTotal', '% of Parent Row Total'],
-  ['percentOfParentColumnTotal', '% of Parent Column Total']
-]
-const FORMATS: [string, string][] = [['', 'General'], ['#,##0', 'Number (1,234)'], ['#,##0.00', 'Number (1,234.56)'], ['"$"#,##0.00', 'Currency ($1,234.56)'], ['0.00%', 'Percentage (12.34%)'], ['0', 'Whole number']]
+const FORMATS: [string, string][] = [['', 'General'], ['#,##0', 'Number (1,234)'], ['#,##0.00', 'Number (1,234.56)'], ['"$"#,##0.00', 'Currency ($1,234.56)'], ['0.00%', 'Percentage (12.34%)'], ['0', 'Whole number'], ['yyyy-mm-dd', 'Date (2024-03-14)'], ['0.00E+00', 'Scientific (1.23E+03)']]
+type BaseItem = NonNullable<PivotValueField['baseItem']>
+const itemKey = (b: BaseItem | undefined) => (!b ? 'rel:previous' : 'rel' in b ? `rel:${b.rel}` : `item:${b.item}`)
 
-export function PivotValueFieldDialog({ sheetId, pivotId, index }: { sheetId: string; pivotId: string; index: number }): React.JSX.Element {
+export function PivotValueFieldDialog({ sheetId, pivotId, index, showAs: wanted }: { sheetId: string; pivotId: string; index: number; showAs?: string }): React.JSX.Element {
   const wb = useDoc.getState().workbook
   const pivot = useMemo(() => wb.getSheet(sheetId)?.props.pivots?.find((p) => p.id === pivotId), [wb, sheetId, pivotId])
   const vf = pivot?.values[index]
   const [agg, setAgg] = useState<PivotAggregation>(vf?.agg ?? 'sum')
   const [name, setName] = useState(vf?.name ?? '')
-  const [showAs, setShowAs] = useState<PivotShowAs>(vf?.showAs ?? 'normal')
+  const [showAs, setShowAs] = useState<PivotShowAs>((wanted as PivotShowAs) ?? vf?.showAs ?? 'normal')
+  const axis = pivot ? [...pivot.rows, ...pivot.cols].map((f) => f.field) : []
+  const [baseField, setBaseField] = useState(vf?.baseField ?? axis[0] ?? '')
+  const [base, setBase] = useState(itemKey(vf?.baseItem))
   const [fmt, setFmt] = useState(vf?.numberFormat ?? '')
-  const [tab, setTab] = useState<'summarize' | 'show'>('summarize')
+  const [custom, setCustom] = useState(!FORMATS.some(([f]) => f === (vf?.numberFormat ?? '')))
+  const [tab, setTab] = useState<'summarize' | 'show'>(wanted ? 'show' : 'summarize')
+  const { value: fields } = useDocValue(() => {
+    try {
+      const r = pivot && !pivot.readOnly && baseField ? fieldsOf(pivot, [baseField]) : []
+      return r instanceof Promise ? r.catch(() => []) : r
+    } catch {
+      return []
+    }
+  }, [pivot, baseField], [] as PivotFieldInfo[])
   if (!pivot || !vf) {
     return (
       <Modal title="Value Field Settings">
@@ -159,15 +190,20 @@ export function PivotValueFieldDialog({ sheetId, pivotId, index }: { sheetId: st
     )
   }
   const autoName = valueFieldName({ ...vf, agg, name: undefined })
+  const needs = SHOW_AS.find((x) => x[0] === showAs)?.[2]
+  const items = fields.find((f) => f.name.toLowerCase() === baseField.toLowerCase())?.items ?? []
+  const lost = needs && !axis.some((x) => x.toLowerCase() === baseField.toLowerCase())
   return (
     <Modal
       title="Value Field Settings"
-      width={420}
+      width={440}
       onOk={() => {
-        const custom = name.trim() && name.trim() !== autoName ? name.trim() : undefined
-        const values = pivot.values.map((v, i) => (i === index ? { field: v.field, agg, ...(custom ? { name: custom } : {}), ...(showAs !== 'normal' ? { showAs } : {}), ...(fmt ? { numberFormat: fmt } : {}) } : v))
+        if (lost) return false
+        const own = name.trim() && name.trim() !== autoName ? name.trim() : undefined
+        const baseItem: BaseItem = base.startsWith('item:') ? { item: base.slice(5) } : { rel: base === 'rel:next' ? 'next' : 'previous' }
+        const values = pivot.values.map((v, i): PivotValueField => (i === index ? { field: v.field, agg, ...(own ? { name: own } : {}), ...(showAs !== 'normal' ? { showAs } : {}), ...(needs ? { baseField } : {}), ...(needs === 'item' ? { baseItem } : {}), ...(fmt ? { numberFormat: fmt } : {}) } : v))
         rememberPivot(sheetId, pivotId)
-        void changePivot({ values }, 'Value Field Settings')
+        void editPivot([{ op: 'set', patch: { values } }], 'Value Field Settings', { sheetId, pivot })
       }}
     >
       <div className="pv-vfs">
@@ -191,18 +227,36 @@ export function PivotValueFieldDialog({ sheetId, pivotId, index }: { sheetId: st
             </div>
           </>
         ) : (
-          <Field label="Show values as:">
-            <select value={showAs} onChange={(e) => setShowAs(e.target.value as PivotShowAs)}>
-              {SHOW_AS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </Field>
+          <>
+            <Field label="Show values as:">
+              <select value={showAs} onChange={(e) => setShowAs(e.target.value as PivotShowAs)}>
+                {SHOW_AS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </Field>
+            <div className="pv-two">
+              <div>
+                <div className="pv-section">Base field:</div>
+                <div className="list-box pv-base" role="listbox" aria-label="Base field" aria-disabled={!needs}>
+                  {axis.map((x) => <div key={x} role="option" aria-selected={!!needs && x === baseField} className={`list-item ${needs && x === baseField ? 'active' : ''}`} onClick={() => { setBaseField(x); setBase('rel:previous') }}>{x}</div>)}
+                </div>
+              </div>
+              <div>
+                <div className="pv-section">Base item:</div>
+                <div className="list-box pv-base" role="listbox" aria-label="Base item" aria-disabled={needs !== 'item'}>
+                  {[['rel:previous', '(previous)'], ['rel:next', '(next)'], ...items.map((x) => [`item:${x.label}`, x.text])].map(([k, l]) => <div key={k} role="option" aria-selected={needs === 'item' && k === base} className={`list-item ${needs === 'item' && k === base ? 'active' : ''}`} onClick={() => setBase(k)}>{l}</div>)}
+                </div>
+              </div>
+            </div>
+            {lost && <div className="error-text" role="alert">{axis.length ? 'Choose a base field.' : 'Add a field to Rows or Columns first.'}</div>}
+          </>
         )}
         <Field label="Number Format:">
-          <select value={FORMATS.some(([f]) => f === fmt) ? fmt : '__custom'} onChange={(e) => e.target.value !== '__custom' && setFmt(e.target.value)}>
+          <select value={custom ? '__custom' : fmt} onChange={(e) => { if (e.target.value === '__custom') setCustom(true); else { setCustom(false); setFmt(e.target.value) } }}>
             {FORMATS.map(([f, l]) => <option key={f} value={f}>{l}</option>)}
-            {!FORMATS.some(([f]) => f === fmt) && <option value="__custom">{fmt}</option>}
+            <option value="__custom">Custom…</option>
           </select>
         </Field>
+        {custom && <Field label="Format code:"><input className="mono" value={fmt} onChange={(e) => setFmt(e.target.value)} spellCheck={false} placeholder="#,##0.00;[Red]-#,##0.00" /></Field>}
       </div>
     </Modal>
   )

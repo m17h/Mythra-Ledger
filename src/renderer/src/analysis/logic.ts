@@ -1,10 +1,49 @@
 /** Pure helpers for the analysis UI (unit-tested without a DOM). */
 import { numberToText, type FunctionInfo } from '@core/engine'
 import type { CellValue } from '@core/model/types'
-import type { PivotAxisField, PivotDef, PivotFilterField, PivotValueField } from '@core/pivot/types'
+import type { PivotAxisField, PivotDef, PivotFilterField, PivotShowAs, PivotValueField } from '@core/pivot/types'
 import { tokenize } from '../formula/tokens'
 
 export type Area = 'filters' | 'cols' | 'rows' | 'values'
+
+/** Show Values As: mode, name, and what it is compared with (a field, or a field and an item). */
+export const SHOW_AS: [PivotShowAs, string, ('field' | 'item')?][] = [
+  ['normal', 'No Calculation'],
+  ['percentOfGrandTotal', '% of Grand Total'],
+  ['percentOfColumnTotal', '% of Column Total'],
+  ['percentOfRowTotal', '% of Row Total'],
+  ['percentOf', '% Of', 'item'],
+  ['percentOfParentRowTotal', '% of Parent Row Total'],
+  ['percentOfParentColumnTotal', '% of Parent Column Total'],
+  ['percentOfParentTotal', '% of Parent Total', 'field'],
+  ['difference', 'Difference From', 'item'],
+  ['percentDifference', '% Difference From', 'item'],
+  ['runningTotal', 'Running Total In', 'field'],
+  ['percentRunningTotal', '% Running Total In', 'field'],
+  ['rankAscending', 'Rank Smallest to Largest', 'field'],
+  ['rankDescending', 'Rank Largest to Smallest', 'field'],
+  ['index', 'Index']
+]
+
+/** Sorts and filters point at value fields by position: keep them right when `values` changes. */
+export function keepValueRefs(p: PivotDef, patch: Partial<PivotDef>): Partial<PivotDef> {
+  if (!patch.values) return patch
+  const next = patch.values
+  const at = p.values.map((v, i) => {
+    const same = next.indexOf(v)
+    return same >= 0 ? same : next.length === p.values.length && !p.values.includes(next[i]) ? i : -1
+  })
+  if (at.every((n, i) => n === i)) return patch
+  const fix = (f: PivotAxisField): PivotAxisField => {
+    const { sortByValue: s, valueFilter: v } = f
+    if (!s && !v) return f
+    const out = { ...f }
+    if (s) { if (at[s.value] >= 0) out.sortByValue = { ...s, value: at[s.value] }; else delete out.sortByValue }
+    if (v) { if (at[v.by] >= 0) out.valueFilter = { ...v, by: at[v.by] }; else delete out.valueFilter }
+    return out
+  }
+  return { ...patch, rows: (patch.rows ?? p.rows).map(fix), cols: (patch.cols ?? p.cols).map(fix) }
+}
 
 /** Search like Excel's "Search for a function": names first, then words in descriptions. */
 export function searchFunctions(all: FunctionInfo[], q: string): FunctionInfo[] {

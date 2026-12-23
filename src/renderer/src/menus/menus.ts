@@ -8,6 +8,7 @@ import { isEnabled } from '../commands/registry'
 import { filterState } from '../tables/tableActions'
 import { tableAt } from '@core/model/tables'
 import { insertItems, tableItems } from '../tables/tableMenu'
+import { pivotCellMenu } from '../analysis/pivotGrid'
 
 const sep: MenuItem = { separator: true }
 
@@ -26,6 +27,8 @@ function pasteItems(): MenuItem[] {
 }
 
 export function cellMenu(): MenuItem[] {
+  const pivot = pivotCellMenu()
+  if (pivot) return pivot
   const sheet = activeSheet()
   const a = useDoc.getState().selection.active
   const key = a.row * 16384 + a.col

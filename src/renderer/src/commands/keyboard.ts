@@ -121,6 +121,7 @@ export function gridKeyDown(e: KeyboardEvent): void {
       e.preventDefault()
       if (e.altKey && k === 'ArrowDown') {
         if (isEnabled('data.filterMenu')) return void run('data.filterMenu')
+        if (isEnabled('pivot.dropDown')) return void run('pivot.dropDown')
         window.dispatchEvent(new CustomEvent('cellar:openValidationList'))
         return
       }

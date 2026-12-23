@@ -12,6 +12,7 @@ import type { Selection } from '../state/doc'
 import type { CfEvaluator, CfResult } from './cf'
 import { drawSparklines } from './sparklines'
 import { overTable, tableLook, type TableLook } from './tableLook'
+import { drawFold, foldAt, foldRect, foldWidth, hasPivotMarks, pivotButtonAt } from './pivotMarks'
 import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, paneRangeRect, visibleRangeBounds, rangeRect, type Pane, type Rect, type Viewport } from './layout'
 
 export interface Theme {
@@ -566,6 +567,10 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
       drawFilterButton(ctx, filterButtonRect(cellRect(vp, fb.row, c), zoom), fb.filtered.has(c), theme, fb.sorted?.get(c))
     }
   }
+  if (hasPivotMarks(sheet, window)) for (const r of rows) for (const c of cols) {
+    const b = pivotButtonAt(sheet, r, c)
+    if (b) drawFilterButton(ctx, filterButtonRect(cellRect(vp, r, c), zoom), b.filtered, theme, b.descending)
+  }
   ctx.restore()
 }
 
@@ -698,6 +703,12 @@ function drawCellText(
     const s = Math.min(rc.h - 4, Math.round(16 * zoom))
     drawIcon(ctx, res.icon.set, res.icon.index, res.icon.count, rc.x + pad, rc.y + (rc.h - s) / 2, s)
     iconW = s + pad
+  }
+  // The expand / collapse box of a PivotTable group
+  const fold = sheet.props.pivots?.length ? foldAt(sheet, row, col) : null
+  if (fold) {
+    if (visible) drawFold(ctx, foldRect(rc, al.indent ?? 0, zoom), fold)
+    iconW += foldWidth(zoom)
   }
   if (!text) return
 

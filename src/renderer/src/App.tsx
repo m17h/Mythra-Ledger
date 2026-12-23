@@ -15,6 +15,7 @@ import { StatusBar } from './statusbar/StatusBar'
 import { FileNotice } from './files/FileNotice'
 import { ContextMenu } from './menus/ContextMenu'
 import { FilterMenu } from './filter/FilterMenu'
+import { PivotMenu } from './analysis/PivotMenu'
 import { Dialogs } from './dialogs/Dialogs'
 import { useUi } from './state/ui'
 import { registerActions } from './commands/actions'
@@ -203,6 +204,7 @@ export function App(): React.JSX.Element {
       <StatusBar />
       <ContextMenu />
       <FilterMenu />
+      <PivotMenu />
       <Dialogs />
       <Backstage />
     </div>
