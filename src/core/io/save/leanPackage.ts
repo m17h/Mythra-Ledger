@@ -286,7 +286,7 @@ export const IMAGE_SRC = /^data:image\/(png|jpeg|jpg|gif|bmp);base64,/
 export interface LeanOptions {
   /** File type to write. Default: .xlsm when the workbook has macros, otherwise .xlsx. */
   format?: FileFormat
-  /** Collects what could not be written (preserve/losses.ts). */
+  /** Only collect what cannot be written (preserve/losses.ts); the package itself is not usable. */
   losses?: PreservedLoss[]
 }
 
@@ -310,7 +310,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const dxfStyles: (CellStyle | string)[] = []
   const dxf = (s: CellStyle | string) => { dxfStyles.push(s); return dxfStyles.length - 1 }
   // Loaded only for files that brought something along: plain workbooks never pay for it.
-  const keep = wb.preserved ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [] }) : null
+  const keep = wb.preserved ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
   const meta: SidecarMetadata = { props: cloneJson(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   // Pictures and charts own parts in the SAME drawing namespace. A separate range for charts

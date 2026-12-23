@@ -1,8 +1,9 @@
 # Spreadsheet file boundary
 
 `importXlsx(ArrayBuffer | Uint8Array): Promise<Workbook>` and
-`exportXlsx(Workbook): Promise<Uint8Array>` use ExcelJS's self-contained browser
-distribution. Its private Buffer shim is sufficient: do not add a global Buffer
+`exportXlsx(Workbook, { format? }): Promise<Uint8Array>` use ExcelJS's self-contained browser
+distribution. `format` is `'xlsx'` or `'xlsm'`; by default a workbook with macros is written as
+`.xlsm`. Workbooks with preserved content, and `.xlsm` files, are written by `save/leanPackage.ts`. Its private Buffer shim is sufficient: do not add a global Buffer
 or import the Node ExcelJS entry into the renderer. `ooxml.ts` uses JSZip (already
 installed as an ExcelJS dependency) for features ExcelJS's object model discards.
 No file API, Node Buffer, DOMParser, or Electron API is used by core IO.
@@ -15,7 +16,7 @@ and are left available for the engine to spill normally.
 
 ## Native XLSX mapping
 
-- Scalars/errors, rich text flattened to plain text, formulas and caches.
+- Scalars/errors, formulas and caches. Cells hold plain text; the runs of rich text are preserved.
 - Model fonts, pattern fills, every border style, alignment, formats, protection,
   row/column default styles, merges, widths/heights, hidden bands, outline levels.
 - Views/freeze/zoom/gridlines/headers/RTL, visibility/tab colors.
@@ -24,29 +25,31 @@ and are left available for the engine to spill normally.
 - Conditional formats, validation ranges/prompts/errors/dropdowns, notes,
   independent hyperlinks (including formulas/numeric cells/internal references),
   filter criteria/sort, tables, sheet protection, print settings, embedded images.
+- Charts of the model's types, as DrawingML charts (`chartsXml.ts`), with pictures in one drawing.
 - OOXML patches preserve native names, calc properties, exact date serials,
   filter predicates, CF stop-if-true, hyperlinks, and dynamic-array metadata.
 
+## Content without a model
+
+Everything in a file the model does not represent (PivotTables, slicers, shapes, threaded comments,
+VBA, theme, rich text runs, unknown parts and elements ...) is kept at import and written back on
+save: see [`preserve/README.md`](preserve/README.md), also for how a new feature takes over what is
+preserved today. `saveLosses(wb)` lists what a save would still cost; the app asks before
+overwriting a file in that case. Macros are kept byte for byte and never run.
+
 ## Fidelity limits
 
-- Charts and pivot tables from external files are not imported by this adapter;
-  ExcelJS cannot provide chart fidelity. Existing model chart definitions survive
-  Cellar-to-Cellar saves in the metadata sheet, but are not rendered as Excel charts.
-- Rich text formatting is intentionally flattened. Gradient fills, theme-linked
-  colors, alpha, font charset/scheme, diagonal direction, threaded comments,
-  background images, advanced icon thresholds and other properties without a
-  model representation are not fully preserved. Theme/indexed colors resolve to
-  RGB, rather than retaining a live theme reference.
-- PNG/JPEG/GIF anchored images are native. Other image formats are unsupported.
+- Editing a chart, or a comment thread, writes the model's version: details the model lacks are
+  gone from that object (reported by `saveLosses`).
+- Colours the user picks are RGB. Theme colours stay theme colours on cells that keep them.
+- PNG/JPEG/GIF anchored images are native. EMF/WMF/TIFF pictures are preserved, not shown.
 - Existing SHA-512 protection keeps its salt/hash/algorithm; legacy hashes retain
   their native attribute. A newly supplied standalone `passwordHash` cannot be
   turned into a valid salted password without the missing algorithm/salt.
-- Some model-only details (IDs, chart definitions, note authors/replies, grouping
-  descriptions, table extras, CF rule identity) live in a versioned `veryHidden`
-  `_Cellar_Metadata` sheet. Chunked cells respect Excel's string length limit.
-  Signatures prevent supported properties from overriding later edits in Excel;
-  deletion of the metadata sheet loses only these extra details. This is not a
-  promise to preserve arbitrary external OOXML parts, VBA, signatures, or charts.
+- Some model-only details (IDs, chart definitions, note authors/replies, grouping descriptions, table extras, CF rule
+  identity) live in a versioned `veryHidden` `_Cellar_Metadata` sheet. Chunked cells respect
+  Excel's string length limit. Signatures prevent supported properties from overriding later edits
+  in Excel; deletion of the metadata sheet loses only these extra details.
 - Print invokes Electron's native dialog; the renderer owns print CSS/pagination.
 
 ## CSV/TSV

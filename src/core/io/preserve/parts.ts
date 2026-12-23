@@ -46,7 +46,7 @@ export class PartWriter {
   private enc = new TextEncoder()
   handlers: Record<string, PartHandler> = {}
 
-  constructor(private from: PreservedPackage) {}
+  constructor(private from: PreservedPackage, private check = false) {}
 
   /** The uncompressed bytes of a kept part. */
   async bytes(name: string): Promise<Uint8Array> {
@@ -82,7 +82,7 @@ export class PartWriter {
       const next = handler(xml, p, ctx)
       if (next === undefined) { this.done.set(key, undefined); return undefined }
       data = next === xml ? await this.bytes(p.name) : this.enc.encode(next)
-    } else data = await this.bytes(p.name)
+    } else data = this.check ? new Uint8Array(0) : await this.bytes(p.name)
     const name = this.nameFor(p.name)
     this.done.set(key, name)
     this.add(name, data, p.contentType)

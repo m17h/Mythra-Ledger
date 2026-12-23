@@ -24,6 +24,7 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   engine/            Formula engine (parser, evaluator, functions, dependency graph)
   format/            Number-format rendering (Excel format codes)
   io/                xlsx / csv import & export (exceljs; works in browser and node)
+  io/preserve/       keeps what a file has and the model does not, and writes it back (README there)
   pivot/             PivotTable model (types.ts, stored in SheetProps.pivots) + pure report computation
   flashfill/         Flash Fill program inference (pure); commands/flashFill.ts applies it
   api/               Claude tool implementations (JSON in -> commands -> JSON out)

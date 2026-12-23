@@ -21,7 +21,15 @@ for browser-only previews. Without `window.api`, the hook is inert.
 
 The hook owns save/discard negotiation, title/dirty synchronization, and saves
 with revision checks so edits during an asynchronous write remain dirty. It
-always saves XLSX, prompting for a new path when the current document is CSV/TSV.
+always saves a workbook (`.xlsx`, or `.xlsm` by the chosen name), prompting for a new path when the
+current document is CSV/TSV. Templates (`.xltx`, `.xltm`) open as new, unsaved workbooks. The types
+are listed in `src/shared/fileTypes.ts`.
+
+`fidelity.ts` compares the document with what a save would write (`fileFacts` in
+`core/io/preserve`, on the DocumentHost when it is on). If something cannot be kept, a notice bar
+(`FileNotice.tsx`) says so after opening, and the first save over the original asks: Save a Copy,
+Save Anyway or Cancel. Each kind of loss is asked about once per document. Files that lose nothing,
+which is nearly all of them, never show either.
 
 Native menu edit items never use Electron edit roles. Standard edit accelerators
 set `registerAccelerator:false` (Windows/Linux keydowns reach the renderer);

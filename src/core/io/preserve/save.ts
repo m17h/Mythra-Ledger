@@ -33,6 +33,8 @@ export interface KeeperOptions {
   /** Registers a finished <dxf> and returns its index. */
   dxf(xml: string): number
   losses: PreservedLoss[]
+  /** Only `losses` is wanted: leave the bytes of parts written as they are out. */
+  check?: boolean
 }
 
 export class Keeper {
@@ -50,7 +52,7 @@ export class Keeper {
 
   constructor(readonly wb: Workbook, readonly opts: KeeperOptions) {
     this.kept = wb.preserved!
-    this.out = new PartWriter(this.kept)
+    this.out = new PartWriter(this.kept, opts.check)
     this.history = new History(this.kept.order, wb.structuralLog)
     this.idmap = Math.max(0, ...[...this.kept.sheets.values()].flatMap((s) => s.vml?.idmaps ?? []))
     this.out.handlers = this.handlers()
