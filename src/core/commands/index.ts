@@ -19,7 +19,7 @@ import {
 } from '../model/address'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
-import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, Hyperlink, SheetProps, SortKey, StructuralChange, TableDef } from '../model/types'
+import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, duplicatePivots } from './pivot'
@@ -30,6 +30,7 @@ import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations
 import { serialToParts } from '../model/dates'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
+import { adjustSheetState } from './sheetState'
 
 export { parseInput } from './input'
 export * from './pivot'
@@ -38,6 +39,7 @@ export * from './flashFill'
 export * from './tables'
 export * from './outline'
 export * from './subtotal'
+export * from './sort'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -441,6 +443,7 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     }
     wb.setSheetProp(sheet.id, 'autoFilter', next)
   }
+  adjustSheetState(wb, sheet, axis, adj, (i) => shiftIndex(i, at, count, insert))
   // Charts and pictures move with the cells they are anchored to.
   const moveAnchor = <T extends { anchor: ChartDef['anchor'] }>(item: T): T => {
     const pt = (q: ChartDef['anchor']['from'], end: boolean) => {
@@ -1219,7 +1222,7 @@ function* fromSheetStyles(wb: Workbook, sheetId: string, axis: 'row' | 'col', fr
   for (const [i, id] of map) if (i >= from && i <= to) yield [i, id]
 }
 
-interface KeyedNote {
+export interface KeyedNote {
   row: number
   col: number
   comment?: Comment
@@ -1227,7 +1230,7 @@ interface KeyedNote {
 }
 
 /** Comments and hyperlinks anchored inside `range`. */
-function collectKeyed(sheet: Sheet, range: RangeAddress): KeyedNote[] {
+export function collectKeyed(sheet: Sheet, range: RangeAddress): KeyedNote[] {
   const out = new Map<number, KeyedNote>()
   const inside = (key: number) => {
     const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
@@ -1302,113 +1305,6 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     wb.noteStructural(change)
     adjustAllFormulas(wb, change)
     adjustPivotsForMove(wb, change)
-  }, o(opts))
-}
-
-// ---------------------------------------------------------------------------
-// Sort
-// ---------------------------------------------------------------------------
-
-
-const isBlank = (v: CellValue) => v === null || v === ''
-
-/**
- * Like Excel, a sort may not split or move a legacy (CSE) array: one only partly inside the sorted
- * block `body` is refused, and so is one inside it whose rows the sort would move (`perm[i]`: the
- * body row landing at body row i). Checked before anything changes.
- */
-export function assertSortKeepsArrays(sheet: Sheet, body: RangeAddress, perm: ArrayLike<number>): void {
-  const top = body.start.row
-  for (const ar of sheet.arrayRanges()) {
-    if (!rangesIntersect(ar, body)) continue
-    let moves = !rangeInside(ar, body)
-    for (let r = ar.start.row; !moves && r <= ar.end.row; r++) moves = perm[r - top] !== r - top
-    if (moves) throw new Error("You can't change part of an array.")
-  }
-}
-
-/** Same order as `a.localeCompare(b, undefined, { sensitivity: 'base', numeric: false })`, much faster. */
-let sortCollator: Intl.Collator | null = null
-
-/**
- * Sort the rows of `range` by the given keys (absolute column indices). Stable.
- * Sorts an index array over typed key columns, then permutes the block's cells in one undoable op
- * (Workbook.permuteRows): data moves, while references elsewhere keep pointing at positions.
- */
-export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, keys: SortKey[], hasHeader = false, opts?: CmdOpts): void {
-  const sheet = wb.getSheet(sheetId)!
-  const body: RangeAddress = hasHeader ? { start: { row: range.start.row + 1, col: range.start.col }, end: range.end } : range
-  if (body.end.row <= body.start.row) return
-  const top = body.start.row
-  const n = body.end.row - top + 1
-  // Per key: rank (0 number, 1 text, 2 logical, 3 error, 4 blank) and the comparable value.
-  const cols = keys.map((k) => {
-    const rank = new Uint8Array(n)
-    const num = new Float64Array(n)
-    const str: string[] = new Array(n)
-    const inBody = k.col >= body.start.col && k.col <= body.end.col
-    for (let i = 0; i < n; i++) {
-      const v = inBody ? sheet.getValue(top + i, k.col) : null
-      if (isBlank(v)) rank[i] = 4
-      else if (typeof v === 'number') num[i] = v
-      else if (typeof v === 'string') (rank[i] = 1), (str[i] = v)
-      else if (typeof v === 'boolean') (rank[i] = 2), (num[i] = Number(v))
-      else rank[i] = 3
-    }
-    return { rank, num, str, desc: !!k.descending }
-  })
-  // Text keys: rank the distinct strings once with the collator; rows then compare integers.
-  const collate = (sortCollator ??= new Intl.Collator(undefined, { sensitivity: 'base', numeric: false })).compare
-  for (const k of cols) {
-    const distinct = new Map<string, number>()
-    for (let i = 0; i < n; i++) if (k.rank[i] === 1 && !distinct.has(k.str[i])) distinct.set(k.str[i], 0)
-    if (!distinct.size) continue
-    const uniq = [...distinct.keys()].sort(collate)
-    let r = 0
-    for (let u = 0; u < uniq.length; u++) {
-      if (u > 0 && collate(uniq[u - 1], uniq[u]) !== 0) r = u
-      distinct.set(uniq[u], r)
-    }
-    for (let i = 0; i < n; i++) if (k.rank[i] === 1) k.num[i] = distinct.get(k.str[i])!
-  }
-  const order: number[] = new Array(n)
-  for (let i = 0; i < n; i++) order[i] = i
-  order.sort((x, y) => {
-    for (const k of cols) {
-      const ra = k.rank[x], rb = k.rank[y]
-      if (ra === 4 || rb === 4) {
-        if (ra === rb) continue
-        return ra === 4 ? 1 : -1
-      }
-      let cmp = ra - rb
-      if (cmp === 0) {
-        if (ra <= 2) cmp = k.num[x] - k.num[y]
-      }
-      if (cmp !== 0) return k.desc ? -cmp : cmp
-    }
-    return x - y
-  })
-  const perm = Int32Array.from(order)
-  assertSortKeepsArrays(sheet, body, perm)
-  const engine = wb.engine
-  const notes = collectKeyed(sheet, body)
-  const destOf = new Map<number, number>()
-  for (let i = 0; i < n; i++) destOf.set(top + perm[i], top + i)
-  wb.transact(opts?.label ?? 'Sort', () => {
-    // Comments and hyperlinks move with their rows.
-    if (notes.length) {
-      clearRange(wb, sheetId, body, 'comments')
-      clearRange(wb, sheetId, body, 'hyperlinks')
-      for (const nt of notes) {
-        const row = destOf.get(nt.row)!
-        if (nt.comment) wb.setComment(sheetId, row, nt.col, nt.comment)
-        if (nt.link) wb.setHyperlink(sheetId, row, nt.col, nt.link)
-      }
-    }
-    // the engine may render moved formula-group members from their template (no re-tokenizing)
-    const own = engine?.sortTranslator?.(sheetId, top, body.start.col, body.end.col, perm)
-    wb.permuteRows(sheetId, top, body.start.col, body.end.col, perm,
-      own ?? (engine ? (f, from, to, col) => engine.translateFormula(f, { row: from, col }, { row: to, col }) : undefined))
   }, o(opts))
 }
 

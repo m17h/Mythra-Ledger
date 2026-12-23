@@ -195,17 +195,82 @@ export interface Hyperlink {
   tooltip?: string
 }
 
+/** An icon of a conditional-format icon set; `id` 0 is the lowest. Without `id`: cells without an icon. */
+export interface IconRef {
+  set: string
+  id?: number
+}
+
 export interface SortKey {
-  /** Column index (absolute, 0-based) to sort by. */
+  /** Column index (absolute, 0-based) to sort by; the row index when sorting left to right. */
   col: number
+  /** Largest first. For colours and icons: the chosen look goes to the bottom instead of the top. */
   descending?: boolean
+  /** What is compared (default: the values). Colours are the displayed ones, conditional formats included. */
+  by?: 'value' | 'cellColor' | 'fontColor' | 'icon'
+  /** The colour to bring on top; absent = no fill / automatic font colour. */
+  color?: string
+  icon?: IconRef
+  /** Comma-separated custom order, e.g. "High,Medium,Low". */
+  customList?: string
+}
+
+/** A year, month, day (or a time of a day) ticked in a filter's date tree. Month is 1-based. */
+export interface DateGroup {
+  year: number
+  month?: number
+  day?: number
+  hour?: number
+  minute?: number
+  second?: number
+}
+
+/** Criteria of one filter column. `values` and `dateGroups` add up; every other kind stands alone. */
+export interface ColumnFilter {
+  /** Displayed texts to keep ('' = blanks). */
+  values?: CellValue[]
+  dateGroups?: DateGroup[]
+  custom?: { operator: string; value: string }[]
+  top10?: { top: boolean; percent: boolean; value: number }
+  /** Displayed colour; `color` absent = no fill / automatic font colour. */
+  color?: { by: 'cell' | 'font'; color?: string }
+  icon?: IconRef
+  /** OOXML dynamic filter (today, thisMonth, Q1, M1, aboveAverage, ...) with the bounds used last. */
+  dynamic?: { type: string; value?: number; maxValue?: number }
 }
 
 export interface AutoFilter {
   range: RangeAddress
   /** Per absolute column index. */
-  columns: Record<number, { values?: CellValue[]; custom?: { operator: string; value: string }[]; top10?: { top: boolean; percent: boolean; value: number } }>
+  columns: Record<number, ColumnFilter>
   sort?: SortKey[]
+  sortCaseSensitive?: boolean
+}
+
+/** The last sort of a plain range (Excel offers it again in the Sort dialog). `range` includes a header row. */
+export interface SortState {
+  range: RangeAddress
+  keys: SortKey[]
+  caseSensitive?: boolean
+  /** Columns were sorted; `col` of the keys is then a row index. */
+  leftToRight?: boolean
+}
+
+/** Background error checks switched off for cells (Excel's Ignore Error); names as in the file format. */
+export type ErrorCheck =
+  | 'evalError'
+  | 'twoDigitTextYear'
+  | 'numberStoredAsText'
+  | 'formula'
+  | 'formulaRange'
+  | 'unlockedFormula'
+  | 'emptyCellReference'
+  | 'listDataValidation'
+  | 'calculatedColumn'
+
+export interface IgnoredError {
+  ranges: RangeAddress[]
+  checks: ErrorCheck[]
 }
 
 export interface TableDef {
@@ -228,7 +293,7 @@ export interface TableDef {
   /** Filter buttons in the header row. Absent = shown (when there is a header row). */
   filterButton?: boolean
   /** The table's own AutoFilter criteria. Columns are offsets from the table's first column (the file's colId). */
-  filter?: { columns: AutoFilter['columns']; sort?: SortKey[] }
+  filter?: { columns: AutoFilter['columns']; sort?: SortKey[]; sortCaseSensitive?: boolean }
 }
 
 export type ChartType =
@@ -411,6 +476,10 @@ export interface SheetProps {
   summaryLeft?: boolean
   /** PivotTables whose report lives on this sheet (Insert › PivotTable). Absent = none. */
   pivots?: PivotDef[]
+  /** The last sort of a range without a filter. */
+  sortState?: SortState
+  /** Error indicators the user dismissed. Absent = none. */
+  ignoredErrors?: IgnoredError[]
 }
 
 export interface DefinedName {

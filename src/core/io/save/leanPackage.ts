@@ -18,7 +18,7 @@ import type { Sheet } from '../../model/sheet'
 import type { CellStyle, ConditionalFormatRule, SheetProps } from '../../model/types'
 import { isError } from '../../model/types'
 import { colToLetters, formatAddress, formatRange, keyToAddress, parseAddress } from '../../model/address'
-import { autoFilterXml, outlinePrXml, outlineToFile, tableXml } from '../tableXml'
+import { autoFilterXml, ignoredErrorsXml, outlinePrXml, outlineToFile, sortStateXml, tableXml } from '../tableXml'
 import { toFileFormula } from '../../engine/fileformat'
 import { BUILTIN_FORMATS } from '../../format'
 import { escapeXml } from '../ooxml'
@@ -101,7 +101,7 @@ function dxfXml(s: CellStyle, customFmtId: (code: string) => number): string {
 }
 
 /** styles.xml for every interned style (style id i is cellXfs index i) plus the CF dxfs. */
-export function stylesXml(wb: Workbook, dxfStyles: CellStyle[] = []): string {
+export function stylesXml(wb: Workbook, dxfStyles: (CellStyle | string)[] = []): string {
   const styles = wb.styles.all()
   const fonts: string[] = [`<font><sz val="${wb.props.defaultFont.size}"/><name val="${escapeXml(wb.props.defaultFont.name)}"/><family val="2"/></font>`]
   const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>']
@@ -130,7 +130,7 @@ export function stylesXml(wb: Workbook, dxfStyles: CellStyle[] = []): string {
     const body = align + prot
     return `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"${apply}${body ? `>${body}</xf>` : '/>'}`
   })
-  const dxfs = dxfStyles.map(s => dxfXml(s, customFmt))
+  const dxfs = dxfStyles.map(s => typeof s === 'string' ? s : dxfXml(s, customFmt))
   return `${HEAD}<styleSheet xmlns="${MAIN}">${numFmts.length ? `<numFmts count="${numFmts.length}">${numFmts.join('')}</numFmts>` : ''}<fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="${dxfs.length}">${dxfs.join('')}</dxfs><tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/></styleSheet>`
 }
 
@@ -313,8 +313,9 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const defaults = new Set<string>()
   const hostSheets: HostSheet[] = []
   const xf: [number, number][] = wb.styles.all().map((_, id) => [id, id] as [number, number]).filter(([id]) => id)
-  const dxfStyles: CellStyle[] = []
-  const dxf = (s: CellStyle) => { dxfStyles.push(s); return dxfStyles.length - 1 }
+  const dxfStyles: (CellStyle | string)[] = []
+  /** A style, or the finished XML of a filter's colour. */
+  const dxf = (s: CellStyle | string) => { dxfStyles.push(s); return dxfStyles.length - 1 }
   const meta: SidecarMetadata = { props: cloneJson(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   // Pictures and charts own parts in the SAME drawing namespace. A separate range for charts
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).
@@ -343,7 +344,8 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
 
     // ---- tail, in CT_Worksheet order ----
     let tail = protectionXml(sheet)
-    if (p.autoFilter) tail += autoFilterXml(p.autoFilter)
+    if (p.autoFilter) tail += autoFilterXml(p.autoFilter, dxf)
+    if (p.sortState) tail += sortStateXml(p.sortState, dxf)
     if (p.merges.length) tail += `<mergeCells count="${p.merges.length}">${p.merges.map(m => `<mergeCell ref="${formatRange(m)}"/>`).join('')}</mergeCells>`
     for (const cf of p.conditionalFormats) {
       const ref = formatRange(cf.ranges[0])
@@ -361,7 +363,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       }
       tail += `<hyperlinks>${links.join('')}</hyperlinks>`
     }
-    tail += printXml(sheet)
+    tail += printXml(sheet) + ignoredErrorsXml(p)
     // Pictures (charts join this drawing below).
     const imageMeta: { hash: string; z?: number; name?: string; alt?: string }[] = []
     const pictures = p.images.filter(im => IMAGE_SRC.test(im.src))
@@ -398,7 +400,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       const ids = p.tables.map((t, k) => {
         const tn = ++counters.table
         const partName = `xl/tables/table${tn}.xml`
-        const xml = tableXml(t, tn)
+        const xml = tableXml(t, tn, dxf)
         zip.file(partName, xml)
         tableParts.push(xml)
         types.push(`<Override PartName="/${partName}" ContentType="${CT}.table+xml"/>`)
