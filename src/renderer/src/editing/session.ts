@@ -146,14 +146,21 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
     }
   }
   const sel = doc.selection
-  wb.transact('Typing', () => {
-    if (opts.fill) fillSelectionInput(wb, e.sheetId, sel.ranges, { row: e.row, col: e.col }, text)
-    else cmd.setCellInput(wb, e.sheetId, e.row, e.col, text)
-    if (!isFormula && text.includes('\n')) {
-      const r = { start: { row: e.row, col: e.col }, end: { row: e.row, col: e.col } }
-      if (!wb.styles.get(sheet.styleIdAt(e.row, e.col)).alignment?.wrapText) cmd.formatRange(wb, e.sheetId, r, { alignment: { wrapText: true } })
-    }
-  })
+  try {
+    wb.transact('Typing', () => {
+      if (opts.fill) fillSelectionInput(wb, e.sheetId, sel.ranges, { row: e.row, col: e.col }, text)
+      else cmd.setCellInput(wb, e.sheetId, e.row, e.col, text)
+      if (!isFormula && text.includes('\n')) {
+        const r = { start: { row: e.row, col: e.col }, end: { row: e.row, col: e.col } }
+        if (!wb.styles.get(sheet.styleIdAt(e.row, e.col)).alignment?.wrapText) cmd.formatRange(wb, e.sheetId, r, { alignment: { wrapText: true } })
+      }
+    })
+  } catch (err) {
+    // Part of a PivotTable or of an array (the document host reports this itself): the cell stays as it was.
+    cancelEdit()
+    await ui.showMessage('Mythra Ledger', err instanceof Error ? err.message : String(err))
+    return false
+  }
   if (text !== '') growTables(e.sheetId, opts.fill ? sel.ranges : [{ start: { row: e.row, col: e.col }, end: { row: e.row, col: e.col } }])
   if (ui.clip && !ui.clip.cut) ui.set({ clip: null })
   finish(e)

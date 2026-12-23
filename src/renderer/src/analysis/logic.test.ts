@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { listFunctions } from '@core/engine'
 import type { PivotDef } from '@core/pivot/types'
-import { callAtCaret, listNavIndex, placeField, previewText, removeFrom, searchFunctions } from './logic'
+import { callAtCaret, listNavIndex, placeField, previewText, removeFrom, searchFunctions, keepValueRefs, placeChip, VALUES_CHIP, valuesChipAt } from './logic'
 
 describe('Insert Function search', () => {
   const all = listFunctions()
@@ -80,5 +80,24 @@ describe('pivot field placement', () => {
     const q = { ...p, ...two } as PivotDef
     expect(placeField(q, 'Sales', 'values', 0, 'values', 1).values).toEqual([{ field: 'Sales', agg: 'count' }, { field: 'Sales', agg: 'sum' }])
     expect(removeFrom(q, 'values', 0)).toEqual({ values: [{ field: 'Sales', agg: 'count' }] })
+  })
+  it('moves the Values chip, and fields around it', () => {
+    const q = { ...p, rows: [{ field: 'Region' }, { field: 'Product' }], values: [{ field: 'Sales', agg: 'sum' }, { field: 'Units', agg: 'sum' }] } as PivotDef
+    expect(valuesChipAt(p, 'cols')).toBe(-1)
+    expect([valuesChipAt(q, 'cols'), valuesChipAt(q, 'rows')]).toEqual([0, -1])
+    expect(placeChip(q, VALUES_CHIP, 'rows', 1, 'cols', -1)).toEqual({ valuesOn: 'rows', valuesAt: 1 })
+    expect(placeChip(q, VALUES_CHIP, 'filters', 0, 'cols', -1)).toBeNull()
+    const r = { ...q, valuesOn: 'rows', valuesAt: 1 } as PivotDef
+    // Region | Values | Product: a field put before the chip moves it along, one taken away before it as well.
+    expect(placeChip(r, 'Year', 'rows', 1, null, -1)).toMatchObject({ rows: [{ field: 'Region' }, { field: 'Year' }, { field: 'Product' }], valuesAt: 2 })
+    expect(placeChip(r, 'Year', 'rows', 2, null, -1)).toMatchObject({ rows: [{ field: 'Region' }, { field: 'Year' }, { field: 'Product' }], valuesAt: 1 })
+    expect(placeChip(r, 'Region', 'cols', 0, 'rows', 0)).toMatchObject({ rows: [{ field: 'Product' }], cols: [{ field: 'Region' }], valuesAt: 0 })
+  })
+  it('keeps sorts and filters on the value field they mean', () => {
+    const [sales, units] = [{ field: 'Sales', agg: 'sum' as const }, { field: 'Units', agg: 'sum' as const }]
+    const q = { ...p, rows: [{ field: 'Region', sortByValue: { value: 1, order: 'desc' }, valueFilter: { op: 'top', by: 1, value: 3, unit: 'items' } }], values: [sales, units] } as PivotDef
+    expect(keepValueRefs(q, { values: [units, sales] }).rows).toMatchObject([{ sortByValue: { value: 0 }, valueFilter: { by: 0 } }])
+    expect(keepValueRefs(q, { values: [sales] }).rows).toEqual([{ field: 'Region' }])
+    expect(keepValueRefs(q, { values: [sales, { ...units, agg: 'max' }] }).rows).toBeUndefined()
   })
 })
