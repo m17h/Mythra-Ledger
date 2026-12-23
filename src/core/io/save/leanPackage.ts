@@ -311,7 +311,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   for (const [i, sheet] of wb.sheets.entries()) {
     const p = sheet.props
     if (p.chartSheet && p.charts.length) {
-      const target = `xl/chartsheets/sheet${chartSheets.size + 1}.xml`, own = () => `xl/charts/chart${++chartCounter.chart}.xml`, drawing = () => `xl/drawings/drawing${++chartCounter.drawing}.xml`
+      const target = `xl/chartsheets/sheet${chartSheets.size + 1}.xml`, own = () => ++chartCounter.chart, drawing = () => `xl/drawings/drawing${++chartCounter.drawing}.xml`
       chartSheets.set(sheet.id, keep ? await keep.chartSheet(sheet, target, own, drawing) : target)
       if (!keep) for (const c of newChartSheet(wb, sheet, target, own(), drawing())) {
         zip.file(c.name, c.data)
@@ -360,7 +360,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       // One drawing for everything, in stacking order.
       if (kept.hasDrawing || pictures.length || p.charts.length) {
         const dn = ++chartCounter.drawing
-        const drawn = await kept.drawing(`xl/drawings/drawing${dn}.xml`, { writable: im => IMAGE_SRC.test(im.src), write: writeMedia, anchor: pictureAnchor }, () => `xl/charts/chart${++chartCounter.chart}.xml`)
+        const drawn = await kept.drawing(`xl/drawings/drawing${dn}.xml`, { writable: im => IMAGE_SRC.test(im.src), write: writeMedia, anchor: pictureAnchor }, () => ++chartCounter.chart)
         if (drawn) {
           chartsMeta = withNative(drawn)
           rels.push({ id: 'rIdCellarPictures', type: `${REL}/drawing`, target: `../drawings/drawing${dn}.xml` })

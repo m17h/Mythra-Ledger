@@ -17,6 +17,7 @@ import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
 import { CHARTEX } from '../charts/defaults'
 import { readClassicChart, type ReadChart } from './chartRead'
+import { CHART_COLORS_XML, CHART_STYLE_XML, CT_CHART_COLORS, CT_CHART_STYLE, REL_CHART_COLORS, REL_CHART_STYLE } from './chartStyleXml'
 import { classicChartXml, NS_A, NS_C, NS_R } from './chartWrite'
 import { chartexXml, CT_CHARTEX, isGeneratedChartex, NS_CX, NS_CX2, readChartex, REL_CHARTEX } from './chartexXml'
 import { chartTheme } from '../charts/colors'
@@ -48,12 +49,26 @@ export function chartFingerprint(s: string): string {
 export const chartSpaceXml = (wb: Workbook, sheetId: string, def: ChartDef): string => (CHARTEX.has(def.type) ? chartexXml(wb, sheetId, def) : classicChartXml(wb, sheetId, def))
 
 /** How a chart part is stored in the package. */
-export const chartPartKind = (def: Pick<ChartDef, 'type'>): { name: 'chart' | 'chartEx'; type: string; rel: string } =>
+const chartPartKind = (def: Pick<ChartDef, 'type'>): { name: 'chart' | 'chartEx'; type: string; rel: string } =>
   CHARTEX.has(def.type) ? { name: 'chartEx', type: CT_CHARTEX, rel: REL_CHARTEX } : { name: 'chart', type: CT_CHART, rel: REL_CHART }
 
 /** Whether a chart part was written by chartSpaceXml (nothing in it is unknown to the model). */
 export const isGeneratedChart = (xml: string): boolean =>
   xml.includes(`<c:chartSpace xmlns:c="${NS_C}" xmlns:a="${NS_A}" xmlns:r="${NS_R}"><c:roundedCorners val="`) || isGeneratedChartex(xml)
+
+export interface NewPart { name: string; data: string; type: string }
+
+/** The parts of chart number `n` of the package: the chart itself and what has to stand beside it. */
+export function chartParts(wb: Workbook, sheetId: string, def: ChartDef, n: number): { target: string; rel: string; xml: string; parts: NewPart[] } {
+  const kind = chartPartKind(def), file = `${kind.name}${n}.xml`, xml = chartSpaceXml(wb, sheetId, def)
+  const parts: NewPart[] = [{ name: `xl/charts/${file}`, data: xml, type: kind.type }]
+  if (kind.name === 'chartEx') parts.push(
+    { name: `xl/charts/chartExStyle${n}.xml`, data: CHART_STYLE_XML, type: CT_CHART_STYLE },
+    { name: `xl/charts/chartExColors${n}.xml`, data: CHART_COLORS_XML, type: CT_CHART_COLORS },
+    { name: `xl/charts/_rels/${file}.rels`, data: relsAdd(undefined, [{ id: 'rId1', type: REL_CHART_STYLE, target: `chartExStyle${n}.xml` }, { id: 'rId2', type: REL_CHART_COLORS, target: `chartExColors${n}.xml` }]), type: '' }
+  )
+  return { target: `../charts/${file}`, rel: kind.rel, xml, parts }
+}
 
 /** The anchor of a chart: where its corners are. */
 const cornersXml = (a: ChartDef['anchor']): string => (['from', 'to'] as const).map((tag) => `<xdr:${tag}><xdr:col>${a[tag].col}</xdr:col><xdr:colOff>${Math.round((a[tag].dx ?? 0) * EMU_PER_PX)}</xdr:colOff><xdr:row>${a[tag].row}</xdr:row><xdr:rowOff>${Math.round((a[tag].dy ?? 0) * EMU_PER_PX)}</xdr:rowOff></xdr:${tag}>`).join('')
@@ -147,16 +162,13 @@ export async function writeSheetCharts(
   const existing = [...body.matchAll(/<xdr:(twoCellAnchor|oneCellAnchor|absoluteAnchor)\b[\s\S]*?<\/xdr:\1>/g)].map((m) => m[0])
   existing.forEach((a, i) => anchors.push({ z: imageZ[i] ?? i, order: anchors.length, xml: a }))
   charts.forEach((def, i) => {
-    const n = ++counter.chart, kind = chartPartKind(def)
-    const part = `xl/charts/${kind.name}${n}.xml`
-    const chartXml = chartSpaceXml(wb, sheetId, def)
-    zip.file(part, chartXml)
-    parts.push([part, kind.type])
+    const n = ++counter.chart, made = chartParts(wb, sheetId, def, n)
+    for (const p of made.parts) { zip.file(p.name, p.data); if (p.type) parts.push([p.name, p.type]) }
     const relId = `rIdCellarChart${n}`
-    relEntries.push({ id: relId, type: kind.rel, target: `../charts/${kind.name}${n}.xml` })
+    relEntries.push({ id: relId, type: made.rel, target: made.target })
     const nativeName = `Chart ${n}`
     anchors.push({ z: def.z ?? existing.length + i, order: anchors.length, xml: chartAnchorXml(def, 1000 + n, nativeName, relId) })
-    written.push({ id: def.id, nativeName, nativeHash: chartFingerprint(chartXml) })
+    written.push({ id: def.id, nativeName, nativeHash: chartFingerprint(made.xml) })
   })
   for (const [part, type] of parts) await addContentType(zip, '/' + part, type)
   anchors.sort((a, b) => a.z - b.z || a.order - b.order)
@@ -174,12 +186,12 @@ async function addContentType(zip: JSZip, partName: string, type: string): Promi
 }
 
 /** The parts of a chart sheet made here, relationships included. */
-export function newChartSheet(wb: Workbook, sheet: Sheet, target: string, chartPart: string, drawing: string): { name: string; data: string; type: string }[] {
-  const def = sheet.props.charts[0], kind = chartPartKind(def), part = chartPart.replace(/chart(\d+\.xml)$/, `${kind.name}$1`)
+export function newChartSheet(wb: Workbook, sheet: Sheet, target: string, n: number, drawing: string): NewPart[] {
+  const def = sheet.props.charts[0], made = chartParts(wb, sheet.id, def, n)
   return [
-    { name: part, data: chartSpaceXml(wb, sheet.id, def), type: kind.type },
+    ...made.parts,
     { name: drawing, data: chartSheetDrawing(def, 'Chart 1', 'rId1'), type: CT_DRAWING },
-    { name: relsPathOf(drawing), data: relsAdd(undefined, [{ id: 'rId1', type: kind.rel, target: `../charts/${part.split('/').pop()}` }]), type: '' },
+    { name: relsPathOf(drawing), data: relsAdd(undefined, [{ id: 'rId1', type: made.rel, target: made.target }]), type: '' },
     { name: target, data: chartSheetXml(sheet.props, 'rId1'), type: CT_CHARTSHEET },
     { name: relsPathOf(target), data: relsAdd(undefined, [{ id: 'rId1', type: REL_DRAWING, target: `../drawings/${drawing.split('/').pop()}` }]), type: '' }
   ]

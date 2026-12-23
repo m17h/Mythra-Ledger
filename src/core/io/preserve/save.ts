@@ -10,7 +10,7 @@ import type { Workbook } from '../../model/workbook'
 import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
 import { sheetObjects } from '../../commands/objects'
 import { mapChartRefs } from '../../charts/refs'
-import { chartAnchorXml, chartFingerprint, chartPartKind, chartSpaceXml, newChartSheet, CT_DRAWING } from '../chartsXml'
+import { chartAnchorXml, chartFingerprint, chartParts, chartSpaceXml, newChartSheet, CT_DRAWING } from '../chartsXml'
 import { chartDetails, mergeChartXml, relinkPivot } from '../chartMerge'
 import { readClassicChart } from '../chartRead'
 import { pivotSourceName } from '../chartWrite'
@@ -386,7 +386,7 @@ export class Keeper {
    * The part of a chart sheet, for the workbook's relationships. The file's own while there is one,
    * with the chart as it is now.
    */
-  async chartSheet(sheet: Sheet, target: string, chartPart: () => string, drawing: () => string): Promise<string> {
+  async chartSheet(sheet: Sheet, target: string, chartNumber: () => number, drawing: () => string): Promise<string> {
     const def = sheet.props.charts[0], origin = this.history.origin(sheet.id)
     const f = this.kept.book.foreign.find((x) => x.model?.id === origin.id), ctx: PartContext = { sheetId: sheet.id, adj: this.history.adjuster(sheet.id), copy: origin.copy }
     if (f?.model && (await this.chart(f.model.part, ctx, f.model.was, def, sheet.name)) !== undefined) {
@@ -399,7 +399,7 @@ export class Keeper {
       const name = await this.out.part(f.rel, ctx)
       if (name) return name
     }
-    for (const c of newChartSheet(this.wb, sheet, target, chartPart(), drawing())) this.out.add(c.name, c.data, c.type)
+    for (const c of newChartSheet(this.wb, sheet, target, chartNumber(), drawing())) this.out.add(c.name, c.data, c.type)
     return target
   }
 
@@ -902,7 +902,7 @@ export class SheetKeeper {
    * The sheet's drawing with everything in one stacking order: the model's charts and pictures plus
    * the objects it does not know. `pictures.write` stores a bitmap and returns its part name.
    */
-  async drawing(part: string, pictures: { writable(im: ImageDef): boolean; write(im: ImageDef): string; anchor(im: ImageDef, id: number, rel: string): string }, chartPart: () => string): Promise<Map<string, { nativeName: string; nativeHash: string }> | null> {
+  async drawing(part: string, pictures: { writable(im: ImageDef): boolean; write(im: ImageDef): string; anchor(im: ImageDef, id: number, rel: string): string }, chartNumber: () => number): Promise<Map<string, { nativeName: string; nativeHash: string }> | null> {
     const d = this.raw?.drawing ?? { root: {} as Record<string, string>, anchors: [] as PreservedAnchor[], rels: [] as PreservedRel[] }, { wb } = this.k
     const rels: OutRel[] = [], ids = new Map<string, string>(), charts = new Map<string, { nativeName: string; nativeHash: string }>()
     const prefixes = new Set(['r', ...Object.entries(d.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
@@ -982,15 +982,14 @@ export class SheetKeeper {
             }
           }
         }
-        const own = chartPart(), n = Number(/(\d+)\.xml$/.exec(own)?.[1]), kind = chartPartKind(def), target = own.replace(/chart(\d+\.xml)$/, `${kind.name}$1`)
-        const xml = chartSpaceXml(wb, this.sheet.id, def)
-        this.k.out.add(target, xml, kind.type)
+        const n = chartNumber(), made = chartParts(wb, this.sheet.id, def, n)
+        for (const p of made.parts) this.k.out.add(p.name, p.data, p.type)
         const rid = `rIdCellarChart${n}`
-        rels.push({ id: rid, type: kind.rel, target: `../charts/${target.split('/').pop()}` })
+        rels.push({ id: rid, type: made.rel, target: made.target })
         let name = `Chart ${n}`
         for (let j = n + 1; usedNames.has(name); j++) name = `Chart ${j}`
         usedNames.add(name)
-        charts.set(def.id, { nativeName: name, nativeHash: chartFingerprint(xml) })
+        charts.set(def.id, { nativeName: name, nativeHash: chartFingerprint(made.xml) })
         return chartAnchorXml(def, freeId(1000 + n), name, rid)
       } })
     }
