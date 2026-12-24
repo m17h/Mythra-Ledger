@@ -8,6 +8,7 @@
  * yield to the UI (with progress in the status bar), so Escape/Cancel can stop a long build.
  */
 import { useDoc } from '../state/doc'
+import { countText } from '@core/format'
 import { useComments } from '../comments/state'
 import { useUi } from '../state/ui'
 import type { ChartData } from '@core/charts/data'
@@ -124,10 +125,10 @@ async function withPrintRoot<T>(opts: PrintJobOptions, work: (first: JobPage) =>
   const size = checkJobSize(count)
   if (size === 'empty') { await ui.showMessage('Mythra Ledger', "We didn't find anything to print."); return null }
   if (size === 'tooBig') {
-    await ui.showMessage('Mythra Ledger', `This would print ${count.toLocaleString()} pages. Mythra Ledger prints up to ${MAX_PAGES.toLocaleString()} pages at a time.\n\nSet a print area (Page Layout › Print Area), choose a page range in File › Print, or use Fit to pages.`)
+    await ui.showMessage('Mythra Ledger', `This would print ${countText(count)} pages. Mythra Ledger prints up to ${countText(MAX_PAGES)} pages at a time.\n\nSet a print area (Page Layout › Print Area), choose a page range in File › Print, or use Fit to pages.`)
     return null
   }
-  if (size === 'confirm' && (await ui.showMessage('Mythra Ledger', `This will print ${count.toLocaleString()} pages. Do you want to continue?`, ['Print', 'Cancel'])) !== 'Print') return null
+  if (size === 'confirm' && (await ui.showMessage('Mythra Ledger', `This will print ${countText(count)} pages. Do you want to continue?`, ['Print', 'Cancel'])) !== 'Print') return null
   cancelRequested = false
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') cancelPrintBuild() }
   window.addEventListener('keydown', onKey, true)

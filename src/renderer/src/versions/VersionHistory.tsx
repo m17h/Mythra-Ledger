@@ -1,5 +1,6 @@
 /** File > Version History: the stored versions of this workbook, what they differ in, and taking them back. */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { countText } from '@core/format'
 import { ExternalLink, FileClock, LoaderCircle, Lock, Pin, PinOff, Trash2, TriangleAlert } from 'lucide-react'
 import type { BookDiff, SheetDiff } from '@core/versions'
 import { formatAddress } from '@core/model/address'
@@ -125,13 +126,13 @@ function Diff({ with: base, d, sheets, busy, onSheet, onCells }: { with: 'now' |
           <button type="button" className="btn" disabled={busy || !picked.size} onClick={() => onCells(d.sheets.flatMap((s) => { const cells = s.changes.filter((c) => picked.has(cellId(s, c))).map(({ row, col }) => ({ row, col })); return cells.length ? [{ sheet: s.name, ...(s.was ? { was: s.was } : {}), cells }] : [] }))}>Restore Selected Cells{picked.size ? ` (${picked.size})` : ''}</button>
         </div>
       )}
-      <p className="vh-sum">{d.cells || changed.length ? <><strong>{d.cells.toLocaleString()} {d.cells === 1 ? 'cell' : 'cells'}</strong> with other contents{d.formats ? `, ${d.formats.toLocaleString()} with another format` : ''}.</> : 'The cells are the same.'}{d.names.length ? ` Defined names: ${d.names.slice(0, 8).join(', ')}${d.names.length > 8 ? '…' : ''}.` : ''} <span className="muted">Charts, sizes and other settings are not compared.</span></p>
+      <p className="vh-sum">{d.cells || changed.length ? <><strong>{countText(d.cells)} {d.cells === 1 ? 'cell' : 'cells'}</strong> with other contents{d.formats ? `, ${countText(d.formats)} with another format` : ''}.</> : 'The cells are the same.'}{d.names.length ? ` Defined names: ${d.names.slice(0, 8).join(', ')}${d.names.length > 8 ? '…' : ''}.` : ''} <span className="muted">Charts, sizes and other settings are not compared.</span></p>
       <div className="vh-diff">
         {changed.map((s) => {
           const ids = s.changes.map((c) => cellId(s, c)), can = now && s.change === 'changed'
           return (
             <details key={s.name} open={changed.length <= 5}>
-              <summary>{can && ids.length > 0 && <input type="checkbox" aria-label={`All cells of ${s.name}`} checked={ids.every((i) => picked.has(i))} onClick={(e) => e.stopPropagation()} onChange={(e) => toggle(ids, e.target.checked)} />}<strong>{s.name}</strong>{s.was && <span className="muted"> was “{s.was}”</span>}<span className="muted"> · {s.change === 'added' ? (now ? 'only in the workbook now' : 'added') : s.change === 'removed' ? (now ? 'only in this version' : 'removed') : `${s.cells.toLocaleString()} ${s.cells === 1 ? 'cell' : 'cells'}${s.formats ? `, ${s.formats.toLocaleString()} ${s.formats === 1 ? 'format' : 'formats'}` : ''}`}</span></summary>
+              <summary>{can && ids.length > 0 && <input type="checkbox" aria-label={`All cells of ${s.name}`} checked={ids.every((i) => picked.has(i))} onClick={(e) => e.stopPropagation()} onChange={(e) => toggle(ids, e.target.checked)} />}<strong>{s.name}</strong>{s.was && <span className="muted"> was “{s.was}”</span>}<span className="muted"> · {s.change === 'added' ? (now ? 'only in the workbook now' : 'added') : s.change === 'removed' ? (now ? 'only in this version' : 'removed') : `${countText(s.cells)} ${s.cells === 1 ? 'cell' : 'cells'}${s.formats ? `, ${countText(s.formats)} ${s.formats === 1 ? 'format' : 'formats'}` : ''}`}</span></summary>
               {s.changes.length > 0 && (
                 <table>
                   <thead><tr>{can && <th />}<th>Cell</th><th>{now ? 'This version' : 'Before'}</th><th>{now ? 'Now' : 'This version'}</th></tr></thead>
@@ -143,7 +144,7 @@ function Diff({ with: base, d, sheets, busy, onSheet, onCells }: { with: 'now' |
             </details>
           )
         })}
-        {d.more > 0 && <p className="muted small">and {d.more.toLocaleString()} more cells</p>}
+        {d.more > 0 && <p className="muted small">and {countText(d.more)} more cells</p>}
       </div>
     </>
   )

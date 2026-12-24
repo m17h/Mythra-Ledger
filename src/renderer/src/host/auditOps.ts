@@ -4,6 +4,7 @@
  * DocumentHost off and on the host with it on.
  */
 import { rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
+import { countText } from '@core/format'
 import * as cmd from '@core/commands'
 import { applyAutoFilter, filterByCell, filterChoices, filterMenuChoices, LookReader, sortKeyFromCell, type FilterChoices } from '@core/commands/filter'
 import { findTable, tableAt, tableAutoFilter } from '@core/model/tables'
@@ -117,7 +118,7 @@ export function advancedAgain({ wb, sheet, sheetId }: OpContext, clear: boolean)
   return {}
 }
 
-const count = (n: number, what: string) => `${n.toLocaleString('en-US')} ${what}${n === 1 ? '' : 's'}`
+const count = (n: number, what: string) => `${countText(n)} ${what}${n === 1 ? '' : 's'}`
 
 export const AUDIT_OPS: Record<string, { run: (ctx: OpContext, arg: unknown) => OpResult | void }> = {
   ignoreError: { run: ({ wb, sheetId }, arg) => {

@@ -10,7 +10,7 @@ import { firstDataRow, lastDataRow, tableAutoFilter } from '../model/tables'
 import type { CellValue, DateGroup, TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
-import { pivotItemText } from '../pivot/items'
+import { itemText } from '../pivot/fields'
 import { readPivotSource, resolvePivotSource } from '../pivot/source'
 import type { PivotDef, PivotLabelFilter } from '../pivot/types'
 import type { SlicerCache } from './types'
@@ -148,7 +148,7 @@ function pivotData(wb: Workbook, c: SlicerCache, sources: Sources): SlicerData {
   }
   const hidden = new Set((filter.hidden ?? []).map((x) => x.toLowerCase()))
   const items = orderedItems(data, { sort: c.descending ? 'desc' : 'asc' }, c.customLists !== false).filter((i) => data.items[i].calc === undefined)
-    .map((i): SlicerItem => { const x = data.items[i], low = x.label.toLowerCase(), text = pivotItemText(x.value, data.format); return { label: x.label, text, on: !hidden.has(low) && !hidden.has(text.toLowerCase()), data: !known || withData.has(low) } })
+    .map((i): SlicerItem => { const x = data.items[i], low = x.label.toLowerCase(), text = itemText(x, data.format); return { label: x.label, text, on: !hidden.has(low) && !hidden.has(text.toLowerCase()), data: !known || withData.has(low) } })
   return { title, filtered: !!filter.hidden || !!filter.label, items: arrange(items, c), ...(filter.label ? { other: true as const } : {}) }
 }
 

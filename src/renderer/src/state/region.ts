@@ -2,7 +2,7 @@
  * The user's region in this window: what the system says, changed by File > Options > Regional format. settings.ts calls
  * `applyRegion` when the preferences are read or changed; the document recalculates from state/doc.ts.
  */
-import { regionOf, regionOfWindows, setUserRegion, US, validTag, type Region } from '@core/locale/region'
+import { regionOf, regionOfMac, regionOfWindows, setUserRegion, US, validTag, type MacSettings, type Region } from '@core/locale/region'
 
 export interface RegionSetting {
   /** Language tag; empty: the setting of the system. */
@@ -12,7 +12,7 @@ export interface RegionSetting {
   thousands?: string
 }
 
-interface System { tag: string; windows?: Record<string, string> }
+interface System { tag: string; windows?: Record<string, string>; mac?: MacSettings }
 const system = (): System | null => (globalThis as { api?: { region?: System | null } }).api?.region ?? null
 
 /** The region a setting stands for. Without the app around it (tests, a plain browser) the system is the US form. */
@@ -20,6 +20,7 @@ export function regionFor(s: RegionSetting, sys: System | null = system()): Regi
   const own = { decimal: s.decimal || undefined, thousands: s.thousands || undefined }
   if (s.tag) return regionOf(s.tag, own)
   if (!sys) return own.decimal || own.thousands ? regionOf('en-US', own) : US
+  if (sys.mac) return regionOfMac(sys.tag, sys.mac, own)
   if (!sys.windows) return regionOf(sys.tag, own)
   return regionOfWindows({ ...sys.windows, ...(own.decimal ? { sDecimal: own.decimal } : {}), ...(own.thousands ? { sThousand: own.thousands } : {}) }, sys.tag)
 }
@@ -40,7 +41,7 @@ export function loadRegion(raw: unknown): RegionSetting {
 
 export const REGIONS = [
   'en-US', 'en-GB', 'en-AU', 'en-CA', 'en-IE', 'en-IN', 'en-NZ', 'en-ZA', 'bg-BG', 'cs-CZ', 'da-DK', 'de-AT', 'de-CH', 'de-DE', 'el-GR', 'es-AR', 'es-ES', 'es-MX', 'et-EE', 'fi-FI',
-  'fr-BE', 'fr-CA', 'fr-CH', 'fr-FR', 'hr-HR', 'hu-HU', 'id-ID', 'it-IT', 'ja-JP', 'ko-KR', 'lt-LT', 'lv-LV', 'nb-NO', 'nl-BE', 'nl-NL', 'pl-PL', 'pt-BR', 'pt-PT', 'ro-RO', 'ru-RU', 'sk-SK',
+  'fr-BE', 'fr-CA', 'fr-CH', 'fr-FR', 'hi-IN', 'hr-HR', 'hu-HU', 'id-ID', 'it-IT', 'ja-JP', 'ko-KR', 'lt-LT', 'lv-LV', 'nb-NO', 'nl-BE', 'nl-NL', 'pl-PL', 'pt-BR', 'pt-PT', 'ro-RO', 'ru-RU', 'sk-SK',
   'sl-SI', 'sv-SE', 'tr-TR', 'uk-UA', 'vi-VN', 'zh-CN', 'zh-TW'
 ]
 /** "German (Germany)". */

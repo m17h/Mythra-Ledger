@@ -3,6 +3,8 @@ import { rangeContains, type RangeAddress } from '../model/address'
 import type { CellValue } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { numberToText } from '../engine/values'
+import { userRegion } from '../locale/region'
+import { groupLabel } from './groups'
 import { pivotCellKey, pivotItemKey, pivotItemLabel, pivotPathKey, valueFieldName } from './items'
 import type { PivotAxisField, PivotDef } from './types'
 
@@ -37,6 +39,7 @@ function candidateKeys(item: CellValue, unit?: string): string[] {
   const out = [pivotItemKey(item)]
   if (typeof item === 'string') {
     const t = item.trim()
+    if (unit) out.push(pivotItemKey(groupLabel(t, unit, userRegion())))
     if (t !== '' && !isNaN(Number(t))) out.push('n:' + String(Number(t)))
     if (t.toLowerCase() === '(blank)') out.push('z')
     if (t.toUpperCase() === 'TRUE' || t.toUpperCase() === 'FALSE') out.push('b:' + (t.toUpperCase() === 'TRUE'))

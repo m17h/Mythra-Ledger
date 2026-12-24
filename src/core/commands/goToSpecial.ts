@@ -1,5 +1,6 @@
 /** Home > Find & Select > Go To Special: the cells of a kind, as ranges. Read-only. */
 import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
+import { countText } from '../format'
 import { currentRegion } from '../model/region'
 import { isError, type Cell, type CellValue, type DataValidation } from '../model/types'
 import type { Sheet } from '../model/sheet'
@@ -73,7 +74,7 @@ export function goToSpecial(wb: Workbook, sheet: Sheet, active: CellAddress, sel
   const search = (): RangeAddress[] => (!used ? [] : !scope ? [used] : scope.flatMap((r) => intersect(r, used) ?? []))
   const found = (set: CellSet): GoToResult => {
     const ranges = set.ranges(MAX_AREAS)
-    if (!ranges) return { ranges: [], message: `The selection has more than ${MAX_AREAS.toLocaleString('en-US')} separate areas. Select a smaller range and try again.` }
+    if (!ranges) return { ranges: [], message: `The selection has more than ${countText(MAX_AREAS)} separate areas. Select a smaller range and try again.` }
     return ranges.length ? { ranges } : { ranges, message: NO_CELLS }
   }
   /** Cells for which `want` holds; runs of rows are collected as they come. */

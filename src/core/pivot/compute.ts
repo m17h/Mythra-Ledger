@@ -17,8 +17,8 @@ import type { CellValue } from '../model/types'
 import { compilePivotFormula, type PivotFormula } from './formula'
 import { valueFilterKeeps } from './filters'
 import { offReportMasks } from './fieldFilter'
-import { fieldIndex, orderedItems, PivotFields, sameName, selectedItems, visibleItems, type PivotFieldData, type PivotSource } from './fields'
-import { AGG_LABELS, compareItems, PivotError, pivotCellKey, pivotItemLabel, pivotItemText, pivotPathKey, valueFieldName } from './items'
+import { fieldIndex, itemText, orderedItems, PivotFields, sameName, selectedItems, visibleItems, type PivotFieldData, type PivotSource } from './fields'
+import { AGG_LABELS, compareItems, PivotError, pivotCellKey, pivotItemLabel, pivotPathKey, valueFieldName } from './items'
 import { isModern } from './getPivotData'
 import type { PivotAggregation, PivotAxisField, PivotDef, PivotLayout, PivotReportMap, PivotShowAs } from './types'
 
@@ -622,13 +622,14 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
   const nameOf = (l: FieldLevel | null) => (l ? (l.field.name ?? l.data.name) : 'Values')
   const labelText = (l: FieldLevel, code: number) => {
     const item = l.data.items[code]
-    return l.field.captions?.[item.label] ?? pivotItemText(item.value, l.data.format)
+    return l.field.captions?.[item.label] ?? itemText(item, l.data.format)
   }
   const label = (l: FieldLevel, code: number): CellValue => {
     const item = l.data.items[code]
     const caption = l.field.captions?.[item.label]
     if (caption !== undefined) return caption
     if (item.value === null) return '(blank)'
+    if (item.by) return itemText(item, undefined)
     return modern && typeof item.value === 'boolean' ? item.label : item.value
   }
   const labelInfo = (l: FieldLevel | null, code: number): { numberFormat?: string; field?: string; item?: string } => {
@@ -647,7 +648,7 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
     const sel = f.selected
     const one = sel?.length === 1 ? data.items[data.byLabel.get(sel[0].toLowerCase()) ?? -1] : undefined
     set(r, c, f.name && modern ? f.name : data.name, { role: 'filterLabel', button: modern || undefined, field: f.field })
-    const text = !sel ? '(All)' : sel.length === 1 ? (one && modern ? pivotItemText(one.value, data.format) : sel[0]) : '(Multiple Items)'
+    const text = !sel ? '(All)' : sel.length === 1 ? (one && modern ? itemText(one, data.format) : sel[0]) : '(Multiple Items)'
     set(r, c + 1 < width ? c + 1 : c, text, { role: 'filterValue', field: f.field })
   })
   if (def.filters.length) newRow()

@@ -1,5 +1,6 @@
 /** The small dialogs of Get Data: address, range, where to load, when to refresh, and the text of a query. */
 import { useMemo, useState } from 'react'
+import { countText, momentText } from '@core/format'
 import * as core from '@core/commands'
 import { formatAddress, parseSheetRange } from '@core/model/address'
 import { notInExcel, queryText } from '@core/io/queriesXml'
@@ -101,7 +102,7 @@ export function QueryPropertiesDialog({ id }: { id: string }): React.JSX.Element
       <Check label="Refresh when the workbook opens" checked={open} disabled={!!q.excel?.why} onChange={setOpen} />
       <div className="gd-row"><Check label="Refresh every" checked={on} disabled={!!q.excel?.why} onChange={setOn} /><input aria-label="Minutes" style={{ width: 64, flex: 'none' }} value={every} disabled={!on} onChange={(e) => setEvery(e.target.value)} /> minutes</div>
       <p className="muted small">A workbook refreshes by itself only on computers where someone allowed its sources with Enable Content.</p>
-      {q.last && <p className="muted small">Last refreshed {new Date(q.last.at).toLocaleString('en-US')}: {q.last.rows.toLocaleString('en-US')} rows.</p>}
+      {q.last && <p className="muted small">Last refreshed {momentText(new Date(q.last.at))}: {countText(q.last.rows)} rows.</p>}
       {why && <p className="muted small">Excel cannot refresh this query: {why} Its table is a normal table there.</p>}
       <Problem text={task.error} />
     </Modal>

@@ -1,5 +1,6 @@
 /** Data > Sort (levels by value, colour or icon, custom lists, options) and Advanced Filter. */
 import { useState } from 'react'
+import { countText } from '@core/format'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { colToLetters, formatRange, type RangeAddress } from '@core/model/address'
 import { CUSTOM_LISTS, type AdvancedFilterArg, type AdvancedFilterResult, type SortListArg } from '@core/commands'
@@ -197,7 +198,7 @@ function AdvancedBody({ setup }: { setup: AdvancedSetup }): React.JSX.Element {
         const { found, total } = r.value as AdvancedFilterResult
         if (r.activeSheetId) useDoc.getState().setActiveSheet(r.activeSheetId)
         if (r.selection) useDoc.getState().setSelection(r.selection)
-        const status = `${found.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} records found.`
+        const status = `${countText(found)} of ${countText(total)} records found.`
         useUi.getState().set({ status })
         // It describes this filter: gone with the next change.
         const off = onDocChange(() => { off(); if (useUi.getState().status === status) useUi.getState().set({ status: null }) })

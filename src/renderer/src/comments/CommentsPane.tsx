@@ -1,5 +1,6 @@
 /** Every comment and note of the workbook, sheet by sheet. */
 import { ChevronDown, ChevronUp, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react'
+import { countText } from '@core/format'
 import { commentsOf, type CommentAt } from '@core/comments'
 import { formatAddress } from '@core/model/address'
 import { cmd } from '../host/cmd'
@@ -55,7 +56,7 @@ function Body(): React.JSX.Element {
                 ? <ThreadView key={c.key} place={p} comment={c.comment} active={on} write={!!card?.write && samePlace(card, p)} onGo={() => go(p)} />
                 : <NoteRow key={c.key} place={p} at={c} active={on} go={() => go(p)} />
             })}
-            {list.length > SHOWN && <p className="cm-none">And {(list.length - SHOWN).toLocaleString('en-US')} more on this sheet: use Previous and Next.</p>}
+            {list.length > SHOWN && <p className="cm-none">And {countText(list.length - SHOWN)} more on this sheet: use Previous and Next.</p>}
           </section>
         ))}
       </div>

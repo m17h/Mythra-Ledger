@@ -6,6 +6,7 @@
  * out silently: the answer is then the reason, which the recorder shows.
  */
 import { ACTION_LIMITS, readsOnly } from '@core/actions'
+import { countText } from '@core/format'
 import { shownPageSetup } from '@core/api/dataTools'
 import type { AdvancedFilterArg, CellStyleInput, ClipboardData, ConsolidateOptions, CreateNamesFrom, CreatePivotInput, GoalSeekRequest, NameInput, PivotEdit, SortListArg, SubtotalOptions, TableOptions } from '@core/commands'
 import type { ObjectChange } from '@core/commands/objects'
@@ -220,7 +221,7 @@ const CHUNK = 10_000, MOST = 100_000
 function writeSteps(f: Facts, sheetId: string, from: CellAddress, rows: readonly (readonly unknown[])[]): Translated {
   const width = rows.reduce((w, r) => Math.max(w, r.length), 0)
   if (!width) return null
-  if (width * rows.length > MOST) return `entering ${(width * rows.length).toLocaleString('en-US')} cells at once (an action keeps at most ${MOST.toLocaleString('en-US')})`
+  if (width * rows.length > MOST) return `entering ${countText(width * rows.length)} cells at once (an action keeps at most ${countText(MOST)})`
   const typed = invariantRows(f, sheetId, from, rows)
   if (typeof typed === 'string') return typed
   rows = typed.rows

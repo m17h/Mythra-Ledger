@@ -11,7 +11,7 @@ import { assertUnprotected } from '../model/protection'
 import { newId, type Workbook } from '../model/workbook'
 import { computeReport, isModern, valueFieldName, type PivotCellInfo, type PivotLine, type PivotRole } from '../pivot/compute'
 import * as edit from '../pivot/edit'
-import { orderedItems, pivotFieldNames, PivotFields, sameName, type PivotSource } from '../pivot/fields'
+import { orderedItems, pivotFieldNames, PivotFields, sameName, type PivotSource, itemText } from '../pivot/fields'
 import { pivotAreas, pivotAt } from '../pivot/getPivotData'
 import { groupLimits } from '../pivot/groups'
 import { PivotError, pivotItemText } from '../pivot/items'
@@ -154,7 +154,7 @@ export function pivotFields(wb: Workbook, def: Pick<PivotDef, 'source' | 'groups
       const data = all.get(name)
       out.items = orderedItems(data, { sort: undefined }, true).map((i) => {
         const x = data.items[i]
-        return { label: x.label, text: pivotItemText(x.value, data.format), ...(x.calc === undefined ? {} : { calc: true }) }
+        return { label: x.label, text: itemText(x, data.format), ...(x.calc === undefined ? {} : { calc: true }) }
       })
     }
     return out

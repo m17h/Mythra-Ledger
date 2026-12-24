@@ -1,5 +1,6 @@
 /** Runs queries for the window: a session keeps the sources it has read, so that previews are quick. */
 import * as core from '@core/commands'
+import { countText } from '@core/format'
 import { fits, QueryError, type Choice, type QueryDef, type QuerySource, type Raw, type Step } from '@core/query'
 import type { CellValue } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
@@ -66,7 +67,7 @@ export async function readSource(wb: Workbook, source: Outside, id: string): Pro
       const { files } = await got(dataApi()?.folder(id, source.path))
       const top = source.path.replace(/[\\/]+$/, '').toLowerCase()
       const mine = files.filter((f) => fits(f.name, source.pattern) && !/^(?:~\$|\.)/.test(f.name) && (source.deep || f.folder.replace(/[\\/]+$/, '').toLowerCase() === top)).sort((a, b) => a.path.localeCompare(b.path, 'en', { numeric: true }))
-      if (mine.length > MAX_FILES) throw new QueryError(`The folder has ${mine.length.toLocaleString('en-US')} files that fit. Up to ${MAX_FILES.toLocaleString('en-US')} can be combined.`)
+      if (mine.length > MAX_FILES) throw new QueryError(`The folder has ${countText(mine.length)} files that fit. Up to ${countText(MAX_FILES)} can be combined.`)
       const out: Raw[] = []
       for (const f of mine) out.push(await open({ bytes: (await got(dataApi()?.file(id, f.path))).bytes, name: f.name }))
       return { files: out }

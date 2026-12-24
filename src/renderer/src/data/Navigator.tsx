@@ -1,5 +1,6 @@
 /** After choosing a file, folder or address: what to take out of it, with a preview. */
 import { region } from '@core/locale/region'
+import { countText } from '@core/format'
 import { useEffect, useRef, useState } from 'react'
 import type { Choice, CsvOptions, FileContent, QueryDef } from '@core/query'
 import { Field, Modal } from '../dialogs/Modal'
@@ -71,7 +72,7 @@ export function Navigator({ source: from, name }: { source: Outside; name: strin
   return (
     <Modal title={`Get Data – ${name}`} width={920} onCancel={() => { closeView(); return false }} cancelLabel="Cancel" footer={
       <>
-        <span className="left muted small gd-state" role="status">{task.busy ? 'Loading…' : busy ? 'Reading…' : view ? `${view.columns.length.toLocaleString('en-US')} columns, ${view.total.toLocaleString('en-US')} rows` : ''}{(busy || task.busy) && <button type="button" className="link-btn" onClick={() => stopSession()}>Stop</button>}</span>
+        <span className="left muted small gd-state" role="status">{task.busy ? 'Loading…' : busy ? 'Reading…' : view ? `${countText(view.columns.length)} columns, ${countText(view.total)} rows` : ''}{(busy || task.busy) && <button type="button" className="link-btn" onClick={() => stopSession()}>Stop</button>}</span>
         <button type="button" className="btn" disabled={off} onClick={() => draft && openView({ kind: 'editor', draft })}>Transform Data</button>
         <button type="button" className="btn" disabled={off} onClick={() => finish(() => finishTo(draft!))}>Load To…</button>
         <button type="button" className="btn primary" disabled={off} onClick={() => finish(() => finishDraft(draft!, {}))}>Load</button>

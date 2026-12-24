@@ -1,5 +1,6 @@
 /** Data > Queries & Connections: the queries of the workbook, and connections of its file that belong to none. */
 import { useEffect, useState } from 'react'
+import { countText } from '@core/format'
 import { ChevronDown, Database, Ellipsis, FileText, Folder, Globe, Link2, RefreshCw, Table2, TriangleAlert, X } from 'lucide-react'
 import * as core from '@core/commands'
 import type { FileConnection } from '@core/io/queriesXml'
@@ -76,7 +77,7 @@ function Item({ q }: { q: QueryDef }): React.JSX.Element {
     { label: 'Append…', action: () => combineQueries('append', q.id), disabled: !!only || usable(wb).length < 2 }, { label: 'Merge…', action: () => combineQueries('join', q.id), disabled: !!only || usable(wb).length < 2 }, sep,
     { label: 'Show in Excel’s Language…', action: dialog('queryText') }, { label: 'Properties…', action: dialog('queryProperties') }, { label: 'Delete', action: () => attempt(remove) }
   ]
-  const n = q.last, count = (x: number, one: string, many: string) => `${x.toLocaleString('en-US')} ${x === 1 ? one : many}`
+  const n = q.last, count = (x: number, one: string, many: string) => `${countText(x)} ${x === 1 ? one : many}`
   const state = run ? (run.writing ? 'Writing the table…' : run.of ? `Step ${run.step + 1} of ${run.of}…` : 'Reading…')
     : only ? 'Made in Excel; view only' : hit ? (n ? `${count(n.rows, 'row', 'rows')} loaded` : `Table ${hit.table.name}`) : 'Connection only'
   return (

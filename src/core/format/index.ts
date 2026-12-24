@@ -479,6 +479,8 @@ function systemCode(fmt: string, r: Region): string {
   if (r === US) return fmt
   if (fmt === 'm/d/yyyy') return r.shortDate
   if (fmt === 'm/d/yyyy h:mm') return `${r.shortDate} ${r.longTime.startsWith('hh') ? 'hh' : 'h'}:mm`
+  // Built-in 15 to 17: the day as the short date has it; in German with a dot in place of the first hyphen.
+  if (fmt === 'd-mmm-yy' || fmt === 'd-mmm' || fmt === 'mmm-yy') return r.tag.startsWith('de') ? fmt.replace('d-', 'dd. ').replace('-', ' ') : /dd/.test(r.shortDate) ? fmt.replace('d-', 'dd-') : fmt
   return fmt
 }
 
@@ -492,6 +494,17 @@ function compile(fmt: string, r: Region = US): Compiled {
   cache.set(code, c)
   return c
 }
+
+/** A count for a message, with the signs of the region. */
+export const countText = (n: number): string => formatNumber(n, Number.isInteger(n) ? '#,##0' : '#,##0.###').text
+/** A moment for a message or a report, by the clock of this computer. */
+export function momentText(d: Date, time = true): string {
+  const r = region(), serial = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) / 86400000 + 25569
+  return formatNumber(serial, 'm/d/yyyy').text + (time ? ` ${formatNumber(serial, r.longTime).text}` : '')
+}
+
+/** The time of day for a list, without seconds. */
+export const clockText = (d: Date): string => formatNumber((d.getHours() * 60 + d.getMinutes()) / 1440, region().longTime.replace(/:ss/, '')).text
 
 /** The parts of a format code, for writers of other file formats. */
 export const formatSections = (fmt: string): readonly Section[] => compile(fmt).sections
@@ -554,7 +567,9 @@ function decimalParts(v: number, frac: number): { int: string; frac: string } {
 }
 
 /** Fill integer placeholders (right-aligned) with digits. */
-function renderIntegerPlaceholders(toks: Tok[], digits: string, grouping: boolean, sep = ','): string[] {
+function renderIntegerPlaceholders(toks: Tok[], digits: string, grouping: boolean, sep = ',', indian = false): string[] {
+  // A sign after the digit that has `i` others behind it.
+  const parted = (i: number) => (indian ? i === 3 || (i > 3 && i % 2 === 1) : i > 0 && i % 3 === 0)
   // returns per-token output strings
   const idx: number[] = []
   toks.forEach((t, k) => t.t === 'digit' && idx.push(k))
@@ -569,7 +584,7 @@ function renderIntegerPlaceholders(toks: Tok[], digits: string, grouping: boolea
     if (i < len) ch = digits[len - 1 - i]
     else ch = ph === '0' ? '0' : ph === '?' ? ' ' : ''
     let s = ch
-    if (grouping && i > 0 && i % 3 === 0 && ch !== '' && ch !== ' ') s = ch + sep
+    if (grouping && parted(i) && ch !== '' && ch !== ' ') s = ch + sep
     if (j === 0 && len > P) {
       // overflow digits go before the leftmost placeholder
       const extra = digits.slice(0, len - P)
@@ -578,7 +593,7 @@ function renderIntegerPlaceholders(toks: Tok[], digits: string, grouping: boolea
         for (let q = 0; q < extra.length; q++) {
           const pos = len - 1 - q
           e += extra[q]
-          if (pos > 0 && pos % 3 === 0) e += sep
+          if (parted(pos)) e += sep
         }
         s = e + s
       } else s = extra + s
@@ -730,7 +745,7 @@ function renderNumber(sec: Section, value: number, fill: { char: string; index: 
   const parts = decimalParts(v, fracCount)
   fill.zero = !/[1-9]/.test(parts.int + parts.frac)
   const intToks = toks.slice(0, intEnd)
-  const intOut = renderIntegerPlaceholders(intToks, parts.int, sec.grouping, r.thousands)
+  const intOut = renderIntegerPlaceholders(intToks, parts.int, sec.grouping, r.thousands, r.indian)
   // fraction digits with trailing-zero handling
   const fracOut: string[] = fracToks.map((t) => (t.t === 'lit' || t.t === 'space' ? t.s : ''))
   const fIdx: number[] = []
@@ -885,7 +900,10 @@ function renderDate(sec: Section, serial: number, fill: { char: string; index: n
       case 'ampm': {
         const pm = p.hour >= 12
         const s = t.s
-        if (s.length === 5) out += s[0] === 'a' || s[0] === 'p' ? (pm ? 'pm' : 'am') : pm ? 'PM' : 'AM'
+        if (s.length === 5) {
+          const own = pm ? names.pm : names.am
+          out += s[0] === 'a' || s[0] === 'p' ? own.toLowerCase() : own
+        }
         else out += s[0] === 'a' ? (pm ? 'p' : 'a') : pm ? 'P' : 'A'
         break
       }

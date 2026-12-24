@@ -4,12 +4,12 @@ import { applyAutoFilter, computeFilteredRows, filterChoices } from '../commands
 import { findAll, replaceAll } from '../commands/findReplace'
 import { executeTool } from '../api'
 import { createEngine } from '../engine'
-import { formatCellValue } from '../format'
+import { clockText, countText, formatCellValue, momentText } from '../format'
 import { exportCsv, importCsv } from '../io/csv'
 import { dateToSerial } from '../model/dates'
 import { Workbook } from '../model/workbook'
 import { invariantCode, invariantFormula, localFormula, STRAY } from './formulaText'
-import { accountingCode, codeOfPicture, currencyCode, dateNames, inInvariant, region, regionOf, regionOfWindows, setUserRegion, US, userRegion } from './region'
+import { accountingCode, codeOfPicture, currencyCode, dateNames, codeOfIcu, inInvariant, region, regionOf, regionOfMac, regionOfWindows, setUserRegion, US, userRegion } from './region'
 
 const DE = regionOf('de-DE')
 const FR = regionOf('fr-FR')
@@ -30,7 +30,7 @@ describe('regions', () => {
     expect(DE).toMatchObject({ decimal: ',', thousands: '.', list: ';', order: 'dmy', dateSep: '.', shortDate: 'dd\\.mm\\.yyyy', firstDay: 1 })
     expect(GB).toMatchObject({ tag: 'en-GB', decimal: '.', list: ',', order: 'dmy', firstDay: 1 })
     expect(JP).toMatchObject({ order: 'ymd', firstDay: 0, currency: { digits: 0 } })
-    for (const t of ['fr-CA', 'pl-PL', 'sv-SE', 'bg-BG', 'ar-SA', 'th-TH', 'zh-TW', 'hr-HR', 'ko-KR', 'lt-LT', 'pt-BR', 'de-CH']) {
+    for (const t of ['fr-CA', 'pl-PL', 'sv-SE', 'bg-BG', 'ar-SA', 'th-TH', 'zh-TW', 'hr-HR', 'ko-KR', 'lt-LT', 'pt-BR', 'de-CH', 'es-MX', 'el-GR', 'hi-IN', 'en-IN', 'hu-HU', 'vi-VN']) {
       const r = regionOf(t)
       expect(r.decimal === r.thousands || r.list === r.decimal, t).toBe(false)
       // What the short date shows reads as the same day.
@@ -52,11 +52,63 @@ describe('regions', () => {
     expect(regionOfWindows({}, 'fr-FR').tag).toBe('fr-FR')
   })
 
+  it('take what was changed in macOS, and leave out what cannot be read', () => {
+    expect(regionOfMac('en-US', {})).toBe(US)
+    expect(regionOfMac('en-US', { decimal: ',', thousands: '.', shortDate: 'dd.MM.y', hours: 24, firstDay: 2 })).toMatchObject({ decimal: ',', thousands: '.', list: ';', order: 'dmy', dateSep: '.', shortDate: 'dd\\.mm\\.yyyy', longTime: 'hh:mm:ss', firstDay: 1 })
+    expect(regionOfMac('de-DE', { decimal: '.', thousands: "'" }, { thousands: ' ' })).toMatchObject({ decimal: '.', thousands: ' ' })
+    expect(regionOfMac('en-US', { shortDate: 'M/d/y' })).toBe(US)
+    expect(regionOfMac('de-DE', { shortDate: 'w Q', longDate: 'y' })).toEqual(DE)
+    expect(codeOfIcu("EEEE, d 'de' MMMM 'de' y")).toBe('dddd, d "de" mmmm "de" yyyy')
+  })
+
   it('is US inside inInvariant, also after an error, and stays the user\'s for the calculation', () => {
     setUserRegion(DE)
     inInvariant(() => { expect(region()).toBe(US); expect(userRegion().tag).toBe('de-DE'); inInvariant(() => {}); expect(region()).toBe(US) })
     expect(() => inInvariant(() => { throw new Error('x') })).toThrow('x')
     expect(region().tag).toBe('de-DE')
+  })
+})
+
+describe('groups of digits and halves of the day', () => {
+  it('India groups by lakh and crore, in every code with a comma', () => {
+    setUserRegion(regionOf('en-IN'))
+    expect([show(123456789.5, '#,##0.00'), show(-100000, '#,##0'), show(999, '#,##0'), show(12345, '#,##0'), show(123456, '#,##0,')]).toEqual(['12,34,56,789.50', '-1,00,000', '999', '12,345', '123'])
+    expect(show(12345, '0,000,000')).toBe('00,12,345')
+    expect(parseInput('12,34,567')).toMatchObject({ value: 1234567, impliedFormat: '#,##0' })
+    expect(parseInput('12,345')).toMatchObject({ value: 12345 })
+    expect(parseInput('1,2,345').value).toBe('1,2,345')
+    expect(countText(1234567)).toBe('12,34,567')
+    setUserRegion(US)
+    expect(parseInput('12,34,567').value).toBe('12,34,567')
+    expect(show(1234567, '#,##0')).toBe('1,234,567')
+    // The way it is written where the system groups by thousands.
+    const lakh = '[>=10000000]##\\,##\\,##\\,##0;[>=100000]##\\,##\\,##0;##,##0'
+    expect([show(123456789, lakh), show(1234567, lakh), show(12345, lakh), show(12, lakh)]).toEqual(['12,34,56,789', '12,34,567', '12,345', '12'])
+    expect(regionOfWindows({ LocaleName: 'en-US', sGrouping: '3;2;0' }, 'en-US').indian).toBe(true)
+    expect(regionOfWindows({ LocaleName: 'hi-IN', sGrouping: '3;0' }, 'en-US').indian).toBe(false)
+  })
+  it('AM and PM have the words of the region or of the language in the code, and read back', () => {
+    for (const [tag, am, pm] of [['ja-JP', '午前', '午後'], ['ko-KR', '오전', '오후'], ['sv-SE', 'fm', 'em'], ['en-GB', 'AM', 'PM']]) {
+      setUserRegion(regionOf(tag))
+      expect([show(0.25, 'h:mm AM/PM'), show(0.75, 'h:mm:ss AM/PM')], tag).toEqual([`6:00 ${am}`, `6:00:00 ${pm}`])
+      expect(parseInput(`6:30 ${pm}`), tag).toMatchObject({ value: 0.7708333333333334, impliedFormat: 'h:mm AM/PM' })
+      expect(parseInput('6:30 PM').value, tag).toBeCloseTo(0.7708333, 6)
+    }
+    setUserRegion(JP)
+    expect(parseInput('午後 6:30').value).toBeCloseTo(0.7708333, 6)
+    expect(parseInput('午後').value).toBe('午後')
+    setUserRegion(US)
+    expect([show(0.75, '[$-411]h:mm AM/PM'), show(0.75, '[$-409]h:mm AM/PM'), show(0.75, 'h:mm A/P')]).toEqual(['6:00 午後', '6:00 PM', '6:00 P'])
+    // Where Windows has no words for them Excel shows the English ones.
+    expect(regionOfWindows({ LocaleName: 'sv-SE', s1159: '', s2359: '' }, 'en-US')).toMatchObject({ am: 'AM', pm: 'PM' })
+  })
+  it('messages have counts and moments of the region', () => {
+    const d = new Date(2024, 2, 5, 14, 7, 9)
+    expect([countText(1234.5), momentText(d), momentText(d, false), clockText(d)]).toEqual(['1,234.5', '3/5/2024 2:07:09 PM', '3/5/2024', '2:07 PM'])
+    setUserRegion(DE)
+    expect([countText(1234567), momentText(d), clockText(d)]).toEqual(['1.234.567', '05.03.2024 14:07:09', '14:07'])
+    setUserRegion(GB)
+    expect(show(day, 'd-mmm')).toBe('05-Mar')
   })
 })
 
@@ -70,7 +122,7 @@ describe('number formats', () => {
     expect(show(day + 0.55, 'm/d/yyyy h:mm')).toBe('05.03.2024 13:12')
     expect(show(day, '[$-F800]dddd, mmmm dd, yyyy')).toBe('Dienstag, 5. März 2024')
     expect(show(0.55, '[$-F400]h:mm:ss AM/PM')).toBe('13:12:00')
-    expect(show(day, 'd-mmm-yy')).toBe('5-Mrz-24')
+    expect(['d-mmm-yy', 'd-mmm', 'mmm-yy'].map((f) => show(day, f))).toEqual(['05. Mrz 24', '05. Mrz', 'Mrz 24'])
     expect(show(day, 'dd/mm/yyyy')).toBe('05.03.2024')
     expect(show(day, 'yyyy-mm-dd')).toBe('2024-03-05')
     expect(show(1.5 / 86400, 'ss.00')).toBe('01,50')

@@ -1,5 +1,6 @@
 /** Data > Solver: the model in the workbook, solving it, keeping the answer, and the reports. */
 import { formatAddress, iterateRange, rangeSize, type CellAddress, type RangeAddress } from '../model/address'
+import { momentText } from '../format'
 import type { CellStyle, CellValue, DefinedName } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { toCellData } from '../model/workbook'
@@ -451,7 +452,7 @@ function begin(wb: Workbook, s: Session, name: string): { w: Report; id: string 
   const w = new Report(wb, id), bold: CellStyle = { font: { bold: true } }
   w.put(0, 0, `Mythra Ledger ${name} Report`, bold, false)
   w.put(1, 0, `Worksheet: ${wb.getSheet(s.sheetId)!.name}`, bold, false)
-  w.put(2, 0, `Report Created: ${new Date().toLocaleString('en-US')}`, bold, false)
+  w.put(2, 0, `Report Created: ${momentText(new Date())}`, bold, false)
   wb.setColWidth(id, 0, 21)
   return { w, id }
 }

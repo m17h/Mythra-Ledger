@@ -1,5 +1,6 @@
 /** The part of File > Options about version history, and the small dialog that names a version. */
 import { useEffect, useState } from 'react'
+import { countText } from '@core/format'
 import { MAX_VERSION_NAME, type VersionLimits, type VersionUsage } from '../../../shared/versions'
 import { Field, Modal } from '../dialogs/Modal'
 import { errorText } from '../state/helpers'
@@ -46,7 +47,7 @@ export function VersionOptions(): React.JSX.Element | null {
         <select aria-label="Keep versions for" disabled={off} value={limits?.days ?? 90} onChange={(e) => void set({ days: Number(e.target.value) })}>{withValue(AGE, limits?.days ?? 90, `${limits?.days} days`).map(([n, t]) => <option key={n} value={n}>{t}</option>)}</select></label>
       <label className="bs-option bs-option-row"><span><strong>Space for all versions</strong><small>No version is kept of a workbook larger than a fifth of this.</small></span>
         <select aria-label="Space for all versions" disabled={off} value={limits?.totalMB ?? 1024} onChange={(e) => void set({ totalMB: Number(e.target.value) })}>{withValue(SPACE, limits?.totalMB ?? 1024, mb((limits?.totalMB ?? 0) * 1024 ** 2)).map(([n, t]) => <option key={n} value={n}>{t}</option>)}</select></label>
-      <div className="bs-option bs-option-row"><span><strong>Stored now</strong><small>{usage ? (usage.versions ? `${usage.versions.toLocaleString()} ${usage.versions === 1 ? 'version' : 'versions'} of ${usage.workbooks.toLocaleString()} ${usage.workbooks === 1 ? 'workbook' : 'workbooks'}, ${mb(usage.bytes)}` : 'No versions') : '…'}</small></span>
+      <div className="bs-option bs-option-row"><span><strong>Stored now</strong><small>{usage ? (usage.versions ? `${countText(usage.versions)} ${usage.versions === 1 ? 'version' : 'versions'} of ${countText(usage.workbooks)} ${usage.workbooks === 1 ? 'workbook' : 'workbooks'}, ${mb(usage.bytes)}` : 'No versions') : '…'}</small></span>
         <button type="button" className="bs-update-check" disabled={!usage?.versions} onClick={() => void all()}>Delete All…</button></div>
       {error && <p className="bad small" role="alert">{error}</p>}
     </section>

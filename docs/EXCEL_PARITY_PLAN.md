@@ -84,9 +84,8 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   version there closes its other windows.
 - Page Layout view has no rulers; pictures in headers are kept, not shown.
 - Custom views: chart sheets have no part in views made here; protected sheets skip print settings and hidden rows.
-- Regional formats: no Indian digit grouping, AM/PM is always English, formats 15 to 17 keep their order, counts in
-  messages and labels of number groups in PivotTables are in the US form. macOS: only language and region are read,
-  not separators the user changed.
+- Regional formats: formats 15 to 17 follow the region by rule (two digits for the day, dots in German), not by a table of
+  Excel's own; names of quarters in PivotTables are English. Reading the settings of macOS was not tried on a Mac.
 - A date or number typed into a column too narrow for it shows #### (Excel widens the column).
 - Renaming a column of a PivotTable's source and inserting columns there in one session saves the changed PivotTables
   as values (with a warning).

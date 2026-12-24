@@ -169,7 +169,7 @@ function parseNumberText(t: string, r: Region): ParsedInput | null {
     s = f[1]
   }
   const hasThousands = s.includes(',')
-  if (hasThousands && !/^[1-9]\d*(,\d{3,})+(\.\d*)?([eE][+-]?\d+)?$/.test(s)) return null
+  if (hasThousands && !/^[1-9]\d*(,\d{3,})+(\.\d*)?([eE][+-]?\d+)?$/.test(s) && !(r.indian && /^[1-9]\d?(,\d\d)*,\d{3}(\.\d*)?([eE][+-]?\d+)?$/.test(s))) return null
   s = s.replace(/,/g, '')
   if (!/^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) return null
   let n = parseFloat(s)
@@ -309,6 +309,12 @@ function parseDateIn(t: string, r: Region): { serial: number; format: string } |
 
 /** A text that is a date, a time or both. */
 export function parseDateTimeText(t: string, r: Region = region()): { value: number; impliedFormat: string } | null {
+  for (const [own, us] of [[r.am, 'AM'], [r.pm, 'PM']]) {
+    if (own.toUpperCase() === us || !/\d/.test(t)) continue
+    // The words of the region, after the time or (in East Asia) before it.
+    const word = own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s?')
+    t = t.replace(new RegExp(`(^|\\s)${word}\\s*(\\d{1,4}(?::[\\d:.,]+)?)(?=\\s|$)`, 'iu'), `$1$2 ${us}`).replace(new RegExp(`(\\d)\\s*${word}(?=\\s|$)`, 'iu'), `$1 ${us}`)
+  }
   if (r.decimal === ',') t = t.replace(/(:\d{1,4}),(?=\d*(?:\s|$))/, '$1.')
   if (r.timeSep !== ':' && r.timeSep !== r.dateSep && r.timeSep !== r.decimal) t = t.replace(new RegExp(`(?<=\\d)\\${r.timeSep}(?=\\d\\d)`, 'g'), ':')
   const parseDateText = (x: string) => (r === US ? parseUsDate(x) : parseDateIn(x, r))

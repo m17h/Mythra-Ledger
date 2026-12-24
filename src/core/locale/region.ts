@@ -11,12 +11,14 @@ import { tagOfLcid } from './lcid'
 
 export type DateOrder = 'mdy' | 'dmy' | 'ymd'
 
-export interface DateNames { months: string[]; monthsShort: string[]; days: string[]; daysShort: string[] }
+export interface DateNames { months: string[]; monthsShort: string[]; days: string[]; daysShort: string[]; /** Before and after noon. */ am: string; pm: string }
 
 export interface Region extends DateNames {
   tag: string
   decimal: string
   thousands: string
+  /** Digits stand in groups of two before the last three: 12,34,567. */
+  indian: boolean
   /** Between the arguments of a function, and between the fields of a CSV file. */
   list: string
   /** Between the columns of an array constant; rows are separated by ";" everywhere. */
@@ -34,13 +36,13 @@ export interface Region extends DateNames {
 }
 
 export const US: Region = Object.freeze({
-  tag: 'en-US', decimal: '.', thousands: ',', list: ',', arrayColumn: ',', order: 'mdy', dateSep: '/', timeSep: ':',
+  tag: 'en-US', decimal: '.', thousands: ',', indian: false, list: ',', arrayColumn: ',', order: 'mdy', dateSep: '/', timeSep: ':',
   shortDate: 'm/d/yyyy', longDate: 'dddd, mmmm d, yyyy', longTime: 'h:mm:ss AM/PM',
   currency: { symbol: '$', before: true, space: false, digits: 2 }, firstDay: 0,
   months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
   monthsShort: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
   days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
-  daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], am: 'AM', pm: 'PM'
 }) as Region
 
 let user: Region = US
@@ -90,7 +92,7 @@ const OWN: Record<string, Partial<DateNames>> = {
   es: { monthsShort: ['ene.', 'feb.', 'mar.', 'abr.', 'may.', 'jun.', 'jul.', 'ago.', 'sep.', 'oct.', 'nov.', 'dic.'], daysShort: ['do.', 'lu.', 'ma.', 'mi.', 'ju.', 'vi.', 'sá.'] }
 }
 const DOTTED = new Set(['fr', 'hu'])
-const EN: DateNames = { months: US.months, monthsShort: US.monthsShort, days: US.days, daysShort: US.daysShort }
+const EN: DateNames = { months: US.months, monthsShort: US.monthsShort, days: US.days, daysShort: US.daysShort, am: 'AM', pm: 'PM' }
 const names = new Map<string, DateNames>()
 
 /** The names in the language of a tag, as Excel shows them: the plain form of the month, also beside a day. */
@@ -105,10 +107,12 @@ export function dateNames(tag: string): DateNames {
   }
   const month = (i: number) => Date.UTC(2003, i, 5)
   const day = (i: number) => Date.UTC(2003, 1, 2 + i)
+  const half = new Intl.DateTimeFormat(tag, { timeZone: 'UTC', numberingSystem: 'latn', hour: 'numeric', hourCycle: 'h12' })
+  const noon = (hour: number, us: string) => half.formatToParts(Date.UTC(2003, 0, 5, hour)).find((p) => p.type === 'dayPeriod')?.value.replace(/\s/g, ' ') || us
   const short = (t: string) => (DOTTED.has(language) ? t : t.replace(/\.$/, ''))
   n = {
     months: list({ month: 'long' }, 12, month), monthsShort: list({ month: 'short' }, 12, month).map(short),
-    days: list({ weekday: 'long' }, 7, day), daysShort: list({ weekday: 'short' }, 7, day).map(short)
+    days: list({ weekday: 'long' }, 7, day), daysShort: list({ weekday: 'short' }, 7, day).map(short), am: noon(9, 'AM'), pm: noon(21, 'PM')
   }
   if (language === 'de') n.monthsShort[2] = 'Mrz'
   if (language === 'ru') n.months = n.months.map((m) => m[0].toUpperCase() + m.slice(1))
@@ -141,6 +145,9 @@ const SATURDAY = new Set(['EG', 'AE'])
 export interface RegionOverrides {
   decimal?: string
   thousands?: string
+  indian?: boolean
+  am?: string
+  pm?: string
   list?: string
   /** Format codes. */
   shortDate?: string
@@ -210,6 +217,7 @@ export function regionOf(tag: string, own: RegionOverrides = {}): Region {
     const shortDate = codeOf(new Intl.DateTimeFormat(tag, { ...options, dateStyle: 'short' }), 'mm').replace(/^\\?[.\s]+|(\\[.]|[\s.]|".*")+$/g, '')
     base = {
       tag, ...dateNames(tag), decimal, thousands: n.find((p) => p.type === 'group')?.value ?? (decimal === ',' ? '.' : ','),
+      indian: n.filter((p) => p.type === 'integer')[1]?.value.length === 2,
       list: decimal === ',' || loc.language !== 'en' && country === 'CH' ? ';' : ',', arrayColumn: ',',
       order: 'dmy', dateSep: '/', timeSep: ':', shortDate,
       longDate: codeOf(new Intl.DateTimeFormat(tag, { ...options, dateStyle: 'full' }), 'mmmm'),
@@ -257,11 +265,58 @@ export function regionOfWindows(v: Record<string, string>, fallback: string): Re
   const plain = (c: string | undefined) => c && c.replace(/^\\\//, '/')
   const short = v.sShortDate && codeOfPicture(v.sShortDate)
   return regionOf(tag, {
-    decimal: v.sDecimal, thousands: v.sThousand, list: v.sList, timeSep: v.sTime,
+    decimal: v.sDecimal, thousands: v.sThousand, list: v.sList, timeSep: v.sTime, indian: v.sGrouping ? /^3;2/.test(v.sGrouping) : undefined,
+    // Where the clock has 24 hours Windows has no words for the halves of the day, and Excel shows the English ones.
+    ...(v.s1159 !== undefined || v.s2359 !== undefined ? { am: v.s1159 || 'AM', pm: v.s2359 || 'PM' } : {}),
     // The US date is written with plain slashes in the code of the built-in format.
     shortDate: short === 'm\\/d\\/yyyy' ? 'm/d/yyyy' : plain(short), longDate: v.sLongDate && codeOfPicture(v.sLongDate), longTime: v.sTimeFormat && codeOfPicture(v.sTimeFormat, true),
     firstDay: day >= 0 && day <= 6 ? (day + 1) % 7 : undefined,
     currency: { ...(v.sCurrency ? { symbol: v.sCurrency } : {}), ...(place >= 0 && place <= 3 ? { before: place % 2 === 0, space: place > 1 } : {}), ...(digits >= 0 && digits <= 9 ? { digits } : {}) }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Settings of macOS
+// ---------------------------------------------------------------------------
+
+/** What the user changed in System Settings > Language & Region: the keys of the global preferences (main/region.ts reads them). */
+export interface MacSettings {
+  /** AppleICUNumberSymbols; its keys are the numbers ICU has for the signs. */
+  decimal?: string
+  thousands?: string
+  /** AppleICUDateFormatStrings of the short and the full date, as ICU patterns. */
+  shortDate?: string
+  longDate?: string
+  /** AppleICUForce24HourTime and AppleICUForce12HourTime. */
+  hours?: 12 | 24
+  /** AppleFirstWeekday, 1 = Sunday. */
+  firstDay?: number
+}
+
+/** A date pattern of ICU ("dd.MM.y", "EEEE, d. MMMM y") as a format code; undefined when it has parts Excel has no letter for. */
+export function codeOfIcu(pattern: string): string | undefined {
+  let out = ''
+  for (const m of pattern.matchAll(/'((?:[^']|'')*)'|([A-Za-z])\2*|([^])/g)) {
+    const c = m[2], n = m[0].length
+    if (m[1] !== undefined) out += literal(m[1].replace(/''/g, "'") || "'")
+    else if (c === undefined) out += m[3] === '/' ? '\\/' : literal(m[3])
+    else if (c === 'y' || c === 'u') out += n === 2 ? 'yy' : 'yyyy'
+    else if (c === 'M' || c === 'L') out += 'm'.repeat(Math.min(n, 5))
+    else if (c === 'd') out += 'd'.repeat(Math.min(n, 2))
+    else if (c === 'E' || c === 'c') out += n > 3 ? 'dddd' : 'ddd'
+    else if (c !== 'G') return undefined
+  }
+  out = out.trim()
+  return /y/.test(out) && /m/.test(out) && /d/.test(out) ? out : undefined
+}
+
+export function regionOfMac(tag: string, m: MacSettings, own: RegionOverrides = {}): Region {
+  const base = regionOf(tag, own), short = m.shortDate && codeOfIcu(m.shortDate), half = /AM\/PM/.test(base.longTime)
+  return regionOf(tag, {
+    decimal: m.decimal, thousands: m.thousands, shortDate: short === 'm\\/d\\/yyyy' ? 'm/d/yyyy' : short || undefined, longDate: (m.longDate && codeOfIcu(m.longDate)) || undefined,
+    ...(m.hours === 24 && half ? { longTime: 'hh:mm:ss' } : m.hours === 12 && !half ? { longTime: 'h:mm:ss AM/PM' } : {}),
+    ...(m.firstDay && m.firstDay >= 1 && m.firstDay <= 7 ? { firstDay: m.firstDay - 1 } : {}),
+    ...Object.fromEntries(Object.entries(own).filter(([, v]) => v !== undefined))
   })
 }
 

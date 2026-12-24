@@ -1,5 +1,6 @@
 /** The query editor: the result so far, and the steps that lead to it. */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { countText } from '@core/format'
 import { ArrowDown, ArrowUp, ChevronDown, RefreshCw, Settings, TriangleAlert, X } from 'lucide-react'
 import * as core from '@core/commands'
 import { freeName, QueryError, type QueryType, type Step } from '@core/query'
@@ -154,7 +155,7 @@ export function QueryEditor({ draft, ask }: { draft: Draft; ask?: 'append' | 'jo
   return (
     <Modal title={`Query Editor – ${d.name}`} width={1180} onCancel={() => { cancel(); return false }} cancelLabel="Cancel" footer={
       <>
-        <span className="left muted small gd-state" role="status">{task.busy ? 'Working…' : busy ? 'Calculating…' : names.length ? `${names.length.toLocaleString('en-US')} ${names.length === 1 ? 'column' : 'columns'}, ${view.total.toLocaleString('en-US')} ${view.total === 1 ? 'row' : 'rows'}${view.total > view.rows.length ? ` (the first ${view.rows.length.toLocaleString('en-US')} are shown)` : ''}${view.errors ? `, ${view.errors.toLocaleString('en-US')} with errors` : ''}` : ''}{(slow || task.busy) && <button type="button" className="link-btn" onClick={() => stopSession()}>Stop</button>}</span>
+        <span className="left muted small gd-state" role="status">{task.busy ? 'Working…' : busy ? 'Calculating…' : names.length ? `${countText(names.length)} ${names.length === 1 ? 'column' : 'columns'}, ${countText(view.total)} ${view.total === 1 ? 'row' : 'rows'}${view.total > view.rows.length ? ` (the first ${countText(view.rows.length)} are shown)` : ''}${view.errors ? `, ${countText(view.errors)} with errors` : ''}` : ''}{(slow || task.busy) && <button type="button" className="link-btn" onClick={() => stopSession()}>Stop</button>}</span>
         <button type="button" className="btn" disabled={task.busy || only} title={only ? 'This query is not loaded to a sheet. Use Close & Keep, or Load To in the Queries pane.' : undefined} onClick={() => finish(() => finishTo(d))} hidden={has}>Close &amp; Load To…</button>
         <button type="button" className="btn primary" disabled={task.busy} onClick={() => finish(() => (only ? saveDraft(wb, d).then(closeView) : finishDraft(d, {})))}>{only ? 'Close & Keep' : 'Close & Load'}</button>
       </>

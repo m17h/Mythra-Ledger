@@ -2,6 +2,7 @@
  * Document Recovery pane (Excel-style): after a crash or forced quit, lists the AutoRecover copies
  * left behind so the user can open (then save) or discard each one. Slides in from the left.
  */
+import { clockText, momentText } from '@core/format'
 import { useEffect, useState } from 'react'
 import { FileSpreadsheet, X } from 'lucide-react'
 import { useDoc } from '../state/doc'
@@ -22,8 +23,8 @@ const bridge = (): Bridge | undefined => (window as unknown as { api?: { recover
 
 function when(ms: number): string {
   const d = new Date(ms), today = new Date()
-  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  return d.toDateString() === today.toDateString() ? `Today, ${time}` : `${d.toLocaleDateString()} ${time}`
+  const time = clockText(d)
+  return d.toDateString() === today.toDateString() ? `Today, ${time}` : `${momentText(d, false)} ${time}`
 }
 
 /** The current window holds nothing worth keeping (a fresh, unsaved, unedited workbook). */

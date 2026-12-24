@@ -4,6 +4,7 @@
  * version first, and the older contents are unsaved until the user saves.
  */
 import { create } from 'zustand'
+import { clockText, countText, momentText } from '@core/format'
 import type { Workbook } from '@core/model/workbook'
 import type { BookDiff } from '@core/versions'
 import { cachedValuesTrusted, exportXlsx, importXlsx } from '@core/io/xlsx'
@@ -55,12 +56,12 @@ export async function loadVersions(): Promise<VersionList | null> {
 }
 
 export function when(ms: number, now = Date.now()): string {
-  const d = new Date(ms), time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  const day = new Date(now).toDateString() === d.toDateString() ? 'Today' : new Date(now - 86_400_000).toDateString() === d.toDateString() ? 'Yesterday' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  const d = new Date(ms), time = clockText(d)
+  const day = new Date(now).toDateString() === d.toDateString() ? 'Today' : new Date(now - 86_400_000).toDateString() === d.toDateString() ? 'Yesterday' : momentText(d, false)
   return `${day}, ${time}`
 }
 export const titleOf = (v: VersionInfo): string => v.name ?? when(v.savedAt)
-const count = (n: number, one: string): string => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`
+const count = (n: number, one: string): string => `${countText(n)} ${n === 1 ? one : `${one}s`}`
 export function summaryText(s: VersionSummary): string {
   if (s.against === null) return 'The oldest version'
   if (!s.sheets.length) return 'No cells changed'

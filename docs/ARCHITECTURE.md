@@ -182,10 +182,12 @@ src/renderer/src/    React UI
 - Text in the editor and in dialog boxes is local and is converted where it leaves them:
   `locale/formulaText.ts` for formulas and format codes, `commands/boxText.ts` for values in boxes. A new
   dialog that takes a value, number or formula must do the same.
-- The region is that of the system (`main/region.ts`; on Windows with the user's own separators and date
-  order), or the one chosen in File > Options (`state/region.ts`). A change recalculates like F9.
-- Function names stay English. Formats 14, `[$-F800]` and `[$-F400]` follow the region; a code such as `[$-407]`
+- The region is that of the system (`main/region.ts`; on Windows and macOS with what the user
+  changed there), or the one chosen in File > Options (`state/region.ts`). A change recalculates like F9.
+- Function names stay English. Formats 14 to 17, 22, `[$-F800]` and `[$-F400]` follow the region; a code such as `[$-407]`
   gives the language of month and day names, never the separators.
+- Counts and moments in messages: `countText`, `momentText`, `clockText` (`core/format`), never `toLocaleString`.
+- Groups of a PivotTable are known by their US name (`label`) and shown with `itemText`.
 - `locale/files.test.ts` checks that both writers give the same bytes in every region.
 
 ## What-if, Solver and analysis

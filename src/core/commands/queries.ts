@@ -3,6 +3,7 @@
  * has run the query (core/query); one load is one undo step.
  */
 import { cellKey, MAX_COLS, MAX_ROWS, type RangeAddress } from '../model/address'
+import { countText } from '../format'
 import { assertStructure, assertUnprotected } from '../model/protection'
 import type { Sheet } from '../model/sheet'
 import { findTable, firstDataRow, lastDataRow, tableAutoFilter, type TableHit } from '../model/tables'
@@ -106,7 +107,7 @@ export interface LoadTarget { /** Absent: a new sheet. */ sheetId?: string; row?
 export interface Loaded { sheetId: string; tableId: string; range: RangeAddress; rows: number; errors: number }
 
 /** What the status bar says about a load. */
-export const loadedText = (at: Pick<Loaded, 'rows' | 'errors'>): string => `Loaded ${at.rows.toLocaleString('en-US')} ${at.rows === 1 ? 'row' : 'rows'}${at.errors ? `, ${at.errors.toLocaleString('en-US')} with errors (those cells are empty)` : ''}`
+export const loadedText = (at: Pick<Loaded, 'rows' | 'errors'>): string => `Loaded ${countText(at.rows)} ${at.rows === 1 ? 'row' : 'rows'}${at.errors ? `, ${countText(at.errors)} with errors (those cells are empty)` : ''}`
 
 const MAX_TEXT = 32_767
 /** What a cell gets: errors are left empty (and counted), as Excel loads them. */
@@ -184,7 +185,7 @@ function create(wb: Workbook, q: QueryDef, r: QueryTable, target: LoadTarget): {
   }
   const row = target.row ?? 0, col = target.col ?? 0, n = r.rows.length
   const range = { start: { row, col }, end: { row: row + Math.max(1, n), col: col + r.columns.length - 1 } }
-  if (range.end.row >= MAX_ROWS || range.end.col >= MAX_COLS) throw new Error(`The result has ${n.toLocaleString('en-US')} rows and ${r.columns.length.toLocaleString('en-US')} columns, more than the sheet has room for. Filter it, or keep it as a connection only.`)
+  if (range.end.row >= MAX_ROWS || range.end.col >= MAX_COLS) throw new Error(`The result has ${countText(n)} rows and ${countText(r.columns.length)} columns, more than the sheet has room for. Filter it, or keep it as a connection only.`)
   for (const [, c] of sheet.cellsInRange(range)) if (c.value !== null || c.formula !== undefined) throw new Error('The cells there are not empty. Choose a place with enough free cells, or a new sheet.')
   const old = queryTable(wb, q)
   const names = heads(r.columns.map((c) => c.name))
@@ -232,7 +233,7 @@ function refill(wb: Workbook, hit: TableHit, r: QueryTable): { sheetId: string; 
   assertUnprotected(wb, sheet.id)
   const names = r.columns.map((c) => c.name), filter = hit.table.filter
   const n = Math.max(1, r.rows.length)
-  if (hit.table.range.start.row + n >= MAX_ROWS) throw new Error(`The result has ${n.toLocaleString('en-US')} rows, more than the sheet has room for.`)
+  if (hit.table.range.start.row + n >= MAX_ROWS) throw new Error(`The result has ${countText(n)} rows, more than the sheet has room for.`)
   // New columns go behind the last one of the query, before the user's own; then those that are gone leave.
   const had = hit.table.columns.map((c) => c.query)
   const fresh = names.filter((x) => !had.includes(x))

@@ -51,7 +51,7 @@ function range(v: unknown): boolean {
 function regionOk(v: unknown): void {
   need(isObj(v) && isObj(v.currency), 'region')
   const r = v as Record<string, unknown>, c = r.currency as Record<string, unknown>
-  need(['tag', 'decimal', 'thousands', 'list', 'arrayColumn', 'dateSep', 'timeSep', 'shortDate', 'longDate', 'longTime'].every((k) => str(r[k], 200) && r[k] !== '') && ['mdy', 'dmy', 'ymd'].includes(r.order as string) && int(r.firstDay), 'region')
+  need(['tag', 'decimal', 'thousands', 'list', 'arrayColumn', 'dateSep', 'timeSep', 'shortDate', 'longDate', 'longTime'].every((k) => str(r[k], 200) && r[k] !== '') && ['am', 'pm'].every((k) => str(r[k], 100)) && typeof r.indian === 'boolean' && ['mdy', 'dmy', 'ymd'].includes(r.order as string) && int(r.firstDay), 'region')
   need(str(c.symbol, 100) && typeof c.before === 'boolean' && typeof c.space === 'boolean' && int(c.digits) && (c.digits as number) >= 0 && (c.digits as number) <= 9, 'region currency')
   need((['months', 'monthsShort', 'days', 'daysShort'] as const).every((k) => { const l = r[k]; return Array.isArray(l) && l.length === (k[0] === 'm' ? 12 : 7) && l.every((x) => str(x, 100)) }), 'region names')
 }

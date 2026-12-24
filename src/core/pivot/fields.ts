@@ -1,10 +1,10 @@
 /** Fields of a pivot: source columns, grouped fields and calculated items, dictionary encoded. */
 import type { CellValue } from '../model/types'
 import { labelFilterTest } from './filters'
-import { groupValues } from './groups'
-import { US } from '../locale/region'
+import { groupText, groupValues } from './groups'
+import { US, userRegion, type Region } from '../locale/region'
 import { compareItems, customListOf, PivotError, pivotItemKey, pivotItemLabel, pivotItemText } from './items'
-import type { PivotAxisField, PivotDef, PivotGroupField } from './types'
+import type { PivotAxisField, PivotDateUnit, PivotDef, PivotGroupField } from './types'
 
 export interface PivotSource {
   /** Field names (unique, from the header row). */
@@ -22,9 +22,14 @@ export interface PivotItem {
   label: string
   /** Order of a group; missing = sorts by value. */
   rank?: number
+  /** A group of numbers or dates: its text goes by the region (groupText). */
+  by?: 'number' | PivotDateUnit
   /** Index in `PivotDef.calcItems`. */
   calc?: number
 }
+
+/** What an item is shown as in the user's region. */
+export const itemText = (item: PivotItem, format: string | undefined, r: Region = userRegion()): string => (item.by ? groupText(item.label, item.by, r) : pivotItemText(item.value, format, r))
 
 export interface PivotFieldData {
   name: string
@@ -130,7 +135,7 @@ export class PivotFields {
       }
     } else {
       const grouping = groupValues(g, base.items.filter((x) => x.calc === undefined).map((x) => x.value))
-      grouping.labels.forEach((label, rank) => addItem(f, { value: label, key: pivotItemKey(label), label, rank }))
+      grouping.labels.forEach((label, rank) => addItem(f, { value: label, key: pivotItemKey(label), label, rank, by: g.by }))
       base.items.forEach((item, i) => (map[i] = grouping.of(item.value)))
     }
     for (let r = 0; r < f.codes.length; r++) f.codes[r] = map[base.codes[r]]
@@ -178,8 +183,8 @@ export function visibleItems(f: PivotFieldData, axis: Pick<PivotAxisField, 'hidd
   const test = axis.labelFilter ? labelFilterTest(axis.labelFilter) : null
   const out = new Uint8Array(f.items.length)
   f.items.forEach((item, i) => {
-    const text = pivotItemText(item.value, f.format)
-    out[i] = (!hidden || !(hidden.has(item.label.toLowerCase()) || hidden.has(text.toLowerCase()))) && (!test || test(item.value, text)) ? 1 : 0
+    const text = itemText(item, f.format)
+    out[i] = (!hidden || !(hidden.has(item.label.toLowerCase()) || hidden.has(text.toLowerCase()))) && (!test || test(item.by ? text : item.value, text)) ? 1 : 0
   })
   return out
 }
@@ -188,5 +193,5 @@ export function visibleItems(f: PivotFieldData, axis: Pick<PivotAxisField, 'hidd
 export function selectedItems(f: PivotFieldData, selected: string[] | undefined): Uint8Array | null {
   if (!selected) return null
   const want = new Set(selected.map((x) => x.toLowerCase()))
-  return Uint8Array.from(f.items, (item) => (want.has(item.label.toLowerCase()) || want.has(pivotItemText(item.value, f.format).toLowerCase()) || want.has(pivotItemText(item.value, f.format, US).toLowerCase()) ? 1 : 0))
+  return Uint8Array.from(f.items, (item) => (want.has(item.label.toLowerCase()) || want.has(itemText(item, f.format).toLowerCase()) || want.has(itemText(item, f.format, US).toLowerCase()) ? 1 : 0))
 }

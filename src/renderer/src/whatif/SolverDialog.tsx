@@ -1,5 +1,6 @@
 /** Data > Solver: the parameters, the running solver with a Stop button, and what to do with the answer. */
 import { foreignSigns } from '@core/locale/formulaText'
+import { countText } from '@core/format'
 import { boxNumber, shownValue, storedValue, typedNumber } from '@core/commands/boxText'
 import { useEffect, useRef, useState } from 'react'
 import * as core from '@core/commands'
@@ -63,8 +64,8 @@ function Running({ status, stopping, stop }: { status: core.SolverStatus; stoppi
       <div className="sv-bar" role="progressbar" aria-label="Solving" />
       <div className="sv-progress" aria-live="off">
         <span>Step:</span><span>{stopping ? 'Stopping…' : `${status.phase}…`}</span>
-        <span>Iterations:</span><span>{status.iterations.toLocaleString('en-US')}</span>
-        {status.subproblems > 1 && <><span>Subproblems:</span><span>{status.subproblems.toLocaleString('en-US')}</span></>}
+        <span>Iterations:</span><span>{countText(status.iterations)}</span>
+        {status.subproblems > 1 && <><span>Subproblems:</span><span>{countText(status.subproblems)}</span></>}
         <span>Best objective:</span><span>{status.best === undefined ? '–' : previewText(status.best)}</span>
         <span>Time:</span><span>{status.seconds.toFixed(1)} s</span>
       </div>

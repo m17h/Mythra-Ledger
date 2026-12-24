@@ -1,5 +1,6 @@
 /** A thread of comments: what was said, and writing, changing, resolving and deleting it. */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { momentText } from '@core/format'
 import { Check, MoreHorizontal, RotateCcw, Trash2, X } from 'lucide-react'
 import { postsOf } from '@core/comments'
 import { mentionsOf, peopleOf, suggestPeople } from '@core/comments/mentions'
@@ -101,7 +102,7 @@ function Post({ place, post, first, locked }: { place: CommentPlace; post: Comme
       <div className="cm-post-body">
         <div className="cm-post-head">
           <b title={name}>{name}</b>
-          <time dateTime={post.date} title={post.date && new Date(post.date).toLocaleString('en-US')}>{when(post.date)}</time>
+          <time dateTime={post.date} title={post.date && momentText(new Date(post.date))}>{when(post.date)}</time>
           {!locked && draft === null && (
             <button className="icon-btn cm-more" aria-label={`More for the ${first ? 'comment' : 'reply'} of ${name}`} aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.left, r.bottom + 2, [{ label: first ? 'Edit Comment' : 'Edit Reply', action: () => setDraftText(post.text) }, { label: first ? 'Delete Thread' : 'Delete Reply', action: () => removePost(place, first ? undefined : post.id) }]) }}><MoreHorizontal size={14} /></button>
           )}

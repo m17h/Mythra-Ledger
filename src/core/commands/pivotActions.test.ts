@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { book } from '../engine/testutil'
 import { formatAddress, parseRange } from '../model/address'
 import type { Workbook } from '../model/workbook'
 import type { PivotDef } from '../pivot/types'
+import { regionOf, setUserRegion, US } from '../locale/region'
 import * as cmd from './index'
 
 const day = (y: number, m: number, d: number) => Math.round(Date.UTC(y, m - 1, d) / 86400000) + 25569
@@ -239,5 +240,23 @@ describe('sheets and places', () => {
     expect(cmd.pivotCell(wb, s, r - 1, c)).toMatchObject({ field: 'Region', item: 'East', open: true })
     expect(cmd.pivotCell(wb, s, r, c + 1)).toMatchObject({ role: 'value', value: 0, rowItems: [{ field: 'Region', item: 'East' }, { field: 'Product', item: 'Apple' }], colItems: [{ field: 'Qty', item: '1' }] })
     expect(cmd.pivotCell(wb, sid, 0, 0)).toBeNull()
+  })
+})
+
+describe('names of groups in the region of the user', () => {
+  afterEach(() => void setUserRegion(US))
+  it('show its signs, stay known by one name, and are found by either', () => {
+    setUserRegion(regionOf('de-DE'))
+    make({ rows: [{ field: 'Qty' }], values: [{ field: 'Sales', agg: 'sum' }] })
+    cmd.editPivot(wb, home(), id, [{ op: 'group', field: 'Qty', start: 0.5, end: 4.5, step: 2 }])
+    expect(cells().map((r) => r[0])).toEqual(expect.arrayContaining(['0,5-2,5', '2,5-4,5']))
+    cmd.editPivot(wb, home(), id, [{ op: 'hideItems', field: 'Qty', items: ['0.5-2.5'] }])
+    expect(cells().map((r) => r[0])).not.toContain('0,5-2,5')
+    const s = wb.getSheet(home())!, name = `'${s.name}'!`, at = formatAddress({ row: def().output!.start.row, col: def().output!.start.col })
+    for (const [i, x] of ['2,5-4,5', '2.5-4.5'].entries()) cmd.setCellInput(wb, sid, 20 + i, 0, `=GETPIVOTDATA("Sales",${name}${at},"Qty","${x}")`)
+    expect([wb.getSheet(sid)!.getValue(20, 0), wb.getSheet(sid)!.getValue(21, 0)]).toEqual([20, 20])
+    make({ rows: [{ field: 'Date' }], values: [{ field: 'Sales', agg: 'sum' }] })
+    cmd.editPivot(wb, home(), id, [{ op: 'group', field: 'Date', units: ['days'], step: 200 }])
+    expect(cells().map((r) => r[0])).toContain('05.01.2023 - 23.07.2023')
   })
 })

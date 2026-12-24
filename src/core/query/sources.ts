@@ -4,7 +4,7 @@ import type { Sheet } from '../model/sheet'
 import { tableDataRange } from '../model/tables'
 import type { CellValue } from '../model/types'
 import type { Workbook } from '../model/workbook'
-import { isDateFormat, isTimeFormat } from '../format'
+import { isDateFormat, isTimeFormat, countText } from '../format'
 import { decodeCsvBytes } from '../io/csv'
 import { importXlsxFast, inlineScan } from '../io/fastImport'
 import { importXlsx } from '../io/xlsx'
@@ -263,7 +263,7 @@ export async function choices(raw: Raw): Promise<Choice[]> {
   const { bytes } = raw, zip = bytes[0] === 0x50 && bytes[1] === 0x4b, name = raw.name.toLowerCase()
   if (zip || fileKind(bytes) !== 'unknown') {
     const wb = await openBook(bytes)
-    const size = (h: number, w: number) => `${h.toLocaleString('en-US')} × ${w.toLocaleString('en-US')}`
+    const size = (h: number, w: number) => `${countText(h)} × ${countText(w)}`
     return [
       ...wb.sheets.flatMap((s) => s.props.tables.map((t): Choice => ({ label: t.name, detail: `Table, ${size(t.range.end.row - t.range.start.row, t.columns.length)}`, content: { as: 'excel', item: { kind: 'table', name: t.name } }, headers: true }))),
       ...wb.sheets.filter((s) => !s.props.chartSheet).map((s): Choice => { const u = s.usedRange(); return { label: s.name, detail: `Sheet, ${u ? size(u.end.row - u.start.row + 1, u.end.col - u.start.col + 1) : 'empty'}`, content: { as: 'excel', item: { kind: 'sheet', name: s.name } } } }),

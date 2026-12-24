@@ -2,7 +2,7 @@
 import { boxNumber, typedNumber } from '@core/commands/boxText'
 import { useEffect, useState } from 'react'
 import * as core from '@core/commands'
-import { formatCellValue } from '@core/format'
+import { formatCellValue, countText } from '@core/format'
 import { jsDateToSerial, serialToParts } from '@core/model/dates'
 import { Field, Modal } from '../dialogs/Modal'
 import { errorText } from '../audit/parts'
@@ -99,7 +99,7 @@ function Lines({ p, format, column }: { p: core.ForecastPreview; format?: string
   const bars = (v: (number | null)[], cls: string) => { const w = Math.max(1, ((W - L) / n) * 0.7); return v.map((q, i) => (q === null ? null : <rect key={i} className={cls} style={{ fill: 'currentColor', stroke: 'none' }} x={x(i) - w / 2} width={w} y={Math.min(y(q), y(0))} height={Math.abs(y(q) - y(0))} />)) }
   return (
     <svg className="fc-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Preview of the forecast">
-      {ticks.map((t) => <g key={t}><line className="axis" x1={L} x2={W} y1={y(t)} y2={y(t)} /><text x={L - 6} y={y(t) + 3.5} textAnchor="end">{t.toLocaleString('en-US')}</text></g>)}
+      {ticks.map((t) => <g key={t}><line className="axis" x1={L} x2={W} y1={y(t)} y2={y(t)} /><text x={L - 6} y={y(t) + 3.5} textAnchor="end">{countText(t)}</text></g>)}
       {[0, Math.floor((n - 1) / 2), n - 1].map((i, k) => <text key={k} x={x(i)} y={H - 5} textAnchor={k === 0 ? 'start' : k === 2 ? 'end' : 'middle'}>{label(p.times[i])}</text>)}
       {column ? <><g className="fc-bar-v">{bars(p.values, '')}</g><g className="fc-bar-f">{bars(p.forecast.map((v, i) => (p.values[i] === null ? v : null)), '')}</g></> : <><path className="fc-values" d={path(p.values)} /><path className="fc-forecast" d={path(p.forecast)} /></>}
       <path className="fc-bound" d={path(p.lower)} /><path className="fc-bound" d={path(p.upper)} />

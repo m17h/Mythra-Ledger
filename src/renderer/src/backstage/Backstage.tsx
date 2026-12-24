@@ -3,6 +3,7 @@
  * Slides in over the workbook and animates out when closed (Escape, the back arrow, or an action).
  */
 import { useEffect, useMemo, useState } from 'react'
+import { countText } from '@core/format'
 import { ArrowLeft, FileDown, FilePlus, FileSpreadsheet, FileText, FolderOpen, History, Info, Printer, Save, SaveAll, Settings, X } from 'lucide-react'
 import { useDoc } from '../state/doc'
 import { useDocValue } from '../host/useDocValue'
@@ -71,8 +72,8 @@ function InfoPage(): React.JSX.Element {
           <h3>Properties</h3>
           <dl>
             <dt>Sheets</dt><dd>{wb.sheets.length}</dd>
-            <dt>Cells used</dt><dd>{stats.cells.toLocaleString()}</dd>
-            <dt>Formulas</dt><dd>{stats.formulas.toLocaleString()}</dd>
+            <dt>Cells used</dt><dd>{countText(stats.cells)}</dd>
+            <dt>Formulas</dt><dd>{countText(stats.formulas)}</dd>
             <dt>Title</dt><dd><input aria-label="Title" value={title} placeholder="Add a title" onChange={(e) => setTitle(e.target.value)} onBlur={save} /></dd>
             <dt>Author</dt><dd><input aria-label="Author" value={author} placeholder="Add an author" onChange={(e) => setAuthor(e.target.value)} onBlur={save} /></dd>
           </dl>

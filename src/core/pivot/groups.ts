@@ -1,7 +1,9 @@
 /** Grouped fields: which group each source value falls in, and the group names (as Excel writes them). */
 import type { CellValue } from '../model/types'
-import { serialToParts } from '../model/dates'
+import { dateToSerial, serialToParts } from '../model/dates'
 import { numberToText } from '../engine/values'
+import { formatValue } from '../format'
+import { US, type Region } from '../locale/region'
 import { PivotError } from './items'
 import type { PivotDateUnit, PivotGroupField } from './types'
 
@@ -50,6 +52,24 @@ export function groupValues(g: Exclude<PivotGroupField, { by: 'items' }>, values
 }
 
 type Bounds = ReturnType<typeof groupBounds>
+
+/** The name of a group as a region writes it. Items are known, and kept in files, by the name `groupValues` gives. */
+export function groupText(label: string, by: 'number' | PivotDateUnit, r: Region): string {
+  if (r === US) return label
+  if (by === 'number') return label.replace(/(?<=\d)\.(?=\d)/g, r.decimal)
+  if (by === 'months') return r.monthsShort[MONTHS.indexOf(label)] ?? datesIn(label, r)
+  if (by === 'hours') return label.replace(/ AM$/, ` ${r.am}`).replace(/ PM$/, ` ${r.pm}`)
+  // In a leap year, as the list of days has them.
+  const day = /^(\d+)-([A-Z][a-z]{2})$/.exec(label)
+  return day ? formatValue(dateToSerial(2000, MONTHS.indexOf(day[2]) + 1, Number(day[1])), 'd-mmm', r) : datesIn(label, r)
+}
+/** The name of a group for a text that has the signs of a region: the other way round, for GETPIVOTDATA. */
+export function groupLabel(text: string, by: string, r: Region): string {
+  if (r === US) return text
+  if (by === 'number') return text.replaceAll(r.decimal, '.')
+  return by === 'months' ? MONTHS[r.monthsShort.findIndex((m) => m.toLowerCase() === text.toLowerCase())] ?? text : text
+}
+const datesIn = (label: string, r: Region): string => label.replace(/(\d+)\/(\d+)\/(\d+)/g, (_, m, d, y) => formatValue(dateToSerial(Number(y), Number(m), Number(d)), 'm/d/yyyy', r))
 
 function byNumber(g: { start?: number; end?: number; step: number }, b: Bounds): Grouping {
   const start = g.start ?? b.min

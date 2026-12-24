@@ -4,6 +4,7 @@
  * sorting and clearing are in the commands for cells (index.ts, sort.ts, pasteSpecial.ts).
  */
 import { guidOf, isThread, withNoteLook, withNoteText, type NoteLook } from '../comments'
+import { countText } from '../format'
 import { findMentions, mentionsXml, peopleOf, personId } from '../comments/mentions'
 import { cellKey, formatAddress, keyToAddress, type CellAddress } from '../model/address'
 import type { Comment, CommentPost, NoteBox } from '../model/types'
@@ -33,7 +34,7 @@ const said = (text: string): string => {
 }
 /** Longest text of a cell; Excel files hold no more per comment either. */
 const MAX = 32_767
-const fits = (text: string): string => { if (text.length > MAX) throw new Error(`A comment can hold ${MAX.toLocaleString('en-US')} characters.`); return text }
+const fits = (text: string): string => { if (text.length > MAX) throw new Error(`A comment can hold ${countText(MAX)} characters.`); return text }
 
 export interface NewPost { id: string; author?: string; text: string; date: string }
 /** "@Name" of someone the workbook knows is a mention, as Excel writes it. */

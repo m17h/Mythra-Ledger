@@ -1,5 +1,6 @@
 /** Data > What-If Analysis: Data Table and Scenario Manager; Data > Consolidate. */
 import { boxNumber } from '@core/commands/boxText'
+import { momentText } from '@core/format'
 import { shownReferences } from '@core/locale/formulaText'
 import { region } from '@core/locale/region'
 import { useEffect, useRef, useState } from 'react'
@@ -75,7 +76,7 @@ export function ScenarioDialog(): React.JSX.Element {
 
 function ScenarioEdit({ home, old, done }: { home: string; old: Scenario | null; done: (name?: string) => void }): React.JSX.Element {
   const pick = usePicker(home), task = useTask()
-  const [name, setName] = useState(old?.name ?? ''), [comment, setComment] = useState(old?.comment ?? (old ? '' : `Created on ${new Date().toLocaleDateString('en-US')}`))
+  const [name, setName] = useState(old?.name ?? ''), [comment, setComment] = useState(old?.comment ?? (old ? '' : `Created on ${momentText(new Date(), false)}`))
   const [cells, setCells] = useState(old ? shownReferences(core.cellsText(old.cells, true)) : () => here().range ? useDoc.getState().selection.ranges.map((r) => refText(r, home, home)).join(region().list) : '')
   const [locked, setLocked] = useState(old?.locked !== false), [hidden, setHidden] = useState(!!old?.hidden)
   const [fields, setFields] = useState<core.ScenarioField[]>([]), [values, setValues] = useState<Record<string, string>>({}), [problem, setProblem] = useState('')
