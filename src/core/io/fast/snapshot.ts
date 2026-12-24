@@ -38,7 +38,7 @@ export function workbookSnapshot(wb: Workbook): Json {
       hiddenRows: [...s.hiddenRows].sort((a, b) => a - b), hiddenCols: [...s.hiddenCols].sort((a, b) => a - b),
       rowStyles: [...s.rowStyles].map(([i, id]) => [i, style(id)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
       colStyles: [...s.colStyles].map(([i, id]) => [i, style(id)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
-      comments: [...s.comments].sort((a, b) => a[0] - b[0]).map(([k, c]) => [k, c.text]),
+      comments: [...s.comments].sort((a, b) => a[0] - b[0]).map(([k, c]) => [k, c]),
       hyperlinks: [...s.hyperlinks].sort((a, b) => a[0] - b[0])
     }))
   }

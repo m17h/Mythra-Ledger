@@ -37,11 +37,15 @@ import { writeSparklinesXml } from '../sparklinesXml'
 import { excelPageSetup, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
 import { themeToXml } from '../themeXml'
 import { colorAttrs } from '../colorXml'
-import { HEAD, MAIN, richTexts, StyleSheetWriter } from './styleXml'
+import { HEAD, MAIN, richTexts, runsXml, StyleSheetWriter } from './styleXml'
 import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
 import type { PreservedLoss } from '../preserve/types'
 import type { OutPart } from '../preserve/parts'
 import { plainDrawing } from '../shapes/plain'
+import { isThread } from '../../comments'
+import { sheetAxes, type Axes } from '../../shapes/place'
+import { textPrint } from '../../model/richText'
+import { noteAnchor, Persons, REL_PERSON, REL_THREADED, sidecarNotes, threadNote, threadsXml, TYPE_PERSON, TYPE_THREADED } from '../commentsXml'
 import { BAG_PART, BAG_REL, BAG_TYPE, BAG_XML } from '../featureBag'
 import type { FileFormat, SheetKeeper } from '../preserve/save'
 import { findTable } from '../../model/tables'
@@ -209,27 +213,35 @@ function printTitlesName(sheet: Sheet, index: number): string {
   return `<definedName name="_xlnm.Print_Titles" localSheetId="${index}">${escapeXml(parts.join(','))}</definedName>`
 }
 
-function commentsXml(sheet: Sheet, keep?: SheetKeeper): string {
+function commentsXml(wb: Workbook, sheet: Sheet, keep?: SheetKeeper): string {
   const authors: string[] = []
   const authorId = (a: string) => { let i = authors.indexOf(a); if (i < 0) { i = authors.length; authors.push(a) } return i }
+  let threads = false
   const list = [...sheet.comments].sort((a, b) => a[0] - b[0]).map(([key, note]) => {
-    const kept = keep?.commentXml(key, authorId)
-    if (kept) return kept
+    const ref = formatAddress(keyToAddress(key))
+    if (isThread(note)) {
+      threads = true
+      return `<comment ref="${ref}" authorId="${authorId(`tc=${note.id}`)}" shapeId="0" xr:uid="${escapeXml(note.id)}"><text><t xml:space="preserve">${escapeXml(encodeXString(threadNote(note)))}</t></text></comment>`
+    }
     const t = note.text
     const preserve = /^\s|\s$|\n/.test(t) ? ' xml:space="preserve"' : ''
-    return `<comment ref="${formatAddress(keyToAddress(key))}" authorId="${authorId(note.author ?? 'Mythra Ledger')}"><text><r><t${preserve}>${escapeXml(encodeXString(t))}</t></r></text></comment>`
+    const text = keep?.noteText(key) ?? (note.rich?.of === textPrint(t) ? `<text>${runsXml(wb, t, note.rich.runs)}</text>` : `<text><r><t${preserve}>${escapeXml(encodeXString(t))}</t></r></text>`)
+    return `<comment ref="${ref}" authorId="${authorId(note.author ?? 'Mythra Ledger')}">${text}</comment>`
   })
-  return `${HEAD}<comments xmlns="${MAIN}"${keep?.commentRoot ?? ''}><authors>${authors.map(a => `<author>${escapeXml(encodeXString(a))}</author>`).join('')}</authors><commentList>${list.join('')}</commentList></comments>`
+  const root = threads ? ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="xr" xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision"' : ''
+  return `${HEAD}<comments xmlns="${MAIN}"${root}><authors>${authors.map(a => `<author>${escapeXml(encodeXString(a))}</author>`).join('')}</authors><commentList>${list.join('')}</commentList></comments>`
 }
 
 const VML_ROOT = '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">'
 
 function vmlXml(sheet: Sheet, idmap: number, keep?: SheetKeeper, other?: { root: string; shapes: string; idmaps: number[] }): string {
-  const shapes = [...sheet.comments.keys()].sort((a, b) => a - b).map((key, i) => {
+  let axes: Axes | undefined
+  const axesNow = () => (axes ??= sheetAxes(sheet))
+  const shapes = [...sheet.comments].sort((a, b) => a[0] - b[0]).map(([key, note], i) => {
     const { row, col } = keyToAddress(key)
-    const kept = keep?.noteShape(key, `_x0000_s${idmap * 1024 + 1 + i}`)
+    const kept = isThread(note) ? undefined : keep?.noteShape(key, `_x0000_s${idmap * 1024 + 1 + i}`, axesNow)
     if (kept) return kept
-    return `<v:shape id="_x0000_s${idmap * 1024 + 1 + i}" type="#_x0000_t202" style="position:absolute; margin-left:105.3pt;margin-top:10.5pt;width:97.8pt;height:59.1pt;z-index:${i + 1};visibility:hidden" fillcolor="infoBackground [80]" strokecolor="none [81]" o:insetmode="auto"><v:fill color2="infoBackground [80]"/><v:shadow color="none [81]" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto" inset="1.3mm,1.3mm,2.5mm,2.5mm"><div style="text-align:left"/></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${col + 1}, 6, ${Math.max(0, row - 1)}, 14, ${col + 3}, 2, ${row + 3}, 16</x:Anchor><x:Locked>True</x:Locked><x:AutoFill>False</x:AutoFill><x:LockText>True</x:LockText><x:Row>${row}</x:Row><x:Column>${col}</x:Column></x:ClientData></v:shape>`
+    return `<v:shape id="_x0000_s${idmap * 1024 + 1 + i}" type="#_x0000_t202" style="position:absolute; margin-left:105.3pt;margin-top:10.5pt;width:97.8pt;height:59.1pt;z-index:${i + 1};visibility:${note.visible ? 'visible' : 'hidden'}" fillcolor="${note.fill ?? 'infoBackground [80]'}" strokecolor="none [81]" o:insetmode="auto"><v:fill color2="infoBackground [80]"/><v:shadow color="none [81]" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto" inset="1.3mm,1.3mm,2.5mm,2.5mm"><div style="text-align:left"/></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${noteAnchor(note, row, col, axesNow)}</x:Anchor><x:Locked>True</x:Locked><x:AutoFill>False</x:AutoFill><x:LockText>True</x:LockText><x:Row>${row}</x:Row><x:Column>${col}</x:Column>${note.visible ? '<x:Visible/>' : ''}</x:ClientData></v:shape>`
   })
   const noteType = '<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>'
   const ids = [...(other?.idmaps ?? []), ...(shapes.length || !other ? [idmap] : [])].join(',')
@@ -296,6 +308,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).
   const chartCounter = { chart: 0, drawing: 0 }
   const counters = { media: 0, comments: 0, table: 0 }
+  const persons = new Persons(wb.preserved?.persons)
   const tableIds = new Set<number>()
   const sheetState: { sheet: Sheet; path: string; head: string; tail: string; rows: Map<number, NativeRow>; dynamic: Set<string>; ranges: Record<string, string> }[] = []
   let hasDynamic = false
@@ -394,9 +407,15 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       if (other?.rels.length) zip.file(`xl/drawings/_rels/vmlDrawing${cn}.vml.rels`, relsXml(other.rels))
       defaults.add('vml')
       if (sheet.comments.size) {
-        zip.file(`xl/comments${cn}.xml`, commentsXml(sheet, kept))
+        zip.file(`xl/comments${cn}.xml`, commentsXml(wb, sheet, kept))
         types.push(`<Override PartName="/xl/comments${cn}.xml" ContentType="${CT}.comments+xml"/>`)
         rels.push({ id: 'rIdCellarComments', type: `${REL}/comments`, target: `../comments${cn}.xml` })
+        const threads = threadsXml(sheet, persons)
+        if (threads) {
+          zip.file(`xl/threadedComments/threadedComment${cn}.xml`, threads)
+          types.push(`<Override PartName="/xl/threadedComments/threadedComment${cn}.xml" ContentType="${TYPE_THREADED}"/>`)
+          rels.push({ id: 'rIdCellarThreads', type: REL_THREADED, target: `../threadedComments/threadedComment${cn}.xml` })
+        }
       }
       rels.push({ id: 'rIdCellarNotes', type: `${REL}/vmlDrawing`, target: `../drawings/vmlDrawing${cn}.vml` })
       tail += '<legacyDrawing r:id="rIdCellarNotes"/>'
@@ -443,7 +462,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     const unsupported: Json = { charts: chartsMeta, rowGroups: p.rowGroups, colGroups: p.colGroups, dataValidations: p.dataValidations, tables: p.tables, conditionalFormats: p.conditionalFormats, protection: p.protection, print: p.print }
     if (p.autoFilter) unsupported.autoFilter = p.autoFilter
     if (p.pivots?.length) unsupported.pivots = p.pivots.map(pv => ({ ...cloneJson(pv), native: pivots?.written.get(pv.id), source: { ...cloneJson(pv.source), sheetId: wb.getSheet(pv.source.sheetId)?.name ?? '', table: pv.source.table && findTable(wb, pv.source.table)?.table.name } }))
-    ;(meta.sheets as Json)[sheet.name] = { props: unsupported, comments: [...sheet.comments], links: [...sheet.hyperlinks], native: original, ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
+    ;(meta.sheets as Json)[sheet.name] = { props: unsupported, comments: sidecarNotes(sheet), links: [...sheet.hyperlinks], native: original, ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
     sheetState.push({ sheet, path, head: xml.slice(0, at), tail: xml.slice(at + '<sheetData/>'.length), rows: nativeRows(sheet, p, xfOf), dynamic, ranges })
   }
 
@@ -461,10 +480,12 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   // Checkboxes in cells: formats refer to this part. A file's own bag gets an entry for them instead.
   const newBag = !wb.preserved?.styles?.bag && wb.styles.all().some(s => s.checkbox)
   if (newBag) { zip.file(BAG_PART, BAG_XML); types.push(`<Override PartName="/${BAG_PART}" ContentType="${BAG_TYPE}"/>`) }
+  if (persons.size) { zip.file('xl/persons/person.xml', persons.xml()); types.push(`<Override PartName="/xl/persons/person.xml" ContentType="${TYPE_PERSON}"/>`) }
   let wbRels: { id: string; type: string; target: string; external?: boolean }[] = [
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: 'rId2', type: `${REL}/styles`, target: 'styles.xml' },
     ...(hasDynamic ? [{ id: 'rId3', type: `${REL}/sheetMetadata`, target: 'metadata.xml' }] : []),
+    ...(persons.size ? [{ id: 'rIdCellarPersons', type: REL_PERSON, target: 'persons/person.xml' }] : []),
     ...(newBag ? [{ id: 'rIdCellarBag', type: BAG_REL, target: BAG_PART.slice(3) }] : []),
     ...tabs.map((t, i) => (chartSheets.has(t.id) ? { id: t.rid, type: REL_CHARTSHEET, target: chartSheets.get(t.id)!.slice(3) } : { id: t.rid, type: `${REL}/worksheet`, target: `worksheets/sheet${i + 1}.xml` })),
     ...(pivots?.bookRels() ?? [])

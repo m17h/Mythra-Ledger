@@ -6,6 +6,7 @@
 import { formatAddress, MAX_COLS, MAX_ROWS, quoteSheetName, rangeSize, type RangeAddress } from '../model/address'
 import type { Cell, CellData, CellValue, ConditionalFormat } from '../model/types'
 import { tableAutoFilter, tableDataRange } from '../model/tables'
+import { commentCopier } from '../comments'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
 import { assertWholeArrays, partOfArray } from './arrays'
@@ -204,12 +205,13 @@ function pasteNotes(wb: Workbook, sheetId: string, clip: ClipboardData, t: Paste
     clearRange(wb, sheetId, t.area, 'comments')
     if (links) clearRange(wb, sheetId, t.area, 'hyperlinks')
   }
+  const copied = commentCopier(wb)
   for (const n of clip.notes ?? []) {
     for (let tr = 0; tr < t.tilesR; tr++) for (let tc = 0; tc < t.tilesC; tc++) {
       const row = t.start.row + tr * t.h + (t.transpose ? n.col : n.row)
       const col = t.start.col + tc * t.w + (t.transpose ? n.row : n.col)
       if (row >= MAX_ROWS || col >= MAX_COLS) continue
-      if (n.comment) wb.setComment(sheetId, row, col, structuredClone(n.comment))
+      if (n.comment) wb.setComment(sheetId, row, col, copied(n.comment, sheetId, row, col))
       if (links && n.link) wb.setHyperlink(sheetId, row, col, { ...n.link })
     }
   }

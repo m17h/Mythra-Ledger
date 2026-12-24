@@ -7,8 +7,8 @@ import { createEngine } from '../../engine'
 import * as cmd from '../../commands'
 import * as obj from '../../commands/objects'
 import { Workbook } from '../../model/workbook'
-import { parseRange } from '../../model/address'
-import { everythingFile, Package, THREAD, VBA_BYTES, X14_RULE, zipFiles, type FixtureOptions } from './fixture'
+import { cellKey, parseRange } from '../../model/address'
+import { everythingFile, Package, PERSON, THREAD, VBA_BYTES, X14_RULE, zipFiles, type FixtureOptions } from './fixture'
 import { keptObject, claimElement, claimExt, claimPart, keptParts, keptText, lossText, saveLosses } from '.'
 
 const concat = (d: Uint8Array | Uint8Array[]) => { const l = Array.isArray(d) ? d : [d]; const out = new Uint8Array(l.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of l) { out.set(x, at); at += x.length } return out }
@@ -251,12 +251,16 @@ describe('preserved content and other edits', { timeout: 60_000 }, () => {
     expect(wb.getSheetByName('Data')!.getCell(6, 2)?.value).toBe(43)
   })
 
-  it('turns an edited thread note into a plain note, and says so', async () => {
+  it('writes an edited thread, with what older programs show of it', async () => {
     const wb = await open(), s = wb.getSheetByName('Data')!
-    const note = s.comments.get([...s.comments.keys()].find((k) => s.comments.get(k)!.author?.startsWith('tc='))!)!
-    wb.transact('note', () => wb.setComment(s.id, 3, 2, { ...note, text: 'something else' }))
-    expect((await saveLosses(wb)).map((l) => l.kind)).toEqual(['thread'])
-    expect((await saved(wb)).names(/threadedComments\/[^/]+\.xml$/)).toEqual([])
+    expect(s.comments.get(cellKey(3, 2))).toMatchObject({ id: THREAD, person: PERSON, author: 'Ann', text: 'hello', date: '2024-01-01T00:00:00.00Z', replies: [{ author: 'Ann', text: 'reply' }] })
+    cmd.editComment(wb, s.id, { row: 3, col: 2 }, THREAD, 'something else')
+    cmd.resolveComment(wb, s.id, { row: 3, col: 2 }, true)
+    expect(await saveLosses(wb)).toEqual([])
+    const p = await saved(wb)
+    expect(p.find(/threadedComments/)).toContain(`<threadedComment ref="C4" dT="2024-01-01T00:00:00.00" personId="${PERSON}" id="${THREAD}" done="1"><text>something else</text>`)
+    expect(p.find(/comments\d*\.xml$/)).toContain('Comment:\n    something else\nReply:\n    reply</t>')
+    expect(p.find(/persons/)).toContain(`<person displayName="Ann" id="${PERSON}" userId="ann" providerId="None"/>`)
   })
 })
 

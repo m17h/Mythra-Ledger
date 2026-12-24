@@ -2,7 +2,7 @@
 import type { Workbook } from '../../model/workbook'
 import type { CellStyle, NamedStyle, StylePart, WorkbookProps } from '../../model/types'
 import { builtinStyle, isNormal, NORMAL, partKey } from '../../model/cellStyles'
-import type { Runs } from '../../model/richText'
+import { segments, type Runs } from '../../model/richText'
 import { DEFAULT_THEME } from '../../model/theme'
 import type { DeepReadonly } from '../../model/styles'
 import type { PreservedStyles } from '../preserve/types'
@@ -218,6 +218,10 @@ export class StyleSheetWriter {
       `${tableStyles ?? '<tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>'}${k?.colors ?? ''}${k?.ext ?? ''}</styleSheet>`
   }
 }
+
+/** The content of <text> for a formatted note. */
+export const runsXml = (wb: Workbook, text: string, runs: Runs): string =>
+  segments(text, runs).map((s) => `<r>${s.font || s.extra ? fontXml(fullFont(s.font ?? {}, wb.props), false, 'rPr').replace('</rPr>', () => `${s.extra ?? ''}</rPr>`) : ''}<t xml:space="preserve">${escapeXml(encodeXString(s.text))}</t></r>`).join('')
 
 /** The runs of formatted texts for whoever writes the cells (plain data, sent to the io-host). */
 export function richTexts(wb: Workbook): RichTexts | undefined {

@@ -5,6 +5,7 @@
  */
 import type { Workbook } from '../../model/workbook'
 import type { FeatureBag } from '../featureBag'
+import type { Person } from '../commentsXml'
 import type { RawControl } from '../shapes/controls'
 
 /** A relationship of a preserved part (or of the workbook / a sheet / a drawing). */
@@ -49,13 +50,14 @@ export interface PreservedFrame { id: string; xml: string; anchor: string; locke
 export interface PreservedNote {
   row: number
   col: number
+  /** Its text and formatting at import, the <text> element they came from, and the rest (`noteLookKey`). */
   text: string
   author?: string
-  /** The <comment> element and the VML shape drawn for it. */
+  rich?: string
   xml: string
+  look: string
+  /** The VML shape drawn for it. */
   shape?: string
-  /** The GUID of the comment thread this note stands in for. */
-  thread?: string
 }
 
 export interface PreservedSheet {
@@ -142,6 +144,8 @@ export interface PreservedPackage {
   theme?: string
   /** The file has a VBA project (or Excel 4 macro sheets). */
   macros: boolean
+  /** The people of the workbook's comments, when there are others than their authors. */
+  persons?: Person[]
   /** PivotTable parts the model has definitions for (SheetProps.pivots): io/pivot/save.ts writes those. */
   livePivots?: Set<string>
   /** Things that cannot be written back at all. */

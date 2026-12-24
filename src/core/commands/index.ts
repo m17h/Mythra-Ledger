@@ -8,6 +8,7 @@
 import {
   cellKey,
   iterateRange,
+  keyToAddress,
   MAX_COLS,
   MAX_ROWS,
   normalizeRange,
@@ -42,6 +43,7 @@ import { moveScenarios } from './scenarios'
 import { assertDataTablesStay } from './dataTable'
 import { captureFormats, captureValidations, type ClipRule } from './rangeRules'
 import { isTableFormula, tableBox, TYPED_TABLE } from '../model/dataTable'
+import { commentCopier } from '../comments'
 
 export { parseInput } from './input'
 export * from './pivot'
@@ -63,6 +65,7 @@ export * from './watches'
 export * from './richText'
 export * from './cellStyles'
 export * from './checkboxes'
+export * from './comments'
 export * from './dataTable'
 export * from './scenarios'
 export * from './places'
@@ -1038,7 +1041,8 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   for (const v of src.hiddenCols) copy.hiddenCols.add(v)
   for (const [k, v] of src.rowStyles) copy.rowStyles.set(k, v)
   for (const [k, v] of src.colStyles) copy.colStyles.set(k, v)
-  for (const [k, v] of src.comments) copy.comments.set(k, structuredClone(v))
+  const copied = commentCopier(wb)
+  for (const [k, v] of src.comments) { const a = keyToAddress(k); copy.comments.set(k, copied(v, copy.id, a.row, a.col)) }
   for (const [k, v] of src.hyperlinks) copy.hyperlinks.set(k, { ...v })
   wb.transact(opts?.label ?? 'Duplicate sheet', () => {
     wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
@@ -1177,6 +1181,7 @@ export function pasteRange(
   transpose = false,
   opts?: CmdOpts
 ): RangeAddress {
+  const copied = commentCopier(wb)
   const srcRows = clip.cells.length
   const srcCols = clip.cells[0]?.length ?? 0
   const h = transpose ? srcCols : srcRows
@@ -1275,7 +1280,7 @@ export function pasteRange(
             const row = top + (transpose ? n.col : n.row)
             const col = left + (transpose ? n.row : n.col)
             if (row >= MAX_ROWS || col >= MAX_COLS) continue
-            if (n.comment) wb.setComment(sheetId, row, col, structuredClone(n.comment))
+            if (n.comment) wb.setComment(sheetId, row, col, copied(n.comment, sheetId, row, col))
             if (n.link) wb.setHyperlink(sheetId, row, col, { ...n.link })
           }
         }

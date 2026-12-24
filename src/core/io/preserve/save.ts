@@ -9,11 +9,13 @@ import type { Sheet } from '../../model/sheet'
 import type { Workbook } from '../../model/workbook'
 import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
 import { mapChartRefs } from '../../charts/refs'
-import { boxOf, cornersNow, flatten, objectTree, placeInGroup, sheetAxes, type ObjectNode, type ObjectRef, type Place } from '../../shapes/place'
+import { boxOf, cornersNow, flatten, objectTree, placeInGroup, sheetAxes, type Axes, type ObjectNode, type ObjectRef, type Place } from '../../shapes/place'
 import type { ObjectAnchor, ShapeDef } from '../../shapes/types'
 import { rectToAnchor } from '../../charts/anchor'
 import { CONTROL_NAMES, optionPlaces, type OptionPlace } from '../../shapes/controls'
 import { CONTROL_NS, CONTROL_SHAPETYPE, controlEntry, controlParts, type ControlNow, type RawControl } from '../shapes/controls'
+import { isThread } from '../../comments'
+import { noteAnchor, noteLookKey } from '../commentsXml'
 import { addCheckbox } from '../featureBag'
 import { chartFingerprint, chartFrameXml, chartParts, chartSpaceXml, newChartSheet, CT_DRAWING } from '../chartsXml'
 import { objectKey, objectProps } from '../shapes/read'
@@ -36,7 +38,6 @@ import { emptyPackage, type PreservedFrame, type PreservedLoss, type PreservedNo
 import { attr, clone, elementsOf, isEl, kid, kidsNamed, local, merge3, parseEl, prefixesOf, serialize, setAttr, setText, sliceKids, textOf, walk, type El } from './xml'
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
-const NS_REV = 'http://schemas.microsoft.com/office/spreadsheetml/2014/revision'
 const NS_MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006'
 const X14_CF = '{78C0D931-6437-407D-A8EE-F0AAD7539E65}'
 /** Extensions listing slicers / timelines: they do not exist twice, so a copied sheet has none. */
@@ -339,20 +340,6 @@ export class Keeper {
         if (this.dropsMacros) delete root.attrs.fmlaMacro
         return prolog(root)
       },
-      threadedComment: (xml, _p, ctx) => {
-        const root = parseEl(xml)
-        const s = this.sheet(ctx.sheetId)
-        const ids = new Map<string, string | undefined>() // thread id -> cell
-        for (const c of elementsOf(root)) if (!attr(c, 'parentId')) ids.set(attr(c, 'id') ?? '', s.threadCell(attr(c, 'id') ?? ''))
-        root.kids = elementsOf(root).filter((c) => {
-          const cell = ids.get(attr(c, 'parentId') ?? attr(c, 'id') ?? '')
-          if (!cell) return false
-          setAttr(c, 'ref', cell)
-          for (const a of ['id', 'parentId']) if (c.attrs[a]) setAttr(c, a, s.guid(attr(c, a)!))
-          return true
-        })
-        return root.kids.length ? prolog(root) : undefined
-      }
     }
   }
 
@@ -1120,67 +1107,57 @@ export class SheetKeeper {
   // ---- notes and legacy drawing -------------------------------------------------------------------------
 
   private noteMap?: Map<number, PreservedNote>
-  /** File version of the note on a cell, while it still says the same. */
+  /** What the file said about the note on a cell. */
   private note(key: number): PreservedNote | undefined {
     if (!this.noteMap) {
       this.noteMap = new Map()
+      // The same note, edited; not another one in its place.
+      const same = (c: Comment, n: PreservedNote) => c.text === n.text || c.author === n.author || noteLookKey(c) === n.look
+      const moved: PreservedNote[] = [], isNote = (k: number) => { const c = this.sheet.comments.get(k); return !!c && !isThread(c) }
       for (const n of this.raw?.notes ?? []) {
-        const matches = (k: number) => { const c = this.sheet.comments.get(k); return !!c && c.text === n.text && c.author === n.author }
         const at = this.adj.area({ start: { row: n.row, col: n.col }, end: { row: n.row, col: n.col } })
-        let cell = at ? cellKey(at.start.row, at.start.col) : -1
-        // Sorted or pasted elsewhere: a thread is recognised by its id.
-        if ((cell < 0 || !matches(cell)) && n.thread) cell = [...this.sheet.comments.keys()].find((k) => matches(k) && !this.noteMap!.has(k)) ?? -1
-        if (cell >= 0 && matches(cell)) this.noteMap.set(cell, n)
+        const cell = at ? cellKey(at.start.row, at.start.col) : -1
+        if (cell >= 0 && isNote(cell) && same(this.sheet.comments.get(cell)!, n)) this.noteMap.set(cell, n)
+        else moved.push(n)
+      }
+      // Sorted or moved elsewhere.
+      if (moved.length) {
+        const byText = new Map<string, number[]>()
+        for (const [k, c] of this.sheet.comments) if (!isThread(c) && !this.noteMap.has(k)) byText.set(c.text, [...(byText.get(c.text) ?? []), k])
+        for (const n of moved) { const k = byText.get(n.text)?.shift(); if (k !== undefined) this.noteMap.set(k, n) }
       }
     }
     return this.noteMap.get(key)
   }
 
-  /** Cell of a comment thread, while its note is there unchanged. */
-  threadCell(id: string): string | undefined {
-    for (const key of this.sheet.comments.keys()) if (this.note(key)?.thread === id) return formatAddress(keyToAddress(key))
-    const edited = this.raw?.notes.find((n) => n.thread === id)
-    if (edited && [...this.sheet.comments.values()].some((c) => c.author === edited.author)) this.k.lose('thread', 'Comment threads you changed here become plain notes', this.sheet.name)
-    return undefined
-  }
-  /** Comment ids are unique in the workbook: a copied sheet gets new ones, always the same. */
-  guid(id: string): string {
-    if (!this.origin.copy) return id
-    let h = 0
-    for (const ch of this.sheet.name) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0
-    return id.replace(/[0-9A-Fa-f]{8}/, (x) => ((parseInt(x, 16) ^ (h || 1)) >>> 0).toString(16).toUpperCase().padStart(8, '0'))
+  /** <text> of a note as in the file, while it still says the same in the same formatting. */
+  noteText(key: number): string | undefined {
+    const n = this.note(key), c = this.sheet.comments.get(key)
+    return n && c?.text === n.text && JSON.stringify(c.rich) === n.rich ? n.xml : undefined
   }
 
-  /** <comment> attributes and body for a cell's note, or undefined to write it plainly. */
-  commentXml(key: number, authorId: (author: string) => number): string | undefined {
-    const n = this.note(key)
-    if (!n) return undefined
-    const el = parseEl(n.xml), text = kid(el, 'text')
-    if (!text) return undefined
-    const uid = n.thread ? ` xr:uid="${this.guid(n.thread)}"` : ''
-    return `<comment ref="${formatAddress(keyToAddress(key))}" authorId="${authorId(this.author({ text: n.text, author: n.author }))}"${uid}>${serialize(text)}</comment>`
-  }
-  /** Author as written: a thread's note names the thread there. */
-  author(c: Comment): string {
-    const id = /^tc=(\{[^}]+\})/.exec(c.author ?? '')?.[1]
-    return id ? `tc=${this.guid(id)}` : c.author ?? 'Mythra Ledger'
-  }
-  readonly commentRoot = ` xmlns:mc="${NS_MC}" mc:Ignorable="xr" xmlns:xr="${NS_REV}"`
-
-  /** VML shape of a note as the file had it (size, colour, visibility), on its present cell. */
-  noteShape(key: number, shapeId: string): string | undefined {
-    const n = this.note(key)
-    if (!n?.shape) return undefined
+  /** VML shape of a note as the file had it, on its present cell, with the box and colour of now. */
+  noteShape(key: number, shapeId: string, axes: () => Axes): string | undefined {
+    const n = this.note(key), c = this.sheet.comments.get(key)
+    if (!n?.shape || !c) return undefined
     const { row, col } = keyToAddress(key), dr = row - n.row, dc = col - n.col
-    return n.shape
+    let shape = n.shape
       .replace(/^(<v:\w+\b[^>]*?\bid=)(?:"[^"]*"|'[^']*')/, `$1"${shapeId}"`)
       .replace(/\s+o:spid="[^"]*"/, '')
       .replace(/(<x:Row>)\s*\d+\s*/, `$1${row}`)
       .replace(/(<x:Column>)\s*\d+\s*/, `$1${col}`)
-      .replace(/(<x:Anchor>)([^<]*)/, (_m, tag: string, v: string) => {
-        const a = v.split(',').map((s) => Number(s.trim()))
-        return a.length === 8 && a.every(Number.isFinite) ? tag + [Math.max(0, a[0] + dc), a[1], Math.max(0, a[2] + dr), a[3], Math.max(0, a[4] + dc), a[5], Math.max(0, a[6] + dr), a[7]].join(', ') : tag + v
-      })
+    const was = JSON.parse(n.look) as Pick<Comment, 'box' | 'visible' | 'fill'>
+    shape = shape.replace(/(<x:Anchor>)([^<]*)/, (_m, tag: string, v: string) => {
+      if (JSON.stringify(was.box) !== JSON.stringify(c.box)) return tag + noteAnchor(c, row, col, axes)
+      const a = v.split(',').map((s) => Number(s.trim()))
+      return a.length === 8 && a.every(Number.isFinite) ? tag + [Math.max(0, a[0] + dc), a[1], Math.max(0, a[2] + dr), a[3], Math.max(0, a[4] + dc), a[5], Math.max(0, a[6] + dr), a[7]].join(', ') : tag + v
+    })
+    if (was.visible !== c.visible) {
+      shape = shape.replace(/<x:Visible\s*\/>|<x:Visible>[^<]*<\/x:Visible>/g, '').replace(/visibility\s*:\s*\w+/i, `visibility:${c.visible ? 'visible' : 'hidden'}`)
+      if (c.visible) shape = shape.replace(/<\/x:ClientData>/, '<x:Visible/></x:ClientData>')
+    }
+    if (was.fill !== c.fill) shape = shape.replace(/(\bfillcolor\s*=\s*)(?:"[^"]*"|'[^']*')/, `$1"${c.fill ?? 'infoBackground [80]'}"`)
+    return shape
   }
 
   /**

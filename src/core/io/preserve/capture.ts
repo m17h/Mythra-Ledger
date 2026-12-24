@@ -11,12 +11,13 @@ import type { ConditionalFormat, TableDef } from '../../model/types'
 import { unescapeXml, unprefixMain } from '../ooxml'
 import { entryData, inflateText, readCentralDirectory, relsPathOf, resolveTarget, type ZipEntry } from '../fast/zipReader'
 import { relationships } from '../fast/scanPackage'
-import { decodeXString } from '../strings'
 import { isPlainTheme } from '../themeXml'
 import { cfBlockXml, mergedElements, pictureAnchor } from '../save/leanPackage'
 import { tableXml } from '../tableXml'
 import { isGeneratedChart, type NativeChart } from '../chartsXml'
 import { CLAIMED, MERGED_SHEET_ELEMENTS, relKind } from './claims'
+import { isThread, postsOf } from '../../comments'
+import { noteLookKey, isPlainPerson, noteShapes, OWN_NOTE, personsIn } from '../commentsXml'
 import type { StyleSource } from './styles'
 import type { ObjectProps } from '../../shapes/types'
 import type { ReadDrawing } from '../shapes/read'
@@ -108,6 +109,7 @@ export class Capture {
       wanted.add(r.part)
       for (const d of c.rels(r.part)) if (d.part && /^chart(Ex)?$/.test(relKind(d.type))) wanted.add(d.part)
     }
+    for (const r of c.rels('xl/workbook.xml')) if (r.part && relKind(r.type) === 'person') wanted.add(r.part)
     for (const name of wanted) c.texts.set(name, await c.text(name))
     return c
   }
@@ -297,7 +299,6 @@ export class Capture {
 
   private legacyDrawing(sheet: Sheet, rels: PreservedRel[], legacyId: string | undefined, out: PreservedSheet): void {
     const vmlRel = rels.find((r) => r.id === legacyId)
-    const noteShapes = new Map<number, string>()
     const xml = vmlRel?.part ? this.texts.get(vmlRel.part) : undefined
     if (xml) {
       const shapes: string[] = []
@@ -312,11 +313,7 @@ export class Capture {
         const s = xml.slice(lt, end)
         i = end
         if (s.startsWith('<o:shapelayout')) continue
-        if (/ObjectType\s*=\s*["']Note["']/.test(s)) {
-          const row = Number(/<x:Row>\s*(\d+)/.exec(s)?.[1]), col = Number(/<x:Column>\s*(\d+)/.exec(s)?.[1])
-          if (Number.isInteger(row) && Number.isInteger(col)) noteShapes.set(cellKey(row, col), s)
-          continue
-        }
+        if (/ObjectType\s*=\s*["']Note["']/.test(s)) continue
         shapes.push(s)
         if (!s.startsWith('<v:shapetype')) own = true
       }
@@ -325,18 +322,16 @@ export class Capture {
     const part = rels.find((r) => relKind(r.type) === 'comments')?.part
     const comments = part && this.texts.get(part)
     if (!comments || !sheet.comments.size) return
-    const root = sliceKids(unprefixMain(comments))
-    const authors = (root.kids.filter((k) => k.tag === 'authors').flatMap((k) => sliceKids(k.xml).kids)).map((a) => decodeXString(unescapeXml(a.xml.replace(/<[^>]*>/g, ''))))
-    for (const list of root.kids.filter((k) => k.tag === 'commentList')) for (const c of sliceKids(list.xml).kids) {
+    // Comments are in the model with all they have; of notes, what another program says about the box.
+    const byCell = new Map((xml ? noteShapes(xml) : []).map((s) => [cellKey(s.row, s.col), s.xml]))
+    for (const list of sliceKids(unprefixMain(comments)).kids.filter((k) => k.tag === 'commentList')) for (const c of sliceKids(list.xml).kids) {
       const el = parseEl(c.xml), cell = parseAddress(attr(el, 'ref') ?? '')
       const note = cell && sheet.comments.get(cellKey(cell.row, cell.col))
-      if (!cell || !note) continue
-      const author = authors[Number(el.attrs.authorId)], thread = /^tc=(\{[^}]+\})/.exec(author ?? '')?.[1]
-      const shape = noteShapes.get(cellKey(cell.row, cell.col))
-      // Notes as our own writer makes them need no copy.
-      const styled = /<rPr\b/.test(c.xml) || (elementsOf(kid(el, 'text')).length > 1)
-      if (!thread && !styled && (!shape || shape.includes('width:97.8pt;height:59.1pt'))) continue
-      out.notes.push({ row: cell.row, col: cell.col, text: note.text, author: note.author, xml: serialize(el), shape, thread })
+      if (!cell || !note || isThread(note)) continue
+      const shape = byCell.get(cellKey(cell.row, cell.col))
+      const styled = /<rPr\b/.test(c.xml) && !note.rich
+      if (!styled && (!shape || shape.includes(OWN_NOTE))) continue
+      out.notes.push({ row: cell.row, col: cell.col, text: note.text, author: note.author, rich: JSON.stringify(note.rich), look: noteLookKey(note), xml: serialize(kid(el, 'text') ?? el), shape })
     }
   }
 
@@ -403,6 +398,12 @@ export class Capture {
       if (/^rd[A-Z]/.test(kind) || kind === 'richData') this.lose(DATA_TYPES)
     }
     if (/<(?:[\w.-]+:)?valueMetadata\b/.test(this.texts.get('xl/metadata.xml') ?? '')) this.lose(DATA_TYPES)
+    // People other than the authors of comments (those who are mentioned), and accounts.
+    const persons = personsIn(this.texts.get(wbRels.find((r) => relKind(r.type) === 'person')?.part ?? '') ?? '')
+    if (persons.length) {
+      const authors = new Set(wb.sheets.flatMap((s) => [...s.comments.values()].flatMap((c) => (c.id ? postsOf(c).map((p) => p.person) : []))))
+      if (persons.some((p) => !authors.has(p.id) || !isPlainPerson(p))) { out.persons = persons; this.significant = true }
+    }
     // A feature property bag with nothing but checkboxes in it is written afresh.
     const bag = (kind: string) => kind === 'FeaturePropertyBag' && this.styles.bag?.plain
     book.rels = this.keepRels(wbRels.filter((r) => !bag(relKind(r.type)) && !CLAIMED.workbook.has(relKind(r.type)) && !/^rd[A-Z]|^richData/.test(relKind(r.type)) && !book.foreign.some((f) => f.rel.id === r.id)))

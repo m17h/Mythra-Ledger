@@ -258,11 +258,30 @@ export interface DataValidation {
   prompt?: string
 }
 
-export interface Comment {
+export interface CommentPost {
   author?: string
   text: string
-  /** Threaded replies (modern comments). */
-  replies?: { author?: string; text: string; date?: string }[]
+  /** When it was written (ISO 8601, UTC). */
+  date?: string
+  /** GUID in braces. */
+  id?: string
+  /** Id of the author among the persons of the opened file. */
+  person?: string
+  /** What the file says beyond this, such as who is mentioned (XML); goes when the text is changed. */
+  extra?: string
+}
+/** A note's box in px at zoom 1: `dx` from the right edge of its cell, `dy` from the top. */
+export interface NoteBox { dx: number; dy: number; w: number; h: number }
+/** With an `id`: a comment people reply to and resolve. Without one: a note. See core/comments. */
+export interface Comment extends CommentPost {
+  replies?: CommentPost[]
+  /** Comments: resolved. */
+  done?: true
+  /** Notes: formatting inside the text, box (default: beside the cell), always shown, colour (#RRGGBB). */
+  rich?: RichText
+  box?: NoteBox
+  visible?: true
+  fill?: string
 }
 
 export interface Hyperlink {

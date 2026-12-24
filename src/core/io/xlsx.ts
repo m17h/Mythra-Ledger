@@ -17,6 +17,9 @@ import { materializeDefaultXf, materializeDefaultReferences } from './defaultXf'
 import { readCentralDirectory } from './fast/zipReader'
 import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './shapes/read'
+import { isPlainNote } from '../comments'
+import { sheetAxes, type Axes } from '../shapes/place'
+import { readComments, settleNote, sidecarNotes, type FileNote } from './commentsXml'
 import { plainDrawing } from './shapes/plain'
 import { mapNativeNames, mergeCharts, readChartSheets, readSheetCharts, writeSheetCharts, type NativeChart } from './chartsXml'
 import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFrom, outlineRowSignature, snapshotCells, writeSheetData, type CellSnapshot, type NativeRow } from './sheetWriter'
@@ -287,6 +290,8 @@ export interface SheetCellSource {
   markedRows?: Set<number>
   /** Fast importer strips merges from ExcelJS's skeleton to prevent rectangle materialization. */
   merges?: RangeAddress[]
+  /** Comments and notes. */
+  notes?: FileNote[]
 }
 
 /** Everything import needs besides the cells. */
@@ -348,8 +353,8 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
   }
   const patchedStyles = declareBuiltinNumFmts(normal.styles)
   if (patchedStyles !== stylesXml) loadZip.file('xl/styles.xml', patchedStyles)
-  const { probeStyles, readComments, linkTargets } = await import('./fastImport')
-  const notes = new Map<string, Awaited<ReturnType<typeof readComments>>>()
+  const { probeStyles, linkTargets } = await import('./fastImport')
+  const notes = new Map<string, FileNote[]>()
   const links = new Map<string, Map<string, string>>()
   for (const s of source.sheets) if (s.path) { notes.set(s.name, await readComments(source.zip, s.path)); links.set(s.name, await linkTargets(source.zip, s.path)) }
   // A copy for the library; our own readers go on using source.zip.
@@ -386,8 +391,8 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
 }
 
 /** Classic cell source: ExcelJS's parsed cells (one object per cell; fine for small files). */
-function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => number, side: { richStrings: Map<number, string>; notes: Map<string, { row: number; col: number; text: string; author?: string }[]>; links: Map<string, Map<string, string>> }): SheetCellSource {
-  const { richStrings, notes } = side
+function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => number, side: { richStrings: Map<number, string>; notes: Map<string, FileNote[]>; links: Map<string, Map<string, string>> }): SheetCellSource {
+  const { richStrings } = side
   const { x, wb, base } = ctx
   const rawXml = ctx.sheetXml.get(ws.name) ?? ''
   // Raw <c> elements matter only for a few cases (date caches, "" formula results, array and
@@ -422,6 +427,7 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
   return {
     rawXml,
     dynamic,
+    notes: side.notes.get(ws.name),
     // ExcelJS only knows links of cells that have content.
     linkTarget: ref => formulaLinks.get(ref)?.target ?? ws.getCell(ref).hyperlink ?? side.links.get(ws.name)?.get(linkIds().get(ref) ?? ''),
     loadCells(sheet) {
@@ -495,7 +501,6 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
         }
         applyFileTables(tables, sheet)
       }
-      for (const n of notes.get(ws.name) ?? []) wb.setComment(sheet.id, n.row, n.col, { text: n.text, author: n.author })
       // Formatting ExcelJS cannot express, by the original cellXfs index.
       const native = ctx.nativeStyles
       if (native?.ids.size) for (const m of rawXml.matchAll(/<(?:[\w.-]+:)?row\b([^>]*)>/g)) {
@@ -605,6 +610,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       }
       cells.loadCells(sheet)
       readOutline(sheet, rawXml, cells.markedRows)
+      let axes: Axes | undefined
+      for (const n of cells.notes ?? []) wb.setComment(sheet.id, n.row, n.col, settleNote(n, base, () => (axes ??= sheetAxes(sheet))))
       // Excel caches dynamic-array spill results as plain values. Mark them as
       // engine-owned spill cells so the anchor formula re-spills instead of
       // reporting #SPILL! against its own cached output.
@@ -670,7 +677,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
         const allowed = new Set(['charts', 'rowGroups', 'colGroups', 'dataValidations', 'tables', 'conditionalFormats', 'protection', 'autoFilter', 'print'])
         for (const [k, v] of Object.entries(extra.props ?? {})) if (allowed.has(k) && (!extra.signatures?.[k] || extra.signatures[k] === actual[k])) (p as Xml)[k] = clone(v)
         if (Array.isArray(extra.props?.pivots)) pendingPivots.push({ sheet, pivots: extra.props.pivots })
-        for (const [key, comment] of extra.comments ?? []) if (sheet.comments.get(key)?.text === comment.text) sheet.comments.set(key, comment)
+        for (const [key, comment] of extra.comments ?? []) { const c = sheet.comments.get(key); if (c && !c.id && !comment.id && c.text === comment.text) sheet.comments.set(key, { ...comment, ...(c.rich ? { rich: c.rich } : {}), ...(c.box ? { box: c.box } : {}), ...(c.visible ? { visible: true } : {}), ...(c.fill ? { fill: c.fill } : {}) }) }
         for (const [key, link] of extra.links ?? []) if (sheet.hyperlinks.get(key)?.target === link.target) sheet.hyperlinks.set(key, link)
       }
       // Charts: native parts are authoritative for position (and content when edited in Excel).
@@ -803,7 +810,7 @@ const STORED_MEDIA = /.(?:png|jpe?g|gif)$/i
  */
 export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptions; format?: 'xlsx' | 'xlsm' } = {}): Promise<XlsxPart[]> {
   // Only the lean writer can put back what the model does not hold, and write .xlsm.
-  if ((wb.preserved || opts.format === 'xlsm' || needsLean(wb) || wb.sheets.some(s => s.props.pivots?.length || s.props.chartSheet || !plainDrawing(s.props))) && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
+  if ((wb.preserved || opts.format === 'xlsm' || needsLean(wb) || wb.sheets.some(s => s.props.pivots?.length || s.props.chartSheet || !plainDrawing(s.props) || [...s.comments.values()].some(c => !isPlainNote(c)))) && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
   const host = opts.host
   const hostSet = new Set<Sheet>()
   const x: Xml = new ExcelJS.Workbook()
@@ -898,7 +905,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     // PivotTable reports are written as values; the definition rides in the sidecar (source by sheet name).
     if (p.pivots?.length) (unsupported as Xml).pivots = p.pivots.map((pv) => ({ ...clone(pv), source: { ...clone(pv.source), sheetId: wb.getSheet(pv.source.sheetId)?.name ?? '' } }))
     imageZOf.set(sheet, imageMeta.map(m => m.z))
-    meta.sheets[sheet.name] = { props: unsupported, comments: [...sheet.comments], links: [...sheet.hyperlinks], native: nativeExtras.get(sheet), ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
+    meta.sheets[sheet.name] = { props: unsupported, comments: sidecarNotes(sheet), links: [...sheet.hyperlinks], native: nativeExtras.get(sheet), ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
   }
   // Range names are native; formula/scoped names are retained in the sidecar.
   for (const n of wb.names) if (!n.scopeSheetId && /!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?$/i.test(n.formula)) x.definedNames.add(n.formula, n.name)
