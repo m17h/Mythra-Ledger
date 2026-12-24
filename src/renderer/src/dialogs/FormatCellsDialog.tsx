@@ -12,12 +12,14 @@ import { ColorField } from '../toolbar/ColorPalette'
 import { familyOf, fontLabel, fontOptions, fontPatch } from '../toolbar/fonts'
 import { FillTab } from './FillTab'
 import { applyEditFont } from '../editing/richEdit'
+import { accountingCode, currencyCode, region, US } from '@core/locale/region'
+import { localCode, typedCode } from '@core/locale/formulaText'
 import { editingFont } from '../editing/editState'
 import { useUi, type DialogState } from '../state/ui'
 
 type Tab = NonNullable<Extract<DialogState, { type: 'formatCells' }>['tab']>
 
-const CATEGORIES: { id: string; label: string; formats: string[] }[] = [
+const US_CATEGORIES: { id: string; label: string; formats: string[] }[] = [
   { id: 'general', label: 'General', formats: ['General'] },
   { id: 'number', label: 'Number', formats: ['0', '0.00', '#,##0', '#,##0.00', '#,##0.00_);(#,##0.00)', '#,##0.00_);[Red](#,##0.00)', '0.00;[Red]0.00'] },
   { id: 'currency', label: 'Currency', formats: ['"$"#,##0', '"$"#,##0.00', '"$"#,##0.00_);("$"#,##0.00)', '"$"#,##0.00_);[Red]("$"#,##0.00)', '"€"#,##0.00', '"£"#,##0.00'] },
@@ -32,8 +34,17 @@ const CATEGORIES: { id: string; label: string; formats: string[] }[] = [
   { id: 'custom', label: 'Custom', formats: [] }
 ]
 
+/** The categories with the currency of the region first, and the dates and times that follow its settings. */
+function categories(): typeof US_CATEGORIES {
+  const r = region()
+  if (r === US) return US_CATEGORIES
+  const signed = (d: number) => { const c = currencyCode(d); return [c, `${c};[Red]-${c}`] }
+  const extra: Record<string, string[]> = { currency: [...signed(0), ...signed(r.currency.digits || 2)], accounting: [accountingCode(), accountingCode(0)], date: ['m/d/yyyy', '[$-F800]dddd, mmmm dd, yyyy'], time: ['[$-F400]h:mm:ss AM/PM'] }
+  return US_CATEGORIES.map((c) => (extra[c.id] ? { ...c, formats: [...new Set([...extra[c.id], ...c.formats])] } : c))
+}
+
 function categoryOf(fmt: string): string {
-  for (const c of CATEGORIES) if (c.formats.includes(fmt)) return c.id
+  for (const c of categories()) if (c.formats.includes(fmt)) return c.id
   return 'custom'
 }
 
@@ -67,6 +78,7 @@ export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCan
   const merged = useMemo((): CellStyle => ({ ...base, ...patch, font: { ...base.font, ...patch.font }, alignment: { ...base.alignment, ...patch.alignment }, fill: 'fill' in patch ? patch.fill : (base.fill as CellStyle['fill']), protection: { ...base.protection, ...patch.protection } }), [base, patch])
   const fmt = patch.numberFormat ?? base.numberFormat ?? 'General'
   const [cat, setCat] = useState(categoryOf(fmt))
+  const [typed, setTyped] = useState<string | null>(null)
   const [mergeCells, setMergeCells] = useState<boolean | undefined>(undefined)
   const [edges, setEdges] = useState(UNCHANGED)
   const [lineStyle, setLineStyle] = useState<BorderStyle>('thin')
@@ -163,8 +175,8 @@ export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCan
         {tab === 'number' && (
           <div className="fc-number">
             <div className="list-box fc-cats">
-              {CATEGORIES.map((c) => (
-                <div key={c.id} className={`list-item ${cat === c.id ? 'active' : ''}`} onClick={() => { setCat(c.id); if (c.formats[0]) set({ numberFormat: c.formats[c.id === 'number' || c.id === 'currency' ? 1 : 0] }) }}>
+              {categories().map((c) => (
+                <div key={c.id} className={`list-item ${cat === c.id ? 'active' : ''}`} onClick={() => { setCat(c.id); setTyped(null); if (c.formats[0]) set({ numberFormat: c.formats[c.id === 'number' || c.id === 'currency' ? 1 : 0] }) }}>
                   {c.label}
                 </div>
               ))}
@@ -175,12 +187,12 @@ export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCan
                 <div className="fc-sample" style={{ color: preview.color }}>{preview.text || ' '}</div>
               </fieldset>
               <Field label="Type:">
-                <input className="mono" value={fmt} onChange={(e) => { set({ numberFormat: e.target.value }); setCat('custom') }} aria-label="Format code" />
+                <input className="mono" value={typed ?? localCode(fmt)} onChange={(e) => { setTyped(e.target.value); set({ numberFormat: typedCode(e.target.value) }); setCat('custom') }} aria-label="Format code" />
               </Field>
               <div className="list-box" style={{ height: 170 }}>
-                {(cat === 'custom' ? CATEGORIES.flatMap((c) => c.formats) : CATEGORIES.find((c) => c.id === cat)?.formats ?? []).map((code) => (
-                  <div key={code} className={`list-item mono ${code === fmt ? 'active' : ''}`} onClick={() => set({ numberFormat: code })}>
-                    {code}
+                {(cat === 'custom' ? categories().flatMap((c) => c.formats) : categories().find((c) => c.id === cat)?.formats ?? []).map((code) => (
+                  <div key={code} className={`list-item mono ${code === fmt ? 'active' : ''}`} onClick={() => { setTyped(null); set({ numberFormat: code }) }}>
+                    {localCode(code)}
                   </div>
                 ))}
               </div>

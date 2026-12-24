@@ -281,6 +281,6 @@ export function accountingCode(digits?: number, r: Region = region()): string {
   const n = digits ?? c.digits
   const s = symbolCode(c)
   const dash = `"-"${'?'.repeat(n)}`
-  if (c.before) return `_(${s}* #,##0${places(n)}_);_(${s}* \\(#,##0${places(n)}\\);_(${s}* ${dash}_);_(@_)`
+  if (c.before) return `_(${s}* #,##0${places(n)}_);_(${s}* (#,##0${places(n)});_(${s}* ${dash}_);_(@_)`
   return `_-* #,##0${places(n)} ${s}_-;\\-* #,##0${places(n)} ${s}_-;_-* ${dash} ${s}_-;_-@_-`
 }

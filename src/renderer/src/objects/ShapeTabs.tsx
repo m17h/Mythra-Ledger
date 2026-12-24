@@ -1,4 +1,5 @@
 /** The Shape Format and Picture Format tabs, and the parts they share with the chart's Format tab. */
+import { boxNumber } from '@core/commands/boxText'
 import { useEffect, useState } from 'react'
 import {
   Accessibility, AlignHorizontalJustifyCenter, BringToFront, CaseUpper, Group, Layers, Link, PaintBucket, PanelRight, PenLine, RotateCcw, RotateCw, Ruler, SendToBack, Shapes, Square, Sparkles, TextCursorInput, Trash2, Type
@@ -57,7 +58,7 @@ export function SizeGroup(): React.JSX.Element {
   return <RGroup label="Size" icon={Ruler} compact><div className="shape-size">{field('Height', 'h')}{field('Width', 'w')}</div></RGroup>
 }
 function SizeField({ label, value, onCommit }: { label: string; value: number | undefined; onCommit: (cm: number) => void }): React.JSX.Element {
-  const shown = value === undefined ? '' : `${value} cm`, [text, setText] = useState(shown)
+  const shown = value === undefined ? '' : `${boxNumber(value)} cm`, [text, setText] = useState(shown)
   useEffect(() => setText(shown), [shown])
   const commit = () => { const n = Number(text.replace(/cm/i, '').replace(',', '.').trim()); if (n > 0 && n < 500 && n !== value) onCommit(n); else setText(shown) }
   return <><label>{label}</label><input aria-label={label} value={text} disabled={value === undefined} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { commit(); focusGrid() } else if (e.key === 'Escape') { setText(shown); focusGrid() } }} /></>

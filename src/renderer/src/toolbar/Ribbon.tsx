@@ -18,7 +18,9 @@ import {
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem } from '../state/ui'
 import { run } from '../commands/registry'
-import { FORMAT_PRESETS, presetFor } from '../format/numfmt'
+import { currencyCode, region, US } from '@core/locale/region'
+import { regionName } from '../state/region'
+import { formatPresets, presetFor } from '../format/numfmt'
 import { RButton, RColor, RCombo, RDropdown, RRow, RSplit, RStack } from './controls'
 import { AdaptiveRibbon, AdaptiveGroup as RGroup } from './AdaptiveRibbon'
 import { focusGrid } from '../grid/controller'
@@ -150,11 +152,12 @@ function orientationMenu(): MenuItem[] {
 }
 
 function numberMenu(): MenuItem[] {
-  return [...FORMAT_PRESETS.map((p) => m(p.label, 'format.numberFormat', p.format)), sep, m('More Number Formats…', 'format.cells', 'number')]
+  return [...formatPresets().map((p) => m(p.label, 'format.numberFormat', p.format)), sep, m('More Number Formats…', 'format.cells', 'number')]
 }
 
 function currencyMenu(): MenuItem[] {
-  return [m('$ English (United States)', 'format.currency', '"$"#,##0.00'), m('£ English (United Kingdom)', 'format.currency', '"£"#,##0.00'), m('€ Euro', 'format.currency', '#,##0.00 "€"'), m('¥ Japanese', 'format.currency', '"¥"#,##0'), m('CHF Swiss', 'format.currency', '"CHF" #,##0.00'), sep, m('More Accounting Formats…', 'format.cells', 'number')]
+  const own = region() === US ? [] : [m(`${region().currency.symbol} ${regionName(region().tag)}`, 'format.currency', currencyCode()), sep]
+  return [...own, m('$ English (United States)', 'format.currency', '"$"#,##0.00'), m('£ English (United Kingdom)', 'format.currency', '"£"#,##0.00'), m('€ Euro', 'format.currency', '#,##0.00 "€"'), m('¥ Japanese', 'format.currency', '"¥"#,##0'), m('CHF Swiss', 'format.currency', '"CHF" #,##0.00'), sep, m('More Accounting Formats…', 'format.cells', 'number')]
 }
 
 function HomeTab(): React.JSX.Element {
@@ -229,7 +232,7 @@ function HomeTab(): React.JSX.Element {
             </RDropdown>
           </RRow>
           <RRow>
-            <RSplit icon={DollarSign} label="Accounting Number Format" command="format.numberFormat" arg={FORMAT_PRESETS.find((p) => p.id === 'accounting')!.format} items={currencyMenu} />
+            <RSplit icon={DollarSign} label="Accounting Number Format" command="format.numberFormat" arg={formatPresets().find((p) => p.id === 'accounting')!.format} items={currencyMenu} />
             <RButton icon={Percent} label="Percent Style" command="format.percent" />
             <RButton label="Comma Style" command="format.comma"><span className="rb-text-icon">,</span></RButton>
             <RButton label="Increase Decimal" command="format.incDecimal"><span className="rb-text-icon small">.0→.00</span></RButton>

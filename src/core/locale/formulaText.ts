@@ -113,3 +113,24 @@ export function invariantCode(code: string, r: Region): string {
   }
   return map ? parts.map((p, i) => (i % 2 ? p : map(p))).join('') : code
 }
+
+/** A format code as the region writes it: "#.##0,00" for "#,##0.00". The letters of dates stay as they are. */
+export function localCode(code: string, r: Region = region()): string {
+  if (plain(r) || r.decimal !== ',') return code
+  return code.split(/("[^"]*"?|\\[^]|\[[^\]]*\])/).map((p, i) => (i % 2 ? p : p.replace(/[.,]/g, (c, at: number) => (/[0#?.,]/.test(p[at - 1] ?? '') || /[0#?]/.test(p[at + 1] ?? '') ? (c === ',' ? '.' : ',') : c)))).join('')
+}
+/** What was typed into a box for a format code; the code shown there before stays when it was not changed. */
+export const typedCode = (typed: string, before?: string, r: Region = region()): string => (before !== undefined && typed === localCode(before, r) ? before : invariantCode(typed, r))
+
+/** The parts of a list of references: "A1:A3,C1" or, where ";" separates lists, also "A1:A3;C1". Signs inside '…' do not count. */
+export const referenceParts = (text: string, r: Region = region()): string[] =>
+  (text.match(r.list === ';' ? /(?:'(?:[^']|'')*'|[^,;'])+/g : /(?:'(?:[^']|'')*'|[^,'])+/g) ?? []).map((t) => t.trim()).filter(Boolean)
+/** Such a list as it is shown. */
+export const shownReferences = (text: string, r: Region = region()): string =>
+  r.list === ',' ? text : text.replace(/'(?:[^']|'')*'|, ?/g, (x) => (x[0] === "'" ? x : r.list))
+
+/** Why a formula typed with the signs of another region is refused, or undefined when it is not for that. */
+export function foreignSigns(typed: string, r: Region = region()): string | undefined {
+  if (plain(r) || typed.includes(STRAY) || !invariantFormula(typed, r).includes(STRAY)) return undefined
+  return `Your region writes the decimal sign as “${r.decimal}” and separates arguments with “${r.list}”, as in =ROUND(1${r.decimal}25${r.list}1). You can change this under File > Options > Regional format.`
+}

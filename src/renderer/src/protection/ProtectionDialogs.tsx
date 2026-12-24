@@ -4,6 +4,8 @@ import { MAX_PASSWORD, newPasswordCheck } from '@core/crypto/passwords'
 import { DEFAULT_PERMISSIONS, type EditRangeInput } from '@core/commands'
 import { PERMISSIONS, protectionOf, type Permission } from '@core/model/protection'
 import { formatRange, type RangeAddress } from '@core/model/address'
+import { referenceParts } from '@core/locale/formulaText'
+import { region } from '@core/locale/region'
 import { errorText, parsePlace, rangeText, useRangePicker } from '../audit/parts'
 import { closeDialog, Field, Modal } from '../dialogs/Modal'
 import { useDoc } from '../state/doc'
@@ -145,7 +147,7 @@ export function EncryptDialog({ d }: { d: Extract<DialogState, { type: 'encrypt'
 
 // ----- Allow Edit Ranges ----------------------------------------------------------------------------
 
-const refs = (list: readonly RangeAddress[]) => list.map((r) => formatRange(r)).join(', ')
+const refs = (list: readonly RangeAddress[]) => list.map((r) => formatRange(r)).join(`${region().list} `)
 
 export function EditRangesDialog(): React.JSX.Element {
   const [sheetId] = useState(() => useDoc.getState().activeSheetId)
@@ -186,10 +188,10 @@ export function EditRangesDialog(): React.JSX.Element {
 function EditRange({ sheetId, list, index, done }: { sheetId: string; list: EditRangeInput[]; index: number | null; done: () => void }): React.JSX.Element {
   const old = index === null ? undefined : list[index], pick = useRangePicker(), task = useSubmit()
   const [name, setName] = useState(old?.name ?? `Range${list.length + 1}`), [step, setStep] = useState(0)
-  const [cells, setCells] = useState(old ? refs(old.ranges) : () => useDoc.getState().selection.ranges.map((r) => rangeText(r, sheetId)).join(','))
+  const [cells, setCells] = useState(old ? refs(old.ranges) : () => useDoc.getState().selection.ranges.map((r) => rangeText(r, sheetId)).join(region().list))
   const [pw, setPw] = useState(old?.password ? null as string | null : '')
   const submit = async () => {
-    const ranges = cells.split(',').filter((t) => t.trim()).map((t) => {
+    const ranges = referenceParts(cells).map((t) => {
       const p = parsePlace(t)
       if (!p || p.sheetId !== sheetId) throw new Error(`“${t.trim()}” is not a range of cells on this sheet.`)
       return p.range

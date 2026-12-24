@@ -2,6 +2,8 @@
  * Smaller dialogs: message box, Go To, Sort, Name Manager, row/col size,
  * Paste Special, Insert Function, Hyperlink, Comment, Unhide sheet, Insert/Delete cells.
  */
+import { boxNumber, typedNumber } from '@core/commands/boxText'
+import { region, US } from '@core/locale/region'
 import { useMemo, useState } from 'react'
 import { colToLetters, formatRange, MAX_COLS, MAX_ROWS, quoteSheetName, type RangeAddress } from '@core/model/address'
 import { cmd, objectsCmd } from '../host/cmd'
@@ -66,13 +68,13 @@ export function SizeDialog({ axis }: { axis: 'row' | 'col' }): React.JSX.Element
   const px = axis === 'row' ? sheet.rowHeight(sel.active.row) || sheet.props.defaultRowHeight : sheet.colWidth(sel.active.col) || sheet.props.defaultColWidth
   // Excel units: row height in points, column width in characters
   const initial = axis === 'row' ? +(px * 0.75).toFixed(2) : +Math.max(0, (px - 5) / 7).toFixed(2)
-  const [v, setV] = useState(String(initial))
+  const [v, setV] = useState(boxNumber(initial))
   return (
     <Modal
       title={axis === 'row' ? 'Row Height' : 'Column Width'}
       width={300}
       onOk={() => {
-        const n = parseFloat(v)
+        const n = region() === US ? parseFloat(v) : typedNumber(v)
         if (!isFinite(n) || n < 0 || (axis === 'row' ? n > 409 : n > 255)) {
           void useUi.getState().showMessage('Mythra Ledger', axis === 'row' ? 'Row height must be between 0 and 409.' : 'Column width must be between 0 and 255.')
           return false

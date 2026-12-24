@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Eye, Trash2, X } from 'lucide-react'
 import { formatAddress } from '@core/model/address'
 import type { WatchRow } from '@core/commands'
+import { localInput } from '@core/locale/formulaText'
 import { cmd } from '../host/cmd'
 import { docQuery } from '../host/route'
 import { useDocValue } from '../host/useDocValue'
@@ -50,7 +51,7 @@ function WatchPane({ closing }: { closing: boolean }): React.JSX.Element {
             {rows.length === 0 && <tr><td colSpan={5} className="muted">Select cells and choose Add Watch to follow their values here.</td></tr>}
             {rows.map((w) => (
               <tr key={idOf(w)} className={picked.has(idOf(w)) ? 'active' : ''} onClick={(e) => click(w, e.ctrlKey || e.metaKey)} onDoubleClick={() => goToCell(w)} title="Double-click to go to the cell">
-                <td>{w.sheet}</td><td>{w.name}</td><td>{formatAddress(w)}</td><td className="watch-value">{w.value}</td><td className="mono">{w.formula}</td>
+                <td>{w.sheet}</td><td>{w.name}</td><td>{formatAddress(w)}</td><td className="watch-value">{w.value}</td><td className="mono">{localInput(w.formula)}</td>
               </tr>
             ))}
           </tbody>

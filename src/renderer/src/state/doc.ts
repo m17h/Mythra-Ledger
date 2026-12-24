@@ -10,6 +10,9 @@ import { createEngine } from '@core/engine'
 import { docHostEnabled } from '../host/flag'
 import { adoptWorkbook, startHost } from '../host/session'
 import { ViewWorkbook } from '../host/viewWorkbook'
+import { hostClient } from '../host/current'
+import { isDocumentLoading } from '../files/loadingState'
+import { onRegionChange, userRegion } from '@core/locale/region'
 import { connect, isAttached } from '../windows/attached'
 
 export interface Selection {
@@ -170,6 +173,17 @@ export const useDoc = create<DocState>((set, get) => {
       set({ filePath, dirty: get().workbook.historyToken !== savedToken })
     }
   }
+})
+
+// Another region: texts that formulas read as numbers and dates, or write, can change (the document itself does not).
+// A document that is still loading is calculated with it at the end.
+onRegionChange(() => {
+  const { workbook } = useDoc.getState(), client = hostClient()
+  if (!isAttached()) {
+    if (client) client.setRegion(userRegion())
+    else if (!isDocumentLoading()) workbook.engine?.recalculate(true)
+  }
+  useDoc.setState((s) => ({ version: s.version + 1, layoutVersion: s.layoutVersion + 1 }))
 })
 
 /** Convenience accessors (non-reactive). */

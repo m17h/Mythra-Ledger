@@ -12,6 +12,7 @@ import { loadTheme, registerThemeIpc, windowBackground } from './theme'
 import { registerRecoveryIpc, trackRecoveryWindow } from './recovery'
 import { registerPrintIpc } from './print'
 import { registerPasswordIpc } from './passwords'
+import { registerRegionIpc } from './region'
 import { registerDataIpc } from './data'
 import { attachSpellMenu, registerSpellIpc } from './spell'
 import { createRendererHandler } from './rendererProtocol'
@@ -75,6 +76,7 @@ else {
   void app.whenReady().then(async () => {
     protocol.handle('app', createRendererHandler(join(import.meta.dirname, '../renderer')))
     registerStorageMigrationIpc()
+    registerRegionIpc()
     await migrateLegacyStorage()
     registerClaudeIpc()
     registerFileIpc(newWindow)

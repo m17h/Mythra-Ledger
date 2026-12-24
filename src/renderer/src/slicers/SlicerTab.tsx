@@ -1,4 +1,5 @@
 /** The Slicer and Timeline tabs, and what the Insert tab has for them. */
+import { boxNumber } from '@core/commands/boxText'
 import { useEffect, useMemo, useState } from 'react'
 import { CalendarClock, Filter, LayoutGrid, Link2, ListFilter, Palette, Settings2, SlidersHorizontal } from 'lucide-react'
 import { slicerHtml } from '@core/slicers/render'
@@ -52,7 +53,7 @@ function TextBox({ label, value, disabled, onCommit }: { label: string; value: s
 }
 const cmOf = (px: number) => Math.round((px / 96) * 2.54 * 100) / 100
 function Num({ label, value, unit = '', min, onCommit }: { label: string; value: number; unit?: string; min: number; onCommit: (n: number) => void }): React.JSX.Element {
-  const shown = `${value}${unit}`, [text, setText] = useState(shown)
+  const shown = `${boxNumber(value)}${unit}`, [text, setText] = useState(shown)
   useEffect(() => setText(shown), [shown])
   const commit = () => { const n = Number(text.replace(/cm/i, '').replace(',', '.').trim()); if (n >= min && n !== value) onCommit(n); else setText(shown) }
   return <><label>{label}</label><input aria-label={label} value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') { commit(); focusGrid() } else if (e.key === 'Escape') { setText(shown); focusGrid() } }} /></>

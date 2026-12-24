@@ -2,6 +2,8 @@
  * Insert › PivotTable ("Create PivotTable" / "Change PivotTable Data Source") and
  * "Value Field Settings" dialogs.
  */
+import { localCode, typedCode } from '@core/locale/formulaText'
+import { regionalFormats } from '../format/numfmt'
 import { useMemo, useState } from 'react'
 import { formatRange, parseSheetRange, quoteSheetName, type RangeAddress } from '@core/model/address'
 import { chartsCmd, cmd } from '../host/cmd'
@@ -162,7 +164,7 @@ export function PivotCreateDialog({ pivotId, chart }: { pivotId?: string; chart?
 
 const AGGS: PivotAggregation[] = ['sum', 'count', 'average', 'max', 'min', 'product', 'countNumbers', 'stdev', 'stdevp', 'var', 'varp']
 const AGG_TEXT: Record<PivotAggregation, string> = { ...AGG_LABELS, countNumbers: 'Count Numbers' }
-const FORMATS: [string, string][] = [['', 'General'], ['#,##0', 'Number (1,234)'], ['#,##0.00', 'Number (1,234.56)'], ['"$"#,##0.00', 'Currency ($1,234.56)'], ['0.00%', 'Percentage (12.34%)'], ['0', 'Whole number'], ['yyyy-mm-dd', 'Date (2024-03-14)'], ['0.00E+00', 'Scientific (1.23E+03)']]
+const US_FORMATS: [string, string][] = [['', 'General'], ['#,##0', 'Number (1,234)'], ['#,##0.00', 'Number (1,234.56)'], ['"$"#,##0.00', 'Currency ($1,234.56)'], ['0.00%', 'Percentage (12.34%)'], ['0', 'Whole number'], ['yyyy-mm-dd', 'Date (2024-03-14)'], ['0.00E+00', 'Scientific (1.23E+03)']]
 type BaseItem = NonNullable<PivotValueField['baseItem']>
 const itemKey = (b: BaseItem | undefined) => (!b ? 'rel:previous' : 'rel' in b ? `rel:${b.rel}` : `item:${b.item}`)
 
@@ -177,7 +179,8 @@ export function PivotValueFieldDialog({ sheetId, pivotId, index, showAs: wanted 
   const [baseField, setBaseField] = useState(vf?.baseField ?? axis[0] ?? '')
   const [base, setBase] = useState(itemKey(vf?.baseItem))
   const [fmt, setFmt] = useState(vf?.numberFormat ?? '')
-  const [custom, setCustom] = useState(!FORMATS.some(([f]) => f === (vf?.numberFormat ?? '')))
+  const [typed, setTyped] = useState<string | null>(null)
+  const [custom, setCustom] = useState(!regionalFormats(US_FORMATS).some(([f]) => f === (vf?.numberFormat ?? '')))
   const [tab, setTab] = useState<'summarize' | 'show'>(wanted ? 'show' : 'summarize')
   const { value: fields } = useDocValue(() => {
     try {
@@ -256,12 +259,12 @@ export function PivotValueFieldDialog({ sheetId, pivotId, index, showAs: wanted 
           </>
         )}
         <Field label="Number Format:">
-          <select value={custom ? '__custom' : fmt} onChange={(e) => { if (e.target.value === '__custom') setCustom(true); else { setCustom(false); setFmt(e.target.value) } }}>
-            {FORMATS.map(([f, l]) => <option key={f} value={f}>{l}</option>)}
+          <select value={custom ? '__custom' : fmt} onChange={(e) => { if (e.target.value === '__custom') setCustom(true); else { setCustom(false); setTyped(null); setFmt(e.target.value) } }}>
+            {regionalFormats(US_FORMATS).map(([f, l]) => <option key={f} value={f}>{l}</option>)}
             <option value="__custom">Custom…</option>
           </select>
         </Field>
-        {custom && <Field label="Format code:"><input className="mono" value={fmt} onChange={(e) => setFmt(e.target.value)} spellCheck={false} placeholder="#,##0.00;[Red]-#,##0.00" /></Field>}
+        {custom && <Field label="Format code:"><input className="mono" value={typed ?? localCode(fmt)} onChange={(e) => { setTyped(e.target.value); setFmt(typedCode(e.target.value)) }} spellCheck={false} placeholder={localCode('#,##0.00;[Red]-#,##0.00')} /></Field>}
       </div>
     </Modal>
   )

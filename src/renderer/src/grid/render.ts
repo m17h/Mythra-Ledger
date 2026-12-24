@@ -5,6 +5,8 @@
 import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
 import { showLinks } from '@core/links'
+import { localFormula } from '@core/locale/formulaText'
+import { onRegionChange, region } from '@core/locale/region'
 import { pictureOf, type BorderEdge, type Cell, type CellStyle, type CellValue, type FontStyle } from '@core/model/types'
 import { drawCellPicture } from './cellPictures'
 import { isFormulaHidden } from '@core/model/protection'
@@ -110,9 +112,9 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
   return w
 }
 
-const fmtCache = new WeakMap<Cell, { v: CellValue; f: string | undefined; r: FormattedValue }>()
+let fmtCache = new WeakMap<Cell, { v: CellValue; f: string | undefined; r: FormattedValue }>()
 export const VIEWPORT_FORMAT_LIMIT = 4096
-const viewportFormats = new WeakMap<Sheet, Map<number, { revision: number; value: CellValue; format: string | undefined; result: FormattedValue }>>()
+let viewportFormats = new WeakMap<Sheet, Map<number, { revision: number; value: CellValue; format: string | undefined; result: FormattedValue }>>()
 /** Typed cells are snapshots, not stable object identities. Keep only a bounded viewport LRU. */
 export function viewportFormatted(sheet: Sheet, row: number, col: number, cell: Cell, format: string | undefined): FormattedValue {
   let cache = viewportFormats.get(sheet)
@@ -129,6 +131,7 @@ export function viewportFormatted(sheet: Sheet, row: number, col: number, cell: 
   if (cache.size > VIEWPORT_FORMAT_LIMIT) cache.delete(cache.keys().next().value!)
   return result
 }
+onRegionChange(() => { fmtCache = new WeakMap(); viewportFormats = new WeakMap() })
 export function formatted(cell: Cell, fmt: string | undefined): FormattedValue {
   const hit = fmtCache.get(cell)
   if (hit && hit.v === cell.value && hit.f === fmt) return hit.r
@@ -730,8 +733,8 @@ function drawCellText(
   const al = st.alignment ?? {}
   const fmt = st.numberFormat
   let fv: FormattedValue
-  if (p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col)) fv = { text: '=' + showLinks(wb.links, cell.formula), align: 'left' }
-  else if (p.showFormulas && typeof cell.value === 'number') fv = { text: String(cell.value), align: 'right' }
+  if (p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col)) fv = { text: localFormula('=' + showLinks(wb.links, cell.formula)), align: 'left' }
+  else if (p.showFormulas && typeof cell.value === 'number') fv = { text: String(cell.value).replace('.', region().decimal), align: 'right' }
   else fv = viewportFormatted(sheet, row, col, cell, fmt)
   let text = fv.text
   if (res?.hideValue) text = ''

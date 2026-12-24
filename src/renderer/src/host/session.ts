@@ -9,6 +9,7 @@ import type { StoreApi, UseBoundStore } from 'zustand'
 import type { Workbook } from '@core/model/workbook'
 import { newId } from '@core/model/workbook'
 import { exportXlsx } from '@core/io/xlsx'
+import { region, US } from '@core/locale/region'
 import type { DocState } from '../state/doc'
 import { useUi } from '../state/ui'
 import { createWorker } from '../workers/isolation'
@@ -96,6 +97,7 @@ export function startHost(getStore: Store): Workbook {
     }
   }, newId('sheet'), { fullMirror: inProcess, attach: own })
   setHostClient(client)
+  if (!attached && region() !== US) client.setRegion(region())
   // Diagnostics / perf harnesses (read-only use expected).
   ;(globalThis as { __cellarDocHost?: DocClient }).__cellarDocHost = client
   return client.view

@@ -20,6 +20,7 @@ import { TEMPLATES } from './templates'
 import { PrintPage } from './PrintPage'
 import { clampMinutes, type Theme } from '../state/settings'
 import { ProtectCard } from './ProtectCard'
+import { RegionOptions } from './RegionOptions'
 import { isAttached } from '../windows/attached'
 import { passBackstage } from '../windows/windows'
 import './backstage.css'
@@ -204,6 +205,7 @@ function OptionsPage(): React.JSX.Element {
           </select>
         </label>
       </section>
+      <RegionOptions />
       <section className="bs-card bs-options">
         <h3>Tables</h3>
         <Toggle label="Include new rows and columns in tables" hint="A table grows when you type or paste directly below or beside it. Undo takes the growth back and keeps what you typed." checked={settings.tableAutoExpand} onChange={(v) => settings.update({ tableAutoExpand: v })} />

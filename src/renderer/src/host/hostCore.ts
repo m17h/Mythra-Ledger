@@ -11,6 +11,7 @@ import { Workbook, newId, type ChangeSet } from '@core/model/workbook'
 import { createEngine, getEngine, setLoadHint } from '@core/engine'
 import { executeTool, type ToolContext } from '@core/api'
 import { importCsv } from '@core/io/csv'
+import { setUserRegion } from '@core/locale/region'
 import { cachedValuesTrusted, importXlsx } from '@core/io/xlsx'
 import { ImportCancelled, importXlsxFast, inlineScan } from '@core/io/fastImport'
 import { exportXlsx } from '@core/io/xlsx'
@@ -460,6 +461,11 @@ export class HostCore {
       }
       case 'ping':
         return { value: this.reply({ value: 'pong' }) }
+      case 'region': {
+        // In-process the thread has it already.
+        if ((setUserRegion(req.region) || this.opts.inProcess !== false) && !this.loading) this.wb.engine?.recalculate(true)
+        return { value: this.reply() }
+      }
       case 'load':
         return this.load(req)
       case 'viewport': {

@@ -7,6 +7,7 @@ import type { Cell } from '@core/model/types'
 import { StringTable } from '@core/model/sheet'
 import type { ChangeSet, Workbook } from '@core/model/workbook'
 import { parseInput } from '@core/commands/input'
+import type { Region } from '@core/locale/region'
 import { createWorkerRpc } from '../workers/rpc'
 import { applyTile, tileKeys, tilesFor } from './tiles'
 import { QUIT_PENDING_MESSAGE, ViewSheet, ViewWorkbook, type HostLink, type OwnViews, type RecordedBatch } from './viewWorkbook'
@@ -375,6 +376,11 @@ export class DocClient implements HostLink {
 
   recalc(): void {
     void this.op('recalc').catch((e: Error) => this.hooks.error(e.message))
+  }
+
+  /** The host reads and writes texts by the user's region too. */
+  setRegion(region: Region): void {
+    void this.send({ type: 'region', region }).catch((e: Error) => this.hooks.error(e.message))
   }
 
   /** Run a named doc op (host/docOps.ts DOC_OPS) on the host. */

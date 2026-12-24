@@ -1,4 +1,6 @@
 /** Data > Solver: the parameters, the running solver with a Stop button, and what to do with the answer. */
+import { foreignSigns } from '@core/locale/formulaText'
+import { boxNumber, shownValue, storedValue, typedNumber } from '@core/commands/boxText'
 import { useEffect, useRef, useState } from 'react'
 import * as core from '@core/commands'
 import { parseNumber } from '@core/engine'
@@ -11,7 +13,7 @@ import { call, Check, Choices, Problem, Radio, refText, showSheet, usePicker, us
 
 type Phase = { kind: 'form' } | { kind: 'run'; status: core.SolverStatus; stopping?: boolean } | { kind: 'done'; status: core.SolverStatus }
 
-const constraintText = (c: core.SolverConstraint) => `${c.lhs} ${c.kind > 3 ? `= ${{ 4: 'integer', 5: 'binary', 6: 'AllDifferent' }[c.kind as 4]}` : `${core.CONSTRAINT_SIGN[c.kind]} ${c.rhs}`}`
+const constraintText = (c: core.SolverConstraint) => `${c.lhs} ${c.kind > 3 ? `= ${{ 4: 'integer', 5: 'binary', 6: 'AllDifferent' }[c.kind as 4]}` : `${core.CONSTRAINT_SIGN[c.kind]} ${shownValue(c.rhs ?? '')}`}`
 const METHODS: [core.SolverModel['options']['engine'], string, string][] = [
   ['grg', 'GRG Nonlinear', 'For smooth nonlinear problems. Finds the best answer near the starting values.'],
   ['lp', 'Simplex LP', 'For linear problems. Finds the best answer there is.'],
@@ -113,7 +115,7 @@ function Results({ home, status, again }: { home: string; status: core.SolverSta
 
 function Parameters({ home, start, saved, problem, solve }: { home: string; start: core.SolverModel; saved: boolean; problem: string; solve: (m: core.SolverModel) => Promise<void> }): React.JSX.Element {
   const pick = usePicker(home), task = useTask()
-  const [m, setM] = useState(start), [target, setTarget] = useState(String(start.target)), [at, setAt] = useState(0)
+  const [m, setM] = useState(start), [target, setTarget] = useState(boxNumber(start.target)), [at, setAt] = useState(0)
   const [edit, setEdit] = useState<{ i: number | null; c: core.SolverConstraint } | null>(null), [options, setOptions] = useState(false), [file, setFile] = useState<string | null>(null)
   const change = (p: Partial<core.SolverModel>) => { setM({ ...m, ...p }); if (task.error) task.setError('') }
   const complete = (): core.SolverModel => {
@@ -123,14 +125,17 @@ function Parameters({ home, start, saved, problem, solve }: { home: string; star
   }
   const finishConstraint = (): core.SolverModel['constraints'] | null => {
     if (!edit) return m.constraints
-    const c: core.SolverConstraint = edit.c.kind > 3 ? { lhs: edit.c.lhs.trim(), kind: edit.c.kind } : { lhs: edit.c.lhs.trim(), kind: edit.c.kind, rhs: (edit.c.rhs ?? '').trim() }
+    const c: core.SolverConstraint = edit.c.kind > 3 ? { lhs: edit.c.lhs.trim(), kind: edit.c.kind } : { lhs: edit.c.lhs.trim(), kind: edit.c.kind, rhs: storedValue(edit.c.rhs ?? '') }
     if (!c.lhs && !c.rhs) return m.constraints
+    const foreign = c.rhs && foreignSigns(edit.c.rhs!.trim())
+    if (foreign) { task.setError(foreign); return null }
     const wb = useDoc.getState().workbook
     if (!core.parsePlaces(wb, home, c.lhs)) { task.setError(c.lhs ? `"${c.lhs}" is not a valid cell reference.` : 'Type the cells of the constraint.'); return null }
     if (c.kind < 4 && !c.rhs) { task.setError('Type what the cells are compared with: a number, cells or a formula.'); return null }
     return edit.i === null ? [...m.constraints, c] : m.constraints.map((x, i) => (i === edit.i ? c : x))
   }
   const lhs = useRef<HTMLInputElement>(null)
+  const change1 = () => { const c = m.constraints[at]; if (c) setEdit({ i: at, c: c.rhs === undefined ? c : { ...c, rhs: shownValue(c.rhs) } }) }
   /** Take the constraint; when adding, the boxes stay for the next one. */
   const store = (again: boolean) => {
     const list = finishConstraint()
@@ -158,11 +163,11 @@ function Parameters({ home, start, saved, problem, solve }: { home: string; star
     } else {
       const loaded = await call('loadSolverModel', core.loadSolverModel, [home, p.range], true)
       setM(loaded)
-      setTarget(String(loaded.target))
+      setTarget(boxNumber(loaded.target))
     }
     setFile(null)
   })
-  const changed = JSON.stringify({ ...m, target }) !== JSON.stringify({ ...start, target: String(start.target) })
+  const changed = JSON.stringify({ ...m, target }) !== JSON.stringify({ ...start, target: boxNumber(start.target) })
   const method = METHODS.find((x) => x[0] === m.options.engine)!
   return (
     <Modal key="form" title="Solver Parameters" width={600} modeless okLabel="Solve" cancelLabel="Close" onOk={ok}
@@ -178,11 +183,11 @@ function Parameters({ home, start, saved, problem, solve }: { home: string; star
       <div className="wi-side">
         <div>
           <span className="field-label">Subject to the constraints:</span>
-          <Choices label="Constraints" items={m.constraints.map(constraintText)} at={Math.min(at, m.constraints.length - 1)} onPick={setAt} onOpen={() => setEdit({ i: at, c: m.constraints[at] })} height={104} />
+          <Choices label="Constraints" items={m.constraints.map(constraintText)} at={Math.min(at, m.constraints.length - 1)} onPick={setAt} onOpen={() => change1()} height={104} />
         </div>
         <div className="wi-buttons" style={{ paddingTop: 18 }}>
           <button className="btn" onClick={() => setEdit({ i: null, c: { lhs: '', kind: 1, rhs: '' } })}>Add…</button>
-          <button className="btn" disabled={!m.constraints[at]} onClick={() => setEdit({ i: at, c: m.constraints[at] })}>Change…</button>
+          <button className="btn" disabled={!m.constraints[at]} onClick={() => change1()}>Change…</button>
           <button className="btn" disabled={!m.constraints[at]} onClick={() => { change({ constraints: m.constraints.filter((_, i) => i !== at) }); setAt(Math.max(0, at - 1)); setEdit(null) }}>Delete</button>
         </div>
       </div>
@@ -217,10 +222,10 @@ function Parameters({ home, start, saved, problem, solve }: { home: string; star
 type Opt = core.SolverModel['options']
 /** A number box that keeps what is typed until it is a number; empty = no limit where that is allowed. */
 function Num({ label, value, set, limit, percent }: { label: string; value: number; set: (v: number) => void; limit?: boolean; percent?: boolean }): React.JSX.Element {
-  const text = (v: number) => (Number.isFinite(v) ? String(percent ? Number((v * 100).toPrecision(12)) : v) : '')
+  const text = (v: number) => (Number.isFinite(v) ? boxNumber(percent ? Number((v * 100).toPrecision(12)) : v) : '')
   const [typed, setTyped] = useState(text(value))
-  const n = typed.trim() === '' ? (limit ? Infinity : NaN) : Number(typed), bad = Number.isNaN(n) || n < 0
-  return <Field label={label}><input value={typed} placeholder={limit ? 'Unlimited' : ''} aria-invalid={bad} onChange={(e) => { setTyped(e.target.value); const t = e.target.value.trim(), v = t === '' ? (limit ? Infinity : NaN) : Number(t); if (!Number.isNaN(v) && v >= 0) set(percent ? v / 100 : v) }} onBlur={() => { if (bad) setTyped(text(value)) }} /></Field>
+  const n = typed.trim() === '' ? (limit ? Infinity : NaN) : typedNumber(typed), bad = Number.isNaN(n) || n < 0
+  return <Field label={label}><input value={typed} placeholder={limit ? 'Unlimited' : ''} aria-invalid={bad} onChange={(e) => { setTyped(e.target.value); const t = e.target.value.trim(), v = t === '' ? (limit ? Infinity : NaN) : typedNumber(t); if (!Number.isNaN(v) && v >= 0) set(percent ? v / 100 : v) }} onBlur={() => { if (bad) setTyped(text(value)) }} /></Field>
 }
 function Options({ o, set }: { o: Opt; set: (o: Opt) => void }): React.JSX.Element {
   const p = (x: Partial<Opt>) => set({ ...o, ...x }), nonlinear = o.engine !== 'lp'

@@ -11,6 +11,12 @@ import { securityApi } from './security'
 import { dataApi } from './data'
 import { viewsApi } from './views'
 import { copyLegacyStorage } from './storageMigration'
+import type { SystemRegion } from '../main/region'
+
+/** The regional settings of the system, known before the page shows anything. */
+function systemRegion(): SystemRegion | null {
+  try { return ipcRenderer.sendSync('app:region') as SystemRegion | null } catch { return null }
+}
 
 const api = {
   platform: process.platform,
@@ -20,6 +26,7 @@ const api = {
   data: dataApi,
   print: printApi,
   recovery: recoveryApi,
+  region: systemRegion(),
   security: securityApi,
   spell: spellApi,
   theme: themeApi,

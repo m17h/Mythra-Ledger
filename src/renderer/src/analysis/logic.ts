@@ -1,5 +1,7 @@
 /** Pure helpers for the analysis UI (unit-tested without a DOM). */
-import { numberToText, type FunctionInfo } from '@core/engine'
+import { type FunctionInfo } from '@core/engine'
+import { numberText } from '@core/engine/values'
+import { region } from '@core/locale/region'
 import type { CellValue } from '@core/model/types'
 import type { PivotAxisField, PivotDef, PivotFilterField, PivotShowAs, PivotValueField } from '@core/pivot/types'
 import { tokenize } from '../formula/tokens'
@@ -95,13 +97,13 @@ export function previewText(v: CellValue | CellValue[][] | undefined): string {
   const one = (x: CellValue): string => {
     if (x === null) return '0'
     // Like Excel's argument previews: at most 10 significant digits.
-    if (typeof x === 'number') return numberToText(Number.isFinite(x) && x !== 0 ? Number(x.toPrecision(10)) : x)
+    if (typeof x === 'number') return numberText(Number.isFinite(x) && x !== 0 ? Number(x.toPrecision(10)) : x, region())
     if (typeof x === 'boolean') return x ? 'TRUE' : 'FALSE'
     if (typeof x === 'string') return `"${x}"`
     return x.code
   }
   if (Array.isArray(v)) {
-    const rows = v.slice(0, 20).map((r) => r.slice(0, 20).map(one).join(','))
+    const rows = v.slice(0, 20).map((r) => r.slice(0, 20).map(one).join(region().arrayColumn))
     const s = '{' + rows.join(';') + (v.length > 20 ? ';…' : '') + '}'
     return s.length > 80 ? s.slice(0, 78) + '…}' : s
   }
