@@ -78,7 +78,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no
   print option for comments (the attribute of the file is kept).
 - Column widths of files are read and written 5 px too wide or narrow (`charsToPixels` in `io/xlsx.ts` adds the
-  cell padding, which the width in the file already includes: 9.14 is 64 px in Excel, 69 px here).
+  cell padding, which the width in the file already includes: 9.14 is 64 px in Excel, 68 px here).
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
 the identity the repo already uses, e.g.
