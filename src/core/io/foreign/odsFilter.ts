@@ -1,4 +1,6 @@
-/** The filter of a list in an OpenDocument file as Excel's AutoFilter. */
+/** The filter of a list in an OpenDocument file as Excel's AutoFilter, and back. */
+import type { DeepReadonly } from '../../model/styles'
+import type { AutoFilter } from '../../model/types'
 import { attrs, rectText, type Rect } from './package'
 import { kid, kids, type XmlNode } from './pull'
 
@@ -36,4 +38,30 @@ export function odsFilter(range: Rect, filter: XmlNode | undefined): string {
   if (filter && !kid(filter, 'table:filter-or')?.kids.some((k) => typeof k !== 'string' && k.name === 'table:filter-and')) take(filter, true)
   const xml = [...columns].sort((a, b) => a[0] - b[0]).map(([field, c]) => { const body = column(c.list, c.any); return body ? `<filterColumn${attrs({ colId: String(field) })}>${body}</filterColumn>` : '' }).join('')
   return xml ? `<autoFilter ref="${rectText(range)}">${xml}</autoFilter>` : `<autoFilter ref="${rectText(range)}"/>`
+}
+
+const WORDS: Record<string, string> = { equals: '=', notEqual: '!=', lessThan: '<', lessThanOrEqual: '<=', greaterThan: '>', greaterThanOrEqual: '>=', beginsWith: 'begins', endsWith: 'ends', contains: 'contains', notContains: '!contains' }
+/** `offset`: column of the model that is the first of the list. Dates by group, colours and icons cannot be said. */
+export function odsFilterXml(columns: DeepReadonly<AutoFilter['columns']>, offset: number): { xml: string; lost: number } {
+  let xml = '', lost = 0
+  const list = Object.entries(columns)
+  for (const [key, f] of list) {
+    const field = String(Number(key) - offset), one = (operator: string, value: string) => `<table:filter-condition${attrs({ 'table:field-number': field, 'table:value': value, 'table:operator': operator })}/>`
+    if (f.values?.length && !f.dateGroups?.length) xml += `<table:filter-or>${f.values.map((v) => (v === '' || v === null ? one('empty', '') : one('=', String(v)))).join('')}</table:filter-or>`
+    else if (f.top10) xml += one(`${f.top10.top ? 'top' : 'bottom'} ${f.top10.percent ? 'percent' : 'values'}`, String(f.top10.value))
+    else if (f.custom?.length) {
+      const any = f.custom.some((c) => c.operator.startsWith('or:')), tests = f.custom.map((c) => {
+        const op = WORDS[c.operator.replace(/^or:/, '')], v = c.value, m = /^(\*?)((?:[^*?~]|~[*?~])*)(\*?)$/.exec(v)
+        if (!op) return undefined
+        if (c.value === '' && (op === '=' || op === '!=')) return one(op === '=' ? 'empty' : '!empty', '')
+        if ((op !== '=' && op !== '!=') || !/[*?]/.test(v.replace(/~[*?~]/g, ''))) return one(op, op === '=' || op === '!=' ? v.replace(/~([*?~])/g, '$1') : v)
+        if (!m || !m[2]) return undefined
+        return one((op === '!=' ? '!' : '') + (m[1] && m[3] ? 'contains' : m[1] ? 'ends' : 'begins'), m[2].replace(/~([*?~])/g, '$1'))
+      })
+      if (tests.every(Boolean)) xml += any && tests.length > 1 ? `<table:filter-or>${tests.join('')}</table:filter-or>` : tests.join('')
+      else lost++
+    } else lost++
+  }
+  const several = list.length - lost > 1 || /filter-condition.*filter-condition/s.test(xml.replace(/<table:filter-or>.*?<\/table:filter-or>/gs, ''))
+  return { xml: xml && `<table:filter>${several ? `<table:filter-and>${xml}</table:filter-and>` : xml}</table:filter>`, lost }
 }

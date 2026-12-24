@@ -5,6 +5,7 @@ import { barXml, COMPARE, ICON_SETS, iconsXml, ruleXml, scaleXml, validationXml,
 import { Damaged } from './bytes'
 import { odsFilter } from './odsFilter'
 import { OdsStyles, points } from './odsStyles'
+import { duration, serial } from './odsTime'
 import { address, addressText, cut, fromOpen, rangesOf, rectOf, type Shift } from './openFormula'
 import { attrs, colorXml, fontXml, OutBook, rectText, validRect, xmlText, type Cached, type OutSheet, type Rect } from './package'
 import { NoFormula, quoteSheet } from './ptg'
@@ -17,7 +18,7 @@ export async function odsToPackage(file: Uint8Array): Promise<OutBook> {
   const book = new OdsBook(), type = await zip.text('mimetype')
   if (type && !type.includes('spreadsheet')) throw new Error('This OpenDocument file is not a spreadsheet.')
   const generator = await zip.text('meta.xml')
-  book.trusted = /<meta:generator>\s*(MicrosoftOffice|LibreOffice)/.test(generator)
+  book.trusted = /<meta:generator>\s*(MicrosoftOffice|LibreOffice|MythraLedger)/.test(generator)
   const meta = new Pull(generator)
   while (meta.next()) if (meta.name === 'dc:title') { book.out.title = plain(meta.tree()); break }
   if (zip.names().some((n) => /^(Basic|Scripts)\/.+\.(xml|py|js|bsh)$/i.test(n) && !/script-l[cb]\.xml$/i.test(n))) book.out.lost.add('macros')
@@ -35,24 +36,6 @@ const plain = (n: XmlNode | undefined): string => {
 }
 const number = (s: string | undefined, or: number): number => { const n = s === undefined || s === '' ? NaN : Number(s); return Number.isFinite(n) ? n : or }
 const times = (s: string | undefined, most: number): number => Math.min(most, Math.max(1, Math.trunc(number(s, 1))))
-const DAY = 86_400_000
-/** Days since the workbook's day 0. */
-export function serial(iso: string, from1904: boolean): number | undefined {
-  const m = /^(-?\d{1,5})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:[.,]\d+)?))?)?/.exec(iso)
-  if (!m) return undefined
-  const date = new Date(0)
-  date.setUTCFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-  const day = Math.round(date.getTime() / DAY), time = (Number(m[4] ?? 0) * 3600 + Number(m[5] ?? 0) * 60 + Number((m[6] ?? '0').replace(',', '.'))) / 86400
-  if (from1904) return day + 24107 + time
-  // Excel counts a day 60 (29 February 1900) that never was.
-  const n = day + 25569
-  return (n < 61 ? n - 1 : n) + time
-}
-export function duration(s: string): number | undefined {
-  const m = /^(-?)P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:[.,]\d+)?)S)?)?$/.exec(s)
-  return m ? ((m[1] ? -1 : 1) * (Number(m[2] ?? 0) * 86400 + Number(m[3] ?? 0) * 3600 + Number(m[4] ?? 0) * 60 + Number((m[5] ?? '0').replace(',', '.')))) / 86400 : undefined
-}
-
 interface Text { text: string; runs: { at: number; style?: string }[]; url?: string }
 /** Paragraphs of a cell or a note. Runs of white space count as one, as in web pages. */
 function textOf(n: XmlNode): Text {
@@ -113,7 +96,7 @@ class OdsBook {
     for (let kind = p.next(); kind; kind = p.next()) {
       if (kind !== 'open') continue
       if (/^office:(font-face-decls|styles|automatic-styles)$/.test(p.name)) { this.guard(() => this.styles.read(p.tree())); continue }
-      if (p.name === 'office:spreadsheet') spreadsheet = true
+      if (p.name === 'office:spreadsheet') { spreadsheet = true; if (p.attrs()['table:structure-protected'] === 'true') this.structure(p.attrs()) }
       if (!p.name.startsWith('table:')) continue
       if (!started) { started = true; out.styles = this.styles.start() }
       switch (p.name) {
@@ -418,13 +401,16 @@ class OdsBook {
   }
 
   // ---- sheet settings ----
+  private structure(a: Record<string, string>): void {
+    const key = a['table:protection-key']
+    this.out.protection = { lockStructure: '1', ...(key && { workbookAlgorithmName: digest(a['table:protection-key-digest-algorithm']), workbookHashValue: key, workbookSaltValue: '', workbookSpinCount: '0' }) }
+  }
   private protect(out: OutSheet, a: Record<string, string>, may: Record<string, string> | undefined): void {
     if (a['table:protected'] !== 'true') return
-    const key = a['table:protection-key'], how = a['table:protection-key-digest-algorithm'] ?? '', yes = (k: string) => may?.[`table:${k}`] === 'true' || may?.[`loext:${k}`] === 'true'
+    const key = a['table:protection-key'], yes = (k: string) => may?.[`table:${k}`] === 'true' || may?.[`loext:${k}`] === 'true'
     // Without a list both programs let people select everything.
     const select = (k: string) => (may && !yes(k) ? '1' : undefined)
-    const name = /sha1$/i.test(how) || !how ? 'SHA-1' : /sha256$/i.test(how) ? 'SHA-256' : /sha512$/i.test(how) ? 'SHA-512' : how
-    out.parts.sheetProtection = `<sheetProtection${attrs({ algorithmName: key ? name : undefined, hashValue: key || undefined, saltValue: key ? '' : undefined, spinCount: key ? '0' : undefined, sheet: true, objects: true, scenarios: true, selectLockedCells: select('select-protected-cells'), selectUnlockedCells: select('select-unprotected-cells'), insertColumns: yes('insert-columns') ? '0' : undefined, insertRows: yes('insert-rows') ? '0' : undefined, deleteColumns: yes('delete-columns') ? '0' : undefined, deleteRows: yes('delete-rows') ? '0' : undefined, autoFilter: yes('use-autofilter') ? '0' : undefined, pivotTables: yes('use-pivot') ? '0' : undefined })}/>`
+    out.parts.sheetProtection = `<sheetProtection${attrs({ algorithmName: key ? digest(a['table:protection-key-digest-algorithm']) : undefined, hashValue: key || undefined, saltValue: key ? '' : undefined, spinCount: key ? '0' : undefined, sheet: true, objects: true, scenarios: true, selectLockedCells: select('select-protected-cells'), selectUnlockedCells: select('select-unprotected-cells'), insertColumns: yes('insert-columns') ? '0' : undefined, insertRows: yes('insert-rows') ? '0' : undefined, deleteColumns: yes('delete-columns') ? '0' : undefined, deleteRows: yes('delete-rows') ? '0' : undefined, autoFilter: yes('use-autofilter') ? '0' : undefined, pivotTables: yes('use-pivot') ? '0' : undefined })}/>`
   }
   private page(out: OutSheet, master: string): void {
     const m = this.styles.masters.get(master), layout = this.styles.layouts.get(m?.a['style:page-layout-name'] ?? '')
@@ -467,6 +453,7 @@ class OdsBook {
   }
 }
 
+const digest = (how = ''): string => (/sha1$/i.test(how) || !how ? 'SHA-1' : /sha256$/i.test(how) ? 'SHA-256' : /sha512$/i.test(how) ? 'SHA-512' : how)
 const hides = (a: Record<string, string>): boolean => a['table:visibility'] === 'collapse' || a['table:visibility'] === 'filter'
 const add = (m: Map<string, Rect[]>, key: string, r: Rect): void => {
   const list = m.get(key)

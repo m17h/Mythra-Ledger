@@ -12,6 +12,8 @@ import { encodeXString } from '../strings'
 /** Without what XML has no way to hold: control characters, halves of characters. */
 const clean = (s: string): string => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '')
 export const attr = (s: string): string => escapeXml(clean(s)).replace(/[\t\n\r]/g, (c) => `&#${c.charCodeAt(0)};`)
+/** Text of an element of any XML. */
+export const plainXml = (s: string): string => escapeXml(clean(s))
 /** Text of an element, with characters XML cannot hold escaped as Excel does. */
 export const xmlText = (s: string): string => escapeXml(clean(encodeXString(s)))
 export const attrs = (o: Record<string, string | number | boolean | undefined>): string =>

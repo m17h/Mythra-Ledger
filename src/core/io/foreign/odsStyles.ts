@@ -185,10 +185,19 @@ function section(n: XmlNode): string {
         const places = k.a['number:decimal-places'], factor = Number(k.a['number:display-factor'] ?? 1), least = k.a['number:min-decimal-places']
         if (places === undefined && k.a['number:grouping'] !== 'true' && count(k.a['number:min-integer-digits']) <= 1) { out += 'General'; general = true; break }
         const d = count(places), must = least === undefined ? (k.a['number:decimal-replacement'] === '' ? 0 : d) : Math.min(d, count(least))
-        out += whole(k) + (d ? '.' + '0'.repeat(must) + '#'.repeat(d - must) : '') + ','.repeat(factor > 1 ? Math.min(3, Math.round(Math.log10(factor) / 3)) : 0)
+        // Texts between the digits, as in 000-0000: each with the number of digits after it.
+        let int = whole(k)
+        for (const e of kids(k, 'number:embedded-text').slice(0, 20)) {
+          const after = count(e.a['number:position'])
+          let i = int.length, seen = 0
+          while (i > 0 && seen < after) if (/[0#]/.test(int[--i])) seen++
+          if (seen === after) int = int.slice(0, i) + quoted(content(e)) + int.slice(i)
+        }
+        out += int + (d ? '.' + '0'.repeat(must) + '#'.repeat(d - must) : '') + ','.repeat(factor > 1 ? Math.min(3, Math.round(Math.log10(factor) / 3)) : 0)
         break
       }
-      case 'scientific-number': out += whole(k) + (count(k.a['number:decimal-places']) ? '.' + '0'.repeat(count(k.a['number:decimal-places'])) : '') + (k.a['number:forced-exponent-sign'] === 'false' ? 'E-' : 'E+') + '0'.repeat(count(k.a['number:min-exponent-digits']) || 2); break
+      case 'scientific-number': { const every = count(k.a['number:exponent-interval'], 9), least = count(k.a['number:min-integer-digits']); out += every > 1 ? '#'.repeat(Math.max(0, every - least)) + '0'.repeat(least) : whole(k) }
+        out += (count(k.a['number:decimal-places']) ? '.' + '0'.repeat(count(k.a['number:decimal-places'])) : '') + (k.a['number:forced-exponent-sign'] === 'false' ? 'E-' : 'E+') + '0'.repeat(count(k.a['number:min-exponent-digits']) || 2); break
       case 'fraction': { const by = count(k.a['number:denominator-value'], 1e6); out += (k.a['number:min-integer-digits'] === undefined ? '' : count(k.a['number:min-integer-digits']) ? '0 ' : '# ') + '?'.repeat(count(k.a['number:min-numerator-digits']) || 1) + '/' + (by || '?'.repeat(count(k.a['number:min-denominator-digits']) || 1)); break }
       case 'currency-symbol': { const s = content(k), id = LOCALES[`${k.a['number:language'] ?? ''}-${k.a['number:country'] ?? ''}`]; out += !s ? '' : s === '$' && !id ? '"$"' : `[$${s.replace(/[\]-]/g, '')}${id ? '-' + id : ''}]`; break }
       case 'day': out += long(k) ? 'dd' : 'd'; break
@@ -204,7 +213,7 @@ function section(n: XmlNode): string {
       case 'fill-character': { const c = content(k)[0]; if (c) out += '*' + c; break }
     }
   }
-  if (!out && !general) return n.name === 'number:text-style' ? '@' : ''
+  if (!out && !general) return n.name === 'number:text-style' && !kids(n).length ? '@' : ''
   return tint ? `[${tint}]${out}` : out
 }
 /** Languages of currency symbols, for those with a widespread one. */
