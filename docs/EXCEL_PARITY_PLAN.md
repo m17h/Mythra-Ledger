@@ -99,8 +99,8 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - A spilled result that was part of a circular reference comes back only in its first cell when the circle is broken
   (until the next full calculation): `H8 =SORT(D3:F6)` with `C5 =SUM(OFFSET(H9,0,0,2,3))/UNIQUE(I:J)` (another sheet or not), then `C5 =7`.
 - Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
-  with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas; run `make-slicers.ps1` and
-  `check-slicers.ps1 -Try` again (do slicers filter in Excel after our edits), and compare a non-US region.
+  with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas; save files of ours with slicers in Excel
+  and open them here (opening, filtering and refreshing there were checked).
 
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
