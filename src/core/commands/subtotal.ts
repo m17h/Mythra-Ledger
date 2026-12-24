@@ -5,6 +5,7 @@ import type { CellValue } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
+import { userRegion } from '../locale/region'
 import { deleteRows, insertCols, insertRows, type CmdOpts } from './index'
 import { setOutlineLevels } from './outline'
 
@@ -101,7 +102,7 @@ export function addSubtotals(wb: Workbook, sheetId: string, range: RangeAddress,
       else groups.push({ a: r, b: r, key, row: r })
     }
     if (!groups.length) throw new Error('There is no data to total.')
-    const text = (g: { key: CellValue; row: number }) => formatCellValue(g.key, wb.styles.get(sheet.styleIdAt(g.row, groupBy)).numberFormat).text
+    const text = (g: { key: CellValue; row: number }) => formatCellValue(g.key, wb.styles.get(sheet.styleIdAt(g.row, groupBy)).numberFormat, userRegion()).text
     const grandLabel = `Grand ${f.word}`
     let hasGrand = false
     for (let r = first; r <= last; r++) if (isSubtotalRow(sheet, area, r) && sheet.getValue(r, labelCol) === grandLabel) hasGrand = true
@@ -211,7 +212,7 @@ export function subtotalSetup(wb: Workbook, sheet: Sheet, range: RangeAddress): 
   const numeric: boolean[] = []
   for (let c = range.start.col; c <= range.end.col; c++) {
     const v = sheet.getValue(range.start.row, c)
-    headers.push(v === null || v === '' ? '' : formatCellValue(v, wb.styles.get(sheet.styleIdAt(range.start.row, c)).numberFormat).text)
+    headers.push(v === null || v === '' ? '' : formatCellValue(v, wb.styles.get(sheet.styleIdAt(range.start.row, c)).numberFormat, userRegion()).text)
     numeric.push(typeof sheet.getValue(range.start.row + 1, c) === 'number')
   }
   let hasSubtotals = false

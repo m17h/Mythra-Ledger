@@ -4,6 +4,7 @@ import { hasCriterion } from '../commands/filterCriteria'
 import { fieldFilter, offReportMasks } from '../pivot/fieldFilter'
 import { fieldIndex, orderedItems, pivotFieldNames, PivotFields, sameName, selectedItems, visibleItems, type PivotSource } from '../pivot/fields'
 import { isDateFormat } from '../format'
+import { region, US } from '../locale/region'
 import { dateToSerial, serialToParts } from '../model/dates'
 import { firstDataRow, lastDataRow, tableAutoFilter } from '../model/tables'
 import type { CellValue, DateGroup, TableDef } from '../model/types'
@@ -155,11 +156,11 @@ const arrange = (items: SlicerItem[], c: SlicerCache): SlicerItem[] =>
   c.noData === 'hide' ? items.filter((x) => x.data) : c.noData ? (c.noData === 'plain' ? items.map((x) => ({ ...x, data: true })) : items) : [...items.filter((x) => x.data), ...items.filter((x) => !x.data)]
 
 /** Distinct texts of a table column with a value for each, in ascending order. */
-export function columnItems(wb: Workbook, sheet: Sheet, table: TableDef, index: number): { text: string; value: CellValue; date: boolean }[] {
-  const col = table.range.start.col + index, seen = new Map<string, { text: string; value: CellValue; date: boolean }>()
+export function columnItems(wb: Workbook, sheet: Sheet, table: TableDef, index: number): { text: string; shown: string; value: CellValue; date: boolean }[] {
+  const col = table.range.start.col + index, seen = new Map<string, { text: string; shown: string; value: CellValue; date: boolean }>()
   for (let r = firstDataRow(table); r <= lastDataRow(table); r++) {
     const text = displayText(wb, sheet, r, col)
-    if (!seen.has(text)) { const value = sheet.getValue(r, col); seen.set(text, { text, value: text === '' ? null : value, date: isDateCell(wb, sheet, r, col, value) }) }
+    if (!seen.has(text)) { const value = sheet.getValue(r, col); seen.set(text, { text, shown: region() === US ? text : displayText(wb, sheet, r, col, region()), value: text === '' ? null : value, date: isDateCell(wb, sheet, r, col, value) }) }
   }
   return [...seen.values()]
 }
@@ -178,7 +179,7 @@ function tableData(wb: Workbook, c: SlicerCache): SlicerData {
   const order = orderedItems({ name: '', items: items.map((x) => ({ value: x.value, key: '', label: x.text })), codes: new Int32Array(0), byLabel: new Map(), column: 0 }, { sort: c.descending ? 'desc' : 'asc' }, c.customLists !== false)
   const all = order.map((i): SlicerItem => {
     const x = items[i]
-    return { label: x.text, text: x.text === '' ? '(blank)' : x.text, on: !own || (!!list && (list.has(x.text) || (x.date && !!mine.dateGroups?.length && inDateGroup(x.value as number, mine.dateGroups)))), data: shown.has(x.text) }
+    return { label: x.text, text: x.text === '' ? '(blank)' : x.shown, on: !own || (!!list && (list.has(x.text) || (x.date && !!mine.dateGroups?.length && inDateGroup(x.value as number, mine.dateGroups)))), data: shown.has(x.text) }
   })
   return { title: table.columns[index].name, filtered: own, items: arrange(all, c), ...(own && !list ? { other: true as const } : {}), ...(table.headerRow ? {} : { off: 'The table has no header row. Switch it on to filter the table.' }) }
 }

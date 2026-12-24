@@ -1,5 +1,6 @@
 /** Date & Time functions (1900 date system, including the 1900-02-29 quirk). */
 import { parseDateTimeText, parseInput } from '../../commands/input'
+import { userRegion } from '../../locale/region'
 import { dateToSerial, serialToParts } from '../../model/dates'
 import type { Ctx } from '../evaluator'
 import { define } from './registry'
@@ -177,14 +178,14 @@ export function yearFrac(s: number, e: number, basis: number): number {
 }
 
 function parseDateText(t: string): number {
-  const p = parseInput(t.trim())
+  const p = parseInput(t.trim(), undefined, userRegion())
   if (typeof p.value !== 'number' || p.formula !== undefined) throw ERR.VALUE
   return p.value
 }
 
 /** Date or time in a text; a plain number is neither. */
 function dateTimeText(t: Scalar | undefined): number {
-  const p = typeof t === 'string' ? parseDateTimeText(t.trim()) : null
+  const p = typeof t === 'string' ? parseDateTimeText(t.trim(), userRegion()) : null
   if (!p) throw ERR.VALUE
   return p.value
 }

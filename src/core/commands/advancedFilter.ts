@@ -10,6 +10,7 @@ import type { Workbook } from '../model/workbook'
 import { assertWholeArrays } from './arrays'
 import { collapsedLines } from '../model/outline'
 import { applyAutoFilter } from './filter'
+import { userRegion } from '../locale/region'
 import { parseInput } from './input'
 import { clearRange, type CmdOpts } from './index'
 
@@ -48,7 +49,8 @@ export function criterionTest(c: CellValue): Test | null {
   const op = m?.[1]
   const text = m ? m[2] : c
   if (op && text === '') return op === '=' ? (v) => v === null : op === '<>' ? (v) => v !== null && v !== '' : () => false
-  const operand = parseInput(text).formula === undefined ? parseInput(text).value : text
+  const parsed = parseInput(text, undefined, userRegion())
+  const operand = parsed.formula === undefined ? parsed.value : text
   if (operand === null) return () => false
   if (typeof operand !== 'string') {
     if (!op || op === '=') return criterionTest(operand)

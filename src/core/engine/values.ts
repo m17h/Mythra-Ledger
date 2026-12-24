@@ -6,10 +6,11 @@
  *   RefValue = one or more rectangular areas on sheets (references)
  *   LambdaValue = a LAMBDA closure (or a built-in function used as a value)
  *
- * Coercion and comparison follow Excel's rules (en-US).
+ * Coercion and comparison follow Excel's rules; text is read and written in the user's region.
  */
 import { errorText, isError, type CellValue, type ErrorCode, type ErrorValue } from '../model/types'
 import { parseInput } from '../commands/input'
+import { US, userRegion, type Region } from '../locale/region'
 import type { Node } from './parser'
 
 export type Scalar = CellValue
@@ -217,7 +218,7 @@ export function isMissing(v: unknown): v is Missing {
 
 /**
  * Convert a number to text the way Excel does in concatenation / text functions:
- * up to 15 significant digits, scientific notation for very large/small values.
+ * up to 15 significant digits, scientific notation for very large/small values. In the invariant form.
  */
 export function numberToText(n: number): string {
   if (n === 0) return '0'
@@ -242,19 +243,25 @@ function stripZeros(s: string): string {
   return s
 }
 
+/** The same with the decimal sign of the user's region, as formulas show it. */
+export function numberText(n: number, r: Region = userRegion()): string {
+  const s = numberToText(n)
+  return r.decimal === '.' ? s : s.replace('.', r.decimal)
+}
+
 /** Parse text as a number like VALUE() does (numbers, %, currency, dates, times). */
-export function parseNumber(text: string): number | null {
+export function parseNumber(text: string, r: Region = userRegion()): number | null {
   const t = text.trim()
   if (t === '') return null
   // fast path for plain numbers
   const plain = /^[+-]?(\d+\.?\d*|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(t)
-  if (plain) {
+  if (plain && (r.decimal === '.' || !t.includes('.'))) {
     const n = parseFloat(t)
     // Out of the range of a number: text (Excel has no smaller numbers than 2.2E-308 either).
     if (plain[2] !== undefined && (Math.abs(+plain[2]) > 308 || (n !== 0 && Math.abs(n) < 2.2e-308))) return null
     return Math.abs(n) < 1e308 ? n : null
   }
-  const p = parseInput(t)
+  const p = parseInput(t, undefined, r)
   if (p.formula !== undefined) return null
   return typeof p.value === 'number' ? p.value : null
 }
@@ -291,7 +298,7 @@ export function toText(v: Scalar): string | ErrorValue {
     case 'string':
       return v
     case 'number':
-      return numberToText(v)
+      return numberText(v)
     case 'boolean':
       return v ? 'TRUE' : 'FALSE'
     default:

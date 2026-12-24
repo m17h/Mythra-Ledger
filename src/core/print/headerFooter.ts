@@ -5,6 +5,10 @@
  *   &"Font,Style"   &nn font size   &KRRGGBB colour   &P+n / &P-n page offset   &G picture (ignored)
  * Text before any section code belongs to the centre section.
  */
+import { formatNumber } from '../format'
+import { region, US } from '../locale/region'
+import { dateToSerial } from '../model/dates'
+
 export type Section = 'left' | 'center' | 'right'
 export interface HfRun { text: string; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; size?: number; font?: string; color?: string; vertAlign?: 'superscript' | 'subscript' }
 export type HfSections = Record<Section, HfRun[]>
@@ -54,8 +58,9 @@ export function joinSections(s: Partial<Record<Section, string>>): string {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
-const defaultDate = (d: Date) => d.toLocaleDateString()
-const defaultTime = (d: Date) => `${d.getHours() % 12 || 12}:${pad(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`
+const serial = (d: Date) => dateToSerial(d.getFullYear(), d.getMonth() + 1, d.getDate()) + (d.getHours() * 60 + d.getMinutes()) / 1440
+const defaultDate = (d: Date) => formatNumber(serial(d), 'm/d/yyyy').text
+const defaultTime = (d: Date) => (region() === US ? `${d.getHours() % 12 || 12}:${pad(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}` : formatNumber(serial(d), region().longTime.replace(':ss', '')).text)
 
 /** Expand one raw section into formatted runs. */
 export function formatSection(raw: string, ctx: HfContext): HfRun[] {

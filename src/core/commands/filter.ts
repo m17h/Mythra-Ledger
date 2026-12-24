@@ -8,6 +8,7 @@ import type { ChangeOrigin, Workbook } from '../model/workbook'
 import { collapsedLines } from '../model/outline'
 import { findTable, sheetFilters, tableAutoFilter, toTableFilter } from '../model/tables'
 import { formatCellValue } from '../format'
+import { region, US, type Region } from '../locale/region'
 import { clearAdvancedFilter } from './advancedFilter'
 import { columnNumbers, filterChoices, hasCriterion, iconMatches, inDateGroup, isDateCell, LookReader, refreshDynamic, sameColor, testDynamic, type FilterChoices } from './filterCriteria'
 import { assertPermitted, assertUnprotected, protectionOf } from '../model/protection'
@@ -15,10 +16,11 @@ import { assertPermitted, assertUnprotected, protectionOf } from '../model/prote
 export * from './filterCriteria'
 export type { ColumnFilter } from '../model/types'
 
-export function displayText(wb: Workbook, sheet: Sheet, row: number, col: number): string {
+/** The text of a cell as filters and files name it: in the invariant form, whatever the region shows. */
+export function displayText(wb: Workbook, sheet: Sheet, row: number, col: number, r: Region = US): string {
   const c = sheet.getCell(row, col)
   if (!c || c.value === null) return ''
-  return formatCellValue(c.value, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat).text
+  return formatCellValue(c.value, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat, r).text
 }
 
 function num(v: CellValue): number | null {
@@ -87,6 +89,8 @@ export function computeFilteredRows(wb: Workbook, sheet: Sheet, given: AutoFilte
       const col = +k
       const value = sheet.getValue(r, col)
       const text = needText.has(k) ? displayText(wb, sheet, r, col) : ''
+      // What a text begins with or contains is meant as it is shown.
+      const shown = text && f.custom && region() !== US ? displayText(wb, sheet, r, col, region()) : text
       let ok = true
       if (f.values || f.dateGroups?.length) {
         ok = (!!f.values && lists.get(k)!.has(text)) || (!!f.dateGroups?.length && isDateCell(wb, sheet, r, col, value) && inDateGroup(value, f.dateGroups))
@@ -96,7 +100,7 @@ export function computeFilteredRows(wb: Workbook, sheet: Sheet, given: AutoFilte
       if (ok && f.dynamic) ok = testDynamic(f.dynamic, value)
       if (ok && f.custom && f.custom.length) {
         const or = f.custom.some((c) => c.operator.startsWith('or:'))
-        const results = f.custom.map((c) => testCustom(c.operator.replace(/^or:/, ''), c.value, value, text))
+        const results = f.custom.map((c) => testCustom(c.operator.replace(/^or:/, ''), c.value, value, /with|contain/i.test(c.operator) ? shown : text))
         ok = or ? results.some(Boolean) : results.every(Boolean)
       }
       if (ok && f.top10) {

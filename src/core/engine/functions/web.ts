@@ -8,6 +8,7 @@
 import { pictureValue, type ErrorValue } from '../../model/types'
 import { MAX_ANSWER, onlineKey, webAddress, type OnlineAnswer } from '../../online'
 import type { Ctx } from '../evaluator'
+import { US } from '../../locale/region'
 import { errorFromCode, parseNumber } from '../values'
 import { tryParse } from '../parser'
 import { define, type FnSpec } from './registry'
@@ -132,7 +133,7 @@ function xmlValue(s: string): Scalar {
   const t = s.trim()
   if (t === '') return ERR.VALUE
   if (/^(true|false)$/i.test(t)) return t.length === 4
-  return parseNumber(t) ?? t
+  return parseNumber(t, US) ?? t
 }
 
 define('Web', [

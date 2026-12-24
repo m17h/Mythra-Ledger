@@ -17,6 +17,9 @@ import { applyAutoFilter, detectFilterRange } from '../filter/logic'
 import { checkValidation, listValues, validationAt } from '../grid/validation'
 import { selectionStats } from '../statusbar/selectionStats'
 import { formatCellValue } from '@core/format'
+import { invariantInput } from '@core/locale/formulaText'
+import { region } from '@core/locale/region'
+import { numberText } from '@core/engine/values'
 import { runsToHtml, styleToCss, toHTML, toTSV, type HtmlCell } from '../clipboard/format'
 import { runsOf } from '@core/model/richText'
 import { resolveChartData } from '@core/charts/data'
@@ -181,15 +184,17 @@ export function textToColumnsOp({ wb, sheet, sheetId, selection }: OpContext): O
   const texts: string[] = []
   for (let row = used.start.row; row <= used.end.row; row++) {
     const v = sheet.getValue(row, used.start.col)
-    texts.push(typeof v === 'string' ? v : v === null ? '' : String(v))
+    texts.push(typeof v === 'string' ? v : v === null ? '' : typeof v === 'number' ? numberText(v, region()) : String(v))
   }
   const sample = texts.join('\n')
-  const delim = sample.includes('\t') ? '\t' : sample.includes(',') ? ',' : sample.includes(';') ? ';' : sample.includes('|') ? '|' : ' '
+  // A comma between digits is a decimal sign in such a region.
+  const comma = region().decimal === ',' ? /,(?!\d)/.test(sample) : sample.includes(',')
+  const delim = sample.includes('\t') ? '\t' : region().list === ';' && sample.includes(';') ? ';' : comma ? ',' : sample.includes(';') ? ';' : sample.includes('|') ? '|' : ' '
   wb.transact('Text to Columns', () => {
     texts.forEach((t, i) => {
       if (!t) return
       const parts = t.split(delim).map((s) => s.trim())
-      parts.forEach((p, j) => cmd.setCellInput(wb, sheetId, used.start.row + i, used.start.col + j, p))
+      parts.forEach((p, j) => cmd.setCellInput(wb, sheetId, used.start.row + i, used.start.col + j, invariantInput(p)))
     })
   })
   return {}

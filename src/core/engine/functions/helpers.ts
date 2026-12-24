@@ -6,6 +6,7 @@ import { errorText, type ErrorValue } from '../../model/types'
 import type { Ctx } from '../evaluator'
 import type { CritKey } from '../rangecache'
 import { quoteSheetName } from '../../model/address'
+import { onRegionChange } from '../../locale/region'
 import {
   ERR,
   isErr,
@@ -278,6 +279,8 @@ export function compileCriteria(crit: Scalar): Predicate {
   critCache.set(crit, p)
   return p
 }
+
+onRegionChange(() => critCache.clear())
 
 function numericTextEq(v: string, n: number): boolean {
   const x = parseNumber(v)

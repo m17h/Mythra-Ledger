@@ -8,9 +8,13 @@
  * _x spacing, *x fill, up to 4 sections, [conditions], [colors] / [ColorN],
  * [$€-407] currency / locale tags, and dates/times (y m d h s, AM/PM, A/P,
  * [h]:mm:ss elapsed, .000 sub-seconds, month/minute disambiguation).
+ *
+ * Format codes are invariant; the separators, the built-in short date and the names of months and days come from the
+ * region the texts are shown in (`locale/region.ts`), names also from a language in the code ([$-407]).
  */
 import { pictureText, type CellValue } from '../model/types'
 import { serialToParts } from '../model/dates'
+import { namesOfCode, region, US, type DateNames, type Region } from '../locale/region'
 
 export interface FormattedValue {
   text: string
@@ -85,9 +89,6 @@ const PALETTE = [
   '#003366', '#339966', '#003300', '#333300', '#993300', '#993366', '#333399', '#333333'
 ]
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-
 // ---------------------------------------------------------------------------
 // General
 // ---------------------------------------------------------------------------
@@ -111,7 +112,12 @@ function expForm(v: number, digits: number): string {
 }
 
 /** Excel's "General" number rendering for a standard-width cell (max ~11 characters). */
-export function formatGeneral(v: number): string {
+export function formatGeneral(v: number, r: Region = region()): string {
+  const s = general(v)
+  return r.decimal === '.' ? s : s.replace('.', r.decimal)
+}
+
+function general(v: number): string {
   if (v === 0) return '0'
   if (!isFinite(v)) return '#NUM!'
   const a = Math.abs(v)
@@ -150,7 +156,8 @@ export function formatGeneral(v: number): string {
 // ---------------------------------------------------------------------------
 
 type Tok =
-  | { t: 'lit'; s: string }
+  /** `sep`: a colon outside quotes, the separator of a time. */
+  | { t: 'lit'; s: string; sep?: true }
   | { t: 'space'; s: string }
   | { t: 'fill'; s: string }
   | { t: 'digit'; s: '0' | '#' | '?' }
@@ -184,6 +191,8 @@ interface Section {
   exp: boolean
   fraction: boolean
   hasAmPm: boolean
+  /** Months and days in the language the code names. */
+  names?: DateNames
 }
 
 interface Compiled {
@@ -193,10 +202,11 @@ interface Compiled {
 
 const cache = new Map<string, Compiled>()
 
-function tokenizeSection(src: string): { toks: Tok[]; color?: string; cond?: Cond } {
+function tokenizeSection(src: string): { toks: Tok[]; color?: string; cond?: Cond; names?: DateNames } {
   const toks: Tok[] = []
   let color: string | undefined
   let cond: Cond | undefined
+  let names: DateNames | undefined
   let i = 0
   const n = src.length
   while (i < n) {
@@ -246,6 +256,7 @@ function tokenizeSection(src: string): { toks: Tok[]; color?: string; cond?: Con
         const dash = inner.indexOf('-')
         const sym = dash >= 0 ? inner.slice(1, dash) : inner.slice(1)
         if (sym) toks.push({ t: 'lit', s: sym })
+        if (dash >= 0) names = namesOfCode(inner.slice(dash + 1)) ?? names
       }
       // other bracket codes (e.g. [DBNum1]) are ignored
       i = j + 1
@@ -324,10 +335,10 @@ function tokenizeSection(src: string): { toks: Tok[]; color?: string; cond?: Con
       i = j
       continue
     }
-    toks.push({ t: 'lit', s: ch })
+    toks.push(ch === ':' ? { t: 'lit', s: ch, sep: true } : { t: 'lit', s: ch })
     i++
   }
-  return { toks, color, cond }
+  return { toks, color, cond, names }
 }
 
 function lastDateTok(toks: Tok[]): { s: string } | undefined {
@@ -367,7 +378,7 @@ function splitSections(fmt: string): string[] {
 }
 
 function compileSection(src: string): Section {
-  const { toks, color, cond } = tokenizeSection(src)
+  const { toks, color, cond, names } = tokenizeSection(src)
   // disambiguate m (month) vs m (minute)
   for (let k = 0; k < toks.length; k++) {
     const t = toks[k]
@@ -454,21 +465,31 @@ function compileSection(src: string): Section {
     grouping,
     exp,
     fraction,
-    hasAmPm: toks.some((t) => t.t === 'ampm')
+    hasAmPm: toks.some((t) => t.t === 'ampm'),
+    names
   }
 }
 
-function compile(fmt: string): Compiled {
-  let c = cache.get(fmt)
+/** The codes that stand for a setting of the system: long date and time, and the built-in dates (ids 14 and 22). */
+function systemCode(fmt: string, r: Region): string {
+  if (fmt.includes('[$-')) {
+    if (/\[\$-(F800|x-sysdate)\]/i.test(fmt)) return r.longDate
+    if (/\[\$-(F400|x-systime)\]/i.test(fmt)) return r.longTime
+  }
+  if (r === US) return fmt
+  if (fmt === 'm/d/yyyy') return r.shortDate
+  if (fmt === 'm/d/yyyy h:mm') return `${r.shortDate} ${r.longTime.startsWith('hh') ? 'hh' : 'h'}:mm`
+  return fmt
+}
+
+function compile(fmt: string, r: Region = US): Compiled {
+  const code = systemCode(fmt, r)
+  let c = cache.get(code)
   if (c) return c
-  let f = fmt
-  // system long date / time locale codes
-  if (/\[\$-F800\]/i.test(f)) f = 'dddd, mmmm d, yyyy'
-  else if (/\[\$-F400\]/i.test(f)) f = 'h:mm:ss AM/PM'
-  const sections = splitSections(f).slice(0, 4).map(compileSection)
+  const sections = splitSections(code).slice(0, 4).map(compileSection)
   c = { sections, hasConditions: sections.some((s) => s.cond) }
   if (cache.size > 2000) cache.clear()
-  cache.set(fmt, c)
+  cache.set(code, c)
   return c
 }
 
@@ -533,7 +554,7 @@ function decimalParts(v: number, frac: number): { int: string; frac: string } {
 }
 
 /** Fill integer placeholders (right-aligned) with digits. */
-function renderIntegerPlaceholders(toks: Tok[], digits: string, grouping: boolean): string[] {
+function renderIntegerPlaceholders(toks: Tok[], digits: string, grouping: boolean, sep = ','): string[] {
   // returns per-token output strings
   const idx: number[] = []
   toks.forEach((t, k) => t.t === 'digit' && idx.push(k))
@@ -548,7 +569,7 @@ function renderIntegerPlaceholders(toks: Tok[], digits: string, grouping: boolea
     if (i < len) ch = digits[len - 1 - i]
     else ch = ph === '0' ? '0' : ph === '?' ? ' ' : ''
     let s = ch
-    if (grouping && i > 0 && i % 3 === 0 && ch !== '' && ch !== ' ') s = ch + ','
+    if (grouping && i > 0 && i % 3 === 0 && ch !== '' && ch !== ' ') s = ch + sep
     if (j === 0 && len > P) {
       // overflow digits go before the leftmost placeholder
       const extra = digits.slice(0, len - P)
@@ -557,7 +578,7 @@ function renderIntegerPlaceholders(toks: Tok[], digits: string, grouping: boolea
         for (let q = 0; q < extra.length; q++) {
           const pos = len - 1 - q
           e += extra[q]
-          if (pos > 0 && pos % 3 === 0) e += ','
+          if (pos > 0 && pos % 3 === 0) e += sep
         }
         s = e + s
       } else s = extra + s
@@ -672,7 +693,7 @@ function padRightPlaceholders(phs: Tok[], s: string): string {
   return out
 }
 
-function renderNumber(sec: Section, value: number, fill: { char: string; index: number; zero?: boolean }): string {
+function renderNumber(sec: Section, value: number, fill: { char: string; index: number; zero?: boolean }, r: Region): string {
   let v = Math.abs(value)
   v *= Math.pow(100, sec.percent)
   if (sec.scale) v /= Math.pow(1000, sec.scale)
@@ -709,7 +730,7 @@ function renderNumber(sec: Section, value: number, fill: { char: string; index: 
   const parts = decimalParts(v, fracCount)
   fill.zero = !/[1-9]/.test(parts.int + parts.frac)
   const intToks = toks.slice(0, intEnd)
-  const intOut = renderIntegerPlaceholders(intToks, parts.int, sec.grouping)
+  const intOut = renderIntegerPlaceholders(intToks, parts.int, sec.grouping, r.thousands)
   // fraction digits with trailing-zero handling
   const fracOut: string[] = fracToks.map((t) => (t.t === 'lit' || t.t === 'space' ? t.s : ''))
   const fIdx: number[] = []
@@ -735,12 +756,12 @@ function renderNumber(sec: Section, value: number, fill: { char: string; index: 
       continue
     }
     if (t.t === 'percent') emit('%')
-    else if (t.t === 'general') emit(formatGeneral(v))
+    else if (t.t === 'general') emit(formatGeneral(v, r))
     else emit(intOut[k])
   }
   if (pointAt >= 0) {
     if (!intToks.some((t) => t.t === 'digit')) emit(parts.int)
-    emit('.')
+    emit(r.decimal)
     for (let k = 0; k < fracToks.length; k++) {
       const t = fracToks[k]
       if (t.t === 'percent') emit('%')
@@ -778,7 +799,7 @@ function renderNumber(sec: Section, value: number, fill: { char: string; index: 
 // Date rendering
 // ---------------------------------------------------------------------------
 
-function renderDate(sec: Section, serial: number, fill: { char: string; index: number } | null): string {
+function renderDate(sec: Section, serial: number, fill: { char: string; index: number } | null, r: Region): string {
   if (serial < 0 || serial > 2958465.99999999) return '#'.repeat(11)
   const sub = sec.toks.find((t) => t.t === 'subsec') as { n: number } | undefined
   const digits = sub ? sub.n : 0
@@ -796,9 +817,12 @@ function renderDate(sec: Section, serial: number, fill: { char: string; index: n
   let out = ''
   const pad2 = (n: number) => (n < 10 ? '0' + n : String(n))
   const h12 = sec.hasAmPm
+  const names = sec.names ?? r
   for (const t of sec.toks) {
     switch (t.t) {
       case 'lit':
+        out += t.sep ? r.timeSep : t.s
+        break
       case 'space':
         out += t.s
         break
@@ -821,9 +845,9 @@ function renderDate(sec: Section, serial: number, fill: { char: string; index: n
           case 'm':
             if (s.length === 1) out += String(p.month)
             else if (s.length === 2) out += pad2(p.month)
-            else if (s.length === 3) out += MONTHS[p.month - 1].slice(0, 3)
-            else if (s.length === 5) out += MONTHS[p.month - 1][0]
-            else out += MONTHS[p.month - 1]
+            else if (s.length === 3) out += names.monthsShort[p.month - 1]
+            else if (s.length === 5) out += names.months[p.month - 1][0]
+            else out += names.months[p.month - 1]
             break
           case 'n':
             out += s.length === 1 ? String(p.minute) : pad2(p.minute)
@@ -831,8 +855,8 @@ function renderDate(sec: Section, serial: number, fill: { char: string; index: n
           case 'd':
             if (s.length === 1) out += String(p.day)
             else if (s.length === 2) out += pad2(p.day)
-            else if (s.length === 3) out += DAYS[(Math.floor(rounded) + 6) % 7].slice(0, 3)
-            else out += DAYS[(Math.floor(rounded) + 6) % 7]
+            else if (s.length === 3) out += names.daysShort[(Math.floor(rounded) + 6) % 7]
+            else out += names.days[(Math.floor(rounded) + 6) % 7]
             break
           case 'h': {
             let h = p.hour
@@ -855,7 +879,7 @@ function renderDate(sec: Section, serial: number, fill: { char: string; index: n
       }
       case 'subsec': {
         const f = t.n >= 3 ? String(p.ms).padStart(3, '0').padEnd(t.n, '0') : String(Math.min(Math.pow(10, t.n) - 1, Math.round(p.ms / Math.pow(10, 3 - t.n)))).padStart(t.n, '0')
-        out += '.' + f
+        out += r.decimal + f
         break
       }
       case 'ampm': {
@@ -872,7 +896,7 @@ function renderDate(sec: Section, serial: number, fill: { char: string; index: n
         out += '.'
         break
       case 'slash':
-        out += '/'
+        out += r.dateSep
         break
       case 'comma':
         out += ','
@@ -935,8 +959,8 @@ function pickNumberSection(c: Compiled, v: number): { sec: Section; abs: boolean
  * Format a number with a format code. Returns text plus optional color / fill.
  * `value` must be a finite number.
  */
-export function formatNumber(value: number, fmt: string): { text: string; color?: string; fill?: { char: string; index: number } } {
-  const c = compile(fmt)
+export function formatNumber(value: number, fmt: string, r: Region = region()): { text: string; color?: string; fill?: { char: string; index: number } } {
+  const c = compile(fmt, r)
   const pick = pickNumberSection(c, value)
   if (!pick) return { text: '#'.repeat(11) }
   const { sec, abs } = pick
@@ -946,7 +970,7 @@ export function formatNumber(value: number, fmt: string): { text: string; color?
     case 'general': {
       const parts: string[] = []
       for (const t of sec.toks) {
-        if (t.t === 'general') parts.push(formatGeneral(abs ? Math.abs(value) : value))
+        if (t.t === 'general') parts.push(formatGeneral(abs ? Math.abs(value) : value, r))
         else if (t.t === 'lit' || t.t === 'space') parts.push(t.s)
         else if (t.t === 'fill') {
           fill.char = t.s
@@ -957,18 +981,18 @@ export function formatNumber(value: number, fmt: string): { text: string; color?
       break
     }
     case 'date':
-      text = renderDate(sec, value, fill)
+      text = renderDate(sec, value, fill, r)
       break
     case 'text':
       // a pure text section applied to a number shows the number in General
-      text = sec.toks.map((t) => (t.t === 'text' ? formatGeneral(value) : t.t === 'lit' || t.t === 'space' ? t.s : '')).join('')
+      text = sec.toks.map((t) => (t.t === 'text' ? formatGeneral(value, r) : t.t === 'lit' || t.t === 'space' ? t.s : '')).join('')
       break
     case 'literal':
       text = sec.toks.map((t) => (t.t === 'lit' || t.t === 'space' ? t.s : t.t === 'percent' ? '%' : '')).join('')
       if (!abs && value < 0 && c.sections.length === 1 && text) text = '-' + text
       break
     default: {
-      text = renderNumber(sec, value, fill)
+      text = renderNumber(sec, value, fill, r)
       const negative = value < 0 && !abs
       if (negative && !fill.zero) {
         // Excel puts the minus sign in front of everything (e.g. -$5.00); what rounds to 0 has none
@@ -1016,17 +1040,17 @@ export function isTimeFormat(fmt: string | undefined): boolean {
 }
 
 /** Text rendering used by TEXT(value, format_text). Strings that look numeric are formatted as numbers. */
-export function formatValue(value: CellValue, fmt: string): string {
+export function formatValue(value: CellValue, fmt: string, r: Region = region()): string {
   if (value === null) value = 0
   if (typeof value === 'boolean') return formatText(value ? 'TRUE' : 'FALSE', fmt).text
   if (typeof value === 'object') return value.picture ? pictureText(value.picture) : value.code
   if (typeof value === 'string') return formatText(value, fmt).text
-  if (!fmt || /^general$/i.test(fmt)) return formatGeneral(value)
-  return formatNumber(value, fmt).text
+  if (!fmt || /^general$/i.test(fmt)) return formatGeneral(value, r)
+  return formatNumber(value, fmt, r).text
 }
 
 /** Render a cell value for display with its number format. */
-export function formatCellValue(value: CellValue, numberFormat?: string): FormattedValue {
+export function formatCellValue(value: CellValue, numberFormat?: string, region_: Region = region()): FormattedValue {
   if (value === null) return { text: '', align: 'left' }
   if (typeof value === 'boolean') return { text: value ? 'TRUE' : 'FALSE', align: 'center' }
   if (typeof value === 'object') return { text: value.picture ? pictureText(value.picture) : value.code, align: 'center' }
@@ -1037,8 +1061,8 @@ export function formatCellValue(value: CellValue, numberFormat?: string): Format
     return { text: r.text, color: r.color, fill: r.fill, align: 'left' }
   }
   if (!isFinite(value)) return { text: '#NUM!', align: 'center' }
-  if (!fmt) return { text: formatGeneral(value), align: 'right' }
-  const r = formatNumber(value, fmt)
+  if (!fmt) return { text: formatGeneral(value, region_), align: 'right' }
+  const r = formatNumber(value, fmt, region_)
   return { text: r.text, color: r.color, fill: r.fill, align: 'right' }
 }
 
