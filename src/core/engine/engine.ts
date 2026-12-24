@@ -1359,8 +1359,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       }
       ss.ranges.withEndpoint(rows, gone, (g) => g.deps.forEach((x) => x instanceof FNode && cand.add(x)))
       // ranges running to the sheet end are registered on fixed numbers: their readers whose own
-      // references hold a line the insert pushed off the end are re-anchored too
-      if (step.insert) {
+      // references hold a line that went (pushed off the end by an insert, or deleted: the first
+      // one of A1:A1048576) are re-anchored too
+      {
         const holds = (x: unknown): void => {
           if (!(x instanceof FNode) || x.ss !== ss || x.ids === null || cand.has(x)) return
           for (let i = rows ? 0 : 1; i < x.ids.length; i += 2) {
@@ -1591,13 +1592,13 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       if (sig !== this.sheetSig.get(id)) {
         this.sheetSig.set(id, sig)
         this.buildTables()
-        for (const n of [...this.tableUsers]) seeds.add(this.recollect(n))
+        for (const n of [...this.tableUsers]) seeds.add(this.recollect(n, rects))
         for (const n of this.spillers) if (n.ss === st) seeds.add(n)
       }
     }
     if (cs.names) {
       this.buildNames()
-      for (const n of [...this.nameUsers]) seeds.add(this.recollect(n))
+      for (const n of [...this.nameUsers]) seeds.add(this.recollect(n, rects))
     }
     // other edits in the same step: their keys may be in pre- or post-step coordinates
     const d = band.count
@@ -1624,8 +1625,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
    * the overwritten destination (not marked as cell edits); re-anchor every such formula whose text
    * changed. The moved and overwritten cells themselves are in cs.cells. False: rebuild instead.
    */
-  private moveCandidates(cs: ChangeSet, seeds: Set<FNode>): boolean {
-    const rects: Rect[] = []
+  private moveCandidates(cs: ChangeSet, seeds: Set<FNode>, rects: Rect[]): boolean {
     for (const c of cs.structural) {
       if (c.kind !== 'moveRange') return false
       const rows = Math.abs(c.from.end.row - c.from.start.row)
@@ -2967,13 +2967,16 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   }
 
   /** Drop and re-collect a node's precedents (names / tables changed). Returns the node to seed. */
-  private recollect(n: FNode): FNode {
+  private recollect(n: FNode, rects: Rect[]): FNode {
     if (n.removed || n.parked || n.key < 0) return n
     const cell = n.ss.sheet.cells.get(n.key)
     if (!cell || cell.formula === undefined) return n
     const ss = n.ss
     const row = n.row
     const col = n.col
+    // Its spill goes with it and may not come back: whoever reads those cells is calculated again.
+    const box = n.spill ?? n.cycSpill
+    if (box) rects.push({ ss, r1: row, c1: col, r2: box.r2, c2: box.c2 })
     this.removeNode(n)
     return this.createNode(ss, row, col, cell)
   }
@@ -3356,12 +3359,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       return
     }
     const seeds = new Set<FNode>()
+    const rects: Rect[] = []
     const moves = cs.structural.length > 0 && cs.structural.every((c) => c.kind === 'moveRange')
-    if (cs.sheetList || cs.names || (cs.structural.length && !(moves && this.moveCandidates(cs, seeds)))) {
+    if (cs.sheetList || cs.names || (cs.structural.length && !(moves && this.moveCandidates(cs, seeds, rects)))) {
       this.rebuildNow()
       return
     }
-    const rects: Rect[] = []
     for (const id of cs.sheetProps) {
       const ss = this.states.get(id)
       if (!ss) {
@@ -3379,7 +3382,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           // tables changed: only formulas that name a table (or a name that may now be one) can change
           this.sheetSig.set(id, sig)
           this.buildTables()
-          for (const n of new Set([...this.tableUsers, ...this.nameUsers])) seeds.add(this.recollect(n))
+          for (const n of new Set([...this.tableUsers, ...this.nameUsers])) seeds.add(this.recollect(n, rects))
           for (const n of ss.nodes.values()) if (n.spill || n.blockedArea) seeds.add(n)
         } else {
           this.rebuildNow()
@@ -4936,7 +4939,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       if (formula !== undefined && !member && old.srcText === formula && sameRange(old.arrayRange, cell!.arrayRange)) {
         // e.g. style-only edit; value preserved by the model. A rollback restores the cell data
         // without its value (the engine never saw the edit it undoes): calculate it again.
-        if (this.rollingBack) seeds.add(old)
+        // So does a cut over a formula of the same text (cells moved by one onto their like).
+        if (this.rollingBack || cell!.value === null) seeds.add(old)
         return
       }
       // (cycSpill: the formulas zeroed on a cycle through where it would spill are free now)
@@ -5770,6 +5774,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const anchor = (n.anchorObj ??= { row: ar, col: ac })
     anchor.row = ar
     anchor.col = ac
+    // Cells it had before that the change emptied (an edit of their style writes them without a value).
+    // A volatile formula calculated first may have made their readers read them empty: once more, then.
+    let refilled: Rect | null = null
+    const covered = (r: number, c: number): boolean => old !== null && this.volatile.size > 0 && r <= old.r2 && c <= old.c2
     const cols = m.cols
     for (let r = ar; r <= r2; r++) {
       for (let c = ac; c <= c2; c++) {
@@ -5786,10 +5794,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         const k = r * MAX_COLS + c
         const x = cells.get(k)
         if (x === undefined) {
+          if (covered(r, c)) refilled = around(refilled, ss, r, c)
           cells.set(k, { value: val, spillParent: anchor })
           ss.added(r, c)
           if (this.vc) this.noteValue(ss, k)
         } else {
+          if (x.spillParent === undefined && covered(r, c)) refilled = around(refilled, ss, r, c)
           if (!sameValue(x.value, val) || x.spillParent === undefined) {
             if (this.vc) this.noteValue(ss, k)
             cells.noteWrite(k)
@@ -5808,6 +5818,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     // dependents of newly covered cells were not ordered after this node: recalc them in a late round
     const prevR2 = old ? old.r2 : ar
     const prevC2 = old ? old.c2 : ac
+    if (refilled) this.lateRects.push(refilled)
     if (r2 > prevR2) this.lateRects.push({ ss, r1: prevR2 + 1, c1: ac, r2, c2 })
     if (c2 > prevC2) this.lateRects.push({ ss, r1: ar, c1: prevC2 + 1, r2: Math.min(r2, prevR2), c2 })
   }
@@ -5893,6 +5904,11 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const anchor = (n.anchorObj ??= { row: ar, col: ac })
     anchor.row = ar
     anchor.col = ac
+    const old = n.spill
+    // Cells it had before that the change emptied (an edit of their style writes them without a value).
+    // A volatile formula calculated first may have made their readers read them empty: once more, then.
+    let refilled: Rect | null = null
+    const covered = (r: number, c: number): boolean => old !== null && this.volatile.size > 0 && r <= old.r2 && c <= old.c2
     for (let r = r1; r <= r2; r++) {
       for (let c = c1; c <= c2; c++) {
         const i = r - r1
@@ -5912,6 +5928,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         const k = r * MAX_COLS + c
         const x = cells.get(k)
         if (x === undefined) {
+          if (covered(r, c)) refilled = around(refilled, ss, r, c)
           cells.set(k, { value: val, spillParent: anchor })
           ss.added(r, c)
           if (this.vc) this.noteValue(ss, k)
@@ -5919,6 +5936,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           // a formula of its own in the box that is no longer a member of this array (written over
           // one member, seed 134): it keeps its own value, as a rebuild computes it
           if (x.formula !== undefined && !sameArrayRange(x.arrayRange, rg)) continue
+          if ((x.formula === undefined ? x.spillParent === undefined : x.value === null) && covered(r, c)) refilled = around(refilled, ss, r, c)
           if (!sameValue(x.value, val) || x.spillParent === undefined) {
             if (this.vc) this.noteValue(ss, k)
             cells.noteWrite(k)
@@ -5929,7 +5947,6 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         ss.spillOwner.set(ss.pk(r, c), n)
       }
     }
-    const old = n.spill
     if (r1 === ar && c1 === ac) n.spill = { r2, c2 }
     this.spillers.add(n)
     // group members reading the array's cells (anchor included) are not graph dependents: mark them
@@ -5941,10 +5958,15 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     // value (long diff tier seeds 102704, 104901: incremental state != rebuild).
     const prevR2 = old ? old.r2 : ar
     const prevC2 = old ? old.c2 : ac
+    if (refilled) this.lateRects.push(refilled)
     if (r2 > prevR2) this.lateRects.push({ ss, r1: prevR2 + 1, c1, r2, c2 })
     if (c2 > prevC2) this.lateRects.push({ ss, r1, c1: prevC2 + 1, r2: Math.min(r2, prevR2), c2 })
   }
 }
+
+/** `b` grown to hold a cell. */
+const around = (b: Rect | null, ss: SheetState, r: number, c: number): Rect =>
+  b ? { ss, r1: Math.min(b.r1, r), c1: Math.min(b.c1, c), r2: Math.max(b.r2, r), c2: Math.max(b.c2, c) } : { ss, r1: r, c1: c, r2: r, c2: c }
 
 /** Same array box (either corner order). */
 function sameArrayRange(a: RangeAddress | undefined, b: RangeAddress): boolean {
