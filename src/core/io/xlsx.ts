@@ -145,6 +145,11 @@ const ruleFormulaFromFile = (f: string) => keepEq(f, fromFileFormula)
 const ranges = (s: string) => s.split(/\s+/).map(parseRange).filter((r): r is NonNullable<typeof r> => !!r)
 const stopFromExcel = (s: Xml) => `${s.type}${s.value === undefined ? '' : ':' + s.value}`
 const stopToExcel = (s: string) => { const [type, value] = s.split(':'); return { type, ...(value === undefined ? {} : { value: Number(value) }) } }
+/** ExcelJS leaves out which text a rule looks for: the rule's formula has it too. A formula with a cell in its place stays one. */
+function textRule(r: Xml, operator: Extract<ConditionalFormatRule, { type: 'containsText' }>['operator'], style: CellStyle): ConditionalFormatRule {
+  const formula = r.formulae?.[0] === undefined ? undefined : String(r.formulae[0]), text = r.text ?? (formula === undefined ? '' : /"((?:[^"]|"")*)"/.exec(formula)?.[1].replace(/""/g, '"'))
+  return text === undefined ? { type: 'expression', formula: ruleFormulaFromFile(formula!), style } : { type: 'containsText', operator, text, style }
+}
 function ruleFromExcel(r: Xml, base: StyleBase): ConditionalFormatRule | undefined {
   const style = fromExcelStyle(r.style, { theme: base.theme, font: NO_BASE.font })
   // A differential (CF) solid fill keeps its colour in bgColor (Excel) or fgColor (older writers):
@@ -157,10 +162,10 @@ function ruleFromExcel(r: Xml, base: StyleBase): ConditionalFormatRule | undefin
     case 'cellIs': return { type: 'cellIs', operator: r.operator, values: (r.formulae ?? []).map((v: unknown) => ruleFormulaFromFile(String(v))), style }
     case 'expression': return { type: 'expression', formula: ruleFormulaFromFile(String(r.formulae?.[0] ?? '')), style }
     case 'beginsWith': case 'endsWith': case 'notContainsText':
-      return { type: 'containsText', operator: r.type === 'notContainsText' ? 'notContains' : r.type, text: r.text ?? '', style }
+      return textRule(r, r.type === 'notContainsText' ? 'notContains' : r.type, style)
     case 'containsText':
       if (r.operator === 'containsBlanks' || r.operator === 'notContainsBlanks') return { type: 'blanks', not: r.operator === 'notContainsBlanks', style }
-      return { type: 'containsText', operator: ({ containsText: 'contains', notContains: 'notContains', beginsWith: 'beginsWith', endsWith: 'endsWith' } as Xml)[r.operator] ?? 'contains', text: r.text ?? '', style }
+      return textRule(r, ({ containsText: 'contains', notContains: 'notContains', beginsWith: 'beginsWith', endsWith: 'endsWith' } as Xml)[r.operator] ?? 'contains', style)
     case 'top10': return { type: 'top10', rank: r.rank ?? 10, percent: r.percent, bottom: r.bottom, style }
     case 'aboveAverage': return { type: 'aboveAverage', below: r.aboveAverage === false, style }
     case 'duplicateValues': case 'uniqueValues': return { type: 'duplicateValues', unique: r.type === 'uniqueValues', style }

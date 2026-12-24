@@ -28,6 +28,7 @@ import { beginHostSave } from '@core/io/save/prepare'
 import { mirrorFor, withSaveLock } from '../files/backgroundSave'
 import { onDocChange, useDoc } from '../state/doc'
 import { templateName } from '../files/fidelity'
+import { isForeign } from '../files/foreign'
 import { stripExtension, WORKBOOK } from '../../../shared/fileTypes'
 import { useUi } from '../state/ui'
 import { useSettings } from '../state/settings'
@@ -356,7 +357,7 @@ export function recordChange(cs: Parameters<Parameters<typeof onDocChange>[0]>[0
 /** Clean -> dirty with a saved workbook on disk: the journal can replay onto that file. */
 export function noteDirtyTransition(wb: Workbook, filePath: string | null): void {
   const j = journalFor(wb)
-  j.fileBase = !j.based && !recovered.has(wb) && filePath && WORKBOOK.test(filePath) ? filePath : null
+  j.fileBase = !j.based && !recovered.has(wb) && filePath && WORKBOOK.test(filePath) && !isForeign(wb) ? filePath : null
 }
 
 /** Whether the current document's journal needs a snapshot to continue (tests / status). */

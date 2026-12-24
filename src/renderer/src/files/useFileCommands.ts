@@ -9,8 +9,9 @@ import { useDoc } from '@renderer/state/doc'
 import { useUi } from '@renderer/state/ui'
 import { recoverySuggestedPath, renewRecoveryCopy, untitledName } from '@renderer/recovery/autorecover'
 import { confirmSave, copyPath, documentFacts, macroPath, nameFromTemplate, noteOpened, samePath, templateName } from './fidelity'
-import { isOpenable, stripExtension, TEMPLATE, TEXT_TABLE, workbookFormat, WORKBOOK } from '../../../shared/fileTypes'
+import { FOREIGN, isOpenable, stripExtension, TEMPLATE, TEXT_TABLE, workbookFormat, WORKBOOK } from '../../../shared/fileTypes'
 import { confirmPlain, encryptWith, isEncrypted, lockArg, setLock, unlock } from './lock'
+import { clearForeign, isForeign, markForeign, readable } from './foreign'
 import { askReadOnly, clearReadOnly, isReadOnly } from './readOnly'
 import { exportPdf } from '@renderer/print/printJob'
 import type { AppCommand } from '../../../shared/appCommands'
@@ -47,6 +48,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     }
     /** What Save As starts with: the document's own name, with the type it needs. */
     const suggestedPath = async (wb: Workbook, filePath: string | null): Promise<string | undefined> => {
+      if (filePath && (FOREIGN.test(filePath) || isForeign(wb))) return `${stripExtension(filePath)}${isForeign(wb) && WORKBOOK.test(filePath) ? ' - Copy' : ''}.${(await documentFacts(wb)).macros ? 'xlsm' : 'xlsx'}`
       if (filePath) return filePath.replace(TEXT_TABLE, '.xlsx')
       const recovered = recoverySuggestedPath(wb)
       if (recovered) return recovered
@@ -74,15 +76,17 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         performance.mark('cellar-save-start')
         if (await beforeAction.current?.() === false) return false
         const state = useDoc.getState(), wb = state.workbook, version = state.version
-        let path = workbookPath(state.filePath)
+        // A file of another format is not written over, even when it is called .xlsx.
+        let path = isForeign(wb) ? undefined : workbookPath(state.filePath)
         const readOnly = isReadOnly(wb)
         if (saveAs || !path || readOnly) {
           // A recovered workbook suggests its original location; the user confirms it in Save As.
-          path = await api.files.saveAsDialog(readOnly && state.filePath ? copyPath(state.filePath) : await suggestedPath(wb, state.filePath)) ?? undefined
+          path = await api.files.saveAsDialog(readOnly && state.filePath && !isForeign(wb) ? copyPath(state.filePath) : await suggestedPath(wb, state.filePath)) ?? undefined
           if (!path) return false
           // The document may have been replaced while the dialog was open: this save is for the
           // workbook it started on, and that one is gone. Never write the replacement here.
           if (useDoc.getState().workbook !== wb) return false
+          if (isForeign(wb) && samePath(state.filePath, path)) throw new Error('This file holds a workbook of another format, which cannot be written. Save it under another name.')
           if (readOnly && samePath(state.filePath, path)) throw new Error('This workbook was opened read-only. Save it under another name.')
         }
         // Ask before a save that would cost content of the opened file (rare: files/fidelity.ts).
@@ -108,6 +112,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
               const current = useDoc.getState()
               if (current.workbook !== wb) { status(null); return false }
               clearReadOnly(wb)
+              clearForeign(wb)
               current.markSaved(outcome.path, outcome.token)
               relocked()
               syncTitle()
@@ -135,6 +140,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         // Never mark edits made during async export/write as saved.
         if (current.workbook !== wb) return false
         clearReadOnly(wb)
+        clearForeign(wb)
         if (current.version === version) current.markSaved(savedPath)
         else if (hasHost()) current.markSaved(savedPath, token)
         else useDoc.setState({ filePath: savedPath, dirty: true })
@@ -149,8 +155,9 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       nameFromTemplate(wb, stripExtension(filename(path)))
       useDoc.getState().setWorkbook(wb, null)
     }
-    const afterOpen = (wb: Workbook, path: string) => {
-      void noteOpened(wb)
+    const afterOpen = (wb: Workbook, path: string, lost?: string[]) => {
+      if (lost) markForeign(wb)
+      void noteOpened(wb, lost)
       // A template opens as a new workbook: there is no file to write to.
       if (!TEMPLATE.test(path)) void askReadOnly(wb, filename(path)).catch(report)
     }
@@ -160,7 +167,8 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       if (!path) return
       const file = await unlock(await api.files.read(path), filename(path))
       if (!file || disposed) return
-      const { bytes, lock } = file
+      const { lock } = file, { bytes, lost } = TEXT_TABLE.test(path) ? { bytes: file.bytes } : await readable(file.bytes, filename(path))
+      if (disposed) return
       const docHost = hostFor(useDoc.getState().workbook)
       if (docHost) {
         // DocumentHost: import and calculate in the document worker; the UI gets the first screen.
@@ -174,7 +182,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         else useDoc.getState().markSaved(path)
         syncTitle()
         performance.mark('cellar-open-loaded')
-        if (!csv) afterOpen(useDoc.getState().workbook, path)
+        if (!csv) afterOpen(useDoc.getState().workbook, path, lost)
         return
       }
       if (TEXT_TABLE.test(path)) {
@@ -200,7 +208,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       if (!wb || disposed) return
       setLock(wb, lock)
       if (useDoc.getState().workbook !== wb) { if (template) startFromTemplate(wb, target); else useDoc.getState().setWorkbook(wb, target); syncTitle() }
-      afterOpen(wb, path)
+      afterOpen(wb, path, lost)
     }
     const run = async (command: AppCommand) => {
       switch (command) {

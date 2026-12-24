@@ -4,6 +4,7 @@
  */
 import type { Workbook } from '@core/model/workbook'
 import { isCfb } from '@core/io/cfb'
+import { fileKind } from '@core/io/foreign/detect'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { isDocumentLoading } from './loadingState'
@@ -58,8 +59,8 @@ export function carryLock(from: Workbook, to: Workbook): void {
 }
 
 export interface Unlocked { bytes: Uint8Array; journal: string; lock?: string }
-/** An encrypted OOXML file, or a recovery copy whose journal is encrypted. */
-const needsPassword = (bytes: Uint8Array, journal: string): boolean => journal.startsWith('~') || (isCfb(bytes) && hasPackage(bytes))
+/** An encrypted OOXML file or old workbook, or a recovery copy whose journal is encrypted. */
+const needsPassword = (bytes: Uint8Array, journal: string): boolean => journal.startsWith('~') || (isCfb(bytes) && (hasPackage(bytes) || fileKind(bytes) === 'encrypted'))
 /** "EncryptedPackage" in the directory: enough to tell it from an .xls file. */
 function hasPackage(bytes: Uint8Array): boolean {
   const name = [...'EncryptedPackage'].flatMap((c) => [c.charCodeAt(0), 0])
@@ -70,11 +71,20 @@ function hasPackage(bytes: Uint8Array): boolean {
   return false
 }
 
+/** Excel encrypts with this one when a workbook is protected but no password to open it was chosen. */
+const NO_PASSWORD = 'VelvetSweatshop'
+
 /** Asks for the password of an encrypted file until it is right. Null when the user gives up. */
 export async function unlock(bytes: Uint8Array, name: string, journal = ''): Promise<Unlocked | null> {
   if (!needsPassword(bytes, journal)) return { bytes, journal }
   const api = security()
   if (!api?.decrypt) throw new Error('This file is encrypted and cannot be opened here.')
+  if (!journal.startsWith('~')) {
+    const r = await api.decrypt(bytes, NO_PASSWORD, journal)
+    // Encrypted in name only: it opens like any file and stays without a password.
+    if ('lock' in r) { api.release?.(r.lock); return { bytes: r.bytes, journal } }
+    if (r.failure !== 'password') throw new Error(r.message)
+  }
   return new Promise((resolve, reject) => {
     useUi.getState().openDialog({
       type: 'password', title: 'Password', message: `“${name}” is protected.`,

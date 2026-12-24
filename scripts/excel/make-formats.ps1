@@ -41,6 +41,7 @@ function Dump($name, $open = $none) {
 try {
   $xl.Visible = $false; $xl.DisplayAlerts = $false; $xl.AskToUpdateLinks = $false; $xl.EnableEvents = $false
   $wb = $xl.Workbooks.Add(); while ($wb.Worksheets.Count -gt 1) { $wb.Worksheets.Item(2).Delete() }
+  $wb.RemovePersonalInformation = $true
   $d = $wb.Worksheets.Item(1); $d.Name = 'Data'
   Step 'values' {
     $rows = @(@('Date','Region','Item','Qty','Price','Total'), @(45292,'North','Apple',5,1.5), @(45330.75,'South','Pear',7,2.25), @(45371,'North','Pear',-3,2.25), @(45410,'West','Apple',9,1.5), @(45460,'South','Fig',4,4), @(45502,'West','Fig',6,1234567.891))
@@ -102,7 +103,7 @@ try {
   $wb.Close($false)
 
   Step 'protected' {
-    $p = $xl.Workbooks.Add(); while ($p.Worksheets.Count -lt 3) { [void]$p.Worksheets.Add($none, $p.Worksheets.Item($p.Worksheets.Count)) }
+    $p = $xl.Workbooks.Add(); $p.RemovePersonalInformation = $true; while ($p.Worksheets.Count -lt 3) { [void]$p.Worksheets.Add($none, $p.Worksheets.Item($p.Worksheets.Count)) }
     $s = $p.Worksheets.Item(1); $s.Name = 'Password'; $s.Range('A1:C3').Value2 = 7; $s.Range('A1').Locked = $false; $s.Range('C1').Formula = '=A1*2'; $s.Range('C1').FormulaHidden = $true
     [void]$s.Protection.AllowEditRanges.Add('Open', $s.Range('B1:B3')); [void]$s.Protection.AllowEditRanges.Add('Secret', $s.Range('C2:C3'), 'test-pass')
     $s.Protect('test-pass', $true, $true, $true, $false, $true, $false, $false, $false, $true, $false, $false, $false, $true, $true, $false)
@@ -113,7 +114,7 @@ try {
     $p.Close($false)
   }
   Step '1904 dates' {
-    $p = $xl.Workbooks.Add(); $p.Date1904 = $true; $p.Worksheets.Item(1).Range('A1').Value = [datetime]'2024-02-29'
+    $p = $xl.Workbooks.Add(); $p.RemovePersonalInformation = $true; $p.Date1904 = $true; $p.Worksheets.Item(1).Range('A1').Value = [datetime]'2024-02-29'
     Save $p 'mac.xlsx' 51; Save $p 'mac.xlsb' 50; Save $p 'mac.xls' 56; Save $p 'mac.ods' 60
     $p.Close($false)
   }

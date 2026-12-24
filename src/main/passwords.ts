@@ -4,6 +4,7 @@ import { MAX_PASSWORD } from '../core/crypto/passwords'
 import { isSealed, openJournal } from './crypto/journal'
 import { decryptPackage, DecryptError, isEncryptedFile, type DecryptFailure } from './crypto/office'
 import { spinHash } from './crypto/spin'
+import { decryptXls, isEncryptedXls } from './crypto/xls'
 import { documentLocks } from './locks'
 import { ipcOwner } from './security'
 
@@ -21,7 +22,7 @@ export function registerPasswordIpc(): void {
     if (!(bytes instanceof Uint8Array) || typeof password !== 'string' || password.length > MAX_PASSWORD) throw new Error('Expected a file and a password')
     try {
       const sealed = typeof journal === 'string' ? journal : ''
-      const plain = isEncryptedFile(bytes) ? await decryptPackage(bytes, password) : bytes
+      const plain = isEncryptedFile(bytes) ? await decryptPackage(bytes, password) : isEncryptedXls(bytes) ? decryptXls(bytes, password) : bytes
       return { bytes: plain, journal: isSealed(sealed) ? await openJournal(sealed, password) : sealed, lock: documentLocks.create(win.id, password) }
     } catch (error) {
       if (error instanceof DecryptError) return { failure: error.reason, message: error.message }

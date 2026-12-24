@@ -3,15 +3,15 @@
  * of records, the workbook's own first and then those of every sheet. A record that makes no sense
  * is left out and counted; the rest of the file is still read.
  */
-import JSZip from 'jszip'
 import { Cfb } from '../cfb'
 import { BUILTIN_THEMES } from '../../model/themes'
 import { themeToXml } from '../themeXml'
 import { Bytes, Damaged, errorText, rkValue, utf16 } from './bytes'
 import { barXml, BUILTIN_NAMES, iconsXml, Palette, ruleXml, scaleXml, styleName, validationXml, type CfRule, type Point } from './look'
-import { a1, attrs, colorXml, fontXml, OutBook, rectText, Styles, validRect, xmlText, type Cached, type Color, type Font, type OutSheet, type Rect } from './package'
+import { a1, attrs, colorXml, fontXml, concat, OutBook, rectText, Styles, validRect, xmlText, type Cached, type Color, type Font, type OutSheet, type Rect } from './package'
 import { formulaText, NoFormula, quoteSheet, type FormulaContext } from './ptg'
 import { Pieces, records, whole, XlsText, type Rec } from './xlsRecords'
+import { openZip } from './zip'
 import { readCfColor, readDxf, readFont, readXf, readXfExt, xfParts, type Xf } from './xlsStyles'
 
 /** The file needs a password (or, `cipher`, uses an encryption nobody here knows). */
@@ -31,8 +31,10 @@ export async function xlsToPackage(file: Uint8Array): Promise<OutBook> {
   const out = book.read()
   if (book.themeZip) {
     // A theme other than the default one comes as a package of its own.
-    const zip = await JSZip.loadAsync(await new Blob(book.themeZip as BlobPart[]).arrayBuffer()).catch(() => null)
-    out.theme = await zip?.file(/theme\/theme\d*\.xml$/i)[0]?.async('string')
+    try {
+      const zip = openZip(concat(book.themeZip)), name = zip.names().find((n) => /theme\/theme\d*\.xml$/i.test(n))
+      if (name) out.theme = await zip.bytes(name)
+    } catch { /* Excel's own colours will do. */ }
   }
   return out
 }
@@ -119,7 +121,7 @@ class XlsBook {
 
   read(): OutBook {
     this.globals()
-    if (this.biff === 8 && !this.tabs.length) throw new Error('This workbook is damaged: its list of sheets cannot be read.')
+    if (!this.tabs.length) this.searchSheets()
     for (const t of this.tabs) {
       if (t.kind === 0) { t.out = this.out.sheet(t.name); t.out.state = t.state === 1 ? 'hidden' : t.state === 2 ? 'veryHidden' : 'visible'; t.index = this.out.sheets.length - 1 }
       else if (t.kind !== 6) this.out.lost.add(t.kind === 2 ? 'chartSheets' : 'macroSheets')
@@ -133,6 +135,13 @@ class XlsBook {
     return this.out
   }
 
+  /** The list of sheets is damaged: their beginnings can still be told by their contents. */
+  private searchSheets(): void {
+    const { b } = this, version = this.biff === 8 ? 6 : 5
+    for (let at = b.indexOf(9); at >= 0 && at + 8 <= b.length && this.tabs.length < 1000; at = b.indexOf(9, at + 1)) if (b[at + 1] === 8 && b[at + 3] === 0 && b[at + 4] === 0 && b[at + 5] === version && b[at + 6] === 0x10 && b[at + 7] === 0) this.tabs.push({ at, state: 0, kind: 0, name: `Sheet${this.tabs.length + 1}`, index: -1 })
+    if (!this.tabs.length) throw new Error('This workbook is damaged and cannot be opened.')
+    this.out.lost.add('damaged')
+  }
   private globals(): void {
     const sst: Uint8Array[][] = [], ext = new Map<number, Uint8Array>()
     let checked = false, themeVersion = -1, theme: Uint8Array[] = [], depth = 0

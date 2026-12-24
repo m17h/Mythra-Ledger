@@ -9,9 +9,11 @@ import { colToLetters, MAX_COLS, MAX_ROWS } from '../../model/address'
 import { escapeXml } from '../ooxml'
 import { encodeXString } from '../strings'
 
-export const attr = (s: string): string => escapeXml(s).replace(/[\t\n\r]/g, (c) => `&#${c.charCodeAt(0)};`)
+/** Without what XML has no way to hold: control characters, halves of characters. */
+const clean = (s: string): string => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '')
+export const attr = (s: string): string => escapeXml(clean(s)).replace(/[\t\n\r]/g, (c) => `&#${c.charCodeAt(0)};`)
 /** Text of an element, with characters XML cannot hold escaped as Excel does. */
-export const xmlText = (s: string): string => escapeXml(encodeXString(s))
+export const xmlText = (s: string): string => escapeXml(clean(encodeXString(s)))
 export const attrs = (o: Record<string, string | number | boolean | undefined>): string =>
   Object.entries(o).map(([k, v]) => (v === undefined || v === false ? '' : ` ${k}="${v === true ? 1 : typeof v === 'number' ? v : attr(v)}"`)).join('')
 const tag = (name: string, a: Record<string, string | number | boolean | undefined>, body = ''): string => (body ? `<${name}${attrs(a)}>${body}</${name}>` : `<${name}${attrs(a)}/>`)
@@ -282,7 +284,7 @@ function* chunksOf(list: string[]): Generator<string> {
   yield out
 }
 const chunks = (list: string[]): string[] => [...chunksOf(list)]
-function concat(parts: Uint8Array[]): Uint8Array {
+export function concat(parts: Uint8Array[]): Uint8Array {
   if (parts.length === 1) return parts[0]
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
   let at = 0
