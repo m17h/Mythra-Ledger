@@ -6,6 +6,7 @@
  * or the worker that holds the document); reading a file never changes a height.
  */
 import { formatCellValue } from '../format'
+import { userRegion } from '../locale/region'
 import { cellKey, MAX_COLS, type RangeAddress } from '../model/address'
 import { autoHeight, isAutoHeight, plainHeight } from '../model/rowHeight'
 import type { Sheet } from '../model/sheet'
@@ -62,7 +63,8 @@ class Fitter {
     if (value === null || pictureOf(value)) return line
     // Numbers do not wrap.
     if (typeof value !== 'string' && !st.alignment?.textRotation) return line
-    const text = typeof value === 'string' ? value : formatCellValue(value, st.numberFormat).text
+    // As the user sees it, also when a tool of Claude or a saved action (in the US form) puts it there.
+    const text = typeof value === 'string' ? value : formatCellValue(value, st.numberFormat, userRegion()).text
     if (!text) return line
     const width = this.sheet.colWidth(col), key = `${cell.styleId}|${width}|${text}`
     let h = this.heights.get(key)

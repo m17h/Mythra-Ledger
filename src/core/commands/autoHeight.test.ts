@@ -1,4 +1,5 @@
 /** Rows that follow their contents, and heights in files. */
+import { readFileSync } from 'node:fs'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as core from '.'
@@ -7,6 +8,7 @@ import { importXlsxFast } from '../io/fastImport'
 import { exportLeanPackage } from '../io/save/prepare'
 import { exportLimits } from '../io/sheetWriter'
 import { exportXlsx, importXlsx } from '../io/xlsx'
+import { inInvariant, regionOf, setUserRegion, US } from '../locale/region'
 import { parseRange } from '../model/address'
 import { autoHeight, heightFromFile, heightInPoints, isAutoHeight, plainHeight } from '../model/rowHeight'
 import { Workbook } from '../model/workbook'
@@ -99,6 +101,21 @@ describe('rows that follow their contents', () => {
     type('B2', '=A1&A1')
     expect(height(2)).toBeGreaterThan(100)
   })
+  it('are as high as what the user sees in their region, whoever fills them', () => {
+    const { wb, s, height, format } = setup(), long = { ...US, longDate: 'dddd, d. mmmm yyyy', tag: 'xx' }
+    format('A1:A3', { alignment: { textRotation: 90 }, numberFormat: '[$-F800]dddd, mmmm dd, yyyy' })
+    const fill = (row: number) => core.setCellInput(wb, s.id, row, 0, '45000')
+    fill(0)
+    setUserRegion({ ...long, days: long.days.map((d) => `${d} and much longer`) })
+    try {
+      fill(1)
+      inInvariant(() => fill(2))
+      expect(height(2)).toBeGreaterThan(height(1) + 50)
+      expect(height(3)).toBe(height(2))
+      wb.undo()
+      expect(height(3)).toBe(20)
+    } finally { setUserRegion(US) }
+  })
   it('leave heights chosen by hand, hidden rows and merged text alone, until AutoFit', () => {
     const { wb, s, height, format, type } = setup()
     core.setRowHeights(wb, s.id, 0, 0, 20)
@@ -181,6 +198,33 @@ describe('heights in files', () => {
       expect([s.rowHeight(0), isAutoHeight(s.rowHeights.get(0))]).toEqual([41, true])
       expect([s.rowHeight(1), isAutoHeight(s.rowHeights.get(1))]).toEqual([20.8, false])
       expect([isAutoHeight(s.rowHeights.get(2)), isAutoHeight(s.rowHeights.get(3)), s.hiddenRows.has(2)]).toEqual([true, true, true])
+    }
+  })
+  it.each(['io/fixtures/windows.xlsx', 'io/fixtures/formulas.xlsx', 'io/slicers/fixtures/slicers.xlsx', 'io/foreign/fixtures/book.xlsx'])('opening and saving %s changes no height, in any region and with split panes', async (name) => {
+    const bytes = new Uint8Array(readFileSync(new URL(`../${name}`, import.meta.url)))
+    const heights = async (file: Uint8Array) => {
+      const zip = await JSZip.loadAsync(file), out: Record<string, unknown> = {}
+      for (const f of zip.file(/^xl\/worksheets\/sheet\d+\.xml$/)) {
+        const xml = await f.async('string'), attr = (t: string, a: string) => new RegExp(` ${a}="([^"]*)"`).exec(t)?.[1]
+        const def = attr(/<sheetFormatPr[^>]*>/.exec(xml)?.[0] ?? '', 'defaultRowHeight')
+        // An automatic height that is the default one is the same as none.
+        out[f.name] = [def, ...[...xml.matchAll(/<row\b[^>]*>/g)].flatMap(([t]) => (attr(t, 'ht') === undefined || (attr(t, 'ht') === def && attr(t, 'customHeight') !== '1') ? [] : [[attr(t, 'r'), Number(attr(t, 'ht')), attr(t, 'customHeight') === '1']]))]
+      }
+      return out
+    }
+    // The app adds a hidden sheet of its own.
+    const was = await heights(bytes)
+    for (const read of [importXlsx, importXlsxFast]) for (const region of [US, regionOf('de-DE')]) {
+      setUserRegion(region)
+      try {
+        const wb = await read(bytes)
+        createEngine(wb).recalculate(true)
+        expect(await heights(await exportXlsx(wb))).toMatchObject(was)
+        // Changed somewhere else, and shown in panes.
+        for (const s of wb.sheets) if (!s.props.chartSheet) core.setSheetView(wb, s.id, { split: { x: 200, y: 100, to: { row: 5, col: 2 } } })
+        wb.transact('Type', () => core.setCellInput(wb, wb.sheets[0].id, 300, 0, '1'), 'user')
+        expect(await heights(await exportXlsx(wb))).toMatchObject(was)
+      } finally { setUserRegion(US) }
     }
   })
   it('heights of a file by Excel stay as they are, whoever looks', async () => {

@@ -149,6 +149,16 @@ export function visibleSpan(vp: Viewport): { rows: { first: number; last: number
 }
 
 /**
+ * The scroll position that keeps the first line shown where it is after sizes changed: rows above it
+ * that grew by themselves, in another pane or window or by Claude, must not push the sheet away.
+ */
+export function keepFirst(was: Axis, now: Axis, frozen: number, px: number): number {
+  if (px <= 0 || was === now) return px
+  const at = was.offset(frozen) + px, first = was.indexAt(at), into = Math.max(0, at - was.offset(first))
+  return Math.max(0, now.offset(first) + Math.min(into, Math.max(0, now.size(first) - 1)) - now.offset(frozen))
+}
+
+/**
  * Scroll offsets needed to bring a cell fully into view (frozen cells never scroll).
  * Returns the (possibly unchanged) scroll position.
  */
