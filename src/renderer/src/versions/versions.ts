@@ -201,6 +201,15 @@ export async function restoreVersion(v: VersionInfo): Promise<boolean> {
   return true
 }
 
+/** Ask, then restore: the workbook, or one sheet of it. `claude`: it was Claude who proposed it. */
+export async function askRestore(v: VersionInfo, o: { sheet?: string; claude?: boolean } = {}): Promise<boolean> {
+  const by = o.claude ? 'Claude proposes this. ' : '', from = `the version ${v.name ? `“${v.name}” ` : ''}of ${when(v.savedAt)}`
+  const b = await useUi.getState().showMessage(o.sheet === undefined ? 'Restore this version?' : `Restore the sheet “${o.sheet}”?`, o.sheet === undefined
+    ? `${by}The workbook will show the contents of ${from}. What it shows now${useDoc.getState().dirty ? ', with the changes that are not saved,' : ''} is kept as a version first. The file changes only when you save.`
+    : `${by}The sheet will be as in ${from}. Undo takes it back.`, ['Restore', 'Cancel'])
+  return b === 'Restore' && (o.sheet === undefined ? restoreVersion(v) : takeSheet(v, o.sheet))
+}
+
 /** Show a file's contents as an unsaved document. */
 async function show(bytes: Uint8Array, name: string, path: string | null, lock: string | undefined): Promise<Workbook | null> {
   if (hostFor(useDoc.getState().workbook)) {

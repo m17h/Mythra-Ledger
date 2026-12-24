@@ -9,7 +9,7 @@ import type { PickedCells } from '../host/versionOps'
 import { useDoc } from '../state/doc'
 import { errorText } from '../state/helpers'
 import { useUi } from '../state/ui'
-import { closeBeside, compareWithNow, compareWithOlder, keepNow, loadVersions, restoreVersion, summarise, summaryText, takeCells, takeSheet, titleOf, useVersions, versionPath, versionsApi, when } from './versions'
+import { askRestore, closeBeside, compareWithNow, compareWithOlder, keepNow, loadVersions, summarise, summaryText, takeCells, takeSheet, titleOf, useVersions, versionPath, versionsApi, when } from './versions'
 import './versions.css'
 
 /** Small enough to be compared as soon as it is chosen. */
@@ -19,7 +19,7 @@ const KIND = { save: 'Saved', original: 'Before the first change', current: 'Kep
 const kindOf = (v: VersionInfo): string => (v.kind === 'current' && v.name ? 'Named by you' : KIND[v.kind])
 
 export function VersionHistory(): React.JSX.Element {
-  const { list, error } = useVersions(), dirty = useDoc((s) => s.dirty), wb = useDoc((s) => s.workbook), filePath = useDoc((s) => s.filePath), path = useMemo(versionPath, [wb, filePath])
+  const { list, error } = useVersions(), wb = useDoc((s) => s.workbook), filePath = useDoc((s) => s.filePath), path = useMemo(versionPath, [wb, filePath])
   const [chosen, setChosen] = useState<string | null>(null), [busy, setBusy] = useState<string | null>(null), [failed, setFailed] = useState<string | null>(null), [done, setDone] = useState<string | null>(null)
   const alive = useRef(true)
   useEffect(() => {
@@ -60,7 +60,7 @@ export function VersionHistory(): React.JSX.Element {
               </div>
             ))}
           </div>
-          <Details key={v.id} v={v} older={all[at + 1]} path={path} dirty={dirty} busy={busy} run={run} change={change} say={setDone} />
+          <Details key={v.id} v={v} older={all[at + 1]} path={path} busy={busy} run={run} change={change} say={setDone} />
         </div>
       )}
     </div>
@@ -69,7 +69,7 @@ export function VersionHistory(): React.JSX.Element {
 
 const askName = (value: string): Promise<string | null> => new Promise((resolve) => useUi.getState().openDialog({ type: 'versionName', value, done: resolve }))
 
-function Details({ v, older, path, dirty, busy, run, change, say }: { v: VersionInfo; older: VersionInfo | undefined; path: string; dirty: boolean; busy: string | null; run(what: string, fn: () => Promise<unknown>): Promise<void>; change(fn: () => Promise<unknown> | undefined): Promise<void>; say(text: string): void }): React.JSX.Element {
+function Details({ v, older, path, busy, run, change, say }: { v: VersionInfo; older: VersionInfo | undefined; path: string; busy: string | null; run(what: string, fn: () => Promise<unknown>): Promise<void>; change(fn: () => Promise<unknown> | undefined): Promise<void>; say(text: string): void }): React.JSX.Element {
   const [diff, setDiff] = useState<{ with: 'now' | 'older'; d: BookDiff; sheets?: string[] } | null>(null), here = useRef(true)
   const api = versionsApi()!
   useEffect(() => { here.current = true; if (v.size <= AT_ONCE && !v.encrypted) void compare('now'); return () => { here.current = false } }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -77,10 +77,7 @@ function Details({ v, older, path, dirty, busy, run, change, say }: { v: Version
     if (what === 'older' && older) { const d = await compareWithOlder(v, older); if (d && here.current) setDiff({ with: 'older', d }) }
     else { const r = await compareWithNow(v); if (r && here.current) setDiff({ with: 'now', d: r.diff, sheets: r.sheets }) }
   })
-  const restore = async () => {
-    const b = await useUi.getState().showMessage('Restore this version?', `The workbook will show its contents of ${when(v.savedAt)}. What it shows now${dirty ? ', with the changes that are not saved,' : ''} is kept as a version first. The file changes only when you save.`, ['Restore', 'Cancel'])
-    if (b === 'Restore') await run('Restoring…', async () => { if (await restoreVersion(v)) closeBackstage() })
-  }
+  const restore = () => run('Restoring…', async () => { if (await askRestore(v)) closeBackstage() })
   const remove = async () => { if (await useUi.getState().showMessage('Delete this version?', `The version “${titleOf(v)}” will be deleted. This cannot be undone.`, ['Delete', 'Cancel']) === 'Delete') await change(() => api.remove(path, [v.id])) }
   const rename = async () => { const n = await askName(v.name ?? ''); if (n !== null) await change(() => api.update(path, v.id, { name: n })) }
   /** After something was taken over, what differs is different. */

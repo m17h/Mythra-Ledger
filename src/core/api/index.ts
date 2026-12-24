@@ -19,6 +19,7 @@ import { analysisTool, consolidateTool, dataTableTool, forecastTool, goalSeekToo
 import { advancedFilterTool, errorsTool, goToTool, pasteTool, shownColors, sortKeysFrom, traceTool } from './auditTools'
 import { cellStyleTool, readableStyle, richTextTool, themeTool } from './formatTools'
 import { outlineTool, subtotalTool, tableTool } from './tableTools'
+import { workbookOverview } from './overview'
 import { WINDOW_TOOL_NAMES } from './windowSchemas'
 import { cleanDataTool, pageSetupTool, sparklineTool } from './dataTools'
 
@@ -141,7 +142,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
   // Each branch parses a concrete schema, preserving precise inferred types.
   switch (name) {
     case 'get_selection': return selection(ctx)
-    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names.filter((n) => !n.hidden), ...(wb.props.protection?.structure ? { structureProtected: hasPassword(wb.props.protection) ? 'with a password' : true } : {}), ...(wb.props.final ? { markedAsFinal: true } : {}), sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, ...lockInfo(s), tables: shownTables(wb, s), charts: s.props.charts, ...(s.props.images.length ? { pictures: s.props.images.length } : {}), ...(s.props.shapes?.length ? { shapes: s.props.shapes.length } : {}), ...(s.comments.size ? { comments: s.comments.size } : {}), ...(s.props.chartSheet ? { chartSheet: true } : {}), pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
+    case 'get_workbook_overview': return { ...selection(ctx), ...workbookOverview(wb) }
     case 'read_range': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet)
       const { rows, cols } = rangeSize(r); const total = rows * cols; const end = Math.min(total, a.offset + a.limit)

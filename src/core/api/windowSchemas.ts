@@ -22,7 +22,7 @@ export const windowRegistry = {
     schema: z.object({ action: z.enum(['list', 'get', 'help', 'save', 'run', 'delete']), name: z.string().max(60).optional(), place: z.enum(['workbook', 'app']).optional(), definition: record.optional(), values: z.record(z.string(), z.union([z.string(), z.number()])).optional() })
   },
   version_history: {
-    description: 'Earlier versions of the saved workbook, kept on this computer (File > Version History). list; compare (id with the workbook as it is now: changed cells per sheet); save (name a version of the file as last saved); restore (id, or only sheet of it: opens the question for the user, who decides).',
+    description: 'Earlier versions of the saved workbook, kept on this computer (File > Version History). list; compare (id with the workbook as it is now: changed cells per sheet); save (keep what the workbook shows now, as name); restore (id, or only sheet of it: the user is asked and decides).',
     schema: z.object({ action: z.enum(['list', 'compare', 'save', 'restore']), id: z.string().max(100).optional(), name: z.string().max(100).optional(), sheet: z.string().max(31).optional() })
   }
 }

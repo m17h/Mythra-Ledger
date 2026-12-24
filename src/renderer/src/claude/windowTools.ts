@@ -7,7 +7,7 @@ import { describeAction, parseAction, type InputValues, type SavedAction } from 
 import { windowRegistry, ACTION_HELP, DATA_SOURCE_HELP } from '@core/api/windowSchemas'
 import type { ToolRequest } from '@core/api/protocol'
 import * as core from '@core/commands'
-import { formatRange, parseSheetRange } from '@core/model/address'
+import { formatAddress, formatRange, parseSheetRange } from '@core/model/address'
 import { isError, toText, type QueryDef, type QuerySource, type Step } from '@core/query'
 import { isSource, isStep } from '@core/query/validate'
 import type { Workbook } from '@core/model/workbook'
@@ -22,6 +22,7 @@ import type { Preview } from '../data/queryServe'
 import { queryNamed, sourceStep } from '../data/sourceSteps'
 import { docCall, docQuery } from '../host/route'
 import { useDoc } from '../state/doc'
+import { askRestore, compareWithNow, keepNow, loadVersions, summaryText, versionPath } from '../versions/versions'
 import { needsApproval } from './approvals'
 
 type Args<K extends keyof typeof windowRegistry> = z.infer<(typeof windowRegistry)[K]['schema']>
@@ -64,6 +65,7 @@ export async function runWindowTool(request: ToolRequest): Promise<Result> {
   const { tool, args, deadline } = request
   if (tool === 'data_source') return dataSource(windowRegistry.data_source.schema.parse(args), deadline)
   if (tool === 'action') return actionTool(windowRegistry.action.schema.parse(args), deadline)
+  if (tool === 'version_history') return versionTool(windowRegistry.version_history.schema.parse(args), deadline)
   throw new Error(`Unknown tool: ${tool}`)
 }
 
@@ -105,6 +107,38 @@ async function actionTool(a: Args<'action'>, deadline: number): Promise<Result> 
       if (k.place === 'workbook') await cmd('deleteAction', core.deleteAction, [k.action.id, await mine('action')]); else await dropAction(k)
       return { message: `Deleted “${k.action.name}”.` }
     }
+  }
+}
+
+// ----- earlier versions ------------------------------------------------------------
+
+const LISTED = 50, CELLS = 150
+const clip = (s: string | undefined): string | null => (s === undefined ? null : s.length > 200 ? `${s.slice(0, 200)}…` : s)
+async function versionTool(a: Args<'version_history'>, deadline: number): Promise<Result> {
+  if (!versionPath()) throw new Error('This workbook is not saved as .xlsx or .xlsm yet: it has no versions.')
+  if (a.action === 'save') { const v = await keepNow(need(a.name?.trim(), 'name')); return { message: `Kept the workbook as it is now as “${v.name}”.`, id: v.id } }
+  const list = await loadVersions()
+  if (!list) throw new Error('The versions could not be read.')
+  if (a.action === 'list') {
+    return {
+      versions: list.versions.slice(0, LISTED).map((v) => ({ id: v.id, savedAt: new Date(v.savedAt).toISOString(), kind: v.kind, ...(v.name ? { name: v.name } : {}), ...(v.encrypted ? { encrypted: true } : {}), ...(v.summary ? { changes: summaryText(v.summary) } : {}) })),
+      ...(list.versions.length > LISTED ? { older: list.versions.length - LISTED } : {}), ...(list.off || !list.limits.on ? { note: 'The user has turned off keeping new versions.' } : list.problem ? { note: list.problem } : {})
+    }
+  }
+  const v = list.versions.find((x) => x.id === need(a.id, 'id'))
+  if (!v) throw new Error('There is no version with this id. Call list.')
+  const late = 'The user has not answered yet. The question is open in the window.'
+  if (a.action === 'restore') {
+    const done = await within(askRestore(v, { claude: true, ...(a.sheet === undefined ? {} : { sheet: a.sheet }) }), deadline, late)
+    return { restored: done, message: !done ? 'The user did not restore it. Nothing was changed.' : a.sheet === undefined ? 'Restored. What the workbook showed before is a version now, and the file changes when the user saves. Read cells again before you use them.' : `Restored the sheet “${a.sheet}”.` }
+  }
+  const r = await within(compareWithNow(v, CELLS), deadline, late)
+  if (!r) throw new Error('This version is encrypted, and the user did not give its password.')
+  const sheets = r.diff.sheets.filter((s) => a.sheet === undefined || s.name.toLowerCase() === a.sheet.toLowerCase())
+  return {
+    cells: r.diff.cells, ...(r.diff.formats ? { formatsOnly: r.diff.formats } : {}), ...(r.diff.names.length ? { definedNames: r.diff.names.slice(0, 50) } : {}), sheetsThen: r.sheets.slice(0, 100),
+    sheets: sheets.slice(0, 50).map((s) => ({ name: s.name, ...(s.was ? { nameThen: s.was } : {}), change: s.change === 'added' ? 'not in the version' : s.change === 'removed' ? 'only in the version' : 'changed', cells: s.cells, ...(s.changes.length ? { changes: s.changes.map((c) => ({ cell: formatAddress(c), then: clip(c.was), now: clip(c.now) })) } : {}) })),
+    ...(r.diff.more ? { cellsNotListed: r.diff.more } : {}), notCompared: 'charts, sizes, sheet settings'
   }
 }
 

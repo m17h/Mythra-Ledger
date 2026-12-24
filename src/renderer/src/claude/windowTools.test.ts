@@ -7,6 +7,7 @@ vi.stubGlobal('document', { querySelector: () => null })
 const disk = new Map<string, string>(), reads: string[] = [], granted = new Set<string>()
 let hold: Promise<void> | null = null
 const answers: Record<string, unknown>[] = []
+let kept: { info: VersionInfo; bytes: Uint8Array }[] = []
 let ask!: (r: Record<string, unknown>) => Promise<void>
 vi.stubGlobal('window', {
   addEventListener: () => {}, dispatchEvent: () => {},
@@ -20,13 +21,19 @@ vi.stubGlobal('window', {
         return disk.has(path) ? { ok: { path, bytes: new TextEncoder().encode(disk.get(path)), modified: 0 } } : { failure: 'missing', message: `“${path}” was not found.` }
       }
     },
+    versions: {
+      list: async () => ({ versions: kept.map((v) => v.info), off: false, limits: DEFAULT_LIMITS }), read: async (_p: string, id: string) => kept.find((v) => v.info.id === id)!, update: async () => {},
+      add: async (_p: string, bytes: Uint8Array | null, o: { name?: string }) => { const info: VersionInfo = { id: `v${kept.length}`, savedAt: Date.now(), size: 1, hash: '', kind: 'current', ...o }; kept.unshift({ info, bytes: bytes ?? kept[0].bytes }); return info }
+    },
     claude: { onEvent: () => {}, onToolCancel: () => {}, onToolRequest: (fn: typeof ask) => { ask = fn }, respondToTool: (r: Record<string, unknown>) => { answers.push(r) }, newChat: async () => {} }
   }
 })
 
 import { actionMacro, exportActions, parseAction, type SavedAction } from '@core/actions'
 import * as core from '@core/commands'
+import { exportXlsx } from '@core/io/xlsx'
 import { Workbook } from '@core/model/workbook'
+import { DEFAULT_LIMITS, type VersionInfo } from '../../../shared/versions'
 import { registerActions } from '../commands/actions'
 import { run } from '../commands/registry'
 import { docCall, docOp } from '../host/route'
@@ -275,5 +282,61 @@ describe('actions in the window', () => {
     await expect(going).resolves.toBeTruthy()
     await docOp('actionCancel')
     expect(home().getValue(1, 0)).toBeNull()
+  })
+})
+
+describe('version_history', () => {
+  const PATH = 'C:\\Data\\Budget.xlsx'
+  /** The workbook, saved a while ago with other contents. */
+  async function saved(): Promise<void> {
+    const old = new Workbook()
+    core.setRangeInputs(old, old.sheets[0].id, { row: 0, col: 0 }, [['old', 'x'.repeat(400)], [1, null]] as never)
+    core.addSheet(old, 'Plan')
+    kept = [{ info: { id: 'v', savedAt: 1e12, size: 1, hash: '', kind: 'save', name: 'Before' }, bytes: await exportXlsx(old) }]
+    doc().markSaved(PATH)
+    await tool('write_range', { range: 'A1', values: [['new']] })
+  }
+  it('has nothing to say about a workbook without a file', async () => {
+    expect((await tool('version_history', { action: 'list' })).error).toMatch(/not saved/)
+  })
+  it('lists, compares and names versions', async () => {
+    await saved()
+    expect(await tool('version_history', { action: 'list' })).toEqual({ versions: [{ id: 'v', savedAt: '2001-09-09T01:46:40.000Z', kind: 'save', name: 'Before' }] })
+    const r = await tool('version_history', { action: 'compare', id: 'v' }) as { cells: number; sheets: { name: string; change: string; changes?: { cell: string; then: string; now: string }[] }[] }
+    expect(r.cells).toBe(3)
+    expect(r.sheets.find((s) => s.changes)!.changes![0]).toEqual({ cell: 'A1', then: 'old', now: 'new' })
+    expect(r.sheets.find((s) => s.changes)!.changes![1].then).toHaveLength(201)
+    expect(r.sheets.find((s) => s.name === 'Plan')!.change).toBe('only in the version')
+    expect((await tool('version_history', { action: 'compare', id: 'nope' })).error).toMatch(/Call list/)
+    expect((await tool('version_history', { action: 'save' })).error).toMatch(/name is required/)
+    expect(await tool('version_history', { action: 'save', name: 'Mine' })).toMatchObject({ message: expect.stringContaining('Mine') })
+    expect(kept[0].info.name).toBe('Mine')
+  })
+  it('restores only what the user says yes to', async () => {
+    await saved()
+    const no = tool('version_history', { action: 'restore', id: 'v' })
+    await until(() => dialog()?.type === 'message')
+    expect(dialog()!.message).toMatch(/Claude proposes/)
+    expect(home().getValue(0, 0)).toBe('new')
+    click('Cancel')
+    expect(await no).toMatchObject({ restored: false })
+    expect([home().getValue(0, 0), wb().sheets.length]).toEqual(['new', 1])
+    const sheet = tool('version_history', { action: 'restore', id: 'v', sheet: 'Plan' })
+    await until(() => dialog()?.type === 'message')
+    click('Restore')
+    expect(await sheet).toMatchObject({ restored: true })
+    expect(wb().sheets.map((s) => s.name)).toContain('Plan')
+    const all = tool('version_history', { action: 'restore', id: 'v' })
+    await until(() => dialog()?.type === 'message')
+    click('Restore')
+    expect(await all).toMatchObject({ restored: true })
+    expect([home().getValue(0, 0), doc().dirty, doc().filePath, kept.length]).toEqual(['old', true, PATH, 2])
+  })
+  it('does not wait for the user longer than the call may take', async () => {
+    await saved()
+    expect((await tool('version_history', { action: 'restore', id: 'v' }, 1600)).error).toMatch(/not answered yet/)
+    click('Cancel')
+    await wait(5)
+    expect(home().getValue(0, 0)).toBe('new')
   })
 })

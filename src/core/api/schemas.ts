@@ -25,7 +25,7 @@ export const styleSchema = z.object({
 const op = z.enum(['add', 'update', 'remove', 'list'])
 const record = z.record(z.string(), z.unknown())
 const registry = {
-  get_workbook_overview: { description: 'List sheets, used ranges, defined names, tables, charts and current selection.', schema: z.object({}) },
+  get_workbook_overview: { description: 'What is in this workbook: sheets with used ranges and everything on them (tables, charts, PivotTables, shapes, filters, scenarios, protection …), defined names, queries, links, actions, theme, current selection. What there is none of is left out.', schema: z.object({}) },
   get_selection: { description: 'Get active sheet, selected A1 ranges, active cell and a small preview.', schema: z.object({}) },
   read_range: { description: 'Read compact row-major values/formulas. Paginate with offset (cells) and limit <=2000. Formats optional (style; runs when parts of the text look different). Long strings are marked truncated; raise textLimit to read them in full. Payload also capped at about 100KB.', schema: z.object({ sheet, range, mode: z.enum(['values', 'formulas', 'both']).default('both'), formats: z.boolean().default(false), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(2000).default(500), textLimit: z.number().int().min(32).max(32767).default(1000) }) },
   write_range: { description: 'Write a rectangular 2D grid starting at range top-left. Strings parse like typed input (= formulas, dates, percentages); apostrophe forces text. Max 10000 cells. Cells written directly below or right of a table join it (expandTables:false to prevent), and one formula in a table column fills the column.', schema: z.object({ sheet, range, values: grid, expandTables }) },
