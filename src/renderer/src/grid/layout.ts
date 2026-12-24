@@ -4,7 +4,7 @@
  */
 import { MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
-import { Axis } from './axis'
+import { Axis } from '@core/model/axis'
 
 export interface Rect {
   x: number

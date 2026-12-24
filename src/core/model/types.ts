@@ -2,6 +2,7 @@ import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
 import type { ChartOptions, SeriesOptions } from '../charts/types'
+import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeGeom, ShapeLine, ShapeShadow, Turned } from '../shapes/types'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -403,20 +404,18 @@ export interface ChartSeries extends SeriesOptions {
   secondaryAxis?: boolean
 }
 
-export interface ChartDef extends ChartOptions {
+export interface ChartDef extends ChartOptions, ObjectProps {
   id: string
   type: ChartType
   title?: string
   series: ChartSeries[]
   /** Anchor in cell coordinates (top-left & bottom-right cell plus pixel offsets). */
-  anchor: { from: CellAddress & { dx?: number; dy?: number }; to: CellAddress & { dx?: number; dy?: number } }
+  anchor: ObjectAnchor
   stacked?: 'none' | 'stacked' | 'percent'
   legend?: 'right' | 'left' | 'top' | 'bottom' | 'none'
   xAxisTitle?: string
   yAxisTitle?: string
   style?: Record<string, unknown>
-  /** Stacking order among the sheet's charts and pictures (higher = in front). */
-  z?: number
   /** Show value labels on points/bars/slices. */
   dataLabels?: boolean
   /** Major gridlines on the value axis (default on). */
@@ -425,16 +424,20 @@ export interface ChartDef extends ChartOptions {
   palette?: string
 }
 
-export interface ImageDef {
+export interface ImageDef extends ObjectProps, Turned {
   id: string
   /** data URL */
   src: string
-  anchor: ChartDef['anchor']
-  name?: string
-  /** Stacking order among the sheet's charts and pictures (higher = in front). */
-  z?: number
-  /** Accessible description (alt text). */
-  alt?: string
+  anchor: ObjectAnchor
+  /** Parts cut off at the left, top, right and bottom, as shares of the whole picture. */
+  crop?: [number, number, number, number]
+  /** Outline the picture is cut to; absent = its rectangle. */
+  geom?: ShapeGeom
+  line?: ShapeLine
+  shadow?: ShapeShadow
+  transparency?: number
+  /** A linked picture: it shows these cells ("Sheet1!$A$1:$C$5") as they are now. */
+  source?: string
 }
 
 export type SparklineType = 'line' | 'column' | 'winLoss'
@@ -546,6 +549,8 @@ export interface SheetProps {
   /** A chart sheet: the tab shows its (only) chart and has no cells. */
   chartSheet?: boolean
   images: ImageDef[]
+  /** Shapes, text boxes, lines, groups and form controls (core/shapes/types.ts). Absent = none. */
+  shapes?: ShapeDef[]
   /** In-cell sparklines (Insert › Sparklines). Absent = none. */
   sparklines?: SparklineGroup[]
   protection?: SheetProtection

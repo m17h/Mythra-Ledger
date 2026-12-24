@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Workbook } from '../model/workbook'
+import type { ObjectProps } from '../shapes/types'
 import type { ChartDef } from '../model/types'
 import { VARIANTS } from '../charts/variants'
 import { PIVOT_CHART_TYPES_REFUSED } from '../commands/charts'
@@ -146,7 +147,7 @@ describe('Claude chart tool', () => {
     expect(Object.keys(help.variants)).toHaveLength(VARIANTS.length)
     expect(wb.canUndo).toBe(before)
     // A field added to the model but not here does not compile.
-    const all: Record<Exclude<keyof ChartDef, 'id' | 'z'>, unknown> = chartSchema.shape
+    const all: Record<Exclude<keyof ChartDef, 'id' | Exclude<keyof ObjectProps, 'alt' | 'altTitle'>>, unknown> = chartSchema.shape
     const one: Record<keyof ChartDef['series'][number], unknown> = chartSchema.shape.series.element.shape
     const axis: Record<keyof NonNullable<NonNullable<ChartDef['axes']>['cat']>, unknown> = chartSchema.shape.axes.unwrap().shape.cat.unwrap().shape
     expect([all, one, axis].every(Boolean)).toBe(true)

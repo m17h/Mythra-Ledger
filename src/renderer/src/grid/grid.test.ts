@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Axis } from './axis'
+import { Axis } from '@core/model/axis'
 import { cellRect, hitTest, scrollToReveal, visibleSpan, type Viewport } from './layout'
 import { currentRegion, extendTo, findDataEdge, moveWithinSelection, selectionFocus, single, stepOverMerge, expandForMerges } from './selection'
 import { Workbook } from '@core/model/workbook'
