@@ -60,9 +60,10 @@ disappears by itself as coverage grows.
 | 6 | slicers, timelines, split panes, second window, regional input formats | saved Claude actions, version history, Claude tools for the new features |
 
 After each wave the lead merges, runs typecheck, both test configs and the build, and fixes seams.
+All waves are merged, with two more rounds for gaps (files and cells; views, comments, shapes and looks).
 
-## Known gaps, to close before the end
-Reported by the agents of finished waves. Whoever closes one removes the line.
+## Known gaps
+What still differs from Excel. Whoever closes one removes the line.
 - Saved actions: PivotTable drill-downs, pictures, protection, editing queries and moving by dragging cannot be
   recorded (the recorder says so). In Excel a button that runs an action reports a missing macro. Actions kept in the app stay on this computer.
   Outside the US the recorder refuses Text to Columns with other separators than the region's own, Replace All of a lone
@@ -85,6 +86,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   they show #BLOCKED!, or the value of the file. Linked data types of files stay what they are (with their fields), but
   are not refreshed and have no card.
 - How Excel shows pictures in cells saved here could not be seen: under automation it does not show its own either.
+- The stand-in for Calibri (Carlito) was not tried on a Mac yet; Windows has Calibri itself.
 - Shapes: bevels, 3-D and the rarer WordArt forms are kept but not drawn. ActiveX controls are only a frame.
 - Notes: font and colour are set for the whole note, not for a part of its text.
 - Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours

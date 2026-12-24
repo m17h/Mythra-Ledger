@@ -82,6 +82,11 @@ src/renderer/src/    React UI
 - Dialogs use `dialogs/Modal.tsx`: labels end with a colon, icon buttons have a `title`. The first field gets the focus,
   or what has `data-autofocus` (a list). Inputs and selects have a default look in `app.css`; lists with one choice are
   `whatif/parts.tsx Choices`.
+- **Font names in CSS** go through `cssFamily` (`model/theme.ts`), never as they are: Excel's Aptos fonts are not installed
+  outside Excel, and Calibri not on a Mac. Calibri has the digits of Aptos Narrow; Carlito (`renderer/src/fonts`, loaded only
+  where Calibri is missing, in the page and in the DocumentHost worker) is as wide as Calibri. A wider stand-in shows `####`.
+- **Numbers that do not fit** are shortened or hidden by `fitNumber` (`grid/render.ts`), on screen and in print. They may use
+  all but `NUMBER_ROOM` of their column; AutoFit leaves `BESIDE_NUMBER` (`grid/measure.ts`). Both were measured in Excel.
 - **Runs** (parts of a text with their own font) are in the interned style: `CellStyle.rich`, valid only for
   the text they were made for (a fingerprint), so cells without runs cost nothing and a new value drops them.
   Read them with `cmd.cellRuns` / `runsOf`, never from `style.rich`. A run's `font` is its whole font, not a
