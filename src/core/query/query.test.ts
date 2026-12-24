@@ -58,7 +58,7 @@ describe('steps', () => {
   it('columns', () => {
     expect(go(sales, { op: 'select', columns: ['Day', 'Region'] })[0]).toEqual(['Day', 'Region'])
     expect(go(sales, { op: 'remove', columns: ['Amount'] })[0]).toEqual(['Region', 'Day'])
-    expect(go(sales, { op: 'reorder', columns: ['Day', 'Region'] })[0]).toEqual(['Day', 'Region', 'Amount'])
+    expect(go(sales, { op: 'reorder', columns: ['Day', 'Region'] })[0]).toEqual(['Day', 'Amount', 'Region'])
     expect(go(sales, { op: 'rename', names: [['Amount', 'Sum'], ['Region', 'Amount']] })[0]).toEqual(['Amount', 'Sum', 'Day'])
     expect(() => go(sales, { op: 'rename', names: [['Amount', 'Day']] })).toThrow(/twice/)
     expect(() => go(sales, { op: 'remove', columns: ['Nope'] })).toThrow('The column “Nope” was not found.')
@@ -84,7 +84,7 @@ describe('steps', () => {
   it('changes values', () => {
     const t = T(['s', 'n'], [['  ann o’neil-smith\u0007 ', 2.345], [null, -7]], ['text', 'number'])
     const s = (how: never, text?: string) => go(t, { op: 'text', columns: ['s'], how, text })[1][0][0]
-    expect([s('trim' as never), s('proper' as never), s('length' as never), s('prefix' as never, '>')]).toEqual(['ann o’neil-smith\u0007', '  Ann O’neil-Smith\u0007 ', 20, '>  ann o’neil-smith\u0007 '])
+    expect([s('trim' as never), s('proper' as never), s('length' as never), s('prefix' as never, '>')]).toEqual(['ann o’neil-smith\u0007', '  Ann O’Neil-Smith\u0007 ', 20, '>  ann o’neil-smith\u0007 '])
     const n = (how: never, by?: number) => go(t, { op: 'number', columns: ['n'], how, by })[1].map((r) => r[1])
     expect([n('round' as never, 2), n('roundUp' as never, 0), n('divide' as never, 0), n('abs' as never)]).toEqual([[2.34, -7], [3, -7], ['#DIV/0!', '#DIV/0!'], [2.345, 7]])
     expect(go(t, { op: 'replace', columns: ['s'], find: 'n', with: 'N' })[1][0][0]).toBe('  aNN o’Neil-smith\u0007 ')

@@ -95,7 +95,7 @@ function groups(rows: CellValue[][], by: number[]): CellValue[][][] {
   return [...found.values()]
 }
 
-const proper = (s: string): string => s.toLowerCase().replace(/(^|[^\p{L}\p{M}'’])(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase())
+const proper = (s: string): string => s.toLowerCase().replace(/(^|[^\p{L}\p{M}])(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase())
 const away = (n: number, digits: number, how: 'round' | 'roundUp' | 'roundDown'): number => {
   const shift = (x: number, d: number) => { const [a, b = '0'] = String(x).split('e'); return Number(`${a}e${Number(b) + d}`) }
   const x = shift(n, digits)
@@ -148,7 +148,7 @@ function join(t: QueryTable, other: QueryTable, s: Extract<Step, { op: 'join' }>
   if (s.kind === 'leftAnti') return { columns: t.columns, rows: t.rows.filter((r) => !index.has(key(r, li))) }
   const take = s.take ? where(other, s.take) : other.columns.map((_, i) => i)
   const names = t.columns.map((c) => c.name), added: QueryColumn[] = []
-  for (const i of take) { const c = other.columns[i], name = freeName(names, s.prefix ? `${s.prefix}.${c.name}` : c.name); names.push(name); added.push({ name, type: c.type }) }
+  for (const [k, i] of take.entries()) { const c = other.columns[i], name = s.names?.[k] ?? freeName(names, s.prefix ? `${s.prefix}.${c.name}` : c.name); names.push(name); added.push({ name, type: c.type }) }
   const blankL = t.columns.map(() => null), used = new Set<number>(), rows: CellValue[][] = []
   const both = s.kind === 'left' || s.kind === 'full'
   for (const r of t.rows) {
@@ -189,8 +189,9 @@ export function applyStep(t: QueryTable, s: Step, ctx: StepContext): QueryTable 
     case 'select': { const by = where(t, s.columns); return withColumns(by.map((i) => t.columns[i]), t.rows.map((r) => by.map((i) => r[i]))) }
     case 'remove': { const gone = new Set(where(t, s.columns)), by = t.columns.map((_, i) => i).filter((i) => !gone.has(i)); return { columns: by.map((i) => t.columns[i]), rows: t.rows.map((r) => by.map((i) => r[i])) } }
     case 'reorder': {
-      // Columns the list does not know (new in the source) keep their places at the end.
-      const by = where(t, s.columns), all = [...by, ...t.columns.map((_, i) => i).filter((i) => !by.includes(i))]
+      // Columns the list does not know (new in the source) keep their places.
+      const by = where(t, s.columns), all = t.columns.map((_, i) => i), places = [...by].sort((a, b) => a - b)
+      places.forEach((p, k) => { all[p] = by[k] })
       return withColumns(all.map((i) => t.columns[i]), t.rows.map((r) => all.map((i) => r[i])))
     }
     case 'rename': {
@@ -267,9 +268,10 @@ export function applyStep(t: QueryTable, s: Step, ctx: StepContext): QueryTable 
       return withColumns(columns, t.rows.map((r, k) => [...r.slice(0, i), ...Array.from({ length: n }, (_, p) => (isError(r[i]) ? r[i] : parts[k][p] ?? null)), ...r.slice(i + 1)]))
     }
     case 'merge': {
-      const by = where(t, s.columns), first = Math.min(...by), gone = new Set(by)
+      // The new column stands where the last one named was.
+      const by = where(t, s.columns), last = by[by.length - 1], gone = new Set(by)
       const text = (r: CellValue[]): CellValue => by.map((i) => r[i]).find(isError) ?? by.map((i) => toText(r[i], t.columns[i].type, ctx.locale)).join(s.separator)
-      const keep = t.columns.map((_, i) => i).filter((i) => !gone.has(i)), place = keep.filter((i) => i < first).length
+      const keep = t.columns.map((_, i) => i).filter((i) => !gone.has(i)), place = keep.filter((i) => i < last).length
       return addColumn({ columns: keep.map((i) => t.columns[i]), rows: t.rows.map((r) => keep.map((i) => r[i])) }, s.name, 'text', (_r, k) => text(t.rows[k]), place)
     }
     case 'fill': {
@@ -284,7 +286,7 @@ export function applyStep(t: QueryTable, s: Step, ctx: StepContext): QueryTable 
       return { columns: t.columns, rows }
     }
     case 'index': return addColumn(t, s.name, 'integer', (_r, i) => s.from + i * s.step)
-    case 'custom': { const values = evaluateColumn(t, s.formula); return addColumn(t, s.name, s.type ?? 'any', (_r, i) => (s.type ? toType(values[i], s.type, 'any', ctx.locale) : values[i])) }
+    case 'custom': { const values = evaluateColumn(t, s.formula, s.blank); return addColumn(t, s.name, s.type ?? 'any', (_r, i) => (s.type ? toType(values[i], s.type, 'any', ctx.locale) : values[i])) }
     case 'conditional': {
       const rules = s.rules.map((r) => ({ test: tester(t, r, ctx.locale), then: r.then, from: r.thenColumn === undefined ? -1 : at(t, r.thenColumn) }))
       const other = s.otherwiseColumn === undefined ? -1 : at(t, s.otherwiseColumn)
@@ -303,7 +305,9 @@ export function applyStep(t: QueryTable, s: Step, ctx: StepContext): QueryTable 
       for (const r of t.rows) { const h = toText(r[c], t.columns[c].type, ctx.locale); if (r[c] !== null && !known.has(h)) { known.set(h, heads.length); heads.push(h); if (heads.length > MAX_QUERY_COLUMNS) fail('Pivot Column would make too many columns.') } }
       const type = aggregateType(s.how, t.columns[v].type), names = keep.map((i) => t.columns[i].name)
       const columns = [...keep.map((i) => t.columns[i]), ...heads.map((h): QueryColumn => { const name = freeName(names, h); names.push(name); return { name, type } })]
-      const rows = groups(t.rows, keep).map((g) => {
+      // Sorted by the columns that stay, as in the query editor.
+      const list = groups(t.rows, keep).sort(([a], [b]) => { for (const i of keep) { const n = compare(a[i], b[i]); if (n) return n } return 0 })
+      const rows = list.map((g) => {
         const cells: CellValue[][] = heads.map(() => [])
         for (const r of g) if (r[c] !== null) cells[known.get(toText(r[c], t.columns[c].type, ctx.locale))!].push(r[v])
         return [...keep.map((i) => g[0][i]), ...cells.map((l) => (l.length ? aggregate(s.how, l, l.length) : s.how === 'count' || s.how === 'countValues' ? 0 : null))]

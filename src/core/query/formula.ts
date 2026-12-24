@@ -12,8 +12,8 @@ import { tryParse } from '../engine/parser'
 import { tokenize } from '../engine/tokenizer'
 import { QueryError, type QueryTable } from './types'
 
-/** The formula cut at its columns: text, column, text, column, …, text. */
-export function formulaParts(formula: string, names: string[]): { text: string[]; columns: string[] } {
+/** The formula cut at its columns: text, column, text, column, …, text. `names` null: any column will do. */
+export function formulaParts(formula: string, names: string[] | null): { text: string[]; columns: string[] } {
   const f = formula.trim().replace(/^=/, '')
   if (!f) throw new QueryError('Type a formula.')
   const text: string[] = [], columns: string[] = []
@@ -21,7 +21,7 @@ export function formulaParts(formula: string, names: string[]): { text: string[]
   for (const t of tokenize(f)) {
     if (t.type === 'structured') {
       const name = f.slice(t.start, t.end).replace(/^\[@?/, '').replace(/\]$/, '').replace(/^\[(.*)\]$/, '$1').replace(/'([[\]#'@])/g, '$1')
-      const hit = names.find((n) => n === name) ?? names.find((n) => n.toLowerCase() === name.toLowerCase())
+      const hit = !names ? name : names.find((n) => n === name) ?? names.find((n) => n.toLowerCase() === name.toLowerCase())
       if (hit === undefined) throw new QueryError(`The column “${name}” was not found.`)
       text.push(f.slice(from, t.start))
       columns.push(hit)
@@ -41,7 +41,8 @@ export function formulaProblem(formula: string, names: string[]): string | null 
   } catch (e) { return e instanceof Error ? e.message : String(e) }
 }
 
-export function evaluateColumn(t: QueryTable, formula: string): CellValue[] {
+/** `blank`: a row in which a used column is blank gives a blank. */
+export function evaluateColumn(t: QueryTable, formula: string, blank = false): CellValue[] {
   const names = t.columns.map((c) => c.name), problem = formulaProblem(formula, names)
   if (problem) throw new QueryError(problem)
   if (!t.rows.length) return []
@@ -60,5 +61,5 @@ export function evaluateColumn(t: QueryTable, formula: string): CellValue[] {
   })
   createEngine(wb)
   const s = wb.sheets[0]
-  return t.rows.map((_, r) => s.getValue(r, 0))
+  return t.rows.map((row, r) => (blank && from.some((c) => row[c] === null) ? null : s.getValue(r, 0)))
 }

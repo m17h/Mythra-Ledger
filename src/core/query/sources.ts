@@ -202,13 +202,13 @@ export function jsonColumns(rows: Json[]): string[][] {
   return all.filter((p) => !all.some((q) => q.length > p.length && p.every((x, i) => q[i] === x)))
 }
 
-function jsonTable(bytes: Uint8Array, path: (string | number)[] = []): QueryTable {
+function jsonTable(bytes: Uint8Array, path: (string | number)[] = [], columns?: string[][]): QueryTable {
   const v = follow(parseJson(bytes), path)
   if (isRecord(v)) return { columns: [{ name: 'Name', type: 'text' }, { name: 'Value', type: 'any' }], rows: Object.entries(v).map(([k, x]) => [k, scalar(x)]) }
   if (!Array.isArray(v)) return { columns: [{ name: 'Value', type: 'any' }], rows: [[scalar(v)]] }
   if (v.length && v.every(Array.isArray)) return square(v.map((r) => (r as Json[]).map(scalar)), 'any')
   if (!v.some(isRecord)) return { columns: [{ name: 'Column1', type: 'any' }], rows: v.map((x) => [scalar(x)]) }
-  const cols = jsonColumns(v), names = unique(cols.map((p) => p.join('.')))
+  const cols = columns ?? jsonColumns(v), names = unique(cols.map((p) => p.join('.')))
   return {
     columns: names.map((name) => ({ name, type: 'any' })),
     rows: v.map((r) => cols.map((p) => { let x: Json | undefined = r; for (const k of p) x = x !== undefined && isRecord(x) && Object.hasOwn(x, k) ? x[k] : undefined; return x === undefined ? null : scalar(x) }))
@@ -250,7 +250,7 @@ export async function readContent(raw: Raw, content: FileContent): Promise<Query
   switch (content.as) {
     case 'csv': return csvTable(raw.bytes, content.csv)
     case 'excel': return bookTable(await openBook(raw.bytes), content.item, content.range)
-    case 'json': return jsonTable(raw.bytes, content.path)
+    case 'json': return jsonTable(raw.bytes, content.path, content.columns)
     case 'html': return htmlTable(raw.bytes, raw.type, content.table)
   }
 }

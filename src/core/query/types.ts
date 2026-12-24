@@ -23,8 +23,8 @@ export type FileContent =
   | { as: 'csv'; csv?: CsvOptions }
   /** `range`: only these cells of a sheet. */
   | { as: 'excel'; item?: SheetItem; range?: string }
-  /** `path`: names (or positions) to follow to the list of rows. */
-  | { as: 'json'; path?: (string | number)[] }
+  /** `path`: names (or positions) to follow to the list of rows. `columns`: which parts of a row, as paths; absent: all there are. */
+  | { as: 'json'; path?: (string | number)[]; columns?: string[][] }
   /** `table`: which table of the page, from 0. */
   | { as: 'html'; table?: number }
 
@@ -81,7 +81,7 @@ export type StepBody =
   | { op: 'fill'; columns: string[]; up?: boolean }
   | { op: 'index'; name: string; from: number; step: number }
   /** A formula of this app with columns in square brackets: [Price]*[Quantity]. */
-  | { op: 'custom'; name: string; formula: string; type?: QueryType }
+  | { op: 'custom'; name: string; formula: string; type?: QueryType; /** Rows where a used column is blank give a blank, as in Excel's own query formulas. */ blank?: boolean }
   | { op: 'conditional'; name: string; rules: (Condition & { then: CellValue; /** `then` is the value of this column. */ thenColumn?: string })[]; otherwise: CellValue; otherwiseColumn?: string }
   | { op: 'group'; by: string[]; values: { name: string; how: Aggregate; column?: string }[] }
   /** The values of `column` become columns, filled from `values`. */
@@ -90,10 +90,10 @@ export type StepBody =
   | { op: 'unpivot'; columns: string[]; others?: boolean; attribute: string; value: string }
   | { op: 'transpose' }
   | { op: 'append'; queries: string[] }
-  | { op: 'join'; query: string; left: string[]; right: string[]; kind: JoinKind; /** Columns taken from the other query. Absent: all. */ take?: string[]; prefix?: string }
+  | { op: 'join'; query: string; left: string[]; right: string[]; kind: JoinKind; /** Columns taken from the other query. Absent: all. */ take?: string[]; /** What they are called here. */ names?: string[]; prefix?: string }
 
-/** `name`: as it is called in a file made with Excel. */
-export type Step = StepBody & { name?: string }
+/** `label`: what the step is called, when it has a name of its own (from a file made with Excel, or given by the user). */
+export type Step = StepBody & { label?: string }
 
 export interface QueryLoad {
   /** The table the result is in. Absent: connection only. */

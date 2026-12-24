@@ -46,7 +46,7 @@ export class QueryRunner {
         const s = steps[step], others = new Map<string, QueryTable>()
         let more = ''
         for (const other of s.op === 'append' ? s.queries : s.op === 'join' ? [s.query] : []) { const r = await this.result(other); others.set(other, r.table); more += `|${r.key}` }
-        const { name: _name, ...body } = s
+        const { label: _label, ...body } = s
         key = `${key}\n${JSON.stringify(body)}${more}`
         const known = this.memo.get(key)
         this.onStep?.(id, step, steps.length)
