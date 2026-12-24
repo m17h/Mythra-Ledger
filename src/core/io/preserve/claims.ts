@@ -6,7 +6,7 @@
  *  2. write it in save/leanPackage.ts,
  *  3. add its relationship type / element / ext uri to the lists below.
  * If the model only covers part of the files (say, PivotTables but not OLAP ones), leave the lists
- * alone and call claimPart / claimExt / claimElement / claimDrawingObjects (index.ts) at the end of
+ * alone and call claimPart / claimExt / claimElement (index.ts) at the end of
  * the import for each one that was read; the rest keeps being preserved.
  */
 
