@@ -6,6 +6,7 @@ import type { Ctx } from '../evaluator'
 import { colLetters } from '../tokenizer'
 import { quoteSheetName } from '../../model/address'
 import { define } from './registry'
+import { makeRegex } from './text'
 import { pivotAt, pivotLookup } from '../../pivot/getPivotData'
 import {
   ERR,
@@ -13,7 +14,6 @@ import {
   Matrix,
   RefValue,
   approxSearchAsc,
-  approxSearchDesc,
   bool,
   boolOr,
   dims,
@@ -22,6 +22,8 @@ import {
   intOr,
   lookupCompare,
   num,
+  perCell,
+  searchDesc,
   str,
   toGrid,
   type Area,
@@ -51,13 +53,6 @@ function vecOf(g: Grid, horizontal: boolean, index = 0): Vec {
   return { area, length: g.rows, scan: g.scanRows, get: (i) => g.get(i, index) }
 }
 
-function oneD(v: Value, ctx: Ctx): { vec: Vec; horizontal: boolean } {
-  const g = toGrid(v, ctx)
-  if (g.rows === 1) return { vec: vecOf(g, true), horizontal: true }
-  if (g.cols === 1) return { vec: vecOf(g, false), horizontal: false }
-  throw ERR.NA
-}
-
 function toArray(vec: Vec): Scalar[] {
   const out: Scalar[] = new Array(vec.scan)
   for (let i = 0; i < vec.scan; i++) out[i] = vec.get(i)
@@ -84,54 +79,55 @@ function findExact(vec: Vec, target: Scalar, wild: boolean, ctx: Ctx, reverse = 
 /** Excel MATCH type 1 / VLOOKUP TRUE semantics. */
 function findApprox(vec: Vec, target: Scalar, descending = false): number {
   const view = { length: vec.scan, get: vec.get }
-  return descending ? approxSearchDesc(view, target) : approxSearchAsc(view, target)
+  return descending ? searchDesc(view, target) : approxSearchAsc(view, target)
 }
 
 /** XLOOKUP/XMATCH core. Returns index or -1. */
 function xfind(vec: Vec, target: Scalar, matchMode: number, searchMode: number, ctx: Ctx): number {
-  if (![0, -1, 1, 2].includes(matchMode)) throw ERR.VALUE
+  if (![0, -1, 1, 2, 3].includes(matchMode)) throw ERR.VALUE
   if (![1, -1, 2, -2].includes(searchMode)) throw ERR.VALUE
   if (searchMode === 2 || searchMode === -2) {
+    // wildcards and expressions cannot be searched for in this way
+    if (matchMode > 1) throw ERR.VALUE
     const arr = vec.area && ctx.host.lookupValues && vec.scan >= 16 ? ctx.host.lookupValues(vec.area, vec.scan) : toArray(vec)
     const desc = searchMode === -2
     // binary search for exact / next
     let lo = 0
-    let hi = arr.length - 1
-    let found = -1
+    let hi = arr.length
     let below = -1
     let above = -1
-    while (lo <= hi) {
+    while (lo < hi) {
       const mid = (lo + hi) >> 1
       const c = lookupCompare(arr[mid], target)
-      if (isNaN(c)) {
-        hi = mid - 1
-        continue
-      }
       if (c === 0) {
-        found = mid
-        break
+        // of equal values next to each other the first, or the last when searching in descending order
+        const step = desc ? 1 : -1
+        let at = mid
+        while (at + step >= 0 && at + step < arr.length && lookupCompare(arr[at + step], target) === 0) at += step
+        return at
       }
-      if ((c < 0) !== desc) {
-        if (c < 0) below = mid
-        else above = mid
-        lo = mid + 1
-      } else {
-        if (c < 0) below = mid
-        else above = mid
-        hi = mid - 1
-      }
+      if (c < 0) below = mid
+      if (c > 0) above = mid
+      if (!isNaN(c) && c < 0 !== desc) lo = mid + 1
+      else hi = mid
     }
-    if (found >= 0) return found
-    if (matchMode === -1) return below
-    if (matchMode === 1) return above
-    return -1
+    return matchMode === -1 ? below : matchMode === 1 ? above : -1
   }
   const reverse = searchMode === -1
   if (matchMode === 0 || matchMode === 2) return findExact(vec, target, matchMode === 2, ctx, reverse)
+  const n = vec.scan
+  if (matchMode === 3) {
+    const re = makeRegex(str(target), '')
+    for (let k = 0; k < n; k++) {
+      const i = reverse ? n - 1 - k : k
+      const v = vec.get(i)
+      if (v !== null && !isErr(v) && re.test(str(v))) return i
+    }
+    return -1
+  }
   // exact or next smaller/larger by linear scan
   let best = -1
   let bestVal: Scalar = null
-  const n = vec.scan
   for (let k = 0; k < n; k++) {
     const i = reverse ? n - 1 - k : k
     const v = vec.get(i)
@@ -148,6 +144,22 @@ function xfind(vec: Vec, target: Scalar, matchMode: number, searchMode: number, 
     }
   }
   return best
+}
+
+/** The table of VLOOKUP, HLOOKUP or MATCH: a single value is none (a text #VALUE!, else #N/A). */
+function tableOf(v: Value, ctx: Ctx): Grid {
+  if (isErr(v)) throw v
+  if (!(v instanceof RefValue || v instanceof Matrix)) throw typeof v === 'string' ? ERR.VALUE : ERR.NA
+  return toGrid(v, ctx)
+}
+
+/** The array of XLOOKUP, XMATCH or LOOKUP: one row or column. */
+function vectorOf(v: Value | undefined, ctx: Ctx): { vec: Vec; horizontal: boolean } {
+  if (isErr(v)) throw v
+  if (v === undefined) throw ERR.VALUE
+  const g = toGrid(v, ctx)
+  if (g.rows !== 1 && g.cols !== 1) throw ERR.VALUE
+  return { vec: vecOf(g, g.rows === 1), horizontal: g.rows === 1 }
 }
 
 function subRef(v: Value, r1: number, c1: number, r2: number, c2: number, ctx: Ctx): Value {
@@ -221,15 +233,14 @@ define(C, [
     desc: 'Looks for a value in the leftmost column of a table, and then returns a value in the same row from a column you specify. By default, the table must be sorted in an ascending order.',
     kinds: 'vavv',
     fn: ([lv, table, ci, rl], ctx) => {
-      const g = toGrid(table, ctx)
+      const g = tableOf(table, ctx)
       const col = Math.trunc(num(ci))
-      if (col < 1) throw ERR.VALUE
-      if (col > g.cols) throw ERR.REF
-      if (lv === null) throw ERR.NA
       const exact = rl !== undefined && !bool(rl)
       const first = vecOf(g, false, 0)
-      const r = exact ? findExact(first, lv, true, ctx) : findApprox(first, lv)
+      const r = exact ? findExact(first, lv ?? 0, true, ctx) : findApprox(first, lv ?? 0)
       if (r < 0) throw ERR.NA
+      if (col < 1) throw ERR.VALUE
+      if (col > g.cols) throw ERR.REF
       return g.get(r, col - 1)
     }
   },
@@ -239,15 +250,14 @@ define(C, [
     desc: 'Looks for a value in the top row of a table or array of values and returns the value in the same column from a row you specify.',
     kinds: 'vavv',
     fn: ([lv, table, ri, rl], ctx) => {
-      const g = toGrid(table, ctx)
+      const g = tableOf(table, ctx)
       const row = Math.trunc(num(ri))
-      if (row < 1) throw ERR.VALUE
-      if (row > g.rows) throw ERR.REF
-      if (lv === null) throw ERR.NA
       const exact = rl !== undefined && !bool(rl)
       const first = vecOf(g, true, 0)
-      const c = exact ? findExact(first, lv, true, ctx) : findApprox(first, lv)
+      const c = exact ? findExact(first, lv ?? 0, true, ctx) : findApprox(first, lv ?? 0)
       if (c < 0) throw ERR.NA
+      if (row < 1) throw ERR.VALUE
+      if (row > g.rows) throw ERR.REF
       return g.get(row - 1, c)
     }
   },
@@ -257,12 +267,12 @@ define(C, [
     desc: 'Returns the relative position of an item in an array that matches a specified value in a specified order.',
     kinds: 'vav',
     fn: ([lv, arr, mt], ctx) => {
-      const { vec } = oneD(arr, ctx)
+      const g = tableOf(arr, ctx)
+      if (g.rows !== 1 && g.cols !== 1) throw ERR.NA
+      const vec = vecOf(g, g.rows === 1)
       const type = intOr(mt, 1)
-      if (lv === null) throw ERR.NA
-      let i: number
-      if (type === 0) i = findExact(vec, lv, true, ctx)
-      else i = findApprox(vec, lv, type < 0)
+      const target = lv ?? 0
+      const i = type === 0 ? findExact(vec, target, true, ctx) : findApprox(vec, target, type < 0)
       if (i < 0) throw ERR.NA
       return i + 1
     }
@@ -271,16 +281,15 @@ define(C, [
     name: 'XLOOKUP',
     sig: 'XLOOKUP(lookup_value, lookup_array, return_array, [if_not_found], [match_mode], [search_mode])',
     desc: 'Searches a range or an array for a match and returns the corresponding item from a second range or array. By default, an exact match is used.',
-    kinds: 'vaaavv',
+    kinds: 'vbbboo',
     fn: ([lv, la, ra, nf, mm, sm], ctx) => {
-      const { vec, horizontal } = oneD(la, ctx)
+      const { vec, horizontal } = vectorOf(la, ctx)
+      if (isErr(ra)) throw ra
+      if (ra === undefined) throw ERR.VALUE
       const rd = dims(ra, ctx)
       if ((horizontal ? rd.cols : rd.rows) !== vec.length) throw ERR.VALUE
-      const i = xfind(vec, lv, intOr(mm ?? undefined, 0), intOr(sm ?? undefined, 1), ctx)
-      if (i < 0) {
-        if (nf !== undefined) return nf === null ? ERR.NA : nf
-        throw ERR.NA
-      }
+      const i = xfind(vec, lv, intOr(mm, 0), intOr(sm, 1), ctx)
+      if (i < 0) return nf ?? ERR.NA
       return horizontal ? subRef(ra, 0, i, rd.rows - 1, i, ctx) : subRef(ra, i, 0, i, rd.cols - 1, ctx)
     }
   },
@@ -288,10 +297,10 @@ define(C, [
     name: 'XMATCH',
     sig: 'XMATCH(lookup_value, lookup_array, [match_mode], [search_mode])',
     desc: 'Returns the relative position of an item in an array. By default, an exact match is required.',
-    kinds: 'vavv',
+    kinds: 'vboo',
     fn: ([lv, la, mm, sm], ctx) => {
-      const { vec } = oneD(la, ctx)
-      const i = xfind(vec, lv, intOr(mm ?? undefined, 0), intOr(sm ?? undefined, 1), ctx)
+      const { vec } = vectorOf(la, ctx)
+      const i = xfind(vec, lv, intOr(mm, 0), intOr(sm, 1), ctx)
       if (i < 0) throw ERR.NA
       return i + 1
     }
@@ -300,19 +309,18 @@ define(C, [
     name: 'LOOKUP',
     sig: 'LOOKUP(lookup_value, lookup_vector, [result_vector])',
     desc: 'Looks up a value either from a one-row or one-column range or from an array.',
-    kinds: 'vaa',
-    fn: ([lv, lvec, rvec], ctx) => {
+    kinds: 'vbb',
+    fn: ([lv, ...rest], ctx) => {
+      const [lvec, rvec] = rest
+      if (isErr(lvec)) throw lvec
+      if (lvec === undefined) throw ERR.VALUE
       const g = toGrid(lvec, ctx)
-      if (rvec === undefined) {
-        const horizontal = g.cols > g.rows
-        const vec = vecOf(g, horizontal, 0)
-        const i = findApprox(vec, lv)
-        if (i < 0) throw ERR.NA
-        return horizontal ? g.get(g.rows - 1, i) : g.get(i, g.cols - 1)
-      }
-      const { vec } = oneD(lvec, ctx)
-      const i = findApprox(vec, lv)
+      const horizontal = g.cols > g.rows
+      const i = findApprox(vecOf(g, horizontal, 0), lv)
       if (i < 0) throw ERR.NA
+      if (rest.length < 2) return horizontal ? g.get(g.rows - 1, i) : g.get(i, g.cols - 1)
+      if (isErr(rvec)) throw rvec
+      if (rvec === undefined) throw ERR.VALUE
       const rg = toGrid(rvec, ctx)
       if (rg.rows === 1) return i < rg.cols ? rg.get(0, i) : rvec instanceof RefValue ? subRef(rvec, 0, i, 0, i, ctx) : ERR.NA
       if (rg.cols === 1) return i < rg.rows ? rg.get(i, 0) : rvec instanceof RefValue ? subRef(rvec, i, 0, i, 0, ctx) : ERR.NA
@@ -323,15 +331,18 @@ define(C, [
     name: 'INDEX',
     sig: 'INDEX(array, row_num, [column_num], [area_num])',
     desc: 'Returns a value or reference of the cell at the intersection of a particular row and column, in a given range.',
-    kinds: 'avvv',
+    kinds: 'bvvv',
     fn: ([arr, rn, cn, an], ctx) => {
+      if (isErr(arr)) throw arr
+      if (arr === undefined) throw ERR.VALUE
       let target: Value = arr
-      if (arr instanceof RefValue && arr.areas.length > 1) {
-        const k = intOr(an, 1)
-        if (k < 1 || k > arr.areas.length) throw ERR.REF
-        target = new RefValue([arr.areas[k - 1]])
-      } else if (an !== undefined && intOr(an, 1) !== 1) throw ERR.REF
+      const k = intOr(an, 1)
+      if (k < 1) throw ERR.VALUE
+      if (k > (arr instanceof RefValue ? arr.areas.length : 1)) throw ERR.REF
+      if (arr instanceof RefValue && arr.areas.length > 1) target = new RefValue([arr.areas[k - 1]])
       const d = dims(target, ctx)
+      // A range of several rows and columns needs both; in an array one number is a row.
+      if (cn === undefined && d.rows > 1 && d.cols > 1 && target instanceof RefValue) throw ERR.REF
       let r = rn === undefined || rn === null ? 0 : Math.trunc(num(rn))
       let c = cn === undefined || cn === null ? 0 : Math.trunc(num(cn))
       if (r < 0 || c < 0) throw ERR.VALUE
@@ -453,6 +464,7 @@ define(C, [
     name: 'ADDRESS',
     sig: 'ADDRESS(row_num, column_num, [abs_num], [a1], [sheet_text])',
     desc: 'Creates a cell reference as text, given specified row and column numbers.',
+    kinds: 'vvooo',
     fn: ([rn, cn, ab, a1, sh]) => {
       const r = Math.trunc(num(rn))
       const c = Math.trunc(num(cn))
@@ -469,9 +481,11 @@ define(C, [
         const ac = abs === 1 || abs === 3
         ref = `R${ar ? r : `[${r}]`}C${ac ? c : `[${c}]`}`
       }
-      if (sh !== undefined && sh !== null) {
+      if (sh !== undefined) {
         const name = str(sh)
-        if (name) ref = `${quoteSheetName(name)}!${ref}`
+        // An empty name leaves the "!", and a workbook in brackets needs no quotes of its own.
+        const plain = name === '' || (/^\[[\w.]+\][\w.]+$/.test(name) && quoteSheetName(name.slice(name.indexOf(']') + 1))[0] !== "'")
+        ref = `${plain ? name : quoteSheetName(name)}!${ref}`
       }
       return ref
     }
@@ -498,13 +512,33 @@ define(C, [
         return ctx.eval(args[k])
       }
       if (idx instanceof Matrix) {
-        return idx.map((x) => {
+        // Each position from the choice of that position: CHOOSE({1,2},C1:C9,A1:A9) puts two columns side by side.
+        const choices = new Map<number, Scalar | Matrix>()
+        const of = (x: Scalar): Scalar | Matrix => {
           try {
-            return ctx.firstScalar(pickOne(x))
+            const k = isErr(x) ? 0 : Math.trunc(num(x))
+            if (!choices.has(k)) {
+              const v = pickOne(x)
+              if (k < 1 || k >= args.length) return ctx.scalar(v)
+              choices.set(k, v instanceof RefValue || v instanceof Matrix ? ctx.matrix(v) : ctx.scalar(v))
+            }
+            return choices.get(k)!
           } catch (e) {
             if (isErr(e)) return e
             throw e
           }
+        }
+        const picked = idx.data.map(of)
+        const size = (d: 'rows' | 'cols') => Math.max(idx[d], ...picked.map((v) => (v instanceof Matrix ? v[d] : 1)))
+        const within = (m: Matrix, r: number, c: number): Scalar | undefined => m.get(m.rows === 1 ? 0 : r, m.cols === 1 ? 0 : c)
+        const at = idx.map((_, r, c) => r * idx.cols + c)
+        return Matrix.build(size('rows'), size('cols'), (r, c) => {
+          const i = (idx.rows === 1 || r < idx.rows) && (idx.cols === 1 || c < idx.cols) ? within(at, r, c) : undefined
+          if (i === undefined) return ERR.NA
+          const v = picked[i as number]
+          if (!(v instanceof Matrix)) return v
+          if ((v.rows > 1 && r >= v.rows) || (v.cols > 1 && c >= v.cols)) return ERR.NA
+          return within(v, r, c) ?? null
         })
       }
       return pickOne(idx)
@@ -518,9 +552,10 @@ define(C, [
     refOnly: true,
     fn: ([r], ctx) => {
       const a = (r as RefValue).areas[0]
-      const f = ctx.host.getFormula(a.sheetId, a.r1, a.c1)
-      if (f === undefined || ctx.host.formulaHidden(a.sheetId, a.r1, a.c1)) throw ERR.NA
-      return '=' + f
+      return perCell(a, (row, col) => {
+        const f = ctx.host.getFormula(a.sheetId, row, col)
+        return f === undefined || ctx.host.formulaHidden(a.sheetId, row, col) ? ERR.NA : '=' + f
+      })
     }
   },
   {

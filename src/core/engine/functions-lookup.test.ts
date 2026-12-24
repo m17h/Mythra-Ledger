@@ -116,7 +116,7 @@ describe('classic lookups', () => {
     expect(ev('ADDRESS(2,3)')).toBe('$C$2')
     expect(ev('ADDRESS(2,3,2)')).toBe('C$2')
     expect(ev('ADDRESS(2,3,2,FALSE)')).toBe('R2C[3]')
-    expect(ev('ADDRESS(2,3,1,FALSE,"[Book1]Sheet1")')).toBe("'[Book1]Sheet1'!R2C3")
+    expect(ev('ADDRESS(2,3,1,FALSE,"[Book1]Sheet1")')).toBe('[Book1]Sheet1!R2C3')
     expect(ev('ADDRESS(2,3,1,FALSE,"EXCEL SHEET")')).toBe("'EXCEL SHEET'!R2C3")
     expect(ev('ADDRESS(1,28,4)')).toBe('AB1')
     expect(ev('TRANSPOSE({1,2,3})')).toEqual([[1], [2], [3]])

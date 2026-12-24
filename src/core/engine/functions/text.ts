@@ -3,7 +3,7 @@ import { formatNumber, formatValue } from '../../format'
 import type { Ctx } from '../evaluator'
 import { numberToText, parseNumber, toText, wildcardRegex } from '../values'
 import { define, alias } from './registry'
-import { ERR, isErr, Matrix, RefValue, bool, boolOr, flatten, int, intOr, num, numOr, option, str, type Scalar, type Value } from './helpers'
+import { ERR, isErr, Matrix, RefValue, bool, boolOr, firstOrEach, flatten, int, intOr, num, numOr, option, str, type Scalar, type Value } from './helpers'
 
 const C = 'Text'
 const MAX_LEN = 32767
@@ -107,7 +107,7 @@ function regexFlags(cs: Scalar | undefined, global: boolean): string {
   return (global ? 'g' : '') + (ci ? 'i' : '') + 'u'
 }
 
-function makeRegex(pattern: string, flags: string): RegExp {
+export function makeRegex(pattern: string, flags: string): RegExp {
   try {
     return new RegExp(pattern, flags)
   } catch {
@@ -313,7 +313,7 @@ define(C, [
       let s = str(t).replace(/\s+/g, '')
       if (s === '') return 0
       const dec = ds === undefined ? '.' : str(ds)[0]
-      const grp = gs === undefined ? ',' : str(gs)[0]
+      const grp = gs === undefined ? (dec === ',' ? '.' : ',') : str(gs)[0]
       if (dec === undefined || grp === undefined || dec === grp) throw ERR.VALUE
       let pct = 0
       while (s.endsWith('%')) {
@@ -489,8 +489,8 @@ define(C, [
     name: 'T',
     sig: 'T(value)',
     desc: 'Checks whether a value is text, and returns the text if it is, or returns double quotes (empty text) if it is not.',
-    kinds: 'e',
-    fn: ([v]) => (isErr(v) ? v : typeof v === 'string' ? v : '')
+    kinds: 'a',
+    fn: ([v], ctx) => firstOrEach(v, ctx, (x) => (isErr(x) ? x : typeof x === 'string' ? x : ''))
   },
   {
     name: 'VALUETOTEXT',

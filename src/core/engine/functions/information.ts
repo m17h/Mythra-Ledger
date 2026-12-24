@@ -4,7 +4,7 @@ import { isDateFormat } from '../../format'
 import type { Node } from '../parser'
 import { define } from './registry'
 import { implicitIntersect } from '../evaluator'
-import { ERR, isErr, LambdaValue, Matrix, RefValue, num, str, type Scalar, type Value } from './helpers'
+import { ERR, isErr, LambdaValue, Matrix, RefValue, firstOrEach, num, perCell, str, type Scalar, type Value } from './helpers'
 
 const C = 'Information'
 
@@ -89,7 +89,8 @@ define(C, [
     refOnly: true,
     fn: ([r], ctx) => {
       const a = (r as RefValue).areas[0]
-      return ctx.host.getFormula(a.sheetId, a.r1, a.c1) !== undefined
+      const has = (row: number, col: number) => ctx.host.getFormula(a.sheetId, row, col) !== undefined
+      return perCell(a, has)
     }
   },
   {
@@ -158,8 +159,8 @@ define(C, [
     name: 'N',
     sig: 'N(value)',
     desc: 'Converts non-number values to numbers, dates to serial numbers, TRUE to 1, anything else to 0 (zero).',
-    kinds: 'e',
-    fn: ([v]) => (isErr(v) ? v : typeof v === 'number' ? v : v === true ? 1 : 0)
+    kinds: 'a',
+    fn: ([v], ctx) => firstOrEach(v, ctx, (x) => (isErr(x) ? x : typeof x === 'number' ? x : x === true ? 1 : 0))
   },
   {
     name: 'CELL',

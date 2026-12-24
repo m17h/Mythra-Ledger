@@ -202,7 +202,7 @@ describe('regressions from the differential suite', () => {
     expect(t.get('B9')).toBe(null)
     expect(t.eng.getCircularReferences().length).toBe(1)
     // reading only above the spill is fine
-    const u = book({ A5: 1, A9: '=IFERROR(INDEX(A$5:$B9,1),0)<ROW(D4)' })
+    const u = book({ A5: 1, A9: '=IFERROR(INDEX(A$5:$B9,1,0),0)<ROW(D4)' })
     expect(u.range('A9:B9')).toEqual([[true, true]])
   })
 })
@@ -210,8 +210,8 @@ describe('regressions from the differential suite', () => {
 describe('only actual spills create dependencies (diff seed 1056)', () => {
   it('a result covering the would-be area of a circular anchor that does not spill is not circular', () => {
     for (const order of [
-      [['B5', '9'], ['C2', '=TRANSPOSE(D$1:F2)'], ['E1', '=INDEX($D$2:E4,2)']],
-      [['B5', '9'], ['E1', '=INDEX($D$2:E4,2)'], ['C2', '=TRANSPOSE(D$1:F2)']]
+      [['B5', '9'], ['C2', '=TRANSPOSE(D$1:F2)'], ['E1', '=INDEX($D$2:E4,2,0)']],
+      [['B5', '9'], ['E1', '=INDEX($D$2:E4,2,0)'], ['C2', '=TRANSPOSE(D$1:F2)']]
     ] as [string, string][][]) {
       const t = book()
       for (const [a, v] of order) t.set(a, v)

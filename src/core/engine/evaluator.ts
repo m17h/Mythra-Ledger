@@ -17,9 +17,11 @@ import {
   LambdaValue,
   Matrix,
   MISSING,
+  RefMatrix,
   RefValue,
   compareScalars,
   numEq,
+  power,
   toNumber,
   toText,
   errorFromCode,
@@ -401,12 +403,7 @@ function arith(op: string, a: Scalar, b: Scalar): Scalar {
     case '^':
       if (x === 0 && y === 0) return ERR.NUM
       if (x === 0 && y < 0) return ERR.DIV0
-      r = Math.pow(x, y)
-      if (isNaN(r) && x < 0) {
-        // negative base with fractional exponent: Excel allows odd roots like (-8)^(1/3)
-        const inv = 1 / y
-        if (Math.abs(inv - Math.round(inv)) < 1e-10 && Math.round(inv) % 2 !== 0) r = -Math.pow(-x, y)
-      }
+      r = power(x, y)
       break
     default:
       return ERR.VALUE
@@ -723,9 +720,46 @@ function callImpl(def: FnDef, args: unknown[], ctx: Ctx): Value {
   }
 }
 
+/** Functions that work on each reference of an array of references (OFFSET(A1,{0;1;2},0)). */
+const EACH_REFERENCE = new Set(
+  'SUBTOTAL,SUMIF,SUMIFS,COUNTIF,COUNTIFS,AVERAGEIF,AVERAGEIFS,MAXIFS,MINIFS,COUNTBLANK,RANK,RANK.EQ,RANK.AVG,N,T,ROW,COLUMN'.split(',')
+)
+/** Functions that take the first cell of each. */
+const FIRST_CELLS = new Set('SUM,PRODUCT,MAX,MIN,AVERAGE,COUNT,COUNTA,SUMSQ,STDEV,STDEV.S,STDEV.P,VAR,VAR.S,VAR.P'.split(','))
+/** Functions whose results stay references when they are called with an array of arguments. */
+const GIVES_REFERENCES = new Set(['OFFSET', 'INDIRECT', 'TAKE', 'DROP'])
+
+function forEachReference(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Matrix {
+  let R = 1
+  let C = 1
+  const spread = raw.map((v, i) => v instanceof RefMatrix || (v instanceof Matrix && 'veoxy'.includes(kindAt(def, i))))
+  raw.forEach((v, i) => {
+    if (!spread[i]) return
+    R = Math.max(R, (v as Matrix).rows)
+    C = Math.max(C, (v as Matrix).cols)
+  })
+  return Matrix.build(R, C, (r, c) =>
+    ctx.firstScalar(
+      applyFunction(
+        def,
+        raw.map((v, i) => (!spread[i] ? v : v instanceof RefMatrix ? v.at(r, c) : (pick(v as Matrix, r, c) ?? ERR.NA))),
+        ctx
+      )
+    )
+  )
+}
+
 /** Apply a function definition to evaluated (or lazy) arguments, handling kinds and lifting. */
 export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Value {
   const n = raw.length
+  for (let i = 0; i < n; i++) {
+    if (!(raw[i] instanceof RefMatrix)) continue
+    if (EACH_REFERENCE.has(def.name)) return forEachReference(def, raw, ctx)
+    if (FIRST_CELLS.has(def.name)) {
+      raw = raw.map((v) => (v instanceof RefMatrix ? v.map((x, r, c) => ctx.firstScalar(v.at(r, c))) : v))
+      break
+    }
+  }
   const args: unknown[] = new Array(n)
   let lift = false
   for (let i = 0; i < n; i++) {
@@ -793,6 +827,8 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
     }
   }
   const out: Scalar[] = new Array(R * C)
+  const refs: (RefValue | undefined)[] | null = GIVES_REFERENCES.has(def.name) ? new Array(R * C) : null
+  let anyRef = false
   const el: unknown[] = new Array(n)
   for (let r = 0; r < R; r++) {
     for (let c = 0; c < C; c++) {
@@ -811,9 +847,14 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
         continue
       }
       const res = callImpl(def, el.slice(), ctx)
-      out[r * C + c] = ctx.firstScalar(res)
+      if (refs && res instanceof RefValue) {
+        refs[r * C + c] = res
+        out[r * C + c] = ERR.VALUE
+        anyRef = true
+      } else out[r * C + c] = ctx.firstScalar(res)
     }
   }
+  if (refs && anyRef) return new RefMatrix(R, C, out, refs)
   return new Matrix(R, C, out)
 }
 

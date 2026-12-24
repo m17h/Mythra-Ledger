@@ -21,7 +21,7 @@ export function gammaln(x: number): number {
 export function gamma(x: number): number {
   if (Number.isInteger(x)) {
     if (x <= 0) return NaN
-    if (x < 171) {
+    if (x <= 171) {
       let r = 1
       for (let i = 2; i < x; i++) r *= i
       return r
@@ -33,7 +33,9 @@ export function gamma(x: number): number {
   let a = LANCZOS[0]
   const t = x + 7.5
   for (let i = 1; i < 9; i++) a += LANCZOS[i] / (x + i)
-  return Math.sqrt(2 * Math.PI) * Math.pow(t, x + 0.5) * Math.exp(-t) * a
+  // in two halves: the power alone overflows near the largest arguments
+  const half = Math.pow(t, (x + 0.5) / 2)
+  return Math.sqrt(2 * Math.PI) * half * Math.exp(-t) * a * half
 }
 
 export function betaln(a: number, b: number): number {
