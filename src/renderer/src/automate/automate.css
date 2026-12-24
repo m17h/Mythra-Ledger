@@ -1,0 +1,52 @@
+/* Saved actions: recorder bar, gallery, dialogs. */
+.au-recorder { flex: none; border-bottom: 1px solid var(--border); background: var(--accent-soft); }
+.au-recorder .file-notice { border-bottom: 0; }
+.au-recorder .btn { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 24px; }
+.file-notice > svg.au-dot { color: var(--danger); fill: var(--danger); animation: au-blink 1.6s ease-in-out infinite; }
+@keyframes au-blink { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .file-notice > svg.au-dot { animation: none; } }
+.au-relative { margin-left: auto; white-space: nowrap; flex: none; }
+.au-recorder .file-notice > .icon-btn { margin-left: 0; }
+.au-recorded { margin: 0; padding: 4px 12px 8px 40px; max-height: 180px; overflow: auto; background: var(--surface); border-top: 1px solid var(--border); font-size: 12px; }
+.au-recorded li { padding: 1px 0; }
+.au-cannot { color: var(--danger); }
+.au-cannot svg { vertical-align: -1px; }
+.au-missing { margin: 0; padding: 0 12px 5px 33px; }
+.au-grow { flex: 1; }
+.au-none { margin: 0; padding: 10px; max-width: 260px; white-space: normal; }
+.au-row { display: flex; align-items: center; gap: 8px; min-width: 240px; max-width: 360px; }
+
+.au-note { display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--danger); border-radius: 4px; line-height: 1.4; }
+.au-note > svg { flex: none; margin-top: 2px; color: var(--danger); }
+.au-note ul { margin: 4px 0 0; padding-left: 18px; max-height: 90px; overflow: auto; }
+.au-about { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.au-plan summary, .au-inputs summary { cursor: default; font-weight: 600; padding: 2px 0; }
+.au-plan ol, .au-what ol { margin: 4px 0 0; padding-left: 30px; max-height: 220px; overflow: auto; overflow-wrap: anywhere; line-height: 1.5; }
+.au-progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.au-now { margin: 0; min-height: 34px; overflow-wrap: anywhere; }
+.au-manage { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: 12px; }
+.au-manage .list-box { height: 210px; }
+.au-side { display: flex; flex-direction: column; gap: 6px; }
+.au-side .btn { width: 100%; padding: 0 6px; }
+.au-what { border-top: 1px solid var(--border); padding-top: 8px; }
+.au-what p { margin: 4px 0; }
+.au-what ol { max-height: 130px; }
+.au-pick { height: 180px; }
+
+.au-top { display: grid; grid-template-columns: minmax(0, 1fr) 220px 170px; gap: 12px; }
+.au-key { align-items: center; white-space: nowrap; }
+.au-key input { width: 40px; flex: none; text-align: center; }
+.au-input { display: flex; gap: 6px; padding: 3px 0; align-items: center; }
+.au-input > input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
+.au-input > select { flex: none; width: 86px; }
+.au-steps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.au-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.au-list .list-box { height: 230px; }
+.au-list select { flex: 1; min-width: 0; }
+.au-n { flex: none; min-width: 18px; text-align: right; opacity: 0.65; font-variant-numeric: tabular-nums; }
+.au-form { display: flex; flex-direction: column; gap: 6px; max-height: 264px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; min-width: 0; }
+.au-form strong { overflow-wrap: anywhere; }
+.au-field { display: flex; align-items: flex-end; gap: 4px; }
+.au-field > .field { flex: 1; min-width: 0; }
+.au-field textarea { width: 100%; box-sizing: border-box; font-size: 12px; white-space: pre; }
+.au-field .icon-btn { flex: none; }

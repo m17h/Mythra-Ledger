@@ -37,33 +37,36 @@ export function stopAction(): void {
 const SHOW_AFTER = 250
 
 /** Run it now. The inputs are known, and the user allowed it. Throws with the failing step; nothing has changed then. */
-export function performAction(action: SavedAction, values: InputValues, origin: 'user' | 'claude'): Promise<{ changed: boolean }> {
+/** `until`: the time by which it has to be done (a tool call that is waited for). */
+export function performAction(action: SavedAction, values: InputValues, origin: 'user' | 'claude', until = Infinity): Promise<{ changed: boolean }> {
   if (useUi.getState().editing) return Promise.reject(new Error('Finish editing the cell first.'))
   if (busyWith() !== null) return Promise.reject(new Error(`${busyWith()} is still running.`))
   if (blockIfLoading()) return Promise.reject(new Error('The workbook is still opening.'))
   setBusy(`“${action.name}”`)
-  const work = perform(action, values, origin).finally(() => { setBusy(null); useActionRun.setState({ run: null }); if (useUi.getState().dialog?.type === 'actionProgress') useUi.getState().closeDialog() })
+  const work = perform(action, values, origin, until).finally(() => { setBusy(null); useActionRun.setState({ run: null }); if (useUi.getState().dialog?.type === 'actionProgress') useUi.getState().closeDialog() })
   idle = work
   return work
 }
 
-async function perform(action: SavedAction, values: InputValues, origin: 'user' | 'claude'): Promise<{ changed: boolean }> {
+async function perform(action: SavedAction, values: InputValues, origin: 'user' | 'claude', until: number): Promise<{ changed: boolean }> {
   const wb = useDoc.getState().workbook, since = Date.now(), outside = action.steps.filter((s) => s.tool === 'data_source')
   if (outside.length && !await askForSources(wb, outside.map((s) => s.args), `The action “${action.name}”`)) throw new Error('Reading the data was not allowed. Nothing was changed.')
   const show = (p: ActionProgress) => useActionRun.setState((s) => ({ run: { name: action.name, at: p.at, steps: p.steps, now: action.steps[p.at] ? describeStep(action.steps[p.at]) : '', stopping: s.run?.stopping ?? false } }))
   const check = () => {
     if (useDoc.getState().workbook !== wb) throw new Error('Another workbook was opened. Nothing was changed.')
     if (useActionRun.getState().run?.stopping) throw new Stopped()
+    if (Date.now() > until) throw new Error('The action took too long. Nothing was changed.')
   }
-  const window = () => { if (Date.now() - since > SHOW_AFTER && !useUi.getState().dialog) useUi.getState().openDialog({ type: 'actionProgress' }) }
+  const window = () => { if (!useUi.getState().dialog) useUi.getState().openDialog({ type: 'actionProgress' }) }
   show({ at: 0, steps: action.steps.length })
+  check()
   const timer = setTimeout(window, SHOW_AFTER), still = navigationUnchanged()
   try {
     let r: OpResult = await docOp('actionStart', { action, values, origin, author: authorName() }), p = r.value as ActionProgress
     while (!p.done) {
       check()
       show(p)
-      window()
+      if (Date.now() - since > SHOW_AFTER) window()
       if (p.window) for (const args of p.window) {
         try { await sourceStep(wb, args) } catch (e) { check(); throw stepError(p.at, action.steps[p.at], e) }
         check()

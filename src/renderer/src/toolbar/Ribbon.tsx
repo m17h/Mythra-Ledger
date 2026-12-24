@@ -30,6 +30,7 @@ import { filterButtonsOn } from '../grid/tableLook'
 import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
 import { Combine, Globe, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
+import { AutomateTab } from '../automate/AutomateTab'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 
@@ -400,7 +401,8 @@ const TABS = [
   ['formulas', 'Formulas'],
   ['data', 'Data'],
   ['review', 'Review'],
-  ['view', 'View']
+  ['view', 'View'],
+  ['automate', 'Automate']
 ] as const
 
 /** A fresh measurement owner per tab prevents stale reductions or open group popups. */
@@ -415,6 +417,7 @@ function RibbonBody({ tab }: { tab: RibbonTabId }): React.JSX.Element {
         {tab === 'pageLayout' && <PageLayoutTab />}
         {tab === 'review' && <ReviewTab />}
         {tab === 'view' && <ViewTab />}
+        {tab === 'automate' && <AutomateTab />}
         <ContextualTabBody tab={tab} />
         <PivotTabBody tab={tab} />
         <TableTabBody tab={tab} />

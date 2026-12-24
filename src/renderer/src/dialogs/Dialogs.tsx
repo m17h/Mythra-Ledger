@@ -75,6 +75,12 @@ const LinksDialog = lazy(() => import('../data/LinksDialog').then(m => ({ defaul
 const SolverDialog = lazy(() => import('../whatif/SolverDialog').then(m => ({ default: m.SolverDialog })))
 const ForecastDialog = lazy(() => import('../whatif/ForecastDialog').then(m => ({ default: m.ForecastDialog })))
 const AnalysisDialog = lazy(() => import('../whatif/AnalysisDialog').then(m => ({ default: m.AnalysisDialog })))
+const actionDialogs = () => import('../automate/ActionDialogs')
+const RunDialog = lazy(() => actionDialogs().then(m => ({ default: m.RunDialog })))
+const ProgressDialog = lazy(() => actionDialogs().then(m => ({ default: m.ProgressDialog })))
+const ActionList = lazy(() => actionDialogs().then(m => ({ default: m.ActionList })))
+const AssignDialog = lazy(() => actionDialogs().then(m => ({ default: m.AssignDialog })))
+const ActionEditor = lazy(() => import('../automate/ActionEditor').then(m => ({ default: m.ActionEditor })))
 
 const protectionDialogs = () => import('../protection/ProtectionDialogs')
 const PasswordDialog = lazy(() => protectionDialogs().then(m => ({ default: m.PasswordDialog })))
@@ -122,6 +128,11 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'queryProperties': return <QueryPropertiesDialog id={d.id} />
     case 'queryText': return <QueryTextDialog id={d.id} />
     case 'dataAnalysis': return <AnalysisDialog />
+    case 'actionRun': return <RunDialog kept={d.kept} />
+    case 'actionProgress': return <ProgressDialog />
+    case 'actionEditor': return <ActionEditor d={d} />
+    case 'actionList': return <ActionList />
+    case 'assignAction': return <AssignDialog sheetId={d.sheetId} id={d.id} />
     case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} chart={d.chart} />
     case 'pivot': return <PivotDialog d={d} />
     case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} showAs={d.showAs} />

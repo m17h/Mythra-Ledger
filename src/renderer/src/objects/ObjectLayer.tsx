@@ -19,6 +19,7 @@ import { hostFor } from '../host/current'
 import { useDoc } from '../state/doc'
 import { refusal } from '../protection/guard'
 import { modKey, useUi } from '../state/ui'
+import { runMacro } from '../automate/automateActions'
 import { focusGrid, gridCtl, subscribeViewport, viewportTick } from '../grid/controller'
 import { panes, type Pane, type Viewport } from '../grid/layout'
 import { followHyperlink } from '../commands/actions'
@@ -213,7 +214,7 @@ export function ObjectLayer(): React.JSX.Element | null {
       if (hit.ref.kind === 'shape' && o.kind === 'control') { pressControl(e, sheetId, o, () => live, zoom, () => setCombo(o.id)); focusGrid(); return }
       const link = hit.ref.kind !== 'chart' && o.link, macro = hit.ref.kind !== 'chart' ? o.macro : undefined
       if (link || macro) {
-        window.addEventListener('pointerup', (u) => { if ((u.target as Element)?.closest?.('[data-oid]')?.getAttribute('data-oid') !== id) return; if (link) followHyperlink(link.target); else void useUi.getState().showMessage('Mythra Ledger', `${o.name ?? 'This object'} runs the macro “${(macro ?? '').replace(/^\[\d+\]!/, '')}”. ${MACRO_NOTE}`) }, { once: true })
+        window.addEventListener('pointerup', (u) => { if ((u.target as Element)?.closest?.('[data-oid]')?.getAttribute('data-oid') !== id) return; if (link) followHyperlink(link.target); else if (!runMacro(macro!)) void useUi.getState().showMessage('Mythra Ledger', `${o.name ?? 'This object'} runs the macro “${(macro ?? '').replace(/^\[\d+\]!/, '')}”. ${MACRO_NOTE}`) }, { once: true })
         return
       }
     }

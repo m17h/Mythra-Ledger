@@ -4,7 +4,7 @@
  * into calls of the tool API, which is what actions are made of. What has no such words is not left
  * out silently: the answer is then the reason, which the recorder shows.
  */
-import { ACTION_LIMITS } from '@core/actions'
+import { ACTION_LIMITS, readsOnly } from '@core/actions'
 import { shownPageSetup } from '@core/api/dataTools'
 import type { AdvancedFilterArg, CellStyleInput, ClipboardData, ConsolidateOptions, CreateNamesFrom, CreatePivotInput, GoalSeekRequest, NameInput, PivotEdit, SortListArg, SubtotalOptions, TableOptions } from '@core/commands'
 import type { ObjectChange } from '@core/commands/objects'
@@ -554,7 +554,9 @@ def<[]>('cmd.applyLinks', () => [step('data_source', { action: 'update_links' })
 function fromTool(f: Facts, name: string, args: Args): Translated {
   if (['undo', 'redo'].includes(name)) return 'undo by Claude'
   const own = name === 'apply_operations' ? (args.operations as { tool: string; args: Args }[]) : [{ tool: name, args }]
-  return own.map((o) => {
+  const doing = own.filter((o) => !readsOnly(o.tool, o.args))
+  if (!doing.length) return null
+  return doing.map((o) => {
     const place = o.args.sheet === undefined && !['theme', 'recalculate', 'pivot_table', 'data_source', 'defined_name'].includes(o.tool) && !(typeof o.args.range === 'string' && o.args.range.includes('!')) ? on(f, f.sheetId) : {}
     return step(o.tool, { ...place, ...o.args })
   })

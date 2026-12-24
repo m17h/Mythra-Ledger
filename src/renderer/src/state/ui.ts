@@ -114,9 +114,9 @@ export type DialogState =
   | { type: 'themeFonts' }
   | { type: 'actionRun'; kept: Kept }
   | { type: 'actionProgress' }
-  | { type: 'actionEditor'; action: SavedAction | null; place: 'workbook' | 'app'; cannot?: string[]; allowed?: boolean }
+  /** `saved`: it is kept there already. `cannot`: what the recorder could not keep. */
+  | { type: 'actionEditor'; draft: Omit<SavedAction, 'id'> & { id?: string }; place: 'workbook' | 'app'; saved?: boolean; cannot?: string[] }
   | { type: 'actionList' }
-  | { type: 'recordAction' }
   | { type: 'assignAction'; sheetId: string; id: string }
   | { type: 'pivotCreate'; pivotId?: string; chart?: boolean }
   | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number; showAs?: string }
@@ -180,7 +180,7 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'automate' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
   /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
   hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */

@@ -22,6 +22,13 @@ const NO_STEP: Record<string, ReadonlySet<string>> = {
   solver: new Set(['model']), check_errors: new Set(['list']), pivot_table: new Set(['fields', 'list']), protection: new Set(['status']), page_setup: new Set(['get'])
 }
 const READS = new Set(['list', 'help'])
+/** Tools for a conversation: they look at the workbook, or are about the app. */
+const LOOKS = new Set(['get_workbook_overview', 'get_selection', 'read_range', 'find', 'trace_formula', 'evaluate_formula', 'version_history'])
+/** Whether a call only looks at something: nothing an action could repeat. */
+export function readsOnly(tool: string, args: Record<string, unknown>): boolean {
+  const action = String(args.action ?? '')
+  return LOOKS.has(tool) || READS.has(action) || (tool === 'action' && action === 'get') || (tool !== 'data_source' ? !!NO_STEP[tool]?.has(action) : action === 'preview')
+}
 
 const NAME = /^[\p{L}_][\p{L}\p{N}_-]*( [\p{L}\p{N}_-]+)*$/u
 const RESERVED = new Set([SELECTION.slice(1, -1), CELL.slice(1, -1), 'true', 'false'])

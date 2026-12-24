@@ -5,6 +5,7 @@
  * end they are one, or none of them happened.
  */
 import { ActionPlan, ActionRun, parseAction, stepError, type InputValues, type SavedAction } from '@core/actions'
+import { claudeLabel } from '@core/api'
 import type { Workbook } from '@core/model/workbook'
 import type { DocOp, OpContext, OpResult } from './docOps'
 
@@ -54,6 +55,8 @@ export const ACTION_OPS: Record<string, DocOp> = {
 }
 
 export const ACTION_QUERIES: Record<string, (c: OpContext, arg: unknown) => unknown> = {
+  /** A label for an undo step made for Claude from the window: its undo tool finds it where the document lives. */
+  claudeLabel: (c, name) => claudeLabel(c.wb, String(name)),
   /** What each step would do here, in words. */
   actionPreview: (c, arg) => {
     const a = arg as { action: SavedAction; values: InputValues }, action = parseAction(a.action), plan = new ActionPlan(action, a.values, viewOf(c))

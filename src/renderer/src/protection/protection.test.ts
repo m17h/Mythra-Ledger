@@ -19,6 +19,7 @@ import { NEEDS } from './guard'
 import { allCommands, getCommand, isEnabled, run, setErrorReporter } from '../commands/registry'
 import { moveActive, moveAfterCommit, selectCell } from '../commands/nav'
 import { beginEdit } from '../editing/session'
+import { registerAutomateActions } from '../automate/automateActions'
 import { askReadOnly, isReadOnly } from '../files/readOnly'
 import { hostFor } from '../host/current'
 import { useDoc } from '../state/doc'
@@ -30,7 +31,7 @@ vi.stubGlobal('document', { querySelector: () => null })
 const said: string[] = []
 beforeAll(() => {
   registerActions(); registerFeatureActions(); registerProtectionActions()
-  registerObjectActions(); registerCommentActions(); registerAnalysisActions(); registerTableActions(); registerAuditActions(); registerWhatIfActions(); registerDataActions()
+  registerObjectActions(); registerCommentActions(); registerAnalysisActions(); registerTableActions(); registerAuditActions(); registerWhatIfActions(); registerDataActions(); registerAutomateActions()
   setErrorReporter((_id, m) => said.push(m))
   useSpinHash(spinHash)
 })
