@@ -35,11 +35,14 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   query/             Get Data: sources, steps, runner, Power Query's language M both ways (pure)
   online/            answers of the web to WEBSERVICE and IMAGE, pictures in cells (pure)
   flashfill/         Flash Fill program inference (pure); commands/flashFill.ts applies it
+  actions/           saved actions: steps, inputs, checking, running, plain words (pure)
+  versions/          what differs between two workbooks, and taking a sheet or cells back (pure)
   api/               Claude tool implementations (JSON in -> commands -> JSON out)
 src/shared/          Types shared by main/preload/renderer (e.g. appCommands.ts menu command ids)
 src/main/            Electron main process (window, menus, dialogs, fs, Claude Agent SDK)
   crypto/            Office file encryption, encrypted journal, old .xls ciphers
   data/              reads files, folders, web addresses and SQLite for a document, only what it was granted
+  versions/          version history: the store of saved versions and its limits
   claude/            Agent SDK session + in-process MCP server whose tools forward to renderer
 src/preload/         contextBridge -> window.api  (one file per namespace)
 src/renderer/src/    React UI
@@ -48,6 +51,8 @@ src/renderer/src/    React UI
   files/             Renderer side of open/save
   data/              links, queries and web answers in the window; what the document may read
   protection/        Protection dialogs and their actions
+  automate/          Automate tab: recorder, action editor and gallery, running actions
+  versions/          File > Version History and its part of Options
 ```
 
 ## Tables and outlines
@@ -226,6 +231,40 @@ A picture in a cell is the error value #VALUE! with a `picture` (as Excel stores
 
 Check with `scripts/excel/make-data.ps1`, `check-data.ps1`, `run-queries.ps1`; `serve-data.mjs` is their test server.
 
+## Saved actions
+An action (`core/actions/types.ts`) is a list of calls of Claude's tools with fixed arguments and typed inputs written
+as `{Name}`. Nothing in it is code: `validate.ts` checks every action wherever it comes from, `describe.ts` says each
+step in words, `fill.ts` puts inputs in (escaped in formulas), `refs.ts` moves relative references.
+- **Recording** has one place, `renderer/host/tap.ts`: every change of the user passes there in both document modes as
+  `[module, name, ...arguments]`. `automate/translate.ts` turns such a call into tool steps. A new command or document
+  operation needs an entry there (`def`), a reason why it cannot be recorded (`WHY`), or `SILENT` when it is only a
+  consequence; without one the recorder says by its name that it cannot be recorded.
+- **Running** (`host/actionOps.ts`): each step commits, so the next sees calculated values, inside `wb.beginGroup()`;
+  `endGroup` makes it one undo step, `cancelGroup` takes all back when a step fails. Steps that read files or addresses
+  go through the window and the consent of the document (`data/sourceSteps.ts`); an action never grants anything.
+- **Places** (`automate/library.ts`): the app (localStorage, this computer) or the workbook (`WorkbookProps.actions`, a
+  customXml part, `io/actionsXml.ts`, which Excel keeps). An action that came with a workbook asks before its first
+  run; the answer is kept for exactly those steps (a hash). Objects run one through their `macro` (`actions/button.ts`).
+
+## Version history
+- `main/versions/store.ts` keeps versions under `<userData>/Versions/<workbook>/`: `index.json` and one file each, byte
+  for byte as saved, so an encrypted workbook stays encrypted. When a workbook gets a password its older readable
+  versions are encrypted with it. `thin.ts` decides what goes (count, age, total size; named and kept ones stay).
+- Main copies the file after a save has finished (`io/session.ts writing`), as a stream in the background; the next save
+  waits at most 1.5 s for it (`hold`). AutoRecover and its files are not involved. A workbook is known by its path, and
+  after a rename or move by the file's identity or contents.
+- `renderer/versions/versions.ts` compares and takes back. An older version is opened beside the document, where the
+  document lives (`host/versionOps.ts`). Restoring keeps the current state as a version first, writes no file, and calls
+  `needsFreshCopy`: the recovery copy must start from a snapshot, since the contents are not those of the file.
+- Cells are compared by address and by what was entered, not by results (`core/versions/compare.ts`).
+
+## Claude's tools
+`core/api/schemas.ts` spreads the registries of the `*Schemas.ts` files. Their descriptions go along with every request:
+keep them short, extend a tool before adding one, put long help behind an action `help`, and describe nested options
+once (`likeRows` in `pivotSchemas.ts` checks fully and tells the model less). Tools that need the user's consent, the app's own store or main run
+in the window (`windowSchemas.ts`, `renderer/claude/windowTools.ts`): they can only make a question appear, never answer it.
+`overview.ts` tells Claude what a workbook has; a new kind of object gets a line there.
+
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.
    Where it lives inside the renderer depends on the DocumentHost flag (docs/PERFORMANCE_PLAN.md,
@@ -247,7 +286,9 @@ Check with `scripts/excel/make-data.ps1`, `check-data.ps1`, `run-queries.ps1`; `
    ordinary formula means something else (implicit intersection); only `io/fileFormulas.ts` and `engine/intersect.ts` translate.
    Never pass the text of a file's formula to the model, or the other way round, without them.
 6. Dates are Excel serial numbers (1900 system, with the 1900-02-29 bug) — see `model/dates.ts`.
-7. Sizes are CSS px at zoom 1: default col width 64px, default row height 20px.
+7. Sizes are CSS px at zoom 1: default col width 64px, default row height 20px. Whether a row's height is automatic is
+   part of the number (`model/rowHeight.ts`): read heights with `sheet.rowHeight()`, write a height someone chose as it is
+   and any other with `autoHeight()`. `commands/autoHeight.ts` lets automatic rows follow their contents at the end of each step.
 
 ## Functions
 What Excel answers is the specification. `engine/fixtures/functions.json` and `ets.json` hold its answers to about 17,000
