@@ -117,9 +117,12 @@ export async function connectWindowPort(win: BrowserWindow): Promise<boolean> {
   return true
 }
 
-/** One-time approval for a direct-port save of `windowId` to `path` (already validated). */
-export async function approvePortSave(windowId: number, path: string, encrypt?: string): Promise<string | null> {
-  return (await approvePortWrite(windowId, path, 'file', encrypt))?.token ?? null
+/** One-time approval for a direct-port save of `windowId` to `path` (already validated). `settled`: whether it was written. */
+export async function approvePortSave(windowId: number, path: string, encrypt?: string, settled?: (written: boolean) => void): Promise<string | null> {
+  const approved = await approvePortWrite(windowId, path, 'file', encrypt)
+  if (!approved) return null
+  if (settled) approved.done.then(() => settled(true), () => settled(false))
+  return approved.token
 }
 
 /**

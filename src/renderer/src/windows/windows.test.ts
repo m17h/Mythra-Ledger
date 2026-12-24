@@ -1,5 +1,12 @@
 /** Two windows on one workbook, with the document in the first one's page (DocumentHost off) and in its host (CELLAR_DOCHOST=1). */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseAction } from '@core/actions'
+import type { PassedCommand } from '../../../shared/views'
+import { registerAutomateActions } from '../automate/automateActions'
+import { startRecording, stopRecording } from '../automate/record'
+import { actionsIdle, performAction, runKept } from '../automate/run'
+import * as sources from '../data/sourceSteps'
+import { setAttachedForTest } from './attached'
 import { createEngine } from '@core/engine'
 import { formatAddress, parseRange } from '@core/model/address'
 import { Axis } from '@core/model/axis'
@@ -9,6 +16,8 @@ import { isEnabled, run, setPassing } from '../commands/registry'
 import { cmd } from '../host/cmd'
 import { DocClient } from '../host/client'
 import { hostClient, hostFor } from '../host/current'
+import { HostCore } from '../host/hostCore'
+import { quietly } from '../host/tap'
 import { portTransport } from '../host/views'
 import type { OwnViews, ViewWorkbook } from '../host/viewWorkbook'
 import { useDoc } from '../state/doc'
@@ -131,6 +140,86 @@ describe('a second window on the workbook', () => {
     expect(() => put(w.wb, 'A1', '99')).toThrow(/no longer shows/)
     expect(text(before, 'A1')).toBe('1')
     expect(text(owner(), 'A1')).toBe('')
+  })
+
+  it('a recorder hears only what is done in its own window', async () => {
+    const w = await second()
+    startRecording()
+    put(owner(), 'D1', 'mine')
+    // Its client is on this thread here, not in a page of its own: silent, so that only its host could be heard.
+    const theirs = (cell: string, v: string) => quietly(() => w.client.call('cmd', 'setCellInput', [w.wb.sheets[0].id, at(cell).row, at(cell).col, v], false))
+    await theirs('E1', 'theirs')
+    await theirs('E3', '2')
+    quietly(() => w.wb.undo())
+    await until(() => text(owner(), 'E3') === '' && text(owner(), 'E1') === 'theirs')
+    put(owner(), 'D2', 'mine')
+    const r = await stopRecording()
+    expect(r!.cannot).toEqual([])
+    expect(r!.steps).toHaveLength(1)
+    expect(r!.steps[0].args.values).toEqual([['mine'], ['mine']])
+  })
+
+  it('nothing of another window gets into a saved action that runs', async () => {
+    const w = await second(), step = (range: string, v: string) => ({ tool: 'write_range', args: { range, values: [[v]] } })
+    let mid = ''
+    const outside = vi.spyOn(sources, 'askForSources').mockResolvedValue(true)
+    const during = vi.spyOn(sources, 'sourceStep').mockImplementation(async () => {
+      put(w.wb, 'E1', 'in between')
+      await until(() => w.errors.length === 1)
+      await expect(w.client.op('clearContents')).rejects.toThrow(/saved action is running/)
+      w.wb.undo()
+      await until(() => w.errors.length === 2)
+      mid = text(owner(), 'E1')
+      return ''
+    })
+    try {
+      const action = parseAction({ name: 'X', steps: [step('D1', 'a'), { tool: 'data_source', args: { action: 'refresh', name: 'Q' } }, step('D2', 'b')] })
+      await performAction(action, {}, 'user')
+    } finally { outside.mockRestore(); during.mockRestore() }
+    expect([mid, w.errors[0]]).toEqual(['', expect.stringMatching(/saved action is running/)])
+    expect([text(owner(), 'D1'), text(owner(), 'D2'), text(owner(), 'E1')]).toEqual(['a', 'b', ''])
+    // What was typed there is not shown any more either.
+    await until(() => text(w.wb, 'D2') === 'b' && text(w.wb, 'E1') === '')
+    put(w.wb, 'E1', 'after')
+    await until(() => text(owner(), 'E1') === 'after')
+  })
+
+  it('an action started in another window runs in the first one, where the other one is', async () => {
+    const passed: PassedCommand[] = [], action = parseAction({ name: 'X', steps: [{ tool: 'write_range', args: { range: '{selection}', values: [['here']] } }] })
+    vi.stubGlobal('window', { api: { views: { pass: (c: PassedCommand) => passed.push(c) } } })
+    setAttachedForTest(true)
+    try {
+      useDoc.setState({ selection: { active: at('C5'), ranges: [parseRange('C5')!] } })
+      await runKept({ place: 'app', action })
+      expect(text(owner(), 'C5')).toBe('')
+      expect(passed).toEqual([{ command: 'automate.run', arg: { kept: { place: 'app', action }, values: {} }, context: { sheetId: owner().sheets[0].id, selection: { active: at('C5'), ranges: [parseRange('C5')!] } } }])
+    } finally { setAttachedForTest(null); vi.unstubAllGlobals() }
+    registerAutomateActions()
+    run('automate.run', structuredClone(passed[0].arg))
+    await until(() => text(owner(), 'C5') === 'here')
+    await actionsIdle()
+  })
+
+  it('one that is covered or minimised, and draws no frames, keeps its copy current', async () => {
+    const asked = vi.spyOn(HostCore.prototype, 'handle'), tiles = () => asked.mock.calls.filter(([r]) => r.type === 'tiles').length
+    vi.stubGlobal('requestAnimationFrame', () => 1)
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    try {
+      const w = await second(), id = owner().sheets[0].id
+      expect(text(w.wb, 'C1')).toBe('3')
+      const atStart = tiles()
+      // What has arrived and waits is not asked for over and over.
+      expect(atStart).toBeLessThan(4)
+      put(owner(), 'A900', 'far')
+      w.client.setViewport(id, 880, 920, 0, 10)
+      await until(() => text(w.wb, 'A900') === 'far')
+      // Out of its sight now: brought up to date as soon as it is wanted.
+      put(owner(), 'A1', '50')
+      cmd.insertRows(owner(), id, 0, 1)
+      w.client.setViewport(id, 0, 40, 0, 10)
+      await until(() => w.client.viewportReady && text(w.wb, 'C2') === '52' && text(w.wb, 'C1') === '')
+      expect(tiles() - atStart).toBeLessThan(12)
+    } finally { asked.mockRestore(); vi.unstubAllGlobals() }
   })
 
   it('one that is closed does not stop the others', async () => {

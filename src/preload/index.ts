@@ -9,6 +9,7 @@ import { appApi } from './app'
 import { printApi, recoveryApi, spellApi, themeApi } from './features'
 import { securityApi } from './security'
 import { dataApi } from './data'
+import { versionsApi } from './versions'
 import { viewsApi } from './views'
 import { copyLegacyStorage } from './storageMigration'
 import type { SystemRegion } from '../main/region'
@@ -30,6 +31,7 @@ const api = {
   security: securityApi,
   spell: spellApi,
   theme: themeApi,
+  versions: versionsApi,
   views: viewsApi
 }
 

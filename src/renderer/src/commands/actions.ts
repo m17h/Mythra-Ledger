@@ -35,8 +35,8 @@ import { autofitColumns, autofitRows } from '../grid/autofit'
 import { formatted } from '../grid/render'
 import { hostFor } from '../host/session'
 import { ViewSheet } from '../host/viewWorkbook'
-import { after, docQuery } from '../host/route'
-import { DOC_OPS, dataRegionOf, guessHeader as guessHeaderOf, guessSumRange as guessSumRangeOf, type OpResult } from '../host/docOps'
+import { after, docOp, docQuery, isPromise, runOp } from '../host/route'
+import { dataRegionOf, guessHeader as guessHeaderOf, guessSumRange as guessSumRangeOf, type OpResult } from '../host/docOps'
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -143,7 +143,7 @@ export function runDocOp(name: string, arg?: unknown): void | Promise<void> {
     const still = navigationUnchanged()
     return host.op(name, arg).then((r) => handle(r, still()), (e: unknown) => msg(e instanceof Error ? e.message : String(e)))
   }
-  handle(DOC_OPS[name].run({ wb, sheet, sheetId, selection: sel }, arg))
+  handle(runOp(name, { wb, sheet, sheetId, selection: sel }, arg))
 }
 
 /**
@@ -678,10 +678,7 @@ export function registerActions(): void {
       const { wb, sheetId } = ctx()
       wb.transact('AutoFit columns', () => colSpans().forEach((s) => autofitColumns(s.from, s.to, sheetId)))
     }),
-    D('format.autofitRows', 'AutoFit Row Height', () => {
-      const { wb, sheetId } = ctx()
-      wb.transact('AutoFit rows', () => rowSpans().forEach((s) => autofitRows(s.from, s.to, sheetId)))
-    }),
+    D('format.autofitRows', 'AutoFit Row Height', () => autofitRows(rowSpans())),
     D('format.rowHeight', 'Row Height…', () => useUi.getState().openDialog({ type: 'size', axis: 'row' })),
     D('format.colWidth', 'Column Width…', () => useUi.getState().openDialog({ type: 'size', axis: 'col' })),
     D('format.hideRows', 'Hide Rows', () => hideBands('row', true), 'Mod+9'),
@@ -757,22 +754,8 @@ export function applyPainter(): void {
   const ui = useUi.getState()
   const p = ui.painter
   if (!p) return
-  const { wb, sheetId } = ctx()
-  const target = lastRange()
-  const h = p.styles.length
-  const w = p.styles[0]?.length ?? 1
-  const rr = clipToUsedFill(target)
-  wb.transact('Format Painter', () => {
-    const rows = Math.max(h, rr.end.row - rr.start.row + 1)
-    const cols = Math.max(w, rr.end.col - rr.start.col + 1)
-    for (let i = 0; i < rows; i++)
-      for (let j = 0; j < cols; j++) {
-        const row = rr.start.row + i
-        const col = rr.start.col + j
-        if (row >= MAX_ROWS || col >= MAX_COLS) continue
-        wb.setCellStyleId(sheetId, row, col, p.styles[i % h][j % w])
-      }
-  })
+  const done = docOp('applyPainter', p.styles)
+  if (isPromise(done)) done.catch((e: unknown) => msg(e instanceof Error ? e.message : String(e)))
   if (!p.sticky) ui.set({ painter: null })
   focusGrid()
 }

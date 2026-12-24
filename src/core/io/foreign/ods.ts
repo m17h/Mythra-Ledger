@@ -183,7 +183,7 @@ class OdsBook {
     if (a['table:protected'] === 'true') this.protect(out, a, undefined)
     if (a['table:print-ranges'] && a['table:print'] !== 'false') { const list = rangesOf(a['table:print-ranges']).filter((r) => validRect(r.rect)); if (list.length) this.printName(out, '_xlnm.Print_Area', list.map((r) => fixed(out.name, r.rect)).join(',')) }
 
-    const cols: { at: number; n: number; width?: number; hidden: boolean; level: number; style?: string }[] = [], rowInfo: { at: number; n: number; height?: number; hidden: boolean; level: number }[] = [], titles: { rows?: [number, number]; cols?: [number, number] } = {}
+    const cols: { at: number; n: number; width?: number; hidden: boolean; level: number; style?: string }[] = [], rowInfo: { at: number; n: number; auto?: boolean; height?: number; hidden: boolean; level: number }[] = [], titles: { rows?: [number, number]; cols?: [number, number] } = {}
     let col = 0, row = 0, colLevel = 0, rowLevel = 0, headCols = -1, headRows = -1
     const hiddenGroups: boolean[] = []
     while (p.name !== '') {
@@ -204,9 +204,9 @@ class OdsBook {
           break
         }
         case 'table:table-row': {
-          const r = p.attrs(), n = Math.min(times(r['table:number-rows-repeated'], MAX_ROWS), MAX_ROWS - row), h = points(this.styles.props('table-row', r['table:style-name'])['style:row-height'])
+          const r = p.attrs(), n = Math.min(times(r['table:number-rows-repeated'], MAX_ROWS), MAX_ROWS - row), look = this.styles.props('table-row', r['table:style-name']), h = points(look['style:row-height'])
           if (!p.empty) this.guard(() => this.row(p, sheet, row, n, cols, r['table:default-cell-style-name']))
-          if (n > 0) rowInfo.push({ at: row, n, height: h === undefined ? undefined : Math.min(409.5, Math.round(h * 100) / 100), hidden: hides(r), level: Math.min(7, Math.max(0, rowLevel)) })
+          if (n > 0) rowInfo.push({ at: row, n, auto: look['style:use-optimal-row-height'] === 'true', height: h === undefined ? undefined : Math.min(409.5, Math.round(h * 100) / 100), hidden: hides(r), level: Math.min(7, Math.max(0, rowLevel)) })
           row += Math.max(0, n)
           break
         }
@@ -231,7 +231,7 @@ class OdsBook {
     if (!this.out.names.some((n) => n.sheet === sheet && n.name === name)) this.out.names.push({ name, text, sheet })
   }
   /** The size most rows and columns have is the default; the others are listed. */
-  private sizes(out: OutSheet, cols: { at: number; n: number; width?: number; hidden: boolean; level: number; style?: string }[], rows: { at: number; n: number; height?: number; hidden: boolean; level: number }[]): void {
+  private sizes(out: OutSheet, cols: { at: number; n: number; width?: number; hidden: boolean; level: number; style?: string }[], rows: { at: number; n: number; auto?: boolean; height?: number; hidden: boolean; level: number }[]): void {
     const usual = (list: { n: number; size?: number; hidden: boolean }[]): number | undefined => { const sums = new Map<number, number>(); for (const x of list) if (x.size && !x.hidden) sums.set(x.size, (sums.get(x.size) ?? 0) + x.n); return [...sums].sort((a, b) => b[1] - a[1])[0]?.[0] }
     const width = usual(cols.map((c) => ({ ...c, size: c.width }))), height = usual(rows.map((r) => ({ ...r, size: r.height })))
     let xml = ''
@@ -244,7 +244,7 @@ class OdsBook {
     for (const r of rows) {
       if (!r.hidden && !r.level && (r.height === undefined || r.height === height)) continue
       if (r.n > LIMITS.hidden) continue
-      for (let k = 0; k < r.n; k++) out.rows.info(r.at + k, { height: r.height === height || r.hidden ? undefined : r.height, hidden: r.hidden, level: r.level })
+      for (let k = 0; k < r.n; k++) out.rows.info(r.at + k, { height: r.height === height || r.hidden ? undefined : r.height, auto: r.auto, hidden: r.hidden, level: r.level })
     }
     out.parts.sheetFormatPr = `<sheetFormatPr${attrs({ defaultRowHeight: height ?? 15, customHeight: height !== undefined, defaultColWidth: width })}/>`
   }

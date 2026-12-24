@@ -18,6 +18,7 @@
 import JSZip from 'jszip'
 import { scenariosXml } from '../scenariosXml'
 import { calcModeToFile } from '../../model/dataTable'
+import { autoHeight, rowHeightXml } from '../../model/rowHeight'
 import type { Workbook } from '../../model/workbook'
 import type { Sheet } from '../../model/sheet'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule, ImageDef, SheetProps } from '../../model/types'
@@ -50,6 +51,7 @@ import { plainDrawing } from '../shapes/plain'
 import { isThread } from '../../comments'
 import { sheetAxes, type Axes } from '../../shapes/place'
 import { LINK_REL, linkPart } from '../linksXml'
+import { writeActions } from '../actionsXml'
 import { writeQueries, type QueryPackage } from '../queriesXml'
 import { richPackage, type RichPackage } from '../richValuesXml'
 import { textPrint } from '../../model/richText'
@@ -83,8 +85,7 @@ function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number)
     const style = sheet.rowStyles.get(r)
     if (style) attrs += ` s="${xf(style)}" customFormat="1"`
     // Like the classic writer: hidden/styled/outlined rows without their own height get the default.
-    const h = sheet.rowHeights.get(r) ?? p.defaultRowHeight
-    attrs += ` ht="${h * 3 / 4}" customHeight="1"`
+    attrs += rowHeightXml(sheet.rowHeights.get(r) ?? autoHeight(p.defaultRowHeight))
     if (sheet.hiddenRows.has(r)) attrs += ' hidden="1"'
     const lvl = outline.levels.get(r)
     const nr: NativeRow = { attrs }
@@ -507,6 +508,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
     await writeQueries(wb, pack)
     workbook = pack.workbook
   }
+  writeActions(wb, { parts: others as QueryPackage['parts'], wbRels, types })
   others.sort((a, b) => natural(a.name, b.name))
   const dec = new TextDecoder()
   const finalTables = others.filter(o => /^xl\/tables\/[^/]+\.xml$/.test(o.name)).map(o => dec.decode(o.data as Uint8Array)).join('')

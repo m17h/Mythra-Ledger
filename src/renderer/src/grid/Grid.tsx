@@ -11,7 +11,7 @@ import { useDoc } from '../state/doc'
 import { useUi, modKey } from '../state/ui'
 import { useSettings } from '../state/settings'
 import { pageBreaksFor } from '../print/pageBreaks'
-import { buildAxes, cellRect, frozenSize, hitTest, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, visibleRangeBounds, onRangeBorder, type Viewport, type Hit } from './layout'
+import { buildAxes, cellRect, frozenSize, hitTest, keepFirst, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, visibleRangeBounds, onRangeBorder, type Viewport, type Hit } from './layout'
 import { drawGrid, drawHeaders, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
 import { filterButtonsAt, sheetFilterButtons } from './tableLook'
@@ -327,6 +327,18 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   useEffect(() => {
     return watchDpr(() => setSize(s => ({ ...s })))
   }, [])
+
+  // The first row and column shown stay where they are when those before them change their size.
+  const axesRef = useRef<{ sheetId: string; zoom: number; geom: Viewport['geom'] } | null>(null)
+  useLayoutEffect(() => {
+    const was = axesRef.current, { geom } = computeViewport()
+    axesRef.current = { sheetId: sheet.id, zoom: geom.zoom, geom }
+    if (!was || was.sheetId !== sheet.id || was.zoom !== geom.zoom || was.geom.frozenRows !== geom.frozenRows || was.geom.frozenCols !== geom.frozenCols) return
+    const at = scroll.current, next = { x: keepFirst(was.geom.cols, geom.cols, geom.frozenCols, at.x), y: keepFirst(was.geom.rows, geom.rows, geom.frozenRows, at.y) }
+    if (next.x === at.x && next.y === at.y) return
+    scroll.current = next
+    setScrollState(next)
+  }, [sheet, layoutVersion, computeViewport])
 
   // restore per-sheet scroll on sheet switch
   useEffect(() => {
@@ -845,7 +857,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
       return
     }
     if (hit.zone === 'rowHeader' && hit.resizeRow >= 0) {
-      autofitRows(hit.resizeRow, hit.resizeRow)
+      autofitRows([{ from: hit.resizeRow, to: hit.resizeRow }])
       return
     }
     if (hit.zone !== 'cell') return

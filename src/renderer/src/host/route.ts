@@ -7,7 +7,8 @@ import type { Workbook } from '@core/model/workbook'
 import type { RangeAddress } from '@core/model/address'
 import { useDoc } from '../state/doc'
 import { hostFor } from './current'
-import { DOC_OPS, DOC_QUERIES, type OpResult } from './docOps'
+import { DOC_OPS, DOC_QUERIES, type OpContext, type OpResult } from './docOps'
+import { listening, tapped } from './tap'
 import { encodeArg } from './modules'
 import { unwrapSettled } from './client'
 
@@ -44,12 +45,18 @@ export function docQuery<T>(name: string, arg?: unknown): Maybe<T> {
   return DOC_QUERIES[name](c, arg) as T
 }
 
+/** Run a document op on this thread (flag off). */
+export function runOp(name: string, c: OpContext, arg: unknown): OpResult | void {
+  const run = () => DOC_OPS[name].run(c, arg)
+  return listening() ? tapped(['op', name, arg], run) : run()
+}
+
 /** A named document op (DOC_OPS) against the current document. */
 export function docOp(name: string, arg?: unknown): Maybe<OpResult> {
   const c = context()
   const host = hostFor(c.wb)
   if (host) return resolveNow(host.op(name, arg, { sheetId: c.sheetId, selection: c.selection }))
-  return DOC_OPS[name].run(c, arg) ?? {}
+  return runOp(name, c, arg) ?? {}
 }
 
 /**
@@ -58,7 +65,10 @@ export function docOp(name: string, arg?: unknown): Maybe<OpResult> {
  */
 export function docCall<T>(wb: Workbook, mod: string, name: string, fn: (wb: Workbook, ...a: never[]) => T, args: unknown[], read = false): Maybe<T> {
   const host = hostFor(wb)
-  if (!host) return (fn as (wb: Workbook, ...a: unknown[]) => T)(wb, ...args)
+  if (!host) {
+    const run = () => (fn as (wb: Workbook, ...a: unknown[]) => T)(wb, ...args)
+    return !read && listening() ? tapped([mod, name, ...args], run) : run()
+  }
   const s = useDoc.getState()
   return resolveNow(host.call<T>(mod, name, args.map(encodeArg), read, { sheetId: s.activeSheetId, selection: s.selection }))
 }

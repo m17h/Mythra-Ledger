@@ -46,6 +46,14 @@ function nextZ(wb: Workbook, sheetId: string): number {
   return Math.max(-1, ...objectTree(sheetOf(wb, sheetId).props).map((n, i) => n.ref.obj.z ?? i)) + 1
 }
 
+/** An object by its id, or by its name when only one has it: ids are given anew when a file opens, names stay. */
+export function objectNamed(wb: Workbook, sheetId: string, key: string): DrawnRef | null {
+  const hit = findObject(wb, sheetId, key)
+  if (hit) return hit
+  const named = sheetObjects(wb, sheetId).filter((r) => r.obj.name?.toLowerCase() === key.trim().toLowerCase())
+  if (named.length > 1) throw new Error(`${named.length} objects are called ${key}. Use the id.`)
+  return named[0] ?? null
+}
 export function findObject(wb: Workbook, sheetId: string, id: string): DrawnRef | null {
   const p = wb.getSheet(sheetId)?.props
   if (!p) return null

@@ -2,7 +2,7 @@
  * Keyboard handling for the grid (navigation / shortcuts) and the cell editor.
  * Uses Cmd on macOS and Ctrl elsewhere as the primary modifier.
  */
-import { isEnabled, run } from './registry'
+import { getCommand, isEnabled, run } from './registry'
 import { useUi, isMac, modKey } from '../state/ui'
 import { goEnd, goHome, moveActive, moveAfterCommit, pageMove, selectColumns } from './nav'
 import { beginEdit, cancelEdit, canPoint, commitEdit, pointMove } from '../editing/session'
@@ -107,6 +107,21 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'F1', mod: true, command: 'view.toggleRibbon' }
 ]
 
+/** Shortcuts of the menus of the main process (src/main/menu.ts) that saved actions could take. */
+const MENU: Record<string, string> = { S: 'Save As' }
+/** What the app does with Mod+Shift+(Alt+)key already, or null when a saved action can have it. */
+export function shortcutOwner(shortcut: string): string | null {
+  const key = shortcut.slice(-1), alt = shortcut.includes('Alt+')
+  if (!alt && MENU[key]) return MENU[key]
+  // On macOS the system takes screenshots with these.
+  if (!alt && isMac() && '3456'.includes(key)) return 'the screenshots of macOS'
+  const s = SHORTCUTS.find((x) => x.mod && x.shift && !!x.alt === alt && (x.key.toUpperCase() === key || x.key === `code:Digit${key}`))
+  return s ? getCommand(s.command)?.label.replace(/…$/, '') ?? s.command : null
+}
+/** The shortcuts of saved actions (automate/automateActions.ts): asked when the app has no use for the keys. */
+let actionKeys: ((shortcut: string) => boolean) | null = null
+export const setActionKeys = (fn: typeof actionKeys): void => { actionKeys = fn }
+
 function matches(s: Shortcut, e: KeyboardEvent): boolean {
   const mod = modKey(e)
   if (s.ctrl ? !e.ctrlKey || e.metaKey : !!s.mod !== mod) return false
@@ -126,6 +141,8 @@ export function handleShortcut(e: KeyboardEvent, editing: boolean): boolean {
     run(s.command, s.arg)
     return true
   }
+  const key = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(e.code)
+  if (!editing && key && modKey(e) && e.shiftKey && actionKeys?.(`Mod+Shift+${e.altKey ? 'Alt+' : ''}${key[1] ?? key[2]}`)) { e.preventDefault(); return true }
   return false
 }
 

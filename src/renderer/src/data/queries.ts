@@ -58,7 +58,7 @@ export function failure(queries: readonly QueryDef[], id: string, e: unknown): s
  * Refresh the tables of these queries, one after the other. Each table is one undo step. Resolves to
  * the names of those that failed; problems are shown in the pane.
  */
-export async function refreshQueries(wb: Workbook, ids: string[]): Promise<{ done: number; failed: string[]; cancelled: boolean }> {
+export async function refreshQueries(wb: Workbook, ids: string[], opts?: core.CmdOpts): Promise<{ done: number; failed: string[]; cancelled: boolean }> {
   const out = { done: 0, failed: [] as string[], cancelled: false }
   const mine = ids.filter((id) => !useQueries.getState().running[id])
   for (const id of mine) { set(id, { step: 0, of: 0 }); setError(id, null) }
@@ -81,7 +81,7 @@ export async function refreshQueries(wb: Workbook, ids: string[]): Promise<{ don
           set(id, { step: q.steps.length, of: q.steps.length, writing: true })
           // Not while a cell is being typed: the write would move it.
           await quiet()
-          if (core.queryTable(wb, q)) await docCall(wb, 'cmd', 'loadQuery', core.loadQuery, [id, { columns: r.columns, rows: r.rows }])
+          if (core.queryTable(wb, q)) await docCall(wb, 'cmd', 'loadQuery', core.loadQuery, [id, { columns: r.columns, rows: r.rows }, undefined, opts])
           else await docCall(wb, 'cmd', 'noteRun', core.noteRun, [id, { at: Date.now(), rows: r.total, errors: r.errors }])
           out.done++
         } catch (e) {

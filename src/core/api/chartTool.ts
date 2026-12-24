@@ -93,7 +93,7 @@ export function chartTool(ctx: ToolContext, a: Args): ToolResult {
     return { message: 'add: chart', id: addChart(wb, s.id, { ...def, anchor }, opts), sheet: s.name }
   }
 
-  const chart = s.props.charts.find((c) => c.id === need(a.id, 'id'))
+  const key = need(a.id, 'id'), chart = s.props.charts.find((c) => c.id === key) ?? s.props.charts.find((c) => c.name?.toLowerCase() === key.toLowerCase())
   if (!chart) throw new Error('chart id not found.')
   if (a.action === 'remove') {
     if (s.props.chartSheet) throw new Error('This chart is a sheet of its own. Delete the sheet with sheet_operation.')

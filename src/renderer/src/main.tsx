@@ -1,8 +1,11 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { followContents } from './grid/autofit'
 import './styles/app.css'
 import './styles/motion.css'
+
+followContents()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

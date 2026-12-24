@@ -6,7 +6,7 @@ import { useDoc } from '../state/doc'
 
 const readOnly = new WeakSet<Workbook>()
 export const isReadOnly = (wb: Workbook): boolean => readOnly.has(wb)
-function openReadOnly(wb: Workbook): void {
+export function openReadOnly(wb: Workbook): void {
   readOnly.add(wb)
   useDoc.setState((s) => ({ version: s.version + 1 }))
 }

@@ -14,6 +14,7 @@ import { registerPrintIpc } from './print'
 import { registerPasswordIpc } from './passwords'
 import { registerRegionIpc } from './region'
 import { registerDataIpc } from './data'
+import { registerVersionIpc } from './versions'
 import { attachSpellMenu, registerSpellIpc } from './spell'
 import { createRendererHandler } from './rendererProtocol'
 import { isMigratingStorage, migrateLegacyStorage, registerStorageMigrationIpc } from './storageMigration'
@@ -81,7 +82,7 @@ else {
     registerClaudeIpc()
     registerFileIpc(newWindow)
     registerViewsIpc((from, state) => createWindow({ from, state }))
-    loadTheme(); registerThemeIpc(); registerRecoveryIpc(newWindow); registerPrintIpc(); registerPasswordIpc(); registerDataIpc((path) => openInWindow(createWindow(), path)); registerSpellIpc(); registerUpdateIpc()
+    loadTheme(); registerThemeIpc(); registerRecoveryIpc(newWindow); registerPrintIpc(); registerPasswordIpc(); registerDataIpc((path) => openInWindow(createWindow(), path)); registerSpellIpc(); registerUpdateIpc(); registerVersionIpc(newWindow)
     await loadRecentFiles(() => installMenu(newWindow))
     installMenu(newWindow)
     const win = createWindow()

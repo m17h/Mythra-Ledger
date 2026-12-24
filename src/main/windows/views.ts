@@ -109,6 +109,16 @@ export async function finishAttached(win: BrowserWindow): Promise<boolean> {
   return answer?.ok !== false
 }
 
+/** Finish what is being typed in the other windows of a document that is about to be kept or replaced. False: one of them needs the user. */
+export async function finishOthers(owner: BrowserWindow): Promise<boolean> {
+  for (const w of groups.get(owner.id)?.order.filter((x) => x !== owner && alive(x)) ?? []) {
+    if (!alive(w) || await finishAttached(w)) continue
+    if (alive(w)) toFront(w)
+    return false
+  }
+  return true
+}
+
 interface Placement { bounds: Place; maximized: boolean; full: boolean }
 const placement = (w: BrowserWindow): Placement => ({ bounds: w.getNormalBounds(), maximized: w.isMaximized(), full: w.isFullScreen() })
 function put(w: BrowserWindow, p: Placement): void {
@@ -181,6 +191,7 @@ export function registerViewsIpc(createAttached: (from: BrowserWindow, state: un
   })
   on('views:shown', (win) => { if (attached.has(win.id) && !win.isVisible()) { win.show(); win.focus() } })
   on('views:close-others', (win) => closeOthers(win))
+  ipcMain.handle('views:finish-others', (event) => finishOthers(ipcOwner(event)))
   on('views:answer', (win, _event, id: string, a: WindowAnswer) => {
     const q = questions.get(id)
     if (q?.windowId !== win.id || !a || typeof a.ok !== 'boolean') return

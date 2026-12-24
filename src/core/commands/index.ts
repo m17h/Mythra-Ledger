@@ -20,6 +20,7 @@ import {
 } from '../model/address'
 import { typedFormula } from './links'
 import { showLinks, type WorkbookLink } from '../links'
+import { isAutoHeight } from '../model/rowHeight'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
 import { pictureText, type BorderEdge, type Cell, type CellData, type CellStyle, type CellValue, type Comment, type ConditionalFormat, type DataValidation, type Hyperlink, type SheetProps, type StructuralChange, type TableDef } from '../model/types'
@@ -54,10 +55,13 @@ import { isTableFormula, tableBox, TYPED_TABLE } from '../model/dataTable'
 import { commentCopier } from '../comments'
 
 export { parseInput } from './input'
+export * from './autoHeight'
 export * from './pivot'
 export * from './pivotActions'
 export * from './goalSeek'
 export * from './flashFill'
+export * from './cleanData'
+export * from './savedActions'
 export * from './tables'
 export * from './outline'
 export * from './subtotal'
@@ -587,7 +591,8 @@ function inheritInsertedFormat(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', 
   const otherStyles = axis === 'row' ? sheet.colStyles : sheet.rowStyles
   const sizes = axis === 'row' ? sheet.rowHeights : sheet.colWidths
   const lineStyle = lineStyles.get(src)
-  const size = sizes.get(src)
+  // An automatic height comes from what is in the row, and nothing of that is in the new ones.
+  const size = axis === 'row' && isAutoHeight(sizes.get(src)) ? undefined : sizes.get(src)
   // Cells whose style differs from what the line/cross-line defaults already give them.
   const styled: [number, number][] = []
   const consider = (other: number, cell: Cell) => {

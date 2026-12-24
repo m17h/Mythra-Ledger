@@ -16,6 +16,8 @@ import * as objectsModule from '@core/commands/objects'
 import * as chartsModule from '@core/commands/charts'
 import * as sparklinesModule from '@core/commands/sparklines'
 import * as filterModule from '../filter/logic'
+import { Workbook } from '@core/model/workbook'
+import { listening, report, tapped } from './tap'
 import { PROBE, ViewWorkbook } from './viewWorkbook'
 
 type AnyFn = (...args: unknown[]) => unknown
@@ -35,7 +37,8 @@ function wrap(mod: string, name: string, fn: AnyFn): AnyFn {
   const direct = RECORD_DIRECT[mod]?.has(name) ?? false
   return function (this: unknown, ...args: unknown[]) {
     const wb = args[0]
-    if (!(wb instanceof ViewWorkbook) || wb.probing > 0) return fn.apply(this, args)
+    if (!(wb instanceof ViewWorkbook)) return listening() && wb instanceof Workbook ? tapped([mod, name, ...args.slice(1)], () => fn.apply(this, args)) : fn.apply(this, args)
+    if (wb.probing > 0) return fn.apply(this, args)
     if (direct) return wb.recordCall(mod, name, args.slice(1))
     wb.probing++
     let probing = true
@@ -65,7 +68,12 @@ export function hostable<M extends object>(mod: string, m: M): M {
 export const cmd = hostable('cmd', commands)
 const setSheetView = cmd.setSheetView
 /** In a second window on the document: that window's own (ViewWorkbook.ownViews). */
-Object.assign(cmd, { setSheetView: (wb: Parameters<typeof setSheetView>[0], sheetId: string, patch: Partial<commands.SheetViewProps>) => (wb instanceof ViewWorkbook && wb.ownViews ? wb.setOwnView(sheetId, commands.viewPatch(patch)) : setSheetView(wb, sheetId, patch)) })
+Object.assign(cmd, { setSheetView: (wb: Parameters<typeof setSheetView>[0], sheetId: string, patch: Partial<commands.SheetViewProps>) => {
+  if (!(wb instanceof ViewWorkbook && wb.ownViews)) return setSheetView(wb, sheetId, patch)
+  const done = report([['cmd', 'setSheetView', sheetId, patch]])
+  wb.setOwnView(sheetId, commands.viewPatch(patch))
+  done(true)
+} })
 export const fillCmd = hostable('fill', fillModule)
 export const printCmd = hostable('print', printModule)
 export const findCmd = hostable('findReplace', findModule)

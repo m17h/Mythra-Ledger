@@ -360,6 +360,7 @@ export function objectMenu(): MenuItem[] {
     ...(shape?.slicer ? [...slicerItems(), { separator: true } as MenuItem] : []),
     ...arrange,
     ...(one?.kind === 'image' ? [{ separator: true } as MenuItem, item('Reset Picture Size', 'picture.resetSize')] : []),
+    ...(one && one.kind !== 'chart' ? [{ separator: true } as MenuItem, item('Assign Action…', 'automate.assign', { sheetId: s.sheetId, id: one.obj.id })] : []),
     { separator: true },
     ...(shape?.kind === 'control' ? [item('Format Control…', 'control.format')] : [{ label: one?.kind === 'image' ? 'Format Picture…' : s.refs.length > 1 ? 'Format Objects…' : shape?.kind === 'other' || shape?.slicer ? 'Size and Properties…' : 'Format Shape…', shortcut: 'Mod+1', action: openObjectFormat }])
   ]

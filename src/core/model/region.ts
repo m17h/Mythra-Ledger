@@ -1,6 +1,7 @@
 /** The block of data around a cell. */
 import { MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from './address'
 import type { Sheet } from './sheet'
+import type { Workbook } from './workbook'
 
 export function cellIsEmpty(sheet: Sheet, row: number, col: number): boolean {
   const c = sheet.cells.peek(row * MAX_COLS + col)
@@ -50,4 +51,37 @@ export function* regionSteps(sheet: Sheet, at: CellAddress): Generator<void, Ran
     while (c0 > 0 && (yield* colHas(c0 - 1))) { c0--; grew = true }
   }
   return { start: { row: r0, col: c0 }, end: { row: r1, col: c1 } }
+}
+
+/** Header detection for sort/filter: first row text while data below differs, or bold. */
+export function guessHeader(wb: Workbook, sheet: Sheet, range: RangeAddress): boolean {
+  if (range.end.row <= range.start.row) return false
+  let textCount = 0
+  let cols = 0
+  let differs = false
+  for (let c = range.start.col; c <= Math.min(range.end.col, range.start.col + 50); c++) {
+    cols++
+    const v = sheet.getValue(range.start.row, c)
+    const below = sheet.getValue(range.start.row + 1, c)
+    if (typeof v === 'string' && v !== '') textCount++
+    if (typeof v === 'string' && typeof below !== 'string' && below !== null) differs = true
+    if (wb.styles.get(sheet.styleIdAt(range.start.row, c)).font?.bold && !wb.styles.get(sheet.styleIdAt(range.start.row + 1, c)).font?.bold) differs = true
+  }
+  return textCount === cols && differs
+}
+
+/** Range to sort/filter: the selection if multi-cell, else the current region. */
+export function dataRegionOf(sheet: Sheet, sel: { active: CellAddress; ranges: RangeAddress[] }): RangeAddress | null {
+  const r = sel.ranges[sel.ranges.length - 1]
+  if (r.start.row !== r.end.row || r.start.col !== r.end.col) {
+    if ((r.start.row === 0 && r.end.row === MAX_ROWS - 1) || (r.start.col === 0 && r.end.col === MAX_COLS - 1)) return clipTo(r, sheet.usedRange())
+    return r
+  }
+  return currentRegion(sheet, sel.active)
+}
+
+function clipTo(r: RangeAddress, used: RangeAddress | null): RangeAddress | null {
+  if (!used) return null
+  const start = { row: Math.max(r.start.row, used.start.row), col: Math.max(r.start.col, used.start.col) }, end = { row: Math.min(r.end.row, used.end.row), col: Math.min(r.end.col, used.end.col) }
+  return start.row <= end.row && start.col <= end.col ? { start, end } : null
 }

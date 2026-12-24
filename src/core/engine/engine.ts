@@ -4939,7 +4939,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         if (this.rollingBack) seeds.add(old)
         return
       }
-      if (old.spill) rects.push({ ss, r1: row, c1: col, r2: old.spill.r2, c2: old.spill.c2 })
+      // (cycSpill: the formulas zeroed on a cycle through where it would spill are free now)
+      const box = old.spill ?? old.cycSpill
+      if (box) rects.push({ ss, r1: row, c1: col, r2: box.r2, c2: box.c2 })
       this.removeNode(old)
     }
     const owner = ss.spillOwner.get(pk)

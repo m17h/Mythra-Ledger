@@ -11,7 +11,7 @@ type Need = Permission | 'free' | 'structure' | 'unprotected' | readonly Permiss
 /** Longest match first; anything in these groups that is not listed needs an unprotected sheet. */
 export const NEEDS: Record<string, Need> = {
   // Look at the document, or only touch cells that may be unlocked (the document decides per cell).
-  app: 'free', claude: 'free', view: 'free', layout: 'free', file: 'free', review: 'free', edit: 'free', 'insert.function': 'free', 'insert.sheet': 'structure',
+  app: 'free', claude: 'free', automate: 'free', 'automate.assign': 'allowEditObjects', view: 'free', layout: 'free', file: 'free', review: 'free', edit: 'free', 'insert.function': 'free', 'insert.sheet': 'structure',
   'review.newComment': 'allowEditObjects', 'review.newNote': 'allowEditObjects', 'review.deleteComment': 'allowEditObjects', 'insert.comment': 'allowEditObjects', 'edit.clearComments': 'allowEditObjects',
   'edit.clearFormats': 'allowFormatCells', 'edit.formatPainter': 'allowFormatCells', 'edit.pasteFormats': 'allowFormatCells', 'edit.clearHyperlinks': 'allowInsertHyperlinks',
   sheet: 'structure', 'sheet.next': 'free', 'sheet.prev': 'free', 'sheet.protect': 'free', 'delete.sheet': 'structure',

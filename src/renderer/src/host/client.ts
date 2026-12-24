@@ -10,6 +10,7 @@ import { parseInput } from '@core/commands/input'
 import type { Region } from '@core/locale/region'
 import { createWorkerRpc } from '../workers/rpc'
 import { applyTile, tileKeys, tilesFor } from './tiles'
+import { report, reportUndo, type TappedCall } from './tap'
 import { QUIT_PENDING_MESSAGE, ViewSheet, ViewWorkbook, type HostLink, type OwnViews, type RecordedBatch } from './viewWorkbook'
 import { isQuitPending } from '../lifecycle/quitGate'
 import {
@@ -25,7 +26,18 @@ import type { OpResult } from './docOps'
 export const MAX_TILES = 192
 /** UI-thread time per frame for installing fetched tiles. */
 const INSTALL_BUDGET_MS = 3
-const frame = (fn: () => void) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => fn()) : queueMicrotask(fn))
+/**
+ * With the next frame. A window that is covered or minimised draws none, and its copy of the
+ * document has to stay current all the same: what it shows first when it is uncovered, and what is
+ * read from the copy until then. So a timer stands in for the frame that does not come.
+ */
+const FRAME_LATE_MS = 250
+const undrawn = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+function frame(fn: () => void): void {
+  if (typeof requestAnimationFrame !== 'function') return queueMicrotask(fn)
+  const go = () => { clearTimeout(timer); globalThis.cancelAnimationFrame?.(id); fn() }
+  const id = requestAnimationFrame(go), timer = setTimeout(go, undrawn() ? 0 : FRAME_LATE_MS)
+}
 /** Tile requests in flight at once, and tiles per request. */
 const MAX_INFLIGHT = 4
 const BATCH = 6
@@ -312,8 +324,8 @@ export class DocClient implements HostLink {
 
   /** Run a hostable function (host/modules.ts) on the host and get its serialized result. */
   call<T>(mod: string, name: string, args: unknown[], read: boolean, ctx = this.hooks.context()): Promise<T> {
-    const cmdId = this.cmd()
-    return this.send({ type: 'call', epoch: this.epoch, cmdId, mod, name, args, read, ...ctx }).then((r) => r.value as T)
+    const cmdId = this.cmd(), done = read ? undefined : report([[mod, name, ...args]])
+    return this.send({ type: 'call', epoch: this.epoch, cmdId, mod, name, args, read, ...ctx }).then((r) => { done?.(true, r.value); return r.value as T }, (e) => { done?.(false); throw e })
   }
 
   private cmd(): number {
@@ -328,8 +340,9 @@ export class DocClient implements HostLink {
       this.echoes.set(cmdId, merged)
     }
     const ctx = this.hooks.context()
+    const done = report(b.calls as unknown as TappedCall[], b.label)
     this.send({ type: 'batch', epoch: this.epoch, cmdId, label: b.label, origin: b.origin, history: b.history, calls: b.calls, ...ctx })
-      .then(() => this.completed(cmdId), (e: Error) => this.failed(cmdId, e))
+      .then(() => { this.completed(cmdId); done(true) }, (e: Error) => { done(false); this.failed(cmdId, e) })
   }
 
   /**
@@ -357,7 +370,8 @@ export class DocClient implements HostLink {
       const row = Math.floor(k / MAX_COLS)
       const key = tileKey(echo.sheetId, Math.floor(row / TILE_ROWS), Math.floor((k - row * MAX_COLS) / TILE_COLS))
       const rec = this.tiles.get(key)
-      if (rec) rec.stale = true
+      // The tile did not have a cell that was typed into an empty one: it goes with the next copy of the tile.
+      if (rec) { rec.stale = true; rec.keys.push(k) }
       else this.view.getSheet(echo.sheetId)?.cells.delete(k)
     }
     this.pump()
@@ -366,11 +380,13 @@ export class DocClient implements HostLink {
 
   undo(): void {
     const cmdId = this.cmd()
+    reportUndo('undo')
     this.send({ type: 'undo', epoch: this.epoch, cmdId }).catch((e: Error) => this.failed(cmdId, e))
   }
 
   redo(): void {
     const cmdId = this.cmd()
+    reportUndo('redo')
     this.send({ type: 'redo', epoch: this.epoch, cmdId }).catch((e: Error) => this.failed(cmdId, e))
   }
 
@@ -385,9 +401,9 @@ export class DocClient implements HostLink {
 
   /** Run a named doc op (host/docOps.ts DOC_OPS) on the host. */
   op(name: string, arg?: unknown, ctx = this.hooks.context()): Promise<OpResult> {
-    const cmdId = this.cmd()
+    const cmdId = this.cmd(), done = report([['op', name, arg]])
     return this.send({ type: 'op', epoch: this.epoch, cmdId, name, arg, ...ctx })
-      .then((r) => ({ message: r.message, selection: r.selection, activeSheetId: r.activeSheetId, value: r.value }))
+      .then((r) => { const result = { message: r.message, selection: r.selection, activeSheetId: r.activeSheetId, value: r.value }; done(true, result); return result }, (e) => { done(false); throw e })
   }
 
   /** Run a read-only query (host/docOps.ts DOC_QUERIES) on the host. */
@@ -602,12 +618,12 @@ export class DocClient implements HostLink {
     for (const [tr, tc] of this.viewportTiles()) {
       const key = tileKey(vp.sheetId, tr, tc)
       const rec = this.tiles.get(key)
-      if ((!rec || rec.stale) && !this.requested.has(key)) out.push([tr, tc])
+      if ((!rec || rec.stale) && !this.requested.has(key) && !this.waiting.has(key)) out.push([tr, tc])
     }
     // Pinned (hydrated) tiles of the same sheet stay current too.
     for (const key of this.pins.keys()) {
       const rec = this.tiles.get(key)
-      if (!rec?.stale || rec.sheetId !== vp.sheetId || this.requested.has(key)) continue
+      if (!rec?.stale || rec.sheetId !== vp.sheetId || this.requested.has(key) || this.waiting.has(key)) continue
       out.push([rec.tr, rec.tc])
     }
     return out
@@ -641,20 +657,24 @@ export class DocClient implements HostLink {
   }
 
   private queue: Tile[] = []
+  /** Keys of the queue: they have arrived, and are not asked for again while they wait for a frame. */
+  private waiting = new Set<string>()
   private draining = false
 
   private enqueue(tiles: Tile[]): void {
-    for (const t of tiles) this.queue.push(t)
+    for (const t of tiles) { this.queue.push(t); this.waiting.add(tileKey(t.sheetId, t.tr, t.tc)) }
     if (this.draining) return
     this.draining = true
     const step = () => {
       const t0 = performance.now()
       // Visible tiles first.
       this.queue.sort((a, b) => Number(this.visible(b)) - Number(this.visible(a)))
-      while (this.queue.length && performance.now() - t0 < INSTALL_BUDGET_MS) this.install(this.queue.shift()!)
+      while (this.queue.length && (undrawn() || performance.now() - t0 < INSTALL_BUDGET_MS)) { const t = this.queue.shift()!; this.waiting.delete(tileKey(t.sheetId, t.tr, t.tc)); this.install(t) }
       this.hooks.changed(null)
       if (this.queue.length) frame(step)
       else this.draining = false
+      // One that was out of date by now is asked for again.
+      this.pump()
     }
     frame(step)
   }
@@ -825,6 +845,7 @@ export class DocClient implements HostLink {
     this.evicted = []
     this.pins.clear()
     this.queue = []
+    this.waiting.clear()
     this.sheetMinRev.clear()
     // The placeholder's save point (token 0) IS the host's fresh document: keep it clean.
     if (first && !this.tokens.has(p.meta.history.token)) this.tokens.set(p.meta.history.token, this.view.tokenFor(0))
@@ -903,8 +924,7 @@ export class DocClient implements HostLink {
       this.changedScheduled = false
       this.hooks.changed(null)
     }
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
-    else queueMicrotask(run)
+    frame(run)
   }
 
   /** Test helper: tiles currently installed. */

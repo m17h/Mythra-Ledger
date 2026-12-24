@@ -9,6 +9,8 @@ import type { Runs } from '@core/model/richText'
 import type { FontStyle } from '@core/model/types'
 import type { WindowEntry } from '../../../shared/views'
 import { nextEdit, type EditSnapshot } from '../editing/editState'
+import type { SavedAction } from '@core/actions'
+import type { Kept } from '../automate/library'
 
 export interface PointRef {
   /** Span of the inserted reference text in `text`. */
@@ -75,6 +77,7 @@ export type DialogState =
   | { type: 'protectWorkbook' }
   | { type: 'editRanges' }
   | { type: 'saveOptions' }
+  | { type: 'versionName'; value: string; done(name: string | null): void }
   | { type: 'arrangeWindows' }
   | { type: 'customViews' }
   | { type: 'compareWindows'; windows: WindowEntry[] }
@@ -117,6 +120,12 @@ export type DialogState =
   | { type: 'mergeStyles' }
   | { type: 'themeColors' }
   | { type: 'themeFonts' }
+  | { type: 'actionRun'; kept: Kept }
+  | { type: 'actionProgress' }
+  /** `saved`: it is kept there already. `cannot`: what the recorder could not keep. */
+  | { type: 'actionEditor'; draft: Omit<SavedAction, 'id'> & { id?: string }; place: 'workbook' | 'app'; saved?: boolean; cannot?: string[] }
+  | { type: 'actionList' }
+  | { type: 'assignAction'; sheetId: string; id: string }
   | { type: 'pivotCreate'; pivotId?: string; chart?: boolean }
   | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number; showAs?: string }
   | { type: 'pivot'; what: 'options' | 'field' | 'group' | 'calcField' | 'calcItem' | 'labelFilter' | 'valueFilter' | 'top10' | 'move' | 'pages'; sheetId: string; pivotId: string; field?: string }
@@ -164,7 +173,7 @@ export interface FilterMenuState {
 }
 
 /** Pages of the File tab (backstage). */
-export type BackstagePage = 'info' | 'new' | 'open' | 'export' | 'print' | 'options'
+export type BackstagePage = 'info' | 'new' | 'open' | 'history' | 'export' | 'print' | 'options'
 
 export interface UiState {
   /** File tab (backstage) page, or null when the workbook is showing. */
@@ -179,7 +188,7 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'slicer' | 'timeline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'automate' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'slicer' | 'timeline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
   /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
   hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */
