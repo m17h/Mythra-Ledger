@@ -53,6 +53,7 @@ window.api.files = {
   save(bytes: Uint8Array, path?: string): Promise<string | null>,
   saveAsDialog(suggestedPath?: string): Promise<string | null>,
   exportCsv(text: string, suggestedPath?: string): Promise<string | null>,
+  exportOds(bytes: Uint8Array, suggestedPath?: string): Promise<string | null>,
   recent(): Promise<string[]>,
   pathForFile(file: File): string
 }

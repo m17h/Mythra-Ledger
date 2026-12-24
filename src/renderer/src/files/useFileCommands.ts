@@ -11,7 +11,8 @@ import { recoverySuggestedPath, renewRecoveryCopy, untitledName } from '@rendere
 import { confirmSave, copyPath, documentFacts, macroPath, nameFromTemplate, noteOpened, samePath, templateName } from './fidelity'
 import { FOREIGN, isOpenable, stripExtension, TEMPLATE, TEXT_TABLE, workbookFormat, WORKBOOK } from '../../../shared/fileTypes'
 import { confirmPlain, encryptWith, isEncrypted, lockArg, setLock, unlock } from './lock'
-import { clearForeign, isForeign, markForeign, readable } from './foreign'
+import type { OdsExport } from '@core/io/foreign/odsExport'
+import { clearForeign, isForeign, listed, markForeign, readable } from './foreign'
 import { askReadOnly, clearReadOnly, isReadOnly } from './readOnly'
 import { exportPdf } from '@renderer/print/printJob'
 import type { AppCommand } from '../../../shared/appCommands'
@@ -225,6 +226,18 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
             ? await docHost.query<string>('exportCsv', { bom: true })
             : exportCsv(state.workbook, state.activeSheetId, { bom: true })
           await api.files.exportCsv(text, state.filePath?.replace(/\.[^.]+$/, '.csv'))
+          break
+        }
+        case 'file.exportOds': {
+          if (await beforeAction.current?.() === false) break
+          const state = useDoc.getState(), wb = state.workbook
+          if (!await confirmPlain(wb, 'An OpenDocument file')) break
+          const docHost = hostFor(wb)
+          const { bytes, lost } = docHost
+            ? await docHost.query<OdsExport>('exportOds')
+            : await (await import('@core/io/foreign/odsExport')).exportOds(wb, { activeSheetId: state.activeSheetId })
+          const path = await api.files.exportOds(bytes, state.filePath?.replace(/\.[^.]+$/, '.ods'))
+          if (path && lost.length) useUi.getState().set({ notice: { text: `Not in the OpenDocument file: ${listed(lost)}.` } })
           break
         }
         case 'file.close': if (await beforeAction.current?.() !== false) api.app.close(); break

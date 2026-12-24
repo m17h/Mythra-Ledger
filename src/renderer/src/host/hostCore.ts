@@ -469,6 +469,7 @@ export class HostCore {
         if (req.name === 'copy') return { value: this.reply({ value: this.copy(req) }) }
         const format = (req.arg as { format?: 'xlsx' | 'xlsm' } | undefined)?.format
         if (req.name === 'fileFacts') return fileFacts(this.wb, { format }).then((value) => ({ value: this.reply({ value }) }))
+        if (req.name === 'exportOds') return import('@core/io/foreign/odsExport').then((m) => m.exportOds(this.wb, { activeSheetId: this.ctxOf(req).sheetId })).then((value) => ({ value: this.reply({ value }), transfer: [value.bytes.buffer as ArrayBuffer] }))
         if (req.name === 'exportXlsx') return exportXlsx(this.wb, { format }).then((bytes) => ({ value: this.reply({ value: bytes }), transfer: [bytes.buffer as ArrayBuffer] }))
         if (req.name === 'sheetLines') {
           const sheet = this.wb.getSheet(String(req.arg))

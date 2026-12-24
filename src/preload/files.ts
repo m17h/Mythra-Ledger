@@ -23,6 +23,7 @@ export const filesApi = {
   approveHostSave: (path?: string, lock?: string): Promise<{ token: string; path: string } | null> => ipcRenderer.invoke('files:approve-host-save', path, lock),
   saveAsDialog: (suggestedPath?: string): Promise<string | null> => ipcRenderer.invoke('files:save-as-dialog', suggestedPath),
   exportCsv: (text: string, suggestedPath?: string): Promise<string | null> => ipcRenderer.invoke('files:export-csv', text, suggestedPath),
+  exportOds: (bytes: Uint8Array, suggestedPath?: string): Promise<string | null> => ipcRenderer.invoke('files:export-ods', bytes, suggestedPath),
   recent: (): Promise<string[]> => ipcRenderer.invoke('files:recent'),
   /** Insert › Pictures: native open dialog; validated image bytes, or null when cancelled. */
   pickImage: (): Promise<{ name: string; mime: string; data: Uint8Array } | null> => ipcRenderer.invoke('files:pick-image'),

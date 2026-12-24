@@ -30,7 +30,7 @@ beforeEach(() => {
   api = {
     files: {
       read: async (p: string) => disk.get(p)!.slice(), openDialog: async () => nextPath, saveAsDialog: async (s?: string) => { suggested.push(s); return nextPath }, pathForFile: () => '',
-      save: store, savePackage: async (pkg: any, path: string) => store(new Uint8Array(Buffer.concat((await buildZip(pkg)).chunks)), path), exportCsv: vi.fn()
+      save: store, savePackage: async (pkg: any, path: string) => store(new Uint8Array(Buffer.concat((await buildZip(pkg)).chunks)), path), exportCsv: vi.fn(), exportOds: async (bytes: Uint8Array, s?: string) => { suggested.push(s); return nextPath && store(bytes, nextPath) }
     },
     app: {
       onCommand: (cb: any) => { run = cb; return () => {} }, onDirtyQuery: () => () => {}, onOpenFile: (cb: any) => { open = cb; return () => {} },
@@ -68,6 +68,30 @@ describe('workbooks of other formats in the window', { timeout: 60_000 }, () => 
     run('file.save')
     await until('the second save', () => !useDoc.getState().dirty)
     expect([suggested.length, errors]).toEqual([1, []])
+  })
+
+  it('is exported as .ods, saying what that leaves out, and the document stays what it was', async () => {
+    disk.set('/t/book.xls', file('book.xls'))
+    open('/t/book.xls')
+    await until('the file', () => at(1, 2) === 'Apple')
+    await settled()
+    const wb = useDoc.getState().workbook
+    await cmd.setCellInput(wb, wb.sheets[0].id, 1, 3, '10')
+    await until('the calculation', () => at(1, 5) === 15)
+    await cmd.createTable(wb, wb.sheets[1].id, { start: { row: 0, col: 9 }, end: { row: 2, col: 10 } })
+    run('file.exportOds')
+    await until('the cancelled dialog', () => suggested.length === 1)
+    await settled()
+    expect([useUi.getState().notice, disk.size]).toEqual([null, 1])
+    nextPath = '/t/out.ods'
+    run('file.exportOds')
+    await until('the notice', () => useUi.getState().notice)
+    expect([suggested, useDoc.getState().filePath, useDoc.getState().dirty, errors]).toEqual([['/t/book.ods', '/t/book.ods'], '/t/book.xls', true, []])
+    expect(useUi.getState().notice!.text).toMatch(/^Not in the OpenDocument file: .*1 table/)
+    open('/t/out.ods')
+    await until('the copy', () => useDoc.getState().filePath === '/t/out.ods')
+    await settled()
+    expect([at(1, 5), useDoc.getState().workbook.sheets[0].getCell(1, 5)?.formula]).toEqual([15, 'D2*E2'])
   })
 
   it('is not written over when it is called .xlsx, and a text called .xls is explained', async () => {

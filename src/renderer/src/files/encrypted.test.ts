@@ -40,7 +40,7 @@ beforeEach(() => {
     files: {
       read: async (p: string) => disk.get(p)!.slice(), openDialog: async () => nextPath, saveAsDialog: async () => nextPath, pathForFile: () => '',
       save: store, savePackage: async (pkg: any, path: string, lock?: string) => store(new Uint8Array(Buffer.concat((await buildZip(pkg)).chunks)), path, lock),
-      exportCsv: vi.fn()
+      exportCsv: vi.fn(), exportOds: vi.fn()
     },
     app: {
       onCommand: (cb: any) => { run = cb; return () => {} }, onDirtyQuery: () => () => {}, onOpenFile: (cb: any) => { open = cb; return () => {} },
@@ -86,6 +86,12 @@ describe('encrypted workbooks in the window', { timeout: 60_000 }, () => {
     useUi.setState({ dialog: null })
     await settled()
     expect(api.files.exportCsv).not.toHaveBeenCalled()
+    run('file.exportOds')
+    expect((await dialog('message')).message).toContain('An OpenDocument file cannot be')
+    ;(await dialog('message')).onResult!('Cancel')
+    useUi.setState({ dialog: null })
+    await settled()
+    expect(api.files.exportOds).not.toHaveBeenCalled()
     // Clearing the password: unsaved until the plain file is written.
     run('file.encrypt')
     const e = await dialog('encrypt')

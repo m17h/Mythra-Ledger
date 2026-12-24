@@ -194,12 +194,12 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     owner(event); path = checkedPath(path)
     const bytes = new Uint8Array(await readFile(path)); openedFiles.record(owner(event).id, path, contentHash(bytes)); await addRecent(path); return bytes
   })
-  const saveDialog = async (win: BrowserWindow, suggested?: string, csv = false) => {
+  const saveDialog = async (win: BrowserWindow, suggested?: string, other?: { name: string; extension: 'csv' | 'ods' }) => {
     // The type a document has comes first: dialogs start with it.
-    const macros = !csv && !!suggested && /\.xlsm$/i.test(suggested)
-    const result = await dialog.showSaveDialog(win, { defaultPath: suggested || join(app.getPath('documents'), csv ? 'Untitled.csv' : 'Untitled.xlsx'), filters: csv ? [{ name: 'CSV (UTF-8)', extensions: ['csv'] }] : macros ? [...TYPES].reverse() : TYPES, properties: ['showOverwriteConfirmation', 'createDirectory'] })
+    const macros = !other && !!suggested && /\.xlsm$/i.test(suggested)
+    const result = await dialog.showSaveDialog(win, { defaultPath: suggested || join(app.getPath('documents'), `Untitled.${other?.extension ?? 'xlsx'}`), filters: other ? [{ name: other.name, extensions: [other.extension] }] : macros ? [...TYPES].reverse() : TYPES, properties: ['showOverwriteConfirmation', 'createDirectory'] })
     if (result.canceled || !result.filePath) return null
-    return extname(result.filePath) ? result.filePath : result.filePath + (csv ? '.csv' : macros ? '.xlsm' : '.xlsx')
+    return extname(result.filePath) ? result.filePath : result.filePath + (other ? `.${other.extension}` : macros ? '.xlsm' : '.xlsx')
   }
   ipcMain.handle('files:save-as-dialog', (event, suggested?: string) => saveDialog(owner(event), suggested))
   ipcMain.handle('files:save', async (event, bytes: Uint8Array, path?: string, lock?: unknown) => {
@@ -273,12 +273,20 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
   })
   ipcMain.handle('files:drop-save-cache', (event, docId: unknown) => { const win = owner(event); if (typeof docId === 'string' && /^[A-Za-z0-9]{1,64}$/.test(docId)) dropDocument(`window:${win.id}:${docId}`) })
   ipcMain.handle('files:export-csv', async (event, text: string, suggested?: string) => {
-    const target = await saveDialog(owner(event), suggested, true)
+    const target = await saveDialog(owner(event), suggested, { name: 'CSV (UTF-8)', extension: 'csv' })
     if (!target) return null
     if (typeof text !== 'string') throw new Error('Expected CSV text')
     const valid = checkedPath(target)
     if (extname(valid).toLowerCase() !== '.csv') throw new Error('CSV exports must use the .csv file extension.')
     await atomicWrite(valid, text); return valid
+  })
+  ipcMain.handle('files:export-ods', async (event, bytes: Uint8Array, suggested?: string) => {
+    if (!(bytes instanceof Uint8Array)) throw new Error('Expected workbook bytes')
+    const target = await saveDialog(owner(event), suggested, { name: 'OpenDocument Spreadsheet', extension: 'ods' })
+    if (!target) return null
+    const valid = checkedPath(target)
+    if (extname(valid).toLowerCase() !== '.ods') throw new Error('OpenDocument exports must use the .ods file extension.')
+    await atomicWrite(valid, bytes); return valid
   })
   ipcMain.handle('files:recent', event => { owner(event); return getRecentFiles() })
   registerImageIpc()
