@@ -73,7 +73,7 @@ describe('LibreOffice files', () => {
     const s = wb.sheets[0], values = [0, 1, 2].map((r) => [0, 1, 2, 3, 4, 5].map((c) => { const v = s.getValue(r, c); return v && typeof v === 'object' ? (v as { code: string }).code : v }))
     expect(values).toEqual([[1, 'a b  c', true, 7, 7, 7], [2, '#DIV/0!', 45351, 0.25, null, null], [2, '#DIV/0!', 45351, 0.25, null, null]])
     expect([s.getCell(1, 0)?.formula, s.getCell(1, 1)?.formula, s.getValue(1048573, 0), s.getCell(1048573, 0)?.formula]).toEqual(['A1*2', '1/0', 9, undefined])
-    expect([lost, calc.fullCalcOnLoad]).toEqual([['a formula that refers to another workbook (its value is there)'], undefined])
+    expect([lost, calc.fullCalcOnLoad]).toEqual([['a formula with data of another program or file that could not be read (its value is there)'], undefined])
   })
 
   it('formulas to other workbooks, with the values copied from there', async () => {
@@ -87,7 +87,7 @@ describe('LibreOffice files', () => {
     expect(wb.sheets.length).toBe(1)
     expect([0, 1, 2, 3].map((c) => [s.getCell(0, c)?.formula, s.getValue(0, c)])).toEqual([["'[1]Data'!A1*2", 22], ["SUM('[1]My sheet'!$A$1:B2)", 16], [undefined, 9], [undefined, 8]])
     expect(wb.links).toEqual([{ path: "C:\\My files\\it's.xlsx", names: [], sheets: [{ name: 'Data', cells: { rows: [0, 0, 0, 1, 1, 2, 2], cols: [0, 1, 2, 0, 1, 0, 1], values: [11, 'x', 'x', false, na, false, na] } }, { name: 'My sheet', cells: { rows: [0, 0, 1, 1], cols: [0, 1, 0, 1], values: [4, 4, 4, 4] } }] }])
-    expect(lost).toEqual(['2 formulas that refer to other workbooks (their values are there)'])
+    expect(lost).toEqual(['2 formulas with data of other programs or files that could not be read (their values are there)'])
   })
 
   it('formats: inheritance, borders, alignment, number styles, named styles, row and column formats', async () => {

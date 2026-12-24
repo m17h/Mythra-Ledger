@@ -78,7 +78,6 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   messages and labels of number groups in PivotTables are in the US form. macOS: only language and region are read,
   not separators the user changed.
 - Quick Analysis has no preview on hover.
-- `.xls` and `.xlsb`: formulas to other workbooks become values when such a file is opened, and when an `.ods` is saved.
 - Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,
   no pages that build their tables with scripts, no proxy of the system. M beyond the common steps is kept, not run.
 - Nothing free and without an account answers STOCKHISTORY, TRANSLATE, DETECTLANGUAGE or data types (stocks, places):
