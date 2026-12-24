@@ -57,5 +57,8 @@ export async function forExcelJS(zip: JSZip): Promise<JSZip> {
     const next = xml.replace(/<(?:[\w.-]+:)?Relationship\b[^>]*\bType="[^"]*\/(?:comments|vmlDrawing)"[^>]*?(?:\/>|>\s*<\/(?:[\w.-]+:)?Relationship>)/g, '')
     if (next !== xml) out.file(f.name, next)
   }
+  // ExcelJS takes <i val="0"/> for italic. (Conditional formats say so to undo a cell's own.)
+  const styles = await out.file('xl/styles.xml')?.async('string'), plain = styles?.replace(/<(?:[\w.-]+:)?(?:b|i|strike)\s+val="(?:0|false)"\s*\/>/g, '')
+  if (plain !== undefined && plain !== styles) out.file('xl/styles.xml', plain)
   return out
 }

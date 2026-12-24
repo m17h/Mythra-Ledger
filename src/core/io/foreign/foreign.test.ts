@@ -3,6 +3,7 @@
  * reads the same from each; damaged files give what is left of them, or a message.
  */
 import { readFileSync } from 'node:fs'
+import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { formatRange } from '../../model/address'
 import { resolveColor } from '../../model/theme'
@@ -109,4 +110,13 @@ describe('damaged files', () => {
     }
     expect(opened).toBeGreaterThan(35)
   }, 120_000)
+})
+
+it('rules of an .xlsx: what is explicitly off stays off, texts are kept', async () => {
+  const wb = await importXlsx(file('book.xlsx')), zip = await JSZip.loadAsync(file('book.xlsx')), path = 'xl/worksheets/sheet1.xml'
+  expect(wb.sheets[0].props.conditionalFormats[0].rules[0]).toMatchObject({ type: 'cellIs', style: { font: { bold: true } } })
+  expect((wb.sheets[0].props.conditionalFormats[0].rules[0] as { style: { font: { italic?: boolean } } }).style.font.italic).toBeFalsy()
+  zip.file(path, (await zip.file(path)!.async('string')).replace(/<cfRule type="cellIs"[\s\S]*?<\/cfRule>/, '<cfRule type="beginsWith" priority="1" operator="beginsWith" text="x&quot;y"><formula>LEFT(D2,LEN("x""y"))="x""y"</formula></cfRule><cfRule type="containsText" priority="2" operator="containsText" text="z"><formula>NOT(ISERROR(SEARCH($A$1,D2)))</formula></cfRule>'))
+  const rules = (await importXlsx(await zip.generateAsync({ type: 'uint8array' }))).sheets[0].props.conditionalFormats[0].rules
+  expect(rules).toMatchObject([{ type: 'containsText', operator: 'beginsWith', text: 'x"y' }, { type: 'expression', formula: 'NOT(ISERROR(SEARCH($A$1,D2)))' }])
 })
