@@ -108,6 +108,7 @@ define(C, [
   {
     name: 'ISEVEN',
     sig: 'ISEVEN(number)',
+    kinds: 'x',
     desc: 'Returns TRUE if the number is even.',
     fn: ([v]) => {
       if (typeof v === 'boolean') throw ERR.VALUE
@@ -117,6 +118,7 @@ define(C, [
   {
     name: 'ISODD',
     sig: 'ISODD(number)',
+    kinds: 'x',
     desc: 'Returns TRUE if the number is odd.',
     fn: ([v]) => {
       if (typeof v === 'boolean') throw ERR.VALUE

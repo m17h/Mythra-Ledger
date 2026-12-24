@@ -40,9 +40,9 @@ function logicals(args: Value[], ctx: Ctx): boolean[] {
       else if (!fromRef) {
         if (v === null) out.push(false)
         else {
+          // Other texts do not count (AND("abc",TRUE) is TRUE).
           const b = toBool(v)
-          if (isErr(b)) throw b
-          out.push(b)
+          if (!isErr(b)) out.push(b)
         }
       }
     })
@@ -62,6 +62,7 @@ define('Logical', [
     sig: 'IF(logical_test, [value_if_true], [value_if_false])',
     desc: 'Checks whether a condition is met, and returns one value if TRUE, and another value if FALSE.',
     kinds: 'l',
+    min: 2,
     fn: (args: Node[], ctx) => {
       const c = operandOf(ctx.eval(args[0]), ctx)
       if (c instanceof Matrix) {
@@ -197,7 +198,7 @@ define('Logical', [
       const e = operandOf(ctx.eval(args[0]), ctx)
       const pairs = Math.floor((args.length - 1) / 2)
       const hasDefault = (args.length - 1) % 2 === 1
-      if (e instanceof Matrix) {
+      const byElement = (): Matrix => {
         const vals: (Scalar | Matrix)[] = []
         const res: (Scalar | Matrix)[] = []
         for (let i = 0; i < pairs; i++) {
@@ -206,7 +207,10 @@ define('Logical', [
         }
         const def = hasDefault ? operandOf(ctx.eval(args[args.length - 1]), ctx) : ERR.NA
         const at = (x: Scalar | Matrix, r: number, c: number): Scalar => (x instanceof Matrix ? x.get(x.rows === 1 ? 0 : r, x.cols === 1 ? 0 : c) ?? ERR.NA : x)
-        return e.map((x, r, c) => {
+        const all = [e, ...vals]
+        const size = (of: 'rows' | 'cols') => Math.max(...all.map((x) => (x instanceof Matrix ? x[of] : 1)))
+        return Matrix.build(size('rows'), size('cols'), (r, c) => {
+          const x = at(e, r, c)
           if (isErr(x)) return x
           for (let i = 0; i < pairs; i++) {
             const v = at(vals[i], r, c)
@@ -215,9 +219,11 @@ define('Logical', [
           return at(def, r, c)
         })
       }
+      if (e instanceof Matrix) return byElement()
       if (isErr(e)) return e
       for (let i = 0; i < pairs; i++) {
-        const v = ctx.scalar(ctx.eval(args[1 + 2 * i]))
+        const v = operandOf(ctx.eval(args[1 + 2 * i]), ctx)
+        if (v instanceof Matrix) return byElement()
         if (isErr(v)) return v
         const same = typeof e === typeof v || e === null || v === null
         if (same && compareScalars(e, v) === 0) return ctx.eval(args[2 + 2 * i])
@@ -273,21 +279,22 @@ define('Logical', [
     name: 'MAP',
     sig: 'MAP(array, [array2], ..., lambda)',
     desc: 'Returns an array formed by mapping each value in the array(s) to a new value by applying a LAMBDA to create a new value.',
-    kinds: 'a',
+    kinds: 'b',
     min: 2,
     max: 254,
     fn: (args: Value[], ctx) => {
       const lam = lambdaArg(args[args.length - 1])
-      const arrays = args.slice(0, -1).map((a) => ctx.matrix(a))
+      if (args.some((a) => a === undefined)) return ERR.VALUE
+      const arrays = args.slice(0, -1).map((a) => {
+        if (isErr(a)) throw a
+        return ctx.matrix(a)
+      })
       let R = 1
       let C = 1
       for (const m of arrays) ((R = Math.max(R, m.rows)), (C = Math.max(C, m.cols)))
       return Matrix.build(R, C, (r, c) => {
-        const vals: Value[] = arrays.map((m) => {
-          const rr = m.rows === 1 ? 0 : r
-          const cc = m.cols === 1 ? 0 : c
-          return rr < m.rows && cc < m.cols ? m.get(rr, cc) : ERR.NA
-        })
+        if (arrays.some((m) => r >= m.rows || c >= m.cols)) return ERR.NA
+        const vals: Value[] = arrays.map((m) => m.get(r, c))
         return lambdaScalar(ctx.callLambda(lam, vals), ctx)
       })
     }
@@ -296,8 +303,10 @@ define('Logical', [
     name: 'REDUCE',
     sig: 'REDUCE([initial_value], array, lambda)',
     desc: 'Reduces an array to an accumulated value by applying a LAMBDA to each value and returning the total value in the accumulator.',
-    kinds: 'a',
+    kinds: 'aba',
+    min: 3,
     fn: ([init, arr, fn]: Value[], ctx) => {
+      if (arr === undefined) return ERR.VALUE
       const lam = lambdaArg(fn)
       let acc: Value = init === null || init === undefined ? 0 : init
       const m = ctx.matrix(arr)
@@ -312,8 +321,10 @@ define('Logical', [
     name: 'SCAN',
     sig: 'SCAN([initial_value], array, lambda)',
     desc: 'Scans an array by applying a LAMBDA to each value and returns an array that has each intermediate value.',
-    kinds: 'a',
+    kinds: 'aba',
+    min: 3,
     fn: ([init, arr, fn]: Value[], ctx) => {
+      if (arr === undefined) return ERR.VALUE
       const lam = lambdaArg(fn)
       let acc: Value = init === null || init === undefined ? 0 : init
       const m = ctx.matrix(arr)
@@ -331,8 +342,9 @@ define('Logical', [
     name: 'BYROW',
     sig: 'BYROW(array, lambda)',
     desc: 'Applies a LAMBDA to each row and returns an array of the results.',
-    kinds: 'a',
+    kinds: 'ba',
     fn: ([arr, fn]: Value[], ctx) => {
+      if (arr === undefined) return ERR.VALUE
       const lam = lambdaArg(fn)
       const m = ctx.matrix(arr)
       return Matrix.col(Array.from({ length: m.rows }, (_, r) => lambdaScalar(ctx.callLambda(lam, [Matrix.row(m.rowAt(r))]), ctx)))
@@ -342,8 +354,9 @@ define('Logical', [
     name: 'BYCOL',
     sig: 'BYCOL(array, lambda)',
     desc: 'Applies a LAMBDA to each column and returns an array of the results.',
-    kinds: 'a',
+    kinds: 'ba',
     fn: ([arr, fn]: Value[], ctx) => {
+      if (arr === undefined) return ERR.VALUE
       const lam = lambdaArg(fn)
       const m = ctx.matrix(arr)
       return Matrix.row(Array.from({ length: m.cols }, (_, c) => lambdaScalar(ctx.callLambda(lam, [Matrix.col(m.colAt(c))]), ctx)))

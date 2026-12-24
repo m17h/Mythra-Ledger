@@ -48,6 +48,7 @@ $to = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($A
 $xl = New-Object -ComObject Excel.Application
 $xlPid = [uint32]0
 [void][Win.U]::GetWindowThreadProcessId([IntPtr]$xl.Hwnd, [ref]$xlPid)
+[IO.File]::WriteAllText("$to.pid", "$xlPid") # for whoever has to stop a calculation that never ends
 $out = New-Object IO.StreamWriter($to, $false, (New-Object Text.UTF8Encoding $false)); $out.AutoFlush = $true; $count = 0; $keep = $false
 try {
   $xl.Visible = $false; $xl.DisplayAlerts = $false; $xl.EnableEvents = $false; $xl.ScreenUpdating = $false; $xl.AskToUpdateLinks = $false
@@ -110,4 +111,5 @@ try {
   Start-Sleep -Milliseconds 300
   # Only the instance started here, never one the user has open.
   if ($xlPid) { Get-Process -Id $xlPid -ErrorAction SilentlyContinue | Where-Object ProcessName -eq 'EXCEL' | Stop-Process -Force -Confirm:$false }
+  Remove-Item "$to.pid" -Force -ErrorAction SilentlyContinue
 }

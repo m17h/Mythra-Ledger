@@ -6,6 +6,12 @@
  *   e  scalar, lifted over arrays; error arguments are passed to fn (ISERROR, IFERROR-like functions)
  *   a  any value as-is: Scalar | Matrix | RefValue | LambdaValue (aggregates, lookups, array functions)
  *   r  reference required (RefValue) — non-references give #VALUE!
+ *   o  like v, optional: an argument left empty counts as not supplied (a blank cell stays blank)
+ *   b  the same for a
+ *   x  scalar of a function that was an add-in once (EDATE, COMPLEX, PRICE, ...): like v, but these take no
+ *      logicals and no range of several cells (#VALUE!), and an argument left empty is #N/A
+ *   y  the same, optional: left empty it counts as not supplied
+ *   z  range or array of such a function: no logical by itself; left empty #N/A, or not supplied where optional
  *   l  lazy: the unevaluated AST node is passed (IF, CHOOSE, LET, ...)
  *
  * Argument conventions inside `fn`:

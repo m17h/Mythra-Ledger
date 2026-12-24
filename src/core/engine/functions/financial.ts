@@ -380,6 +380,7 @@ define(C, [
   {
     name: 'CUMIPMT',
     sig: 'CUMIPMT(rate, nper, pv, start_period, end_period, type)',
+    kinds: 'x',
     desc: 'Returns the cumulative interest paid between two periods.',
     fn: ([r, n, v, s, e, t]) => {
       const rate = num(r)
@@ -397,6 +398,7 @@ define(C, [
   {
     name: 'CUMPRINC',
     sig: 'CUMPRINC(rate, nper, pv, start_period, end_period, type)',
+    kinds: 'x',
     desc: 'Returns the cumulative principal paid on a loan between two periods.',
     fn: ([r, n, v, s, e, t]) => {
       const rate = num(r)
@@ -427,7 +429,7 @@ define(C, [
     name: 'XNPV',
     sig: 'XNPV(rate, values, dates)',
     desc: 'Returns the net present value for a schedule of cash flows.',
-    kinds: 'vaa',
+    kinds: 'xz',
     fn: ([r, v, d], ctx) => {
       const { values, dates } = cashflowsWithDates(v, d, ctx)
       return check(xnpv(num(r), values, dates))
@@ -444,7 +446,7 @@ define(C, [
     name: 'XIRR',
     sig: 'XIRR(values, dates, [guess])',
     desc: 'Returns the internal rate of return for a schedule of cash flows.',
-    kinds: 'aav',
+    kinds: 'zzy',
     fn: ([v, d, g], ctx) => {
       const { values, dates } = cashflowsWithDates(v, d, ctx)
       if (!values.some((x) => x > 0) || !values.some((x) => x < 0)) throw ERR.NUM
@@ -572,6 +574,7 @@ define(C, [
   {
     name: 'EFFECT',
     sig: 'EFFECT(nominal_rate, npery)',
+    kinds: 'x',
     desc: 'Returns the effective annual interest rate.',
     fn: ([n, p]) => {
       const r = num(n)
@@ -583,6 +586,7 @@ define(C, [
   {
     name: 'NOMINAL',
     sig: 'NOMINAL(effect_rate, npery)',
+    kinds: 'x',
     desc: 'Returns the annual nominal interest rate.',
     fn: ([e, p]) => {
       const r = num(e)
@@ -595,7 +599,7 @@ define(C, [
     name: 'FVSCHEDULE',
     sig: 'FVSCHEDULE(principal, schedule)',
     desc: 'Returns the future value of an initial principal after applying a series of compound interest rates.',
-    kinds: 'va',
+    kinds: 'xz',
     fn: ([p, s], ctx) => {
       let v = num(p)
       for (const r of flatten(s, ctx)) {
@@ -641,6 +645,7 @@ define(C, [
   {
     name: 'DOLLARDE',
     sig: 'DOLLARDE(fractional_dollar, fraction)',
+    kinds: 'x',
     desc: 'Converts a dollar price, expressed as a fraction, into a dollar price, expressed as a decimal number.',
     fn: ([d, f]) => {
       const x = num(d)
@@ -655,6 +660,7 @@ define(C, [
   {
     name: 'DOLLARFR',
     sig: 'DOLLARFR(decimal_dollar, fraction)',
+    kinds: 'x',
     desc: 'Converts a dollar price, expressed as a decimal number, into a dollar price, expressed as a fraction.',
     fn: ([d, f]) => {
       const x = num(d)
@@ -669,6 +675,7 @@ define(C, [
   {
     name: 'TBILLPRICE',
     sig: 'TBILLPRICE(settlement, maturity, discount)',
+    kinds: 'x',
     desc: 'Returns the price per $100 face value for a Treasury bill.',
     fn: ([s, m, d]) => {
       const [a, b] = settleMature(s, m)
@@ -680,6 +687,7 @@ define(C, [
   {
     name: 'TBILLYIELD',
     sig: 'TBILLYIELD(settlement, maturity, pr)',
+    kinds: 'x',
     desc: 'Returns the yield for a Treasury bill.',
     fn: ([s, m, p]) => {
       const [a, b] = settleMature(s, m)
@@ -691,6 +699,7 @@ define(C, [
   {
     name: 'TBILLEQ',
     sig: 'TBILLEQ(settlement, maturity, discount)',
+    kinds: 'x',
     desc: 'Returns the bond-equivalent yield for a Treasury bill.',
     fn: ([s, m, d]) => {
       const [a, b] = settleMature(s, m)
@@ -706,6 +715,7 @@ define(C, [
   {
     name: 'DISC',
     sig: 'DISC(settlement, maturity, pr, redemption, [basis])',
+    kinds: 'xxxxy',
     desc: 'Returns the discount rate for a security.',
     fn: ([s, m, p, r, b]) => {
       const [a, c] = settleMature(s, m)
@@ -718,6 +728,7 @@ define(C, [
   {
     name: 'INTRATE',
     sig: 'INTRATE(settlement, maturity, investment, redemption, [basis])',
+    kinds: 'xxxxy',
     desc: 'Returns the interest rate for a fully invested security.',
     fn: ([s, m, i, r, b]) => {
       const [a, c] = settleMature(s, m)
@@ -730,6 +741,7 @@ define(C, [
   {
     name: 'RECEIVED',
     sig: 'RECEIVED(settlement, maturity, investment, discount, [basis])',
+    kinds: 'xxxxy',
     desc: 'Returns the amount received at maturity for a fully invested security.',
     fn: ([s, m, i, d, b]) => {
       const [a, c] = settleMature(s, m)
@@ -744,6 +756,7 @@ define(C, [
   {
     name: 'PRICEDISC',
     sig: 'PRICEDISC(settlement, maturity, discount, redemption, [basis])',
+    kinds: 'xxxxy',
     desc: 'Returns the price per $100 face value of a discounted security.',
     fn: ([s, m, d, r, b]) => {
       const [a, c] = settleMature(s, m)
@@ -756,6 +769,7 @@ define(C, [
   {
     name: 'YIELDDISC',
     sig: 'YIELDDISC(settlement, maturity, pr, redemption, [basis])',
+    kinds: 'xxxxy',
     desc: 'Returns the annual yield for a discounted security. For example, a treasury bill.',
     fn: ([s, m, p, r, b]) => {
       const [a, c] = settleMature(s, m)
@@ -768,6 +782,7 @@ define(C, [
   {
     name: 'ACCRINTM',
     sig: 'ACCRINTM(issue, settlement, rate, [par], [basis])',
+    kinds: 'xxxy',
     desc: 'Returns the accrued interest for a security that pays interest at maturity.',
     fn: ([i, s, r, p, b]) => {
       const [a, c] = settleMature(i, s)
@@ -780,6 +795,7 @@ define(C, [
   {
     name: 'ACCRINT',
     sig: 'ACCRINT(issue, first_interest, settlement, rate, par, frequency, [basis], [calc_method])',
+    kinds: 'xxxxyxyv',
     desc: 'Returns the accrued interest for a security that pays periodic interest.',
     fn: ([i, _fi, s, r, p, f, b]) => {
       const [a, c] = settleMature(i, s)
@@ -793,6 +809,7 @@ define(C, [
   {
     name: 'PRICEMAT',
     sig: 'PRICEMAT(settlement, maturity, issue, rate, yld, [basis])',
+    kinds: 'xxxxxy',
     desc: 'Returns the price per $100 face value of a security that pays interest at maturity.',
     fn: ([s, m, i, r, y, b]) => {
       const [a, c] = settleMature(s, m)
@@ -810,6 +827,7 @@ define(C, [
   {
     name: 'YIELDMAT',
     sig: 'YIELDMAT(settlement, maturity, issue, rate, pr, [basis])',
+    kinds: 'xxxxxy',
     desc: 'Returns the annual yield of a security that pays interest at maturity.',
     fn: ([s, m, i, r, p, b]) => {
       const [a, c] = settleMature(s, m)
@@ -827,6 +845,7 @@ define(C, [
   {
     name: 'COUPDAYS',
     sig: 'COUPDAYS(settlement, maturity, frequency, [basis])',
+    kinds: 'xxxy',
     desc: 'Returns the number of days in the coupon period that contains the settlement date.',
     fn: ([s, m, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -836,6 +855,7 @@ define(C, [
   {
     name: 'COUPDAYBS',
     sig: 'COUPDAYBS(settlement, maturity, frequency, [basis])',
+    kinds: 'xxxy',
     desc: 'Returns the number of days from the beginning of the coupon period to the settlement date.',
     fn: ([s, m, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -845,6 +865,7 @@ define(C, [
   {
     name: 'COUPDAYSNC',
     sig: 'COUPDAYSNC(settlement, maturity, frequency, [basis])',
+    kinds: 'xxxy',
     desc: 'Returns the number of days from the settlement date to the next coupon date.',
     fn: ([s, m, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -854,6 +875,7 @@ define(C, [
   {
     name: 'COUPNCD',
     sig: 'COUPNCD(settlement, maturity, frequency, [basis])',
+    kinds: 'xxxy',
     desc: 'Returns the next coupon date after the settlement date.',
     fn: ([s, m, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -864,6 +886,7 @@ define(C, [
   {
     name: 'COUPPCD',
     sig: 'COUPPCD(settlement, maturity, frequency, [basis])',
+    kinds: 'xxxy',
     desc: 'Returns the previous coupon date before the settlement date.',
     fn: ([s, m, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -874,6 +897,7 @@ define(C, [
   {
     name: 'COUPNUM',
     sig: 'COUPNUM(settlement, maturity, frequency, [basis])',
+    kinds: 'xxxy',
     desc: 'Returns the number of coupons payable between the settlement date and maturity date.',
     fn: ([s, m, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -884,6 +908,7 @@ define(C, [
   {
     name: 'PRICE',
     sig: 'PRICE(settlement, maturity, rate, yld, redemption, frequency, [basis])',
+    kinds: 'xxxxxxy',
     desc: 'Returns the price per $100 face value of a security that pays periodic interest.',
     fn: ([s, m, r, y, rd, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -897,6 +922,7 @@ define(C, [
   {
     name: 'YIELD',
     sig: 'YIELD(settlement, maturity, rate, pr, redemption, frequency, [basis])',
+    kinds: 'xxxxxxy',
     desc: 'Returns the yield on a security that pays periodic interest.',
     fn: ([s, m, r, p, rd, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -930,6 +956,7 @@ define(C, [
   {
     name: 'DURATION',
     sig: 'DURATION(settlement, maturity, coupon, yld, frequency, [basis])',
+    kinds: 'xxxxxy',
     desc: 'Returns the annual duration of a security with periodic interest payments.',
     fn: ([s, m, cp, y, f, b]) => {
       const [a, c] = settleMature(s, m)
@@ -942,6 +969,7 @@ define(C, [
   {
     name: 'MDURATION',
     sig: 'MDURATION(settlement, maturity, coupon, yld, frequency, [basis])',
+    kinds: 'xxxxxy',
     desc: 'Returns the Macauley modified duration for a security with an assumed par value of $100.',
     fn: ([s, m, cp, y, f, b]) => {
       const [a, c] = settleMature(s, m)

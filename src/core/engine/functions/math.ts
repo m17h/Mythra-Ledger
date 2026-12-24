@@ -8,6 +8,7 @@ import {
   isErr,
   Matrix,
   RefValue,
+  addInNumbers,
   check,
   collectNumbers,
   compileCriteria,
@@ -47,6 +48,7 @@ export function roundDigits(x: number, d: number, mode: 'half' | 'up' | 'down'):
   if (mode === 'half') return roundHalfAway(x, d)
   const sign = x < 0 ? -1 : 1
   const ax = Math.abs(x)
+  if (d > 300) return x
   const f = Math.pow(10, Math.abs(d))
   const scaled = clean(d >= 0 ? ax * f : ax / f)
   const r = mode === 'up' ? Math.ceil(scaled) : Math.floor(scaled)
@@ -200,25 +202,25 @@ function filteredRow(ctx: Ctx) {
   }
 }
 
-function toRoman(n: number): string {
-  const table: [number, string][] = [
-    [1000, 'M'],
-    [900, 'CM'],
-    [500, 'D'],
-    [400, 'CD'],
-    [100, 'C'],
-    [90, 'XC'],
-    [50, 'L'],
-    [40, 'XL'],
-    [10, 'X'],
-    [9, 'IX'],
-    [5, 'V'],
-    [4, 'IV'],
-    [1, 'I']
-  ]
-  let s = ''
-  for (const [v, r] of table) while (n >= v) ((s += r), (n -= v))
-  return s
+/** Roman numerals; the higher the form, the shorter (499: CDXCIX, LDVLIV, XDIX, VDIV, ID). */
+function toRoman(n: number, form: number): string {
+  const chars = 'MDCLXVI'
+  const values = [1000, 500, 100, 50, 10, 5, 1]
+  let out = ''
+  for (let i = 0; i < values.length; i += 2) {
+    const digit = Math.floor(n / values[i])
+    if (digit % 5 === 4) {
+      const above = digit === 4 ? i - 1 : i - 2
+      let k = i
+      for (let step = 0; step < form && k < values.length - 1 && values[above] - values[k + 1] <= n; step++) k++
+      out += chars[k] + chars[above]
+      n += values[k] - values[above]
+    } else {
+      out += (digit > 4 ? chars[i - 1] : '') + chars[i].repeat(digit % 5)
+      n %= values[i]
+    }
+  }
+  return out
 }
 
 function matrixNumbers(v: Value, ctx: Ctx): Matrix {
@@ -458,6 +460,7 @@ define(C, [
   {
     name: 'SQRTPI',
     sig: 'SQRTPI(number)',
+    kinds: 'x',
     desc: 'Returns the square root of (number * pi).',
     fn: ([x]) => {
       const v = num(x)
@@ -509,6 +512,7 @@ define(C, [
   {
     name: 'RANDBETWEEN',
     sig: 'RANDBETWEEN(bottom, top)',
+    kinds: 'x',
     desc: 'Returns a random number between the numbers you specify.',
     volatile: true,
     fn: ([a, b], ctx) => {
@@ -531,6 +535,7 @@ define(C, [
   {
     name: 'FACTDOUBLE',
     sig: 'FACTDOUBLE(number)',
+    kinds: 'x',
     desc: 'Returns the double factorial of a number.',
     fn: ([x]) => {
       const n = Math.trunc(num(x))
@@ -560,6 +565,7 @@ define(C, [
       const k = Math.trunc(num(b))
       if (n < 0 || k < 0) throw ERR.NUM
       if (k === 0) return 1
+      if (n === 0) throw ERR.NUM
       return check(combin(n + k - 1, k))
     }
   },
@@ -567,9 +573,9 @@ define(C, [
     name: 'GCD',
     sig: 'GCD(number1, [number2], ...)',
     desc: 'Returns the greatest common divisor.',
-    kinds: 'a',
+    kinds: 'z',
     fn: (args, ctx) => {
-      const xs = collectNumbers(args, ctx).map((x) => {
+      const xs = addInNumbers(args, ctx).map((x) => {
         if (x < 0) throw ERR.NUM
         return Math.trunc(x)
       })
@@ -580,9 +586,9 @@ define(C, [
     name: 'LCM',
     sig: 'LCM(number1, [number2], ...)',
     desc: 'Returns the least common multiple.',
-    kinds: 'a',
+    kinds: 'z',
     fn: (args, ctx) => {
-      const xs = collectNumbers(args, ctx).map((x) => {
+      const xs = addInNumbers(args, ctx).map((x) => {
         if (x < 0) throw ERR.NUM
         return Math.trunc(x)
       })
@@ -605,18 +611,21 @@ define(C, [
   {
     name: 'CEILING.MATH',
     sig: 'CEILING.MATH(number, [significance], [mode])',
+    kinds: 'vov',
     desc: 'Rounds a number up, to the nearest integer or to the nearest multiple of significance.',
     fn: ([a, b, m]) => clean(ceilingMath(num(a), numOr(b, 1), numOr(m, 0)))
   },
   {
     name: 'CEILING.PRECISE',
     sig: 'CEILING.PRECISE(number, [significance])',
+    kinds: 'vo',
     desc: 'Rounds a number up to the nearest integer or to the nearest multiple of significance, regardless of sign.',
     fn: ([a, b]) => clean(ceilingMath(num(a), numOr(b, 1), 0))
   },
   {
     name: 'ISO.CEILING',
     sig: 'ISO.CEILING(number, [significance])',
+    kinds: 'vo',
     desc: 'Rounds a number up, to the nearest integer or to the nearest multiple of significance.',
     fn: ([a, b]) => clean(ceilingMath(num(a), numOr(b, 1), 0))
   },
@@ -635,25 +644,28 @@ define(C, [
   {
     name: 'FLOOR.MATH',
     sig: 'FLOOR.MATH(number, [significance], [mode])',
+    kinds: 'vov',
     desc: 'Rounds a number down, to the nearest integer or to the nearest multiple of significance.',
     fn: ([a, b, m]) => clean(floorMath(num(a), numOr(b, 1), numOr(m, 0)))
   },
   {
     name: 'FLOOR.PRECISE',
     sig: 'FLOOR.PRECISE(number, [significance])',
+    kinds: 'vo',
     desc: 'Rounds a number down to the nearest integer or to the nearest multiple of significance, regardless of sign.',
     fn: ([a, b]) => clean(floorMath(num(a), numOr(b, 1), 0))
   },
   {
     name: 'MROUND',
     sig: 'MROUND(number, multiple)',
+    kinds: 'x',
     desc: 'Returns a number rounded to the desired multiple.',
     fn: ([a, b]) => {
       const x = num(a)
       const m = num(b)
       if (m === 0) return 0
       if ((x > 0 && m < 0) || (x < 0 && m > 0)) throw ERR.NUM
-      return clean(roundHalfAway(clean(x / m), 0) * m)
+      return Math.floor(x / m + 0.5) * m
     }
   },
   {
@@ -681,6 +693,7 @@ define(C, [
   {
     name: 'QUOTIENT',
     sig: 'QUOTIENT(numerator, denominator)',
+    kinds: 'x',
     desc: 'Returns the integer portion of a division.',
     fn: ([a, b]) => {
       const d = num(b)
@@ -768,13 +781,14 @@ define(C, [
     name: 'MULTINOMIAL',
     sig: 'MULTINOMIAL(number1, [number2], ...)',
     desc: 'Returns the multinomial of a set of numbers.',
-    kinds: 'a',
+    kinds: 'z',
     fn: (args, ctx) => {
-      const xs = collectNumbers(args, ctx).map((x) => {
+      const xs = addInNumbers(args, ctx).map((x) => {
         if (x < 0) throw ERR.NUM
         return Math.trunc(x)
       })
       const total = xs.reduce((a, b) => a + b, 0)
+      if (total > 170) throw ERR.NUM
       let lg = gammaln(total + 1)
       for (const x of xs) lg -= gammaln(x + 1)
       return Math.round(Math.exp(lg))
@@ -784,15 +798,18 @@ define(C, [
     name: 'SERIESSUM',
     sig: 'SERIESSUM(x, n, m, coefficients)',
     desc: 'Returns the sum of a power series based on the formula.',
-    kinds: 'vvva',
+    kinds: 'xxxz',
     fn: ([x, n, m, coefs], ctx) => {
       const xv = num(x)
       const nv = num(n)
       const mv = num(m)
+      if (xv === 0) throw ERR.NUM
       const cs = ctx.matrix(coefs).data
+      const wrong = cs.find(isErr)
+      if (wrong) return wrong
       let s = 0
       cs.forEach((c, i) => {
-        if (isErr(c)) throw c
+        if (c === null) return
         if (typeof c !== 'number') throw ERR.VALUE
         s += c * Math.pow(xv, nv + i * mv)
       })
@@ -803,10 +820,11 @@ define(C, [
     name: 'ROMAN',
     sig: 'ROMAN(number, [form])',
     desc: 'Converts an arabic numeral to roman, as text.',
-    fn: ([x]) => {
+    fn: ([x, f]) => {
       const n = Math.trunc(num(x))
-      if (n < 0 || n > 3999) throw ERR.VALUE
-      return toRoman(n)
+      const form = f === false ? 4 : f === true ? 0 : intOr(f, 0)
+      if (n < 0 || n > 3999 || form < 0 || form > 4) throw ERR.VALUE
+      return toRoman(n, form)
     }
   },
   {

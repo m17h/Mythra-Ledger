@@ -736,12 +736,39 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
         args[i] = v
         break
       case 'v':
-      case 'e': {
-        const s = prepScalar(v as Value, ctx)
+      case 'e':
+      case 'o': {
+        const s = k === 'o' && v === MISSING ? (undefined as unknown as Scalar) : prepScalar(v as Value, ctx)
         if (s instanceof Matrix) lift = true
         args[i] = s
         break
       }
+      case 'x':
+      case 'y': {
+        if (v === MISSING) {
+          args[i] = k === 'x' ? ERR.NA : undefined
+          break
+        }
+        const s = prepScalar(v as Value, ctx)
+        if (s instanceof Matrix) {
+          if (v instanceof RefValue) args[i] = ERR.VALUE
+          else {
+            lift = true
+            args[i] = new Matrix(s.rows, s.cols, s.data.map((e) => (typeof e === 'boolean' ? ERR.VALUE : e)))
+          }
+        } else args[i] = typeof s === 'boolean' ? ERR.VALUE : s
+        break
+      }
+      case 'z':
+        if (v === MISSING) {
+          if (i < def.min) return ERR.NA
+          args[i] = undefined
+        } else if (typeof v === 'boolean') return ERR.VALUE
+        else args[i] = v
+        break
+      case 'b':
+        args[i] = v === MISSING ? undefined : v
+        break
       case 'r':
         if (v instanceof RefValue) args[i] = v
         else if (isErr(v)) return v as ErrorValue
@@ -752,7 +779,7 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
     }
   }
   if (!lift) {
-    for (let i = 0; i < n; i++) if (kindAt(def, i) === 'v' && isErr(args[i])) return args[i] as ErrorValue
+    for (let i = 0; i < n; i++) if ('voxy'.includes(kindAt(def, i)) && isErr(args[i])) return args[i] as ErrorValue
     return callImpl(def, args, ctx)
   }
   // lifted application
@@ -760,7 +787,7 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
   let C = 1
   for (let i = 0; i < n; i++) {
     const a = args[i]
-    if (a instanceof Matrix && 've'.includes(kindAt(def, i))) {
+    if (a instanceof Matrix && 'veoxy'.includes(kindAt(def, i))) {
       R = Math.max(R, a.rows)
       C = Math.max(C, a.cols)
     }
@@ -773,11 +800,11 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
       for (let i = 0; i < n; i++) {
         const a = args[i]
         const k = kindAt(def, i)
-        if (a instanceof Matrix && (k === 'v' || k === 'e')) {
+        if (a instanceof Matrix && 'veoxy'.includes(k)) {
           const x = pick(a, r, c)
           el[i] = x === undefined ? ERR.NA : x
         } else el[i] = a
-        if (err === undefined && k === 'v' && isErr(el[i])) err = el[i] as Scalar
+        if (err === undefined && 'voxy'.includes(k) && isErr(el[i])) err = el[i] as Scalar
       }
       if (err !== undefined) {
         out[r * C + c] = err

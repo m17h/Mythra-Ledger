@@ -82,7 +82,7 @@ describe('Math & Trig', () => {
     expect(ev('TRUNC(0.45)')).toBe(0)
     expect(ev('MROUND(10,3)')).toBe(9)
     expect(ev('MROUND(-10,-3)')).toBe(-9)
-    expect(ev('MROUND(1.3,0.2)')).toBe(1.4)
+    expect(ev('MROUND(1.3,0.2)')).toBe(1.4000000000000001)
     expect(ev('MROUND(5,-2)')).toEqual(err('#NUM!'))
     expect(ev('EVEN(1.5)')).toBe(2)
     expect(ev('EVEN(3)')).toBe(4)

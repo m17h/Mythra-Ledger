@@ -402,18 +402,18 @@ function recurUp(f0: number, f1: number, x: number, n: number, sign: 1 | -1): nu
 }
 
 define(C, [
-  { name: 'BIN2DEC', sig: 'BIN2DEC(number)', desc: 'Converts a binary number to decimal.', fn: ([v]) => parseBase(v, 2) },
-  { name: 'BIN2HEX', sig: 'BIN2HEX(number, [places])', desc: 'Converts a binary number to hexadecimal.', fn: conv(2, 16) },
-  { name: 'BIN2OCT', sig: 'BIN2OCT(number, [places])', desc: 'Converts a binary number to octal.', fn: conv(2, 8) },
-  { name: 'DEC2BIN', sig: 'DEC2BIN(number, [places])', desc: 'Converts a decimal number to binary.', fn: ([v, p]) => toBase(num(v), 2, p) },
-  { name: 'DEC2HEX', sig: 'DEC2HEX(number, [places])', desc: 'Converts a decimal number to hexadecimal.', fn: ([v, p]) => toBase(num(v), 16, p) },
-  { name: 'DEC2OCT', sig: 'DEC2OCT(number, [places])', desc: 'Converts a decimal number to octal.', fn: ([v, p]) => toBase(num(v), 8, p) },
-  { name: 'HEX2BIN', sig: 'HEX2BIN(number, [places])', desc: 'Converts a hexadecimal number to binary.', fn: conv(16, 2) },
-  { name: 'HEX2DEC', sig: 'HEX2DEC(number)', desc: 'Converts a hexadecimal number to decimal.', fn: ([v]) => parseBase(v, 16) },
-  { name: 'HEX2OCT', sig: 'HEX2OCT(number, [places])', desc: 'Converts a hexadecimal number to octal.', fn: conv(16, 8) },
-  { name: 'OCT2BIN', sig: 'OCT2BIN(number, [places])', desc: 'Converts an octal number to binary.', fn: conv(8, 2) },
-  { name: 'OCT2DEC', sig: 'OCT2DEC(number)', desc: 'Converts an octal number to decimal.', fn: ([v]) => parseBase(v, 8) },
-  { name: 'OCT2HEX', sig: 'OCT2HEX(number, [places])', desc: 'Converts an octal number to hexadecimal.', fn: conv(8, 16) },
+  { name: 'BIN2DEC', sig: 'BIN2DEC(number)', kinds: 'x', desc: 'Converts a binary number to decimal.', fn: ([v]) => parseBase(v, 2) },
+  { name: 'BIN2HEX', sig: 'BIN2HEX(number, [places])', kinds: 'xy', desc: 'Converts a binary number to hexadecimal.', fn: conv(2, 16) },
+  { name: 'BIN2OCT', sig: 'BIN2OCT(number, [places])', kinds: 'xy', desc: 'Converts a binary number to octal.', fn: conv(2, 8) },
+  { name: 'DEC2BIN', sig: 'DEC2BIN(number, [places])', kinds: 'xy', desc: 'Converts a decimal number to binary.', fn: ([v, p]) => toBase(num(v), 2, p) },
+  { name: 'DEC2HEX', sig: 'DEC2HEX(number, [places])', kinds: 'xy', desc: 'Converts a decimal number to hexadecimal.', fn: ([v, p]) => toBase(num(v), 16, p) },
+  { name: 'DEC2OCT', sig: 'DEC2OCT(number, [places])', kinds: 'xy', desc: 'Converts a decimal number to octal.', fn: ([v, p]) => toBase(num(v), 8, p) },
+  { name: 'HEX2BIN', sig: 'HEX2BIN(number, [places])', kinds: 'xy', desc: 'Converts a hexadecimal number to binary.', fn: conv(16, 2) },
+  { name: 'HEX2DEC', sig: 'HEX2DEC(number)', kinds: 'x', desc: 'Converts a hexadecimal number to decimal.', fn: ([v]) => parseBase(v, 16) },
+  { name: 'HEX2OCT', sig: 'HEX2OCT(number, [places])', kinds: 'xy', desc: 'Converts a hexadecimal number to octal.', fn: conv(16, 8) },
+  { name: 'OCT2BIN', sig: 'OCT2BIN(number, [places])', kinds: 'xy', desc: 'Converts an octal number to binary.', fn: conv(8, 2) },
+  { name: 'OCT2DEC', sig: 'OCT2DEC(number)', kinds: 'x', desc: 'Converts an octal number to decimal.', fn: ([v]) => parseBase(v, 8) },
+  { name: 'OCT2HEX', sig: 'OCT2HEX(number, [places])', kinds: 'xy', desc: 'Converts an octal number to hexadecimal.', fn: conv(8, 16) },
   {
     name: 'BITAND',
     sig: 'BITAND(number1, number2)',
@@ -446,20 +446,22 @@ define(C, [
       return Number(r)
     }
   },
-  { name: 'DELTA', sig: 'DELTA(number1, [number2])', desc: 'Tests whether two numbers are equal.', fn: ([a, b]) => (num(a) === numOr(b, 0) ? 1 : 0) },
-  { name: 'GESTEP', sig: 'GESTEP(number, [step])', desc: 'Tests whether a number is greater than a threshold value.', fn: ([a, b]) => (num(a) >= numOr(b, 0) ? 1 : 0) },
+  { name: 'DELTA', sig: 'DELTA(number1, [number2])', kinds: 'xy', desc: 'Tests whether two numbers are equal.', fn: ([a, b]) => (num(a) === numOr(b, 0) ? 1 : 0) },
+  { name: 'GESTEP', sig: 'GESTEP(number, [step])', kinds: 'xy', desc: 'Tests whether a number is greater than a threshold value.', fn: ([a, b]) => (num(a) >= numOr(b, 0) ? 1 : 0) },
   {
     name: 'ERF',
     sig: 'ERF(lower_limit, [upper_limit])',
+    kinds: 'x',
     desc: 'Returns the error function.',
     fn: ([a, b]) => (b === undefined || b === null ? erf(num(a)) : erf(num(b)) - erf(num(a)))
   },
-  { name: 'ERF.PRECISE', sig: 'ERF.PRECISE(x)', desc: 'Returns the error function.', fn: ([a]) => erf(num(a)) },
-  { name: 'ERFC', sig: 'ERFC(x)', desc: 'Returns the complementary error function.', fn: ([a]) => erfc(num(a)) },
-  { name: 'ERFC.PRECISE', sig: 'ERFC.PRECISE(x)', desc: 'Returns the complementary error function.', fn: ([a]) => erfc(num(a)) },
+  { name: 'ERF.PRECISE', sig: 'ERF.PRECISE(x)', kinds: 'x', desc: 'Returns the error function.', fn: ([a]) => erf(num(a)) },
+  { name: 'ERFC', sig: 'ERFC(x)', kinds: 'x', desc: 'Returns the complementary error function.', fn: ([a]) => erfc(num(a)) },
+  { name: 'ERFC.PRECISE', sig: 'ERFC.PRECISE(x)', kinds: 'x', desc: 'Returns the complementary error function.', fn: ([a]) => erfc(num(a)) },
   {
     name: 'CONVERT',
     sig: 'CONVERT(number, from_unit, to_unit)',
+    kinds: 'x',
     desc: 'Converts a number from one measurement system to another.',
     fn: ([v, f, t]) => {
       const x = num(v)
@@ -473,6 +475,7 @@ define(C, [
   {
     name: 'COMPLEX',
     sig: 'COMPLEX(real_num, i_num, [suffix])',
+    kinds: 'xxy',
     desc: 'Converts real and imaginary coefficients into a complex number.',
     fn: ([r, i, s]) => {
       const sfx = s === undefined || s === null || s === '' ? 'i' : str(s)
@@ -480,12 +483,13 @@ define(C, [
       return formatComplex({ re: num(r), im: num(i) }, sfx)
     }
   },
-  { name: 'IMREAL', sig: 'IMREAL(inumber)', desc: 'Returns the real coefficient of a complex number.', fn: ([v]) => parseComplex(v).re },
-  { name: 'IMAGINARY', sig: 'IMAGINARY(inumber)', desc: 'Returns the imaginary coefficient of a complex number.', fn: ([v]) => parseComplex(v).im },
-  { name: 'IMABS', sig: 'IMABS(inumber)', desc: 'Returns the absolute value (modulus) of a complex number.', fn: ([v]) => Math.hypot(parseComplex(v).re, parseComplex(v).im) },
+  { name: 'IMREAL', sig: 'IMREAL(inumber)', kinds: 'x', desc: 'Returns the real coefficient of a complex number.', fn: ([v]) => parseComplex(v).re },
+  { name: 'IMAGINARY', sig: 'IMAGINARY(inumber)', kinds: 'x', desc: 'Returns the imaginary coefficient of a complex number.', fn: ([v]) => parseComplex(v).im },
+  { name: 'IMABS', sig: 'IMABS(inumber)', kinds: 'x', desc: 'Returns the absolute value (modulus) of a complex number.', fn: ([v]) => Math.hypot(parseComplex(v).re, parseComplex(v).im) },
   {
     name: 'IMARGUMENT',
     sig: 'IMARGUMENT(inumber)',
+    kinds: 'x',
     desc: 'Returns the argument q, an angle expressed in radians.',
     fn: ([v]) => {
       const c = parseComplex(v)
@@ -493,7 +497,7 @@ define(C, [
       return Math.atan2(c.im, c.re)
     }
   },
-  { name: 'IMCONJUGATE', sig: 'IMCONJUGATE(inumber)', desc: 'Returns the complex conjugate of a complex number.', fn: cx1((c) => ({ re: c.re, im: -c.im })) },
+  { name: 'IMCONJUGATE', sig: 'IMCONJUGATE(inumber)', kinds: 'x', desc: 'Returns the complex conjugate of a complex number.', fn: cx1((c) => ({ re: c.re, im: -c.im })) },
   {
     name: 'IMSUM',
     sig: 'IMSUM(inumber1, [inumber2], ...)',
@@ -507,6 +511,7 @@ define(C, [
   {
     name: 'IMSUB',
     sig: 'IMSUB(inumber1, inumber2)',
+    kinds: 'x',
     desc: 'Returns the difference of two complex numbers.',
     fn: ([a, b]) => {
       const x = parseComplex(a)
@@ -527,6 +532,7 @@ define(C, [
   {
     name: 'IMDIV',
     sig: 'IMDIV(inumber1, inumber2)',
+    kinds: 'x',
     desc: 'Returns the quotient of two complex numbers.',
     fn: ([a, b]) => {
       const x = parseComplex(a)
@@ -536,6 +542,7 @@ define(C, [
   {
     name: 'IMPOWER',
     sig: 'IMPOWER(inumber, number)',
+    kinds: 'x',
     desc: 'Returns a complex number raised to an integer power.',
     fn: ([a, n]) => {
       const c = parseComplex(a)
@@ -552,6 +559,7 @@ define(C, [
   {
     name: 'IMSQRT',
     sig: 'IMSQRT(inumber)',
+    kinds: 'x',
     desc: 'Returns the square root of a complex number.',
     fn: cx1((c) => {
       const r = Math.sqrt(Math.hypot(c.re, c.im))
@@ -559,11 +567,12 @@ define(C, [
       return { re: r * Math.cos(t), im: r * Math.sin(t) }
     })
   },
-  { name: 'IMEXP', sig: 'IMEXP(inumber)', desc: 'Returns the exponential of a complex number.', fn: cx1(cexp) },
-  { name: 'IMLN', sig: 'IMLN(inumber)', desc: 'Returns the natural logarithm of a complex number.', fn: cx1(cln) },
+  { name: 'IMEXP', sig: 'IMEXP(inumber)', kinds: 'x', desc: 'Returns the exponential of a complex number.', fn: cx1(cexp) },
+  { name: 'IMLN', sig: 'IMLN(inumber)', kinds: 'x', desc: 'Returns the natural logarithm of a complex number.', fn: cx1(cln) },
   {
     name: 'IMLOG10',
     sig: 'IMLOG10(inumber)',
+    kinds: 'x',
     desc: 'Returns the base-10 logarithm of a complex number.',
     fn: cx1((c) => {
       const l = cln(c)
@@ -573,25 +582,27 @@ define(C, [
   {
     name: 'IMLOG2',
     sig: 'IMLOG2(inumber)',
+    kinds: 'x',
     desc: 'Returns the base-2 logarithm of a complex number.',
     fn: cx1((c) => {
       const l = cln(c)
       return { re: l.re / Math.LN2, im: l.im / Math.LN2 }
     })
   },
-  { name: 'IMSIN', sig: 'IMSIN(inumber)', desc: 'Returns the sine of a complex number.', fn: cx1(csin) },
-  { name: 'IMCOS', sig: 'IMCOS(inumber)', desc: 'Returns the cosine of a complex number.', fn: cx1(ccos) },
-  { name: 'IMTAN', sig: 'IMTAN(inumber)', desc: 'Returns the tangent of a complex number.', fn: cx1((c) => cdiv(csin(c), ccos(c))) },
-  { name: 'IMSINH', sig: 'IMSINH(inumber)', desc: 'Returns the hyperbolic sine of a complex number.', fn: cx1(csinh) },
-  { name: 'IMCOSH', sig: 'IMCOSH(inumber)', desc: 'Returns the hyperbolic cosine of a complex number.', fn: cx1(ccosh) },
-  { name: 'IMSEC', sig: 'IMSEC(inumber)', desc: 'Returns the secant of a complex number.', fn: cx1((c) => cdiv(ONE, ccos(c))) },
-  { name: 'IMCSC', sig: 'IMCSC(inumber)', desc: 'Returns the cosecant of a complex number.', fn: cx1((c) => cdiv(ONE, csin(c))) },
-  { name: 'IMCOT', sig: 'IMCOT(inumber)', desc: 'Returns the cotangent of a complex number.', fn: cx1((c) => cdiv(ccos(c), csin(c))) },
-  { name: 'IMSECH', sig: 'IMSECH(inumber)', desc: 'Returns the hyperbolic secant of a complex number.', fn: cx1((c) => cdiv(ONE, ccosh(c))) },
-  { name: 'IMCSCH', sig: 'IMCSCH(inumber)', desc: 'Returns the hyperbolic cosecant of a complex number.', fn: cx1((c) => cdiv(ONE, csinh(c))) },
+  { name: 'IMSIN', sig: 'IMSIN(inumber)', kinds: 'x', desc: 'Returns the sine of a complex number.', fn: cx1(csin) },
+  { name: 'IMCOS', sig: 'IMCOS(inumber)', kinds: 'x', desc: 'Returns the cosine of a complex number.', fn: cx1(ccos) },
+  { name: 'IMTAN', sig: 'IMTAN(inumber)', kinds: 'x', desc: 'Returns the tangent of a complex number.', fn: cx1((c) => cdiv(csin(c), ccos(c))) },
+  { name: 'IMSINH', sig: 'IMSINH(inumber)', kinds: 'x', desc: 'Returns the hyperbolic sine of a complex number.', fn: cx1(csinh) },
+  { name: 'IMCOSH', sig: 'IMCOSH(inumber)', kinds: 'x', desc: 'Returns the hyperbolic cosine of a complex number.', fn: cx1(ccosh) },
+  { name: 'IMSEC', sig: 'IMSEC(inumber)', kinds: 'x', desc: 'Returns the secant of a complex number.', fn: cx1((c) => cdiv(ONE, ccos(c))) },
+  { name: 'IMCSC', sig: 'IMCSC(inumber)', kinds: 'x', desc: 'Returns the cosecant of a complex number.', fn: cx1((c) => cdiv(ONE, csin(c))) },
+  { name: 'IMCOT', sig: 'IMCOT(inumber)', kinds: 'x', desc: 'Returns the cotangent of a complex number.', fn: cx1((c) => cdiv(ccos(c), csin(c))) },
+  { name: 'IMSECH', sig: 'IMSECH(inumber)', kinds: 'x', desc: 'Returns the hyperbolic secant of a complex number.', fn: cx1((c) => cdiv(ONE, ccosh(c))) },
+  { name: 'IMCSCH', sig: 'IMCSCH(inumber)', kinds: 'x', desc: 'Returns the hyperbolic cosecant of a complex number.', fn: cx1((c) => cdiv(ONE, csinh(c))) },
   {
     name: 'BESSELJ',
     sig: 'BESSELJ(x, n)',
+    kinds: 'x',
     desc: 'Returns the Bessel function Jn(x).',
     fn: ([x, n]) => {
       const k = Math.trunc(num(n))
@@ -602,6 +613,7 @@ define(C, [
   {
     name: 'BESSELI',
     sig: 'BESSELI(x, n)',
+    kinds: 'x',
     desc: 'Returns the modified Bessel function In(x).',
     fn: ([x, n]) => {
       const k = Math.trunc(num(n))
@@ -612,6 +624,7 @@ define(C, [
   {
     name: 'BESSELK',
     sig: 'BESSELK(x, n)',
+    kinds: 'x',
     desc: 'Returns the modified Bessel function Kn(x).',
     fn: ([x, n]) => {
       const v = num(x)
@@ -631,6 +644,7 @@ define(C, [
   {
     name: 'BESSELY',
     sig: 'BESSELY(x, n)',
+    kinds: 'x',
     desc: 'Returns the Bessel function Yn(x).',
     fn: ([x, n]) => {
       const v = num(x)

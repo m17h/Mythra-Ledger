@@ -132,7 +132,7 @@ describe('Text', () => {
     expect(ev('VALUETOTEXT(12)')).toBe('12')
     expect(ev('REGEXTEST("abc123","\\d+")')).toBe(true)
     expect(ev('REGEXEXTRACT("abc123def45","\\d+")')).toBe('123')
-    expect(ev('REGEXEXTRACT("abc123def45","\\d+",1)')).toEqual([['123'], ['45']])
+    expect(ev('REGEXEXTRACT("abc123def45","\\d+",1)')).toEqual([['123', '45']])
     expect(ev('REGEXREPLACE("a1b2","\\d","#")')).toBe('a#b#')
     expect(ev('REGEXREPLACE("a1b2","\\d","#",2)')).toBe('a1b#')
   })

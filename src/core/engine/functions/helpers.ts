@@ -73,6 +73,28 @@ export function boolOr(v: Scalar | undefined, def: boolean): boolean {
   return v === undefined ? def : bool(v)
 }
 
+/** One of the numbers 0, 1, ..., max of an option; anything else is #VALUE!. */
+export function option(v: Scalar | undefined, max = 1): number {
+  const k = v === undefined || v === null ? 0 : Math.trunc(num(v))
+  if (k < 0 || k > max) throw ERR.VALUE
+  return k
+}
+
+/**
+ * Numbers of a function that was an add-in once (GCD, MULTINOMIAL, ...): texts are read as numbers, also those of
+ * cells; logicals are #VALUE!; blank cells and arguments left empty do not count.
+ */
+export function addInNumbers(args: Value[], ctx: Ctx): number[] {
+  const out: number[] = []
+  for (const a of args)
+    if (a !== undefined)
+      for (const v of flatten(a, ctx)) {
+        if (typeof v === 'boolean') throw ERR.VALUE
+        if (v !== null) out.push(num(v))
+      }
+  return out
+}
+
 /** Throw #NUM! for non-finite results. */
 export function check(n: number): number {
   if (!isFinite(n) || isNaN(n)) throw ERR.NUM

@@ -254,6 +254,7 @@ define(C, [
   {
     name: 'WEEKNUM',
     sig: 'WEEKNUM(serial_number, [return_type])',
+    kinds: 'xy',
     desc: 'Returns the week number in the year.',
     fn: ([v, t]) => {
       const serial = dayArg(v)
@@ -277,12 +278,14 @@ define(C, [
   {
     name: 'EDATE',
     sig: 'EDATE(start_date, months)',
+    kinds: 'x',
     desc: 'Returns the serial number of the date that is the indicated number of months before or after the start date.',
     fn: ([s, m]) => addMonths(dayArg(s), num(m), false)
   },
   {
     name: 'EOMONTH',
     sig: 'EOMONTH(start_date, months)',
+    kinds: 'x',
     desc: 'Returns the serial number of the last day of the month before or after a specified number of months.',
     fn: ([s, m]) => addMonths(dayArg(s), num(m), true)
   },
@@ -353,28 +356,28 @@ define(C, [
     name: 'NETWORKDAYS',
     sig: 'NETWORKDAYS(start_date, end_date, [holidays])',
     desc: 'Returns the number of whole workdays between two dates.',
-    kinds: 'vva',
+    kinds: 'xxz',
     fn: ([s, e, h], ctx) => networkDays(dayArg(s), dayArg(e), weekendMask(undefined), holidaySet(h, ctx))
   },
   {
     name: 'NETWORKDAYS.INTL',
     sig: 'NETWORKDAYS.INTL(start_date, end_date, [weekend], [holidays])',
     desc: 'Returns the number of whole workdays between two dates with custom weekend parameters.',
-    kinds: 'vvva',
+    kinds: 'xxvz',
     fn: ([s, e, w, h], ctx) => networkDays(dayArg(s), dayArg(e), weekendMask(w), holidaySet(h, ctx))
   },
   {
     name: 'WORKDAY',
     sig: 'WORKDAY(start_date, days, [holidays])',
     desc: 'Returns the serial number of the date before or after a specified number of workdays.',
-    kinds: 'vva',
+    kinds: 'xxz',
     fn: ([s, d, h], ctx) => workday(dayArg(s), num(d), weekendMask(undefined), holidaySet(h, ctx))
   },
   {
     name: 'WORKDAY.INTL',
     sig: 'WORKDAY.INTL(start_date, days, [weekend], [holidays])',
     desc: 'Returns the serial number of the date before or after a specified number of workdays with custom weekend parameters.',
-    kinds: 'vvva',
+    kinds: 'xxvz',
     fn: ([s, d, w, h], ctx) => workday(dayArg(s), num(d), weekendMask(w), holidaySet(h, ctx))
   },
   {
@@ -420,6 +423,7 @@ define(C, [
   {
     name: 'YEARFRAC',
     sig: 'YEARFRAC(start_date, end_date, [basis])',
+    kinds: 'xxy',
     desc: 'Returns the year fraction representing the number of whole days between start_date and end_date.',
     fn: ([s, e, b]) => {
       const basis = Math.trunc(numOr(b, 0))
