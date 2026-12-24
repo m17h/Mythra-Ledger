@@ -31,17 +31,22 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   comments/          comments (threads) and notes: boxes, ids, copies (pure)
   pivot/             PivotTable model (types.ts, stored in SheetProps.pivots) + pure report computation
   io/pivot/          PivotTables in xlsx files: read.ts, save.ts (one cache per shared source)
+  links/             formulas to other workbooks: links and the values kept of them (pure)
+  query/             Get Data: sources, steps, runner, Power Query's language M both ways (pure)
+  online/            answers of the web to WEBSERVICE and IMAGE, pictures in cells (pure)
   flashfill/         Flash Fill program inference (pure); commands/flashFill.ts applies it
   api/               Claude tool implementations (JSON in -> commands -> JSON out)
 src/shared/          Types shared by main/preload/renderer (e.g. appCommands.ts menu command ids)
 src/main/            Electron main process (window, menus, dialogs, fs, Claude Agent SDK)
   crypto/            Office file encryption, encrypted journal, old .xls ciphers
+  data/              reads files, folders, web addresses and SQLite for a document, only what it was granted
   claude/            Agent SDK session + in-process MCP server whose tools forward to renderer
 src/preload/         contextBridge -> window.api  (one file per namespace)
 src/renderer/src/    React UI
   state/doc.ts       Zustand doc store: workbook, activeSheetId, selection (shared contract)
   claude/            Claude chat panel + renderer-side tool executor
   files/             Renderer side of open/save
+  data/              links, queries and web answers in the window; what the document may read
   protection/        Protection dialogs and their actions
 ```
 
@@ -188,6 +193,38 @@ src/renderer/src/    React UI
   author is the setting "User name" (File > Options), else "Author"; never an email address.
 - Files: `io/commentsXml.ts`. A thread is written to `threadedComments` and `persons`, and as the note Excel puts
   in `comments` for older programs. Mentions stay as XML in `extra` until their text is edited.
+
+## Links, queries and the web
+**What a document may read outside itself.** Opening a file reads nothing. A source (`shared/dataSources.ts`:
+`file:`, `folder:`, `web:host`, `local:host`) is granted per document, only by what the user does: choosing a file,
+typing the address or link into a cell, Enable Content, or Allow. `data/access.ts` has two verbs: `want` shows
+the message bar, `allow` grants; never call `allow` for something a tool, a file or a paste brought in. Main
+keeps its own list (`main/data/grants.ts`), checks every read against it, and remembers it per file (path and time
+of creation) in `trusted-documents.json`. There is no Claude tool or IPC route for Claude to grant anything.
+- `main/data/web.ts`: http and https only, no credentials, cookies or proxy, five redirects and never from https to
+  http, limits for size and time. Addresses on this computer or the local network need `local:` as well; that is
+  decided from the address connected to, so a name or redirect that leads inside is refused too.
+
+**Links.** `Workbook.links` has one entry per workbook, formulas refer to it by number (`[1]Sheet1!A1`, as in files);
+`links/text.ts` turns that into the path people see and type. The engine reads the values kept in the link; the
+functions that need references (SUMIF, INDEX, OFFSET) work on them as well. `commands/links.ts` updates, changes and breaks links;
+`renderer/data/links.ts` decides when files are read. Files: `io/linksXml.ts`.
+
+**Queries.** `WorkbookProps.queries` holds the definitions (`query/types.ts`): a source and steps. `QueryRunner` runs
+them with a reader for bytes; in the window this is a worker (`queryRun.ts`, `queryWorker.ts`). `commands/queries.ts
+loadQuery` puts a result into its table, one undo step per table, keeping columns added beside it, formats and
+the totals row. Files (`io/queriesXml.ts`): each query is written as M into the DataMashup part with its connection and query
+table, so Excel can refresh it; the sidecar has only what M cannot say. A query made in Excel keeps its M text until
+its steps are edited; M that `query/m/read.ts` cannot translate is shown and never changed.
+
+**Web functions.** WEBSERVICE and IMAGE look into `wb.online`. An answer that is missing is asked for (`online.want`)
+and the cell shows its old value, #BUSY! or #BLOCKED!; `renderer/data/online.ts` fetches and gives answers back with
+`onlineAnswers`, which calculates the cells that asked. Answers are no undo steps. On the DocumentHost the asking
+goes to the window as the push `wants`; the window gets bytes of pictures when it draws them (`cellPictures`).
+A picture in a cell is the error value #VALUE! with a `picture` (as Excel stores it): test with `pictureOf`, and use
+`errorText`/`errorFromText` where values become text. Files: `io/richValuesXml.ts`.
+
+Check with `scripts/excel/make-data.ps1`, `check-data.ps1`, `run-queries.ps1`; `serve-data.mjs` is their test server.
 
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.
