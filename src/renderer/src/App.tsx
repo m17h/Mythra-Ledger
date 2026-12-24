@@ -30,6 +30,7 @@ import { QuickAnalysisPanel } from './whatif/QuickAnalysis'
 import { installAuditTracking } from './audit/state'
 import { WatchWindow } from './audit/WatchWindow'
 import { ChartFormatPane } from './charts/FormatPane'
+import { ObjectPane } from './objects/ShapePane'
 import { PivotFieldsPane } from './analysis/PivotPane'
 import { RecoveryPane } from './recovery/RecoveryPane'
 import { getCommand, run, setErrorReporter } from './commands/registry'
@@ -214,6 +215,7 @@ export function App(): React.JSX.Element {
           <WatchWindow />
         </div>
         <ChartFormatPane />
+        <ObjectPane />
         <PivotFieldsPane />
         {claudeMounted && <ClaudeDock open={showClaude} />}
       </div>

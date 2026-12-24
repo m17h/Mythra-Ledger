@@ -10,6 +10,9 @@
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import type { ChartData } from '@core/charts/data'
+import { hasLive, type LiveData } from '@core/shapes/live'
+import type { CellsPicture } from '@core/shapes/render'
+import { cellsPicture } from './cellsPicture'
 import { selectedObject } from '../objects/state'
 import { buildJob, jobPage, pageCharts, pageRanges, pageSizes, printOf, rangeCount, renderPage, type JobPage, type PrintJob, type PrintJobOptions } from './printRender'
 import { hostFor } from '../host/current'
@@ -44,13 +47,25 @@ export function currentJob(opts: PrintJobOptions): PrintJob {
   return buildJob(st.workbook, st.activeSheetId, st.selection.ranges, chart?.kind === 'chart' ? { ...opts, chartId: chart.id } : opts)
 }
 
-/** DocumentHost: the data of the charts on a page, which may come from any sheet. `known` is filled. */
-export function chartsOf(p: JobPage, known = new Map<string, ChartData>()): Maybe<ReadonlyMap<string, ChartData> | undefined> {
-  const wb = useDoc.getState().workbook
-  if (!hostFor(wb)) return undefined
-  const list = pageCharts(p).filter((c) => !known.has(c.id))
-  if (!list.length) return known
-  return Promise.all(list.map(async (chart) => { known.set(chart.id, await docQuery<ChartData>('chartData', { sheetId: p.sheet.id, chart })) })).then(() => known)
+/** What the objects of a page show, by chart id, sheet id and reference. */
+export interface PageData { charts?: Map<string, ChartData>; live?: Map<string, LiveData>; cells: Map<string, CellsPicture> }
+export const pageData = (): PageData => ({ cells: new Map() })
+
+/**
+ * Read what the charts, linked texts and linked pictures of a page show, which may come from any
+ * sheet: from the DocumentHost when it runs. `known` is filled and handed back.
+ */
+export function objectsOf(p: JobPage, known: PageData = pageData()): Maybe<PageData> {
+  const { workbook: wb, version } = useDoc.getState(), work: (() => Maybe<unknown>)[] = [], { sheet } = p
+  if (hostFor(wb)) {
+    const charts = (known.charts ??= new Map()), live = (known.live ??= new Map())
+    for (const chart of pageCharts(p)) if (!charts.has(chart.id)) work.push(() => after(docQuery<ChartData>('chartData', { sheetId: sheet.id, chart }), (d) => charts.set(chart.id, d)))
+    if (hasLive(sheet) && !live.has(sheet.id)) work.push(() => after(docQuery<LiveData>('objectData', { sheetId: sheet.id }), (d) => live.set(sheet.id, d)))
+  }
+  if (!p.chart) for (const im of sheet.props.images) if (im.source && !known.cells.has(im.source)) work.push(() => after(cellsPicture(wb, sheet, im.source!, version), (c) => { if (c) known.cells.set(im.source!, c) }))
+  let done: Maybe<unknown> = undefined
+  for (const w of work) done = after(done, w)
+  return after(done, () => known)
 }
 
 const NAMED: Record<number, string> = { 1: 'Letter', 5: 'Legal', 3: 'Tabloid', 8: 'A3', 9: 'A4', 11: 'A5' }
@@ -79,7 +94,7 @@ export function checkJobSize(count: number): 'empty' | 'ok' | 'confirm' | 'tooBi
 /** Build the HTML for pages [from, to] (1-based) in batches that yield to the UI. */
 export async function buildPages(job: PrintJob, from: number, to: number, onProgress?: (done: number, total: number) => void): Promise<{ pages: JobPage[]; html: string }> {
   const rc = renderContext(job.total)
-  const pages: JobPage[] = [], html: string[] = [], known = new Map<string, ChartData>()
+  const pages: JobPage[] = [], html: string[] = [], known = pageData()
   const count = to - from + 1
   for (let i = from - 1; i < to; i++) {
     if (cancelRequested) throw new PrintCancelled()
@@ -87,7 +102,7 @@ export async function buildPages(job: PrintJob, from: number, to: number, onProg
     if (!p) break
     pages.push(p)
     // DocumentHost: the page's cells are hydrated into the replica just for this render.
-    const page: Maybe<string> = after(chartsOf(p, known), (charts) => withRanges(rc.wb, p.sheet.id, pageRanges(p), () => renderPage(p, { ...rc, charts }))) as Maybe<string>
+    const page: Maybe<string> = after(objectsOf(p, known), (data) => withRanges(rc.wb, p.sheet.id, pageRanges(p), () => renderPage(p, { ...rc, ...data }))) as Maybe<string>
     html.push(isPromise(page) ? await page : page)
     if (pages.length % 20 === 0) {
       onProgress?.(pages.length, count)

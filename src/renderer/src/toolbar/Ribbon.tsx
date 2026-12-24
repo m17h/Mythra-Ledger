@@ -4,6 +4,7 @@
 import { useShallow } from 'zustand/react/shallow'
 import { ribbonFormat, selectedSheet } from '../state/selectors'
 import { editingFont } from '../editing/editState'
+import { useShapeFormat } from '../objects/textCommands'
 import { mainColor } from '../grid/fills'
 import { familyOf, FONT_SIZES, fontLabel, fontOptions } from './fonts'
 import {
@@ -156,8 +157,9 @@ function HomeTab(): React.JSX.Element {
   const painter = useUi((s) => !!s.painter)
   // While text is edited, the font controls are about the characters selected there.
   const edited = useUi(useShallow((s) => editingFont(s.editing)))
-  const f = edited ?? st.font ?? {}
-  const al = st.alignment ?? {}
+  const shape = useShapeFormat()
+  const f = edited ?? shape?.font ?? st.font ?? {}
+  const al = shape ? { horizontal: shape.horizontal, vertical: shape.vertical, wrapText: shape.wrap } : st.alignment ?? {}
   const preset = presetFor(st.numberFormat)
   return (
     <>

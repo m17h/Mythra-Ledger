@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Sheet } from '../model/sheet'
 import { OFFICE_THEME } from '../model/theme'
 import { connectorStyle, route, siteAt } from './connect'
+import { drawnBox, resizeLike, resizePlace, straightened } from './edit'
 import { dragHandle, freeform, isPreset, outline, pathData, presetNames } from './geometry'
 import { anchorFor, boundsOf, boxInGroup, boxOf, placeAll, placeInGroup, pointAt, pointIn, quarter, sheetAxes, shiftAnchor, type Place } from './place'
 import { shapeHtml, textHtml } from './render'
@@ -128,7 +129,29 @@ describe('drawing', () => {
     expect(html).toContain('stroke-dasharray')
   })
   it('shows the text of a linked cell and nothing for an empty shape', () => {
-    expect(textHtml({ ...s, textLink: 'S!$A$1' }, 100, 50, { ...ctx, linked: () => ({ text: '42' }) })).toContain('42')
+    expect(textHtml({ ...s, textLink: 'S!$A$1' }, 100, 50, { ...ctx, linked: () => '42' })).toContain('42')
     expect(textHtml({ ...s, text: undefined }, 100, 50, ctx)).toBe('')
+  })
+})
+
+describe('handles', () => {
+  const near = (a: Place, b: Partial<Place>) => { for (const [k, v] of Object.entries(b)) if (typeof v === 'number') expect(a[k as 'x']).toBeCloseTo(v, 6); else expect(a[k as 'flipH']).toBe(v) }
+  it('keep the other side where it is, also when turned, and mirror when pulled over it', () => {
+    near(resizePlace(place(10, 10, 100, 50), 'se', 20, 10), { x: 10, y: 10, w: 120, h: 60 })
+    near(resizePlace(place(10, 10, 100, 50), 'nw', 20, 10), { x: 30, y: 20, w: 80, h: 40 })
+    near(resizePlace(place(10, 10, 100, 50), 'e', -150, 7), { x: -40, y: 10, w: 50, h: 50, flipH: true })
+    near(resizePlace(place(10, 10, 100, 50), 'se', 100, 0, { keep: true }), { w: 200, h: 100 })
+    near(resizePlace(place(10, 10, 100, 50), 'e', 10, 0, { center: true }), { x: 0, w: 120 })
+    const p = place(0, 0, 100, 40, { rot: 90 }), q = resizePlace(p, 'e', 0, 30) // its right side points down
+    near(q, { w: 130, h: 40 })
+    const a = pointAt(p, 0, 20), b = pointAt(q, 0, 20)
+    expect(a.x).toBeCloseTo(b.x); expect(a.y).toBeCloseTo(b.y)
+  })
+  it('size others by the same share, and draw boxes and straight lines', () => {
+    const a = place(0, 0, 100, 100), to = resizePlace(a, 'se', 50, -50)
+    near(resizeLike(place(200, 200, 40, 20), 'se', a, to), { x: 200, y: 200, w: 60, h: 10 })
+    near(drawnBox(50, 50, 20, 90), { x: 20, y: 50, w: 30, h: 40, flipH: true, flipV: false })
+    near(drawnBox(50, 50, 60, 90, { square: true }), { w: 40, h: 40 })
+    expect(straightened(0, 0, 100, 8).y).toBeCloseTo(0)
   })
 })

@@ -4,8 +4,8 @@
  */
 import { useEffect } from 'react'
 import {
-  ArrowDownToLine, ArrowUpToLine, BringToFront, ChartArea, ChartColumn, ChartColumnBig, ChartColumnStacked, ChartLine, ChartNoAxesGantt, ChartPie,
-  ChartScatter, ChartSpline, FileChartColumn, ImagePlus, Layers, Palette, SendToBack, Sparkles, SquareDashed, Trash2, RotateCcw, Activity, ChartNoAxesColumn
+  ChartArea, ChartColumn, ChartColumnBig, ChartColumnStacked, ChartLine, ChartNoAxesGantt, ChartPie,
+  ChartScatter, ChartSpline, FileChartColumn, ImagePlus, Layers, Palette, Sparkles, SquareDashed, TextCursorInput, Trash2, Activity, ChartNoAxesColumn
 } from 'lucide-react'
 import { variantById, VARIANTS, type VariantGroup } from '@core/charts/variants'
 import { ChartDesignTab, ChartFormatTab, templateItems } from '../charts/ChartTabs'
@@ -15,7 +15,10 @@ import { run } from '../commands/registry'
 import { RButton, RColor, RDropdown, RStack } from '../toolbar/controls'
 import { AdaptiveGroup as RGroup } from '../toolbar/AdaptiveRibbon'
 import { focusGrid } from '../grid/controller'
-import { useObjects, selectedObject } from './state'
+import { ShapesButton, WordArtButton } from './ShapeGallery'
+import { ArrangeGroup, PictureFormatTab, ShapeFormatTab } from './ShapeTabs'
+import { selectedParts } from './objectEdit'
+import { useObjects, selectedObjects } from './state'
 import { selectedSparklineGroups } from './objectActions'
 
 const ins = (id: string): MenuItem => ({ label: variantById(id)!.label, command: 'insert.chartType', arg: { variant: id } })
@@ -40,6 +43,11 @@ export function InsertObjectGroups(): React.JSX.Element {
     <>
       <RGroup label="Illustrations" icon={ImagePlus}>
         <RButton icon={ImagePlus} label="Pictures" command="insert.picture" large title="Insert a picture from this device" />
+        <ShapesButton />
+        <RStack>
+          <RButton icon={TextCursorInput} label="Text Box" command="insert.textBox" showLabel title="Text Box: draw it on the sheet by dragging" />
+          <WordArtButton />
+        </RStack>
       </RGroup>
       <RGroup label="Charts" icon={ChartColumn}>
         <RButton icon={Sparkles} label="Recommended Charts" command="insert.chart" large title="Recommended Charts (Alt+F1 inserts the first one)" />
@@ -76,33 +84,6 @@ export function InsertObjectGroups(): React.JSX.Element {
 }
 
 const chk = (label: string, command: string, arg: unknown, checked: boolean): MenuItem => ({ label, command, arg, checked })
-
-function ArrangeGroup(): React.JSX.Element {
-  return (
-    <RGroup label="Arrange" icon={BringToFront} compact>
-      <RStack>
-        <RButton icon={BringToFront} label="Bring Forward" command="object.order" arg="forward" showLabel />
-        <RButton icon={SendToBack} label="Send Backward" command="object.order" arg="backward" showLabel />
-      </RStack>
-      <RStack>
-        <RButton icon={ArrowUpToLine} label="Bring to Front" command="object.order" arg="front" showLabel />
-        <RButton icon={ArrowDownToLine} label="Send to Back" command="object.order" arg="back" showLabel />
-      </RStack>
-      <RButton icon={Trash2} label="Delete" command="object.delete" large />
-    </RGroup>
-  )
-}
-
-export function PictureFormatTab(): React.JSX.Element {
-  return (
-    <>
-      <RGroup label="Size" icon={RotateCcw}>
-        <RButton icon={RotateCcw} label="Reset Picture Size" command="picture.resetSize" large />
-      </RGroup>
-      <ArrangeGroup />
-    </>
-  )
-}
 
 export function SparklineTab(): React.JSX.Element {
   useDoc((s) => s.version)
@@ -151,25 +132,28 @@ export type RibbonTabId = UiState['ribbonTab']
 /** Body for a contextual tab id, or null when `tab` is not one of ours. */
 export function ContextualTabBody({ tab }: { tab: RibbonTabId }): React.JSX.Element | null {
   if (tab === 'chartDesign') return <ChartDesignTab />
-  if (tab === 'chartFormat') return <><ChartFormatTab /><ArrangeGroup /></>
+  if (tab === 'chartFormat') return <><ChartFormatTab /><ArrangeGroup chart /></>
+  if (tab === 'shapeFormat') return <ShapeFormatTab />
   if (tab === 'pictureFormat') return <PictureFormatTab />
   if (tab === 'sparkline') return <SparklineTab />
   return null
 }
 
-/** Contextual tab buttons (Chart Design / Picture Format / Sparkline) shown at the end of the tab row. */
+/** Contextual tab buttons (Chart Design / Shape Format / Picture Format / Sparkline) shown at the end of the tab row. */
 export function ContextualTabs({ tab, collapsed }: { tab: RibbonTabId; collapsed: boolean }): React.JSX.Element | null {
   const selected = useObjects((s) => s.selected)
   const sheetId = useDoc((s) => s.activeSheetId)
   useDoc((s) => s.selection)
   useDoc((s) => s.version)
-  const kind = selected && selected.sheetId === sheetId && selectedObject() ? selected.kind : null
+  const refs = selected && selected.sheetId === sheetId ? selectedObjects()?.refs ?? [] : [], kind = refs.length > 0, parts = kind ? selectedParts() : []
   const spark = !kind && selectedSparklineGroups().length > 0
   const tabs: [RibbonTabId, string][] = []
-  if (kind === 'chart') tabs.push(['chartDesign', 'Chart Design'], ['chartFormat', 'Format'])
-  if (kind === 'image') tabs.push(['pictureFormat', 'Picture Format'])
+  // A chart's own tabs need that chart alone; the others are about everything selected.
+  if (refs.length === 1 && refs[0].kind === 'chart') tabs.push(['chartDesign', 'Chart Design'], ['chartFormat', 'Format'])
+  else if (kind && (parts.some((r) => r.kind === 'shape') || refs.length > 1 || !parts.some((r) => r.kind === 'image'))) tabs.push(['shapeFormat', 'Shape Format'])
+  if (parts.some((r) => r.kind === 'image')) tabs.push(['pictureFormat', 'Picture Format'])
   if (spark) tabs.push(['sparkline', 'Sparkline'])
-  const contextual = tab === 'chartDesign' || tab === 'chartFormat' || tab === 'pictureFormat' || tab === 'sparkline'
+  const contextual = tab === 'chartDesign' || tab === 'chartFormat' || tab === 'pictureFormat' || tab === 'shapeFormat' || tab === 'sparkline'
   const available = tabs.some(([id]) => id === tab)
   useEffect(() => {
     if (contextual && !available) useUi.getState().set({ ribbonTab: tab === 'sparkline' ? 'home' : 'insert' })

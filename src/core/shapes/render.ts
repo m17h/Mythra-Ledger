@@ -20,8 +20,8 @@ export interface ShapeContext {
   theme: ThemeColors
   /** Body font of the workbook's theme. */
   font: string
-  /** Text a linked shape shows, with the look of the cell. */
-  linked?: (ref: string) => { text: string; look?: TextLook } | null
+  /** Text of a cell a shape is linked to. */
+  linked?: (ref: string) => string | undefined
   /** Mark runs with their place ("paragraph.run") for the editor. */
   editing?: boolean
 }
@@ -175,9 +175,9 @@ function paraHtml(p: TextPara, at: number, look: TextLook, scale: number, ctx: S
 export function shownText(s: Pick<ShapeDef, 'text' | 'textLink'>, ctx: ShapeContext): ShapeText | undefined {
   if (!s.textLink || ctx.editing) return s.text
   const cell = ctx.linked?.(s.textLink)
-  if (!cell) return s.text
+  if (cell === undefined) return s.text
   const p = s.text?.paras[0], own = p?.runs[0]
-  return { ...s.text, paras: cell.text.split('\n').map((text) => ({ ...p, runs: text ? [{ ...own, ...cell.look, text }] : [] })) }
+  return { ...s.text, paras: cell.split('\n').map((text) => ({ ...p, runs: text ? [{ ...own, text }] : [] })) }
 }
 
 /** The part of the box text goes in, for the unmirrored shape. */
@@ -238,14 +238,16 @@ function otherHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext): string
   return `<div style="position:absolute;inset:0;box-sizing:border-box;border:1px dashed #A6A6A6;background:rgba(242,242,242,.85);color:#595959;font:12px/1.3 'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;text-align:center;overflow:hidden;padding:2px">${esc(o.what)}</div>`
 }
 
-/** A picture with its crop, outline, line and shadow. `src` is what to show (a linked picture's cells come from the caller). */
-export function imageHtml(im: ImageDef, w: number, h: number, theme: ThemeColors, turned: Turned = im): string {
-  if (!IMAGE.test(im.src)) return ''
+/** HTML of cells, `w` x `h` px large. */
+export interface CellsPicture { html: string; w: number; h: number }
+/** A picture with its crop, outline, line and shadow. `cells`: what a linked picture shows now, in place of its last picture. */
+export function imageHtml(im: ImageDef, w: number, h: number, theme: ThemeColors, turned: Turned = im, cells?: CellsPicture): string {
+  if (!cells && !IMAGE.test(im.src)) return ''
   const [l, t, r, b] = im.crop ?? [0, 0, 0, 0], kw = Math.max(0.001, 1 - l - r), kh = Math.max(0.001, 1 - t - b)
   const cut = im.geom && im.geom.preset !== 'rect' ? outline(im.geom, w, h) : undefined
   const clip = cut ? `clip-path:path(evenodd,'${pathData(cut.paths.filter((p) => p.fill !== 'none').flatMap((p) => p.segs))}');` : ''
   const flip = turned.flipH || turned.flipV ? `transform:scale(${turned.flipH ? -1 : 1},${turned.flipV ? -1 : 1});` : '', shadow = shadowCss(im.shadow, theme)
-  const img = `<img alt="" draggable="false" src="${im.src}" style="position:absolute;max-width:none;left:${r2((-l / kw) * 100)}%;top:${r2((-t / kh) * 100)}%;width:${r2(100 / kw)}%;height:${r2(100 / kh)}%${im.transparency ? `;opacity:${r2(1 - im.transparency)}` : ''}">`
+  const img = cells ? `<div style="position:absolute;left:0;top:0;width:${r2(cells.w)}px;height:${r2(cells.h)}px;background:#fff;transform-origin:0 0;transform:translate(${r2((-l / kw) * w)}px,${r2((-t / kh) * h)}px) scale(${(w / kw / (cells.w || 1)).toFixed(4)},${(h / kh / (cells.h || 1)).toFixed(4)})">${cells.html}</div>` : `<img alt="" draggable="false" src="${im.src}" style="position:absolute;max-width:none;left:${r2((-l / kw) * 100)}%;top:${r2((-t / kh) * 100)}%;width:${r2(100 / kw)}%;height:${r2(100 / kh)}%${im.transparency ? `;opacity:${r2(1 - im.transparency)}` : ''}">`
   const line = im.line && !im.line.none && im.line.color ? svgTag(w, h, outlineSvg(outline(im.geom ?? { preset: 'rect' }, w, h), { line: im.line }, w, h, theme)) : ''
   return `<div style="position:absolute;inset:0;${flip}${shadow ? `filter:${shadow};` : ''}"><div style="position:absolute;inset:0;overflow:hidden;${clip}">${img}</div>${line}</div>`
 }

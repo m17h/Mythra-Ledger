@@ -2,7 +2,7 @@
  * Undoable commands for the drawing objects of a sheet: charts, pictures, shapes, groups.
  * Each exported command is one undo step.
  */
-import type { RangeAddress } from '../model/address'
+import { parseSheetRange, type RangeAddress } from '../model/address'
 import { newId, type Workbook } from '../model/workbook'
 import type { ChartDef, ChartType, ImageDef, SheetProps } from '../model/types'
 import { anchorRect, rectToAnchor, type Anchor } from '../charts/anchor'
@@ -14,7 +14,9 @@ import {
 } from '../shapes/place'
 import { mapObjectRefs, qualifyRef } from '../shapes/refs'
 import type { Box, ObjectAnchor, Placement, ShapeDef } from '../shapes/types'
-import type { CmdOpts } from './index'
+import { liveData } from '../shapes/live'
+import { useControl, type ControlAct } from '../shapes/controls'
+import { setCellInput, type CmdOpts } from './index'
 
 export type ObjectKind = 'chart' | 'image' | 'shape'
 
@@ -175,14 +177,20 @@ const turnFields = (p: Place, o: DrawingObject): Record<string, unknown> => {
   return { rot: p.rot ? Math.round(p.rot * 1000) / 1000 : undefined, flipH: p.flipH || undefined, flipV: p.flipV || undefined }
 }
 
+type Drawn = Pick<SheetProps, 'charts' | 'images' | 'shapes'>
+/** The objects of a sheet as `edits` leave them. */
+export function withEdits(p: Drawn, edits: Edits): Drawn {
+  const now = <T extends DrawingObject>(list: readonly T[]): T[] => list.flatMap((o) => { const e = edits.get(o.id); return e === undefined ? [o] : e ? [e as T] : [] })
+  return { charts: now(p.charts), images: now(p.images), shapes: p.shapes && now(p.shapes) }
+}
+const layoutOf = (wb: Workbook, sheetId: string) => { const s = sheetOf(wb, sheetId); return new Layout(s.props, sheetAxes(s)) }
+
 /** Places of the objects of a sheet while a command changes them. */
 class Layout {
   readonly edits: Edits = new Map()
-  readonly axes: Axes
   private readonly items: Map<string, Placed>
-  constructor(private readonly wb: Workbook, private readonly sheetId: string) {
-    this.axes = sheetAxes(sheetOf(wb, sheetId))
-    this.items = new Map(placeAll(sheetOf(wb, sheetId).props, this.axes).map((p) => [p.ref.obj.id, p]))
+  constructor(private readonly props: Drawn, readonly axes: Axes) {
+    this.items = new Map(placeAll(props, axes).map((p) => [p.ref.obj.id, p]))
   }
   get(id: string): DrawingObject | undefined { const e = this.edits.get(id); return e === null ? undefined : e ?? this.items.get(id)?.ref.obj }
   place(id: string): Place | undefined { return this.items.get(id)?.place }
@@ -213,9 +221,7 @@ class Layout {
   }
   /** Members' places follow their groups. */
   private refresh(): void {
-    const now = (list: SheetProps['shapes'] | SheetProps['images'] | SheetProps['charts']) => (list ?? []).flatMap((o) => { const x = this.get(o.id); return x ? [x] : [] })
-    const p = sheetOf(this.wb, this.sheetId).props
-    for (const n of placeAll({ charts: now(p.charts) as ChartDef[], images: now(p.images) as ImageDef[], shapes: now(p.shapes) as ShapeDef[] }, this.axes)) if (n.groups.length) { const it = this.items.get(n.ref.obj.id); if (it) it.place = n.place }
+    for (const n of placeAll(withEdits(this.props, this.edits), this.axes)) if (n.groups.length) { const it = this.items.get(n.ref.obj.id); if (it) it.place = n.place }
   }
   /** Fit the groups around their members again, from the inside out. */
   refit(groups: Iterable<string>): void {
@@ -272,46 +278,51 @@ function ancestors(l: Layout, ids: Iterable<string>): Set<string> {
   return out
 }
 function reroute(wb: Workbook, sheetId: string, moved: ReadonlySet<string>): void {
-  const l = new Layout(wb, sheetId)
+  const l = layoutOf(wb, sheetId)
   connectAll(l, moved, new Set())
   put(wb, sheetId, l.finish())
 }
 /** `ids` and everything in the groups among them. */
-function withMembers(p: SheetProps, ids: Iterable<string>): Set<string> {
+function withMembers(p: Drawn, ids: Iterable<string>): Set<string> {
   const out = new Set(ids)
   const visit = (n: ObjectNode, inside: boolean) => { const on = inside || out.has(n.ref.obj.id); if (on) out.add(n.ref.obj.id); n.kids.forEach((k) => visit(k, on)) }
   objectTree(p).forEach((n) => visit(n, false))
   return out
 }
 
+/** What `changes` make of the objects of a sheet (also shown while something is dragged). */
+export function planChanges(props: Drawn, axes: Axes, changes: readonly ObjectChange[]): Edits {
+  const l = new Layout(props, axes), moved = new Set<string>(), before = new Map(l.all().map((x) => [x.ref.obj.id, x.place]))
+  for (const c of changes) {
+    const o = l.get(c.id)
+    if (!o) throw new Error('That object does not exist any more.')
+    if (c.set) l.set(c.id, c.set)
+    const p = before.get(c.id)!
+    const to: Place = { ...p, ...c.place }
+    to.w = Math.max(0, to.w); to.h = Math.max(0, to.h); to.rot = ((to.rot % 360) + 360) % 360
+    if (c.place || c.placement) l.move(c.id, to, c.placement)
+    if (c.place || (c.set && ('geom' in c.set || 'ends' in c.set))) moved.add(c.id)
+  }
+  const all = withMembers(props, moved)
+  // A connector dragged away on its own lets go of its shapes; one that moved with them stays as it is.
+  const still = new Set<string>()
+  for (const c of changes) {
+    const s = l.get(c.id) as ShapeDef
+    if (!c.place || s.kind !== 'line' || !s.ends || (c.set && 'ends' in c.set)) continue
+    const rest = (['start', 'end'] as const).filter((k) => s.ends![k] && all.has(s.ends![k]!.id))
+    if (rest.length === Object.keys(s.ends).length) still.add(c.id)
+    else l.set(c.id, { ends: rest.length ? Object.fromEntries(rest.map((k) => [k, s.ends![k]])) : undefined })
+  }
+  l.refit(ancestors(l, changes.flatMap((c) => { const g = l.get(c.id)?.group; return c.place && g !== undefined ? [g] : [] })))
+  connectAll(l, all, still)
+  return l.finish()
+}
 /** Change objects of any kind: their fields, their place, how they follow the cells. Connectors follow. */
 export function updateObjects(wb: Workbook, sheetId: string, changes: readonly ObjectChange[], opts?: CmdOpts): void {
   if (!changes.length) return
   wb.transact(opts?.label ?? 'Format object', () => {
-    const l = new Layout(wb, sheetId), moved = new Set<string>(), before = new Map(l.all().map((x) => [x.ref.obj.id, x.place]))
-    for (const c of changes) {
-      const o = l.get(c.id)
-      if (!o) throw new Error('That object does not exist any more.')
-      if (c.set) l.set(c.id, c.set)
-      const p = before.get(c.id)!
-      const to: Place = { ...p, ...c.place }
-      to.w = Math.max(0, to.w); to.h = Math.max(0, to.h); to.rot = ((to.rot % 360) + 360) % 360
-      if (c.place || c.placement) l.move(c.id, to, c.placement)
-      if (c.place || (c.set && ('geom' in c.set || 'ends' in c.set))) moved.add(c.id)
-    }
-    const all = withMembers(sheetOf(wb, sheetId).props, moved)
-    // A connector dragged away on its own lets go of its shapes; one that moved with them stays as it is.
-    const still = new Set<string>()
-    for (const c of changes) {
-      const s = l.get(c.id) as ShapeDef
-      if (!c.place || s.kind !== 'line' || !s.ends || (c.set && 'ends' in c.set)) continue
-      const rest = (['start', 'end'] as const).filter((k) => s.ends![k] && all.has(s.ends![k]!.id))
-      if (rest.length === Object.keys(s.ends).length) still.add(c.id)
-      else l.set(c.id, { ends: rest.length ? Object.fromEntries(rest.map((k) => [k, s.ends![k]])) : undefined })
-    }
-    l.refit(ancestors(l, changes.flatMap((c) => { const g = l.get(c.id)?.group; return c.place && g !== undefined ? [g] : [] })))
-    connectAll(l, all, still)
-    put(wb, sheetId, l.finish())
+    const s = sheetOf(wb, sheetId)
+    put(wb, sheetId, planChanges(s.props, sheetAxes(s), changes))
   }, origin(opts))
 }
 
@@ -346,7 +357,7 @@ export function deleteObjects(wb: Workbook, sheetId: string, ids: string[], opts
   const kept = objs.find((r) => !canDelete(r))
   if (kept) throw new Error(`${kept.obj.name ?? 'This object'} belongs to a part of the file this app does not edit. It can be hidden instead.`)
   wb.transact(opts?.label ?? 'Delete', () => {
-    const l = new Layout(wb, sheetId)
+    const l = layoutOf(wb, sheetId)
     const groups = ancestors(l, objs.flatMap((r) => (r.obj.group !== undefined && !set.has(r.obj.group) ? [r.obj.group] : [])))
     for (const id of set) l.edits.set(id, null)
     // Nothing to be glued to any more.
@@ -416,7 +427,7 @@ export function groupObjects(wb: Workbook, sheetId: string, ids: readonly string
   const why = cannotGroup(wb, sheetId, ids)
   if (why) throw new Error(why)
   wb.transact(opts?.label ?? 'Group', () => {
-    const l = new Layout(wb, sheetId), list = siblings(objectTree(sheetOf(wb, sheetId).props), ids[0])!.map((n) => n.ref.obj), set = new Set(ids)
+    const l = layoutOf(wb, sheetId), list = siblings(objectTree(sheetOf(wb, sheetId).props), ids[0])!.map((n) => n.ref.obj), set = new Set(ids)
     const box = unionOf(ids.map((id) => boundsOf(l.place(id)!))), first = l.get(ids[0])!
     const kinds = new Set(ids.map((id) => placementOf(l.get(id)!.anchor))), at: Place = { ...box, rot: 0, flipH: false, flipV: false }
     const placement = kinds.size === 1 ? [...kinds][0] : 'moveAndSize'
@@ -453,7 +464,7 @@ export function ungroupObjects(wb: Workbook, sheetId: string, ids: readonly stri
   const members: string[] = []
   wb.transact(opts?.label ?? 'Ungroup', () => {
     for (const id of groups) {
-      const l = new Layout(wb, sheetId), tree = objectTree(sheetOf(wb, sheetId).props), list = siblings(tree, id)!, node = list.find((n) => n.ref.obj.id === id)!, g = node.ref.obj
+      const l = layoutOf(wb, sheetId), tree = objectTree(sheetOf(wb, sheetId).props), list = siblings(tree, id)!, node = list.find((n) => n.ref.obj.id === id)!, g = node.ref.obj
       for (const k of node.kids) leave(l, k.ref.obj.id, g)
       list.flatMap((n) => (n === node ? n.kids : [n])).forEach((n, z) => { if (l.get(n.ref.obj.id)!.z !== z) l.set(n.ref.obj.id, { z }) })
       members.push(...node.kids.map((n) => n.ref.obj.id))
@@ -580,7 +591,7 @@ export function pasteObjects(wb: Workbook, sheetId: string, copied: CopiedObject
       return { kind: ref.kind, obj: given(next) } as DrawnRef
     })
     add(wb, sheetId, made)
-    const l = new Layout(wb, sheetId)
+    const l = layoutOf(wb, sheetId)
     put(wb, sheetId, l.finish())
   }, origin(opts))
   return top.map((t) => ids.get(t.ref.obj.id)!)
@@ -599,5 +610,26 @@ export function duplicateObject(wb: Workbook, sheetId: string, id: string, ancho
     const [made] = duplicateObjects(wb, sheetId, [id], { x: 0, y: 0 }, newId(found.kind))
     setObjectAnchors(wb, sheetId, new Map([[made, rectToAnchor(at, axes.cols, axes.rows, 1)]]))
     return made
+  }, origin(opts))
+}
+
+// ---------------------------------------------------------------------------
+// Form controls
+// ---------------------------------------------------------------------------
+
+/** Use a form control: write its linked cell, as Excel does, and keep what it shows. */
+export function operateControl(wb: Workbook, sheetId: string, id: string, act: ControlAct, opts?: CmdOpts): void {
+  const sheet = sheetOf(wb, sheetId), s = sheet.props.shapes?.find((x) => x.id === id)
+  if (!s?.control) return
+  const live = liveData(wb, sheet), used = useControl(s, live, act)
+  if (!used) return
+  wb.transact(opts?.label ?? 'Use control', () => {
+    const edits: Edits = new Map([[id, { ...s, control: given({ ...s.control!, ...used.set }) }]])
+    // One option of a group is chosen.
+    const mine = live.options[id]?.group
+    if (s.control!.type === 'optionButton') for (const o of sheet.props.shapes ?? []) if (o.id !== id && o.control?.checked && live.options[o.id]?.group === mine) edits.set(o.id, { ...o, control: { ...o.control, checked: false } })
+    if (JSON.stringify(s.control) !== JSON.stringify((edits.get(id) as ShapeDef).control) || edits.size > 1) put(wb, sheetId, edits)
+    const at = used.cell !== undefined && s.control!.cell ? parseSheetRange(s.control!.cell) : null, on = at && (at.sheet ? wb.getSheetByName(at.sheet) : sheet)
+    if (at && on) setCellInput(wb, on.id, at.range.start.row, at.range.start.col, typeof used.cell === 'boolean' ? (used.cell ? 'TRUE' : 'FALSE') : String(used.cell))
   }, origin(opts))
 }

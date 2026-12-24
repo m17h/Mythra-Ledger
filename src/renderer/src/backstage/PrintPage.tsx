@@ -15,7 +15,7 @@ import { selectedObject } from '../objects/state'
 import { jobPage, pageRanges, printOf, rangeCount, renderPage, type PrintJobOptions } from '../print/printRender'
 import { hydrationKey, useDocValue, useHydrated } from '../host/useDocValue'
 import { nextPrintOptions, rememberedPrintOptions } from '../print/printOptions'
-import { chartsOf, currentJob, exportPdf, printJob, renderContext } from '../print/printJob'
+import { objectsOf, currentJob, exportPdf, printJob, renderContext } from '../print/printJob'
 import '../styles/features.css'
 
 
@@ -58,8 +58,8 @@ export function PrintPage(): React.JSX.Element {
   // DocumentHost: the previewed page's cells are hydrated first (they may be far off screen).
   const previewRanges = useMemo(() => (current ? pageRanges(current) : []), [current])
   const hydrated = useHydrated(wb, current?.sheet.id, previewRanges, hydrationKey(wb, current?.sheet.id, previewRanges, version))
-  const { value: charts, pending } = useDocValue(() => (current ? chartsOf(current) : undefined), [current, version], undefined)
-  const html = useMemo(() => (current && hydrated && !pending ? renderPage(current, { ...renderContext(job.total), charts }) : ''), [current, job.total, version, hydrated, charts, pending]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { value: objects, pending } = useDocValue(() => (current ? objectsOf(current) : undefined), [current, version], undefined)
+  const html = useMemo(() => (current && hydrated && !pending ? renderPage(current, { ...renderContext(job.total), ...objects }) : ''), [current, job.total, version, hydrated, objects, pending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => {
     const el = stage.current

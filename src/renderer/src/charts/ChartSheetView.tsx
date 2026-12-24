@@ -6,7 +6,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { focusGrid } from '../grid/controller'
 import { openMenu } from '../menus/menus'
-import { objectKeyDown, objectMenu } from '../objects/objectActions'
+import { selectionMenu } from '../objects/objectActions'
+import { objectKeyDown } from '../objects/objectEdit'
 import { useObjects } from '../objects/state'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
@@ -25,7 +26,7 @@ export function ChartSheetView(): React.JSX.Element | null {
       if (useUi.getState().editing || useUi.getState().dialog || useUi.getState().menu) return
       const t = e.target as HTMLElement | null
       if (t && t !== document.body && !t.classList?.contains('grid-focus-sink') && !t.classList?.contains('chart-sheet')) return
-      objectKeyDown(e, sheetId, id, 'chart')
+      objectKeyDown(e, sheetId)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -46,7 +47,7 @@ export function ChartSheetView(): React.JSX.Element | null {
   return (
     <div ref={root} className="chart-sheet" role="group" aria-label={`Chart sheet — ${sheet.name}`} onPointerDown={() => { useUi.getState().set({ menu: null }); selectElement('area'); focusGrid() }}>
       <div className="chart-sheet-page objects-colors" style={{ width: w, height: h }} onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); useUi.getState().set({ menu: null }); focusGrid() }}
-        onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, objectMenu(sheetId, chart.id, 'chart')) }}>
+        onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, selectionMenu(sheetId, chart.id)) }}>
         <ChartObject wb={wb} sheetId={sheetId} chart={chart} pxWidth={w} pxHeight={h} zoom={zoom} version={version} selected={selected?.id === chart.id} />
         <ChartButtons />
       </div>
