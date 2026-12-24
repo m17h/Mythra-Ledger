@@ -160,6 +160,9 @@ src/renderer/src/    React UI
   from outside are passed on to the owner (`windows/windows.ts`).
 - Closing the owner while others are open closes one of those instead, and the owner takes over its place and
   view. So the save prompt comes once, with the last window.
+- What keeps or replaces the whole document first finishes the typing in the other windows (`finishOthers`).
+- A covered or minimised window gets no animation frames. Drawing may wait for one; keeping the replica current
+  may not (`frame` in `host/client.ts` has a timer for it).
 
 ## Regional formats
 - Everything stored is invariant: values, formulas, number formats, files, the protocol and Claude's tools. Only
@@ -285,6 +288,10 @@ step in words, `fill.ts` puts inputs in (escaped in formulas), `refs.ts` moves r
   `[module, name, ...arguments]`. `automate/translate.ts` turns such a call into tool steps. A new command or document
   operation needs an entry there (`def`), a reason why it cannot be recorded (`WHY`), or `SILENT` when it is only a
   consequence; without one the recorder says by its name that it cannot be recorded.
+- Steps are in the invariant form: `translate.ts` converts what was typed in the user's region with
+  `locale/typedText.ts`, or says that it cannot. The editor shows them so; only its boxes for inputs are local.
+- With several windows the recorder hears its own window only, and an action always runs in the first one. Between
+  its portions `HostCore` refuses changes of the others: they would become part of its undo step.
 - **Running** (`host/actionOps.ts`): each step commits, so the next sees calculated values, inside `wb.beginGroup()`;
   `endGroup` makes it one undo step, `cancelGroup` takes all back when a step fails. Steps that read files or addresses
   go through the window and the consent of the document (`data/sourceSteps.ts`); an action never grants anything.
@@ -303,13 +310,16 @@ step in words, `fill.ts` puts inputs in (escaped in formulas), `refs.ts` moves r
   document lives (`host/versionOps.ts`). Restoring keeps the current state as a version first, writes no file, and calls
   `needsFreshCopy`: the recovery copy must start from a snapshot, since the contents are not those of the file.
 - Cells are compared by address and by what was entered, not by results (`core/versions/compare.ts`).
+- With several windows only the first one shows the history: it acts on the document they share. Restoring the whole
+  workbook closes the others. A version opened from the list is a document of its own, read-only and without a file.
 
 ## Claude's tools
 `core/api/schemas.ts` spreads the registries of the `*Schemas.ts` files. Their descriptions go along with every request:
 keep them short, extend a tool before adding one, put long help behind an action `help`, and describe nested options
 once (`likeRows` in `pivotSchemas.ts` checks fully and tells the model less). Tools that need the user's consent, the app's own store or main run
 in the window (`windowSchemas.ts`, `renderer/claude/windowTools.ts`): they can only make a question appear, never answer it.
-`overview.ts` tells Claude what a workbook has; a new kind of object gets a line there.
+`overview.ts` tells Claude what a workbook has; a new kind of object gets a line there. Slicers and timelines are
+`data.slicer` of the `shape` tool (`slicerTools.ts`), split panes `freeze_panes`, custom views `sheet_operation`.
 
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.
@@ -335,6 +345,7 @@ in the window (`windowSchemas.ts`, `renderer/claude/windowTools.ts`): they can o
 7. Sizes are CSS px at zoom 1: default col width 64px, default row height 20px. Whether a row's height is automatic is
    part of the number (`model/rowHeight.ts`): read heights with `sheet.rowHeight()`, write a height someone chose as it is
    and any other with `autoHeight()`. `commands/autoHeight.ts` lets automatic rows follow their contents at the end of each step.
+   A grid keeps its first row and column in place when sizes before them change (`grid/layout.ts keepFirst`).
 
 ## Functions
 What Excel answers is the specification. `engine/fixtures/functions.json` and `ets.json` hold its answers to about 17,000

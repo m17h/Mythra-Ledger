@@ -67,6 +67,8 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   changed result of a formula until its row is edited. Lines are drawn a little tighter than the row allows for.
 - Saved actions: PivotTable drill-downs, pictures, protection, editing queries and moving by dragging cannot be
   recorded (the recorder says so). In Excel a button that runs an action reports a missing macro. Actions kept in the app stay on this computer.
+  Outside the US the recorder refuses Text to Columns with other separators than the region's own, Replace All of a lone
+  separator, and filters for a part of a number. A custom view saved by an action or Claude has no scroll positions.
 - Version history compares cells by address, so an inserted row shows as many changes; charts, sizes and settings are
   not compared. Restoring a sheet or cells goes by the contents of the file, so what a file cannot say is not in it.
 - `FORECAST.ETS*` picks another season than Excel in about 1 of 17 series; the rest agrees (see the engine README).
@@ -78,7 +80,8 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Split panes: the file gets the first cell of the lower right pane, not where each pane is scrolled to.
 - Several windows: only the first window's view is saved, and a file with several opens one (the others are kept);
   no Hide/Unhide; no pointing at cells in another window while writing a formula. Commands for files, data and Claude
-  act in the first window; opening another file there closes its other windows.
+  act in the first window, and so do saved actions and version history; opening another file or restoring a whole
+  version there closes its other windows.
 - Page Break Preview only draws the breaks (they cannot be dragged); there is no Page Layout view.
 - Custom views: chart sheets have no part in views made here; protected sheets skip print settings and hidden rows.
 - Regional formats: no Indian digit grouping, AM/PM is always English, formats 15 to 17 keep their order, counts in
