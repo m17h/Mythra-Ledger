@@ -657,6 +657,7 @@ function callFn(name: string, args: Expr[]): Expr {
 export function evaluateXPath(doc: XDocument, xpath: string): string[] | number | boolean | string {
   const expr = new XPathParser(lex(xpath)).parse()
   const v = expr({ node: doc, pos: 1, size: 1, root: doc })
-  if (Array.isArray(v)) return v.map(stringValue)
+  // the text of an element itself, not that of the elements in it
+  if (Array.isArray(v)) return v.map((n) => (n.type === 'attr' || n.type === 'text' ? n.value : n.children.map((c) => (c.type === 'text' ? c.value : '')).join('')))
   return v
 }

@@ -241,7 +241,13 @@ export function parseNumber(text: string): number | null {
   const t = text.trim()
   if (t === '') return null
   // fast path for plain numbers
-  if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return parseFloat(t)
+  const plain = /^[+-]?(\d+\.?\d*|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(t)
+  if (plain) {
+    const n = parseFloat(t)
+    // Out of the range of a number: text (Excel has no smaller numbers than 2.2E-308 either).
+    if (plain[2] !== undefined && (Math.abs(+plain[2]) > 308 || (n !== 0 && Math.abs(n) < 2.2e-308))) return null
+    return Math.abs(n) < 1e308 ? n : null
+  }
   const p = parseInput(t)
   if (p.formula !== undefined) return null
   return typeof p.value === 'number' ? p.value : null

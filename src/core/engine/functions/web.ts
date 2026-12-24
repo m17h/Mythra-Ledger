@@ -10,7 +10,7 @@ import type { Ctx } from '../evaluator'
 import { parseNumber } from '../values'
 import { tryParse } from '../parser'
 import { define, type FnSpec } from './registry'
-import { ERR, isErr, Matrix, str, type Scalar } from './helpers'
+import { ERR, isErr, Matrix, num, str, type Scalar } from './helpers'
 import { evaluateXPath, parseXml, XmlError } from './xpath'
 
 /**
@@ -51,16 +51,44 @@ const OFFLINE = [
   offline('Cube', 'CUBESETCOUNT', 'CUBESETCOUNT(set)', 'Returns the number of items in a set from an OLAP cube.', ERR.NA),
   offline('Cube', 'CUBEVALUE', 'CUBEVALUE(connection, [member_expression1], [member_expression2], ...)', 'Returns an aggregated value from an OLAP cube.', ERR.NA)
 ]
-for (const spec of OFFLINE) define(spec.category, [spec])
 
-/** Text from XML becomes a number when it looks like one (as in Excel). */
+/** Functions that only a Thai, Japanese or Chinese Excel computes: elsewhere Excel shows an error, except for a saved result. */
+function regional(category: string, name: string, args: string, desc: string, e: ErrorValue): FnSpec & { category: string } {
+  return {
+    category,
+    name,
+    sig: `${name}(${args})`,
+    desc,
+    fn: (values, ctx) => {
+      for (const v of values) if (typeof v === 'string') num(v)
+      return unavailable(name, e, ctx)
+    }
+  }
+}
+
+const REGIONAL = [
+  regional('Date & Time', 'DATESTRING', 'date', 'Converts a date to text in the Japanese era calendar. (Only in East Asian versions of Excel.)', ERR.NA),
+  regional('Text', 'NUMBERSTRING', 'number, type', 'Converts a number to Chinese numerals. (Only in East Asian versions of Excel.)', ERR.NA),
+  regional('Date & Time', 'THAIDAYOFWEEK', 'date', 'Returns the Thai name of the day of the week. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Date & Time', 'THAIMONTHOFYEAR', 'date', 'Returns the Thai name of the month. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Date & Time', 'THAIYEAR', 'date', 'Returns the year in the Buddhist calendar. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Text', 'THAIDIGIT', 'number', 'Converts digits to Thai digits. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Text', 'THAINUMSOUND', 'number', 'Converts a number to its spoken form in Thai. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Text', 'THAINUMSTRING', 'number', 'Converts a number to Thai text. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Text', 'THAISTRINGLENGTH', 'text', 'Counts the characters of Thai text. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Information', 'ISTHAIDIGIT', 'text', 'Checks for a Thai digit. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Math & Trig', 'ROUNDBAHTDOWN', 'number', 'Rounds a number down to 25 satang. (Only in Thai versions of Excel.)', ERR.VALUE),
+  regional('Math & Trig', 'ROUNDBAHTUP', 'number', 'Rounds a number up to 25 satang. (Only in Thai versions of Excel.)', ERR.VALUE)
+]
+
+for (const spec of [...OFFLINE, ...REGIONAL]) define(spec.category, [spec])
+
+/** Text from XML becomes a number, date or logical value when it reads as one; without text there is #VALUE!. */
 function xmlValue(s: string): Scalar {
   const t = s.trim()
-  if (t !== '' && /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) {
-    const n = parseNumber(t)
-    if (n !== null) return n
-  }
-  return s
+  if (t === '') return ERR.VALUE
+  if (/^(true|false)$/i.test(t)) return t.length === 4
+  return parseNumber(t) ?? t
 }
 
 define('Web', [
@@ -79,13 +107,10 @@ define('Web', [
         if (e instanceof XmlError) throw ERR.VALUE
         throw e
       }
-      if (Array.isArray(r)) {
-        if (!r.length) throw ERR.VALUE
-        const vals = r.map(xmlValue)
-        return vals.length === 1 ? vals[0] : Matrix.col(vals)
-      }
-      if (typeof r === 'number' && !isFinite(r)) throw ERR.VALUE
-      return r
+      // (only nodes: a number, text or logical value the path gives is #VALUE!)
+      if (!Array.isArray(r) || !r.length) throw ERR.VALUE
+      const vals = r.map(xmlValue)
+      return vals.length === 1 ? vals[0] : Matrix.col(vals)
     }
   }
 ])

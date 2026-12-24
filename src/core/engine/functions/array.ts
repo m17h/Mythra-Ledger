@@ -151,7 +151,7 @@ define(C, [
     kinds: 'aaav',
     fn: ([a, si, so, bc], ctx) => {
       let m = ctx.matrix(a)
-      const byCol = option(bc) === 1
+      const byCol = boolOr(bc, false)
       if (byCol) m = m.transpose()
       const indices = si === undefined || si === null ? [1] : vectorValues(si, ctx).map((x) => Math.trunc(num(x)))
       const orders = so === undefined || so === null ? [1] : vectorValues(so, ctx).map((x) => Math.trunc(num(x)))

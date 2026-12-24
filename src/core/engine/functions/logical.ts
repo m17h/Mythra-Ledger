@@ -285,7 +285,8 @@ define('Logical', [
     fn: (args: Value[], ctx) => {
       const lam = lambdaArg(args[args.length - 1])
       if (args.some((a) => a === undefined)) return ERR.VALUE
-      const arrays = args.slice(0, -1).map((a) => {
+      const arrays = args.slice(0, -1).map((a, i) => {
+        if (i > 0 && !(a instanceof RefValue || a instanceof Matrix)) throw ERR.VALUE
         if (isErr(a)) throw a
         return ctx.matrix(a)
       })
@@ -326,6 +327,7 @@ define('Logical', [
     fn: ([init, arr, fn]: Value[], ctx) => {
       if (arr === undefined) return ERR.VALUE
       const lam = lambdaArg(fn)
+      if (isErr(arr)) return arr
       let acc: Value = init === null || init === undefined ? 0 : init
       const m = ctx.matrix(arr)
       const out: Scalar[] = []
@@ -377,10 +379,11 @@ define('Logical', [
   }
 ])
 
-/** A lambda result used as an array element must be a single value (nested arrays -> #CALC!). */
+/** A lambda result used as an array element must be a single value; an array makes the whole result #CALC!. */
 function lambdaScalar(v: Value, ctx: Ctx): Scalar {
-  if (v instanceof RefValue) return v.isCell ? ctx.scalar(v) : ERR.CALC
-  if (v instanceof Matrix) return v.rows === 1 && v.cols === 1 ? v.data[0] : ERR.CALC
+  if (v instanceof RefValue ? !v.isCell : v instanceof Matrix && v.data.length !== 1) throw ERR.CALC
+  if (v instanceof RefValue) return ctx.scalar(v)
+  if (v instanceof Matrix) return v.data[0]
   if (v instanceof LambdaValue) return ERR.CALC
   if (v === MISSING) return 0
   return v === null ? 0 : (v as Scalar)

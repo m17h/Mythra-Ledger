@@ -211,6 +211,6 @@ describe('Logical', () => {
     expect(ev('BYCOL({1,2;3,4},LAMBDA(c,MAX(c)))')).toEqual([[3, 4]])
     expect(ev('BYROW({1,2;3,4},SUM)')).toEqual([[3], [7]])
     expect(ev('MAKEARRAY(2,3,LAMBDA(r,c,r*c))')).toEqual([[1, 2, 3], [2, 4, 6]])
-    expect(ev('BYROW({1,2;3,4},LAMBDA(r,r))')).toEqual([[err('#CALC!')], [err('#CALC!')]])
+    expect(ev('BYROW({1,2;3,4},LAMBDA(r,r))')).toEqual(err('#CALC!'))
   })
 })
