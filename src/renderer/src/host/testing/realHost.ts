@@ -6,10 +6,11 @@
  * requests interleave as they do in the app. Node only (vitest).
  */
 import { Worker as NodeWorker } from 'node:worker_threads'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { afterAll } from 'vitest'
 import { DocClient, workerTransport, type ClientHooks } from '../client'
 import type { DocContext } from '../protocol'
 import type { ViewWorkbook } from '../viewWorkbook'
@@ -17,13 +18,16 @@ import type { ChangeSet } from '@core/model/workbook'
 import { parseRange } from '@core/model/address'
 
 let bundled: Promise<string> | null = null
+let folder: string | null = null
+afterAll(() => { if (folder) rmSync(folder, { recursive: true, force: true }) })
 
 /** Bundle the worker entry once per test process. */
 export function bundleHostWorker(): Promise<string> {
   bundled ??= (async () => {
     const { rolldown } = await import('rolldown')
     const root = process.cwd()
-    const out = join(mkdtempSync(join(tmpdir(), 'cellar-hostw-')), 'documentHost.mjs')
+    folder = mkdtempSync(join(tmpdir(), 'cellar-hostw-'))
+    const out = join(folder, 'documentHost.mjs')
     const bundle = await rolldown({
       input: resolve(root, 'src/renderer/src/host/documentHost.worker.ts'),
       platform: 'node',
