@@ -1,6 +1,7 @@
 import type { DocState } from './doc'
 import * as cmd from '@core/commands'
 import { shownText } from '../tables/tableModel'
+import { isFormulaHidden } from '@core/model/protection'
 import { formatAddress, formatRange, quoteSheetName, cellKey } from '@core/model/address'
 
 export function selectedSheet(s: DocState) {
@@ -23,7 +24,7 @@ export function formulaDisplay(s: DocState): string {
   const sheet = selectedSheet(s), a = s.selection.active
   const at = sheet.mergeAt(a.row, a.col)?.start ?? a
   const style = s.workbook.styles.get(sheet.styleIdAt(at.row, at.col))
-  if (sheet.props.protection?.enabled && style.protection?.hidden) return ''
+  if (isFormulaHidden(s.workbook, sheet, at.row, at.col)) return ''
   return shownText(sheet, at.row, at.col, cmd.editText(sheet.cells.peek(cellKey(at.row, at.col)), style.numberFormat))
 }
 

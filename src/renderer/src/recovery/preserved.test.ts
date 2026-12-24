@@ -55,6 +55,8 @@ async function open(): Promise<string> {
   const file = join(dir, 'Tool.xlsm'), bytes = await everythingFile(THEME1_XML, { macros: true })
   await writeFile(file, bytes)
   const wb = await importXlsxFast(bytes)
+  // The sheet is protected in the file; its content is what these tests change.
+  for (const s of wb.sheets) cmd.unprotectSheet(wb, s.id, undefined, { origin: 'import' })
   createEngine(wb)
   useDoc.getState().setWorkbook(wb, file)
   hostClient()?.journal('enable')

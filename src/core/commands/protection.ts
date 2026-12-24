@@ -1,10 +1,10 @@
 /**
  * Turning protection on and off. A password never gets here: callers pass a `PasswordCheck` for a new one
  * and a proof (crypto/passwords.ts `passwordProof`) for an existing one. What protection then refuses is
- * decided in model/protection.ts.
+ * decided in model/protection.ts. Steps with a password cannot be undone, nor can what came before.
  */
 import { proves, WRONG_PASSWORD } from '../crypto/passwords'
-import { assertUnprotected, NEEDS_PASSWORD, openRange, PERMISSIONS, protectionOf, rangeOpen, type Permission } from '../model/protection'
+import { assertUnprotected, hasPassword, NEEDS_PASSWORD, openRange, PERMISSIONS, protectionOf, rangeOpen, type Permission } from '../model/protection'
 import type { FileSharing, PasswordCheck, ProtectedRange, SheetProtection } from '../model/types'
 import { newId, type Workbook } from '../model/workbook'
 import type { CmdOpts } from './index'
@@ -34,28 +34,40 @@ export function protectSheet(wb: Workbook, sheetId: string, allow: readonly Perm
   for (const [k] of PERMISSIONS) if (allow.includes(k) && !SELECTING.has(k)) next[k] = true
   if (!allow.includes('allowSelectUnlockedCells')) next.allowSelectUnlockedCells = next.allowSelectLockedCells = false
   else if (!allow.includes('allowSelectLockedCells')) next.allowSelectLockedCells = false
-  wb.transact(opts?.label ?? 'Protect sheet', () => wb.setSheetProp(sheetId, 'protection', next), origin(opts))
+  wb.transact(opts?.label ?? 'Protect sheet', () => {
+    wb.setSheetProp(sheetId, 'protection', next)
+    if (password) wb.sealHistory()
+  }, origin(opts))
 }
 
 export function unprotectSheet(wb: Workbook, sheetId: string, proof?: string, opts?: CmdOpts): void {
   const p = protectionOf(wb.getSheet(sheetId))
   if (!p) return
   checkPassword(p, proof)
-  wb.transact(opts?.label ?? 'Unprotect sheet', () => wb.unguarded(() => wb.setSheetProp(sheetId, 'protection', undefined)), origin(opts))
+  wb.transact(opts?.label ?? 'Unprotect sheet', () => {
+    wb.unguarded(() => wb.setSheetProp(sheetId, 'protection', undefined))
+    if (hasPassword(p)) wb.sealHistory()
+  }, origin(opts))
 }
 
 /** Protect the structure (`password` undefined: without one). */
 export function protectWorkbook(wb: Workbook, password?: PasswordCheck, opts?: CmdOpts): void {
   if (wb.props.protection?.structure) throw new Error('The workbook is already protected.')
   const { password: _old, ...rest } = wb.props.protection ?? { structure: false }
-  wb.transact(opts?.label ?? 'Protect workbook', () => wb.setWorkbookProps({ ...wb.props, protection: { ...rest, structure: true, ...(password ? { password } : {}) } }), origin(opts))
+  wb.transact(opts?.label ?? 'Protect workbook', () => {
+    wb.setWorkbookProps({ ...wb.props, protection: { ...rest, structure: true, ...(password ? { password } : {}) } })
+    if (password) wb.sealHistory()
+  }, origin(opts))
 }
 
 export function unprotectWorkbook(wb: Workbook, proof?: string, opts?: CmdOpts): void {
   const p = wb.props.protection
   if (!p?.structure) return
   checkPassword(p, proof)
-  wb.transact(opts?.label ?? 'Unprotect workbook', () => wb.unguarded(() => wb.setWorkbookProps({ ...wb.props, protection: undefined })), origin(opts))
+  wb.transact(opts?.label ?? 'Unprotect workbook', () => {
+    wb.unguarded(() => wb.setWorkbookProps({ ...wb.props, protection: undefined }))
+    if (hasPassword(p)) wb.sealHistory()
+  }, origin(opts))
 }
 
 export interface EditRangeInput extends Omit<ProtectedRange, 'id'> { id?: string }

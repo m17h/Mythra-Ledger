@@ -14,6 +14,7 @@ export interface CommandDef {
 
 import { blockIfLoading, commandAllowedWhileLoading, isDocumentLoading } from '../files/loadingState'
 import { isQuitPending } from '../lifecycle/quitGate'
+import { refusal } from '../protection/guard'
 
 const registry = new Map<string, CommandDef>()
 const listeners = new Set<(id: string) => void>()
@@ -37,6 +38,7 @@ export function isEnabled(id: string): boolean {
   // While a workbook streams in, only commands that cannot change it stay enabled.
   if (isDocumentLoading() && !commandAllowedWhileLoading(id)) return false
   try {
+    if (refusal(id)) return false
     return c.enabled ? c.enabled() : true
   } catch {
     return false
@@ -53,6 +55,12 @@ export function run(id: string, arg?: unknown): boolean {
   }
   if (isDocumentLoading() && !commandAllowedWhileLoading(id)) { blockIfLoading(); return false }
   if (c.enabled && !c.enabled()) return false
+  // A shortcut for something protection forbids says so; menus and the ribbon show it greyed.
+  const refused = refusal(id)
+  if (refused) {
+    errorReporter(id, refused)
+    return false
+  }
   try {
     const r = c.run(arg)
     if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch((err) => reportError(id, err))

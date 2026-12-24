@@ -8,6 +8,7 @@ import { cmd } from '../host/cmd'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { run } from '../commands/registry'
+import { refusal } from '../protection/guard'
 import { openMenu, sheetTabMenu } from '../menus/menus'
 import { canPoint, commitEdit } from '../editing/session'
 import { focusGrid } from '../grid/controller'
@@ -16,6 +17,8 @@ export function SheetTabs(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   const activeId = useDoc((s) => s.activeSheetId)
   useDoc(sheetTabDisplay)
+  /** The structure is protected: no adding, renaming or moving. */
+  const fixed = useDoc(() => refusal('sheet.move') !== null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [dragId, setDragId] = useState<string | null>(null)
@@ -84,15 +87,12 @@ export function SheetTabs(): React.JSX.Element {
             aria-selected={s.id === activeId}
             className={`sheet-tab ${s.id === activeId ? 'active' : ''} ${dropIndex === i && dragId ? 'drop-before' : ''}`}
             style={s.props.tabColor ? ({ '--tab-color': useDoc.getState().workbook.color(s.props.tabColor) } as React.CSSProperties) : undefined}
-            draggable={renaming !== s.id}
+            draggable={renaming !== s.id && !fixed}
             onMouseDown={(e) => {
               if (useUi.getState().editing && renaming !== s.id) e.preventDefault()
             }}
             onClick={() => void select(s.id)}
-            onDoubleClick={() => {
-              setRenaming(s.id)
-              setName(s.name)
-            }}
+            onDoubleClick={() => run('sheet.rename', s.id)}
             onContextMenu={(e) => {
               e.preventDefault()
               void select(s.id)
@@ -152,7 +152,7 @@ export function SheetTabs(): React.JSX.Element {
           </div>
         ))}
       </div>
-      <button className="icon-btn sheet-add" aria-label="New sheet" title="New Sheet (Shift+F11)" onClick={() => run('insert.sheet')}>
+      <button className="icon-btn sheet-add" aria-label="New sheet" title="New Sheet (Shift+F11)" disabled={fixed} onClick={() => run('insert.sheet')}>
         <Plus size={15} />
       </button>
     </div>

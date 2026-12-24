@@ -7,6 +7,8 @@ import { fillCmd } from '../host/cmd'
 const { fillSelectionInput } = fillCmd
 import { sameFormat } from '@core/model/styles'
 import { spliceRuns } from '@core/model/richText'
+import { isCellLocked as cellLocked, isFormulaHidden, MARKED_FINAL, PROTECTED_CELL } from '@core/model/protection'
+import { askRangePassword } from '../protection/actions'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi, type EditState } from '../state/ui'
 import { canInsertRef, refText } from '../formula/tokens'
@@ -24,9 +26,7 @@ import { growTables } from '../tables/growTables'
 export function isCellLocked(sheetId: string, row: number, col: number): boolean {
   const wb = useDoc.getState().workbook
   const sheet = wb.getSheet(sheetId)
-  if (!sheet?.props.protection?.enabled) return false
-  const st = wb.styles.get(sheet.styleIdAt(row, col))
-  return st.protection?.locked !== false
+  return !!sheet && cellLocked(wb, sheet, row, col)
 }
 
 export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source?: 'cell' | 'bar'; caret?: number } = {}): boolean {
@@ -40,10 +40,15 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
   const m = sheet.mergeAt(row, col)
   if (m) ({ row, col } = m.start)
   if (isCellLocked(sheet.id, row, col)) {
-    void ui.showMessage('Mythra Ledger', 'The cell or chart you\'re trying to change is on a protected sheet. To make a change, unprotect the sheet.')
+    // A range that a password opens asks for it, and editing starts again once it is right.
+    if (!askRangePassword(sheet, row, col, () => beginEdit(opts))) void ui.showMessage('Mythra Ledger', PROTECTED_CELL)
     return false
   }
-  const original = shownText(sheet, row, col, cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat))
+  if (doc.workbook.props.final) {
+    void ui.showMessage('Mythra Ledger', MARKED_FINAL)
+    return false
+  }
+  const original = isFormulaHidden(doc.workbook, sheet, row, col) ? '' : shownText(sheet, row, col, cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat))
   const text = opts.text ?? original
   // Formatting inside the text; an apostrophe shown in front of the text is not part of it.
   const own = opts.text === undefined ? cmd.cellRuns(doc.workbook, sheet.id, row, col) : undefined

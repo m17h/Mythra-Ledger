@@ -5,6 +5,7 @@ import { isError, type Cell, type CellValue, type DataValidation } from '../mode
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
 import { getEngine } from '../engine'
+import { isFormulaHidden, protectionOf } from '../model/protection'
 import { CellSet } from './cellSet'
 
 export type GoToKind =
@@ -259,6 +260,7 @@ function related(wb: Workbook, sheet: Sheet, selection: RangeAddress[], kind: 'p
   const set = new CellSet()
   if (!engine) return found(set)
   const used = sheet.usedRange() ?? one({ row: 0, col: 0 })
+  const guarded = protectionOf(sheet), tells = (r: RangeAddress) => !guarded || ![...sheet.cellsInRange(r)].some(([a, c]) => c.formula !== undefined && isFormulaHidden(wb, sheet, a.row, a.col))
   const step = (r: RangeAddress) => (kind === 'precedents' ? engine.getRangePrecedents(sheet.id, r) : engine.getRangeDependents(sheet.id, r, all))
   // Precedents may be blank cells outside the used area; whole columns are cut to the used rows.
   const clip = (r: RangeAddress): RangeAddress => ({
@@ -268,7 +270,7 @@ function related(wb: Workbook, sheet: Sheet, selection: RangeAddress[], kind: 'p
   let front = selection
   while (front.length) {
     const next: RangeAddress[] = []
-    for (const r of front) for (const p of step(r)) if (p.sheetId === sheet.id) next.push(...set.add(clip(p.range)))
+    for (const r of front) for (const p of kind === 'dependents' || tells(r) ? step(r) : []) if (p.sheetId === sheet.id && (kind === 'precedents' || tells(p.range))) next.push(...set.add(clip(p.range)))
     if (!all) break
     front = next
   }

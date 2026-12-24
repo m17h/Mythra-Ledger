@@ -35,7 +35,7 @@ function accept(wb: Workbook, losses: SaveLoss[]): void {
   accepted.set(wb, set)
 }
 
-const samePath = (a: string | null, b: string) => a !== null && a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
+export const samePath = (a: string | null, b: string) => a !== null && a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
 
 /**
  * Before writing `wb` to `target`. 'save': go ahead; 'copy': the user wants another place (or, for

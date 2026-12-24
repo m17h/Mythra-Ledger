@@ -10,6 +10,7 @@ import { initialBounds, rememberBounds } from './windows/bounds'
 import { loadTheme, registerThemeIpc, windowBackground } from './theme'
 import { registerRecoveryIpc, trackRecoveryWindow } from './recovery'
 import { registerPrintIpc } from './print'
+import { registerPasswordIpc } from './passwords'
 import { attachSpellMenu, registerSpellIpc } from './spell'
 import { createRendererHandler } from './rendererProtocol'
 import { isMigratingStorage, migrateLegacyStorage, registerStorageMigrationIpc } from './storageMigration'
@@ -70,7 +71,7 @@ else {
     await migrateLegacyStorage()
     registerClaudeIpc()
     registerFileIpc(createWindow)
-    loadTheme(); registerThemeIpc(); registerRecoveryIpc(createWindow); registerPrintIpc(); registerSpellIpc(); registerUpdateIpc()
+    loadTheme(); registerThemeIpc(); registerRecoveryIpc(createWindow); registerPrintIpc(); registerPasswordIpc(); registerSpellIpc(); registerUpdateIpc()
     await loadRecentFiles(() => installMenu(createWindow))
     installMenu(createWindow)
     const win = createWindow()

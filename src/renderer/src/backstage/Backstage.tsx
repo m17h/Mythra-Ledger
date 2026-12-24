@@ -19,6 +19,7 @@ import { documentName } from '../toolbar/TitleBar'
 import { TEMPLATES } from './templates'
 import { PrintPage } from './PrintPage'
 import { clampMinutes, type Theme } from '../state/settings'
+import { ProtectCard } from './ProtectCard'
 import './backstage.css'
 
 const fileCmd = (id: string) => window.dispatchEvent(new CustomEvent('cellar:command', { detail: id }))
@@ -45,6 +46,7 @@ function InfoPage(): React.JSX.Element {
       <div className="bs-path">{filePath ?? 'This workbook has not been saved yet.'}</div>
       <div className="bs-info-grid">
         <div className="bs-cards">
+          <ProtectCard />
           <section className="bs-card">
             <h3>Inspect Workbook</h3>
             <p>Before sharing, be aware that this workbook contains:</p>

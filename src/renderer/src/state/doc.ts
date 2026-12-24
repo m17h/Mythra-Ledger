@@ -5,6 +5,7 @@
 import { create } from 'zustand'
 import type { RangeAddress, CellAddress } from '@core/model/address'
 import { Workbook, type ChangeSet } from '@core/model/workbook'
+import { isSelectable } from '@core/model/protection'
 import { createEngine } from '@core/engine'
 import { docHostEnabled } from '../host/flag'
 import { adoptWorkbook, startHost } from '../host/session'
@@ -147,6 +148,8 @@ export const useDoc = create<DocState>((set, get) => {
           const n = selection.ranges[i]
           return r.start.row === n.start.row && r.start.col === n.start.col && r.end.row === n.end.row && r.end.col === n.end.col
         }))) return
+      const { workbook, activeSheetId } = get(), sheet = workbook.getSheet(activeSheetId)
+      if (sheet && !isSelectable(workbook, sheet, selection.active.row, selection.active.col)) return
       set({ selection })
     },
     markSaved: (filePath, token) => {

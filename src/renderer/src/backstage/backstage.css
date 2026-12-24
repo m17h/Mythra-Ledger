@@ -76,3 +76,10 @@
 .bs-update-check { flex: none; padding: 5px 14px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); white-space: nowrap; transition: background var(--motion-fast) ease; }
 .bs-update-check:hover:not(:disabled) { background: var(--hover); }
 .bs-update-check:disabled { color: var(--text-muted); cursor: default; }
+.bs-protect { display: flex; flex-direction: column; margin: 0 -8px; }
+.bs-protect button { display: grid; grid-template-columns: 22px 1fr 18px; gap: 10px; align-items: center; padding: 7px 8px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bs-protect button:hover { background: var(--hover); }
+.bs-protect small { display: block; color: var(--text-muted); }
+.bs-protect strong { font-weight: 600; }
+.bs-protect button > svg { color: var(--text-muted); }
+.bs-protect button.on > svg { color: var(--accent); }

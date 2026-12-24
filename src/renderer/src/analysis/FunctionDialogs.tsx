@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { argAt, functionArgs, listFunctions, type FunctionInfo } from '@core/engine'
 import { cmd } from '../host/cmd'
+import { shownFormula } from '@core/model/protection'
 import type { CellValue } from '@core/model/types'
 export { previewText } from './logic'
 import { useDoc } from '../state/doc'
@@ -67,9 +68,9 @@ export function openInsertFunction(category?: string): void {
     return ui.openDialog({ type: 'insertFunction' })
   }
   const doc = useDoc.getState()
-  const cell = doc.workbook.getSheet(doc.activeSheetId)?.getCell(doc.selection.active.row, doc.selection.active.col)
-  if (cell?.formula !== undefined) {
-    const text = '=' + cell.formula
+  const shown = shownFormula(doc.workbook, doc.workbook.getSheet(doc.activeSheetId), doc.selection.active.row, doc.selection.active.col)
+  if (shown !== undefined) {
+    const text = '=' + shown
     const call = callAtCaret(text, 1)
     if (call && call.start === 1 && call.end === text.length && fnInfo(call.name)) return ui.openDialog({ type: 'functionArgs', name: call.name, args: call.args, replace: { start: 1, end: text.length } })
   }
@@ -247,7 +248,8 @@ export function FunctionArgsDialog({ name, args: initialArgs, replace }: { name:
     const doc = useDoc.getState()
     const a = doc.selection.active
     const sheet = doc.workbook.getSheet(doc.activeSheetId)
-    const formula = replace && sheet?.getCell(a.row, a.col)?.formula !== undefined ? ('=' + sheet.getCell(a.row, a.col)!.formula).slice(0, replace.start) + call + ('=' + sheet.getCell(a.row, a.col)!.formula).slice(replace.end) : '=' + call
+    const old = shownFormula(doc.workbook, sheet, a.row, a.col)
+    const formula = replace && old !== undefined ? ('=' + old).slice(0, replace.start) + call + ('=' + old).slice(replace.end) : '=' + call
     const err = doc.workbook.engine?.validate(formula.slice(1))
     if (err) {
       // Let the user finish the formula in the cell, like Excel does with an incomplete call.

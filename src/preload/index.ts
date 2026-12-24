@@ -7,6 +7,7 @@ import { claudeApi } from './claude'
 import { filesApi } from './files'
 import { appApi } from './app'
 import { printApi, recoveryApi, spellApi, themeApi } from './features'
+import { securityApi } from './security'
 import { copyLegacyStorage } from './storageMigration'
 
 const api = {
@@ -16,6 +17,7 @@ const api = {
   claude: claudeApi,
   print: printApi,
   recovery: recoveryApi,
+  security: securityApi,
   spell: spellApi,
   theme: themeApi
 }

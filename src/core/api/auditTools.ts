@@ -6,6 +6,7 @@ import { formatCellValue } from '../format'
 import type { SortKey } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
+import { formulaText } from './protectionTool'
 import { index, need, sheetFor, target, type ToolContext, type ToolResult } from './index'
 import type { auditRegistry, filterColumns, sortKeys } from './auditSchemas'
 
@@ -22,19 +23,20 @@ function cellOf(ctx: ToolContext, s: Sheet, text?: string): CellAddress {
 }
 const place = (ctx: ToolContext, sheetId: string, r: RangeAddress) => `${quoteSheetName(ctx.wb.getSheet(sheetId)?.name ?? '?')}!${formatRange(r)}`
 
+
 export function traceTool(ctx: ToolContext, a: Args<'trace_formula'>): ToolResult {
   const wb = ctx.wb
   const s = sheetFor(ctx, a.sheet)
   const one = (c: { sheetId: string; row: number; col: number }) => place(ctx, c.sheetId, { start: c, end: c })
   if (a.direction === 'circular') {
     const cells = cmd.circularCells(wb, s.id)
-    return { count: cells.length, cells: cells.slice(0, LIST).map((c) => ({ cell: one(c), formula: '=' + (wb.getSheet(c.sheetId)?.getCell(c.row, c.col)?.formula ?? '') })), iterative: !!wb.props.iterativeCalc?.enabled }
+    return { count: cells.length, cells: cells.slice(0, LIST).map((c) => ({ cell: one(c), formula: formulaText(wb, wb.getSheet(c.sheetId), c.row, c.col) })), iterative: !!wb.props.iterativeCalc?.enabled }
   }
   const at = cellOf(ctx, s, a.cell)
   const t = a.direction === 'error' ? { arrows: cmd.traceError(wb, s.id, at), more: false } : cmd.traceArrows(wb, s.id, at, a.direction, a.levels, true)
-  const formula = s.getCell(at.row, at.col)?.formula
+  const formula = formulaText(wb, s, at.row, at.col)
   return {
-    cell: one({ sheetId: s.id, ...at }), formula: formula === undefined ? null : '=' + formula, count: t.arrows.length,
+    cell: one({ sheetId: s.id, ...at }), formula, count: t.arrows.length,
     links: t.arrows.slice(0, LIST).map((x) => ({ from: place(ctx, x.from.sheetId, x.from.range), to: one(x.to), level: x.level, ...(x.error ? { error: true } : {}) })),
     ...(t.more || t.arrows.length > LIST ? { truncated: true } : {})
   }
@@ -52,7 +54,7 @@ export function errorsTool(ctx: ToolContext, a: Args<'check_errors'>): ToolResul
       sheet: s.name, count: items.length, ...(more ? { truncated: true } : {}),
       items: items.map((e) => {
         const c = s.getCell(e.row, e.col)
-        return { cell: formatAddress(e), check: e.check, title: cmd.checkTitle(s, e.row, e.col, e.check), value: formatCellValue(s.getValue(e.row, e.col), undefined).text, ...(c?.formula !== undefined ? { formula: '=' + c.formula } : {}), fixes: cmd.errorFixes(wb, s, e.row, e.col, e.check).map((f) => f.fix) }
+        return { cell: formatAddress(e), check: e.check, title: cmd.checkTitle(s, e.row, e.col, e.check), value: formatCellValue(s.getValue(e.row, e.col), undefined).text, ...(c?.formula !== undefined ? { formula: formulaText(wb, s, e.row, e.col) } : {}), fixes: cmd.errorFixes(wb, s, e.row, e.col, e.check).map((f) => f.fix) }
       })
     }
   }

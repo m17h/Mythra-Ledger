@@ -19,6 +19,7 @@ import {
   type AxisHidden
 } from '../grid/selection'
 import { visibleSpan } from '../grid/layout'
+import { isCellLocked, isSelectable, protectionOf } from '@core/model/protection'
 import { useUi } from '../state/ui'
 import { hostFor } from '../host/session'
 import { tableAt } from '@core/model/tables'
@@ -76,8 +77,34 @@ export function moveActive(dRow: number, dCol: number, opts: { extend?: boolean;
     revealCell(to)
     return
   }
-  const to = opts.jump ? findDataEdge(sheet, sel.active, dRow, dCol, hidden) : stepOverMerge(merges, sel.active, dRow, dCol, hidden)
+  let to = opts.jump ? findDataEdge(sheet, sel.active, dRow, dCol, hidden) : stepOverMerge(merges, sel.active, dRow, dCol, hidden)
+  // Locked cells that may not be selected are passed over.
+  for (let i = 0; i < 4096 && !isSelectable(st.workbook, sheet, to.row, to.col); i++) {
+    const next = stepOverMerge(merges, to, dRow, dCol, hidden)
+    if (next.row === to.row && next.col === to.col) return
+    to = next
+  }
   selectCell(to)
+}
+
+/** On a protected sheet Tab goes from one unlocked cell to the next, row by row and around the end. */
+function nextUnlocked(sheet: Sheet, from: CellAddress, dir: 'right' | 'left'): CellAddress | null {
+  if (!protectionOf(sheet)) return null
+  const used = sheet.usedRange(), wb = useDoc.getState().workbook, hidden = hiddenOf(sheet)
+  if (!used) return null
+  const a = used.start, w = used.end.col - a.col + 1, total = w * (used.end.row - a.row + 1), step = dir === 'right' ? 1 : -1
+  // Position of `from` in reading order; outside the used cells, the nearest place to go on from.
+  const at = (from.row - a.row) * w + (step > 0 ? Math.max(-1, Math.min(from.col - a.col, w - 1)) : Math.max(0, Math.min(from.col - a.col, w)))
+  let i = step > 0 ? Math.max(-1, Math.min(at, total - 1)) : Math.max(0, Math.min(at, total))
+  for (let k = 0; k < Math.min(total, 200_000); k++) {
+    i = (i + step + total) % total
+    const row = a.row + Math.floor(i / w), col = a.col + (i % w)
+    if (hidden.rowHidden(row) || hidden.colHidden(col)) continue
+    const m = sheet.mergeAt(row, col)
+    if (m && (m.start.row !== row || m.start.col !== col)) continue
+    if (!isCellLocked(wb, sheet, row, col)) return { row, col }
+  }
+  return null
 }
 
 /** Enter/Tab movement: inside a multi-cell selection it wraps without collapsing. */
@@ -99,6 +126,13 @@ export function moveAfterCommit(dir: 'down' | 'up' | 'right' | 'left'): void {
     return
   }
   const a = st.selection.active
+  if (dir === 'right' || dir === 'left') {
+    const next = nextUnlocked(sheet, a, dir)
+    if (next) {
+      tabRun = null
+      return selectCell(next)
+    }
+  }
   const inRun = !!tabRun && tabRun.sheetId === st.activeSheetId && tabRun.expected.row === a.row && tabRun.expected.col === a.col
   if (dir === 'right' || dir === 'left') {
     const originCol = inRun ? tabRun!.originCol : a.col

@@ -130,6 +130,8 @@ interface HistoryEntry {
   dropped?: number
   /** Only set by loadWithoutRollback: ops may be dropped past HISTORYLESS_OP_CAP. */
   bounded?: boolean
+  /** Nothing up to and including this step can be undone (see Workbook.sealHistory). */
+  sealed?: boolean
   /** Approximate memory held by the entry (sum of its ops' bytes). */
   bytes?: number
 }
@@ -364,6 +366,7 @@ export class Workbook {
           into.bytes = (into.bytes ?? 0) + entry.bytes
         } else this.undoStack.push(entry)
         this.trimHistory()
+        if (entry.sealed) this.clearHistory()
       } else {
         this.invalidateHistoryTokens()
       }
@@ -549,6 +552,14 @@ export class Workbook {
       this.emit(cs)
     }
     return n
+  }
+
+  /**
+   * Inside a transaction: it becomes final, and the steps before it too. For passwords, which Undo
+   * must not get around.
+   */
+  sealHistory(): void {
+    if (this.current) this.current.entry.sealed = true
   }
 
   clearHistory(): void {

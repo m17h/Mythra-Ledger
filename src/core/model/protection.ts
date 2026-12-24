@@ -14,6 +14,9 @@ export const MARKED_FINAL = 'This workbook is marked as final, which discourages
 export const NEEDS_PASSWORD = 'A password is needed to remove this protection.'
 const LOCKED_IN_BAND = (what: string) => `You are trying to delete a ${what} that contains a locked cell. Locked cells cannot be deleted while the worksheet is protected. To delete it, unprotect the sheet.`
 
+/** Whether an error message is one of these. */
+export const isRefusal = (text: string): boolean => [PROTECTED_CELL, PROTECTED_WORKBOOK, MARKED_FINAL, NEEDS_PASSWORD, LOCKED_IN_BAND('row'), LOCKED_IN_BAND('column')].includes(text)
+
 /** What a user may be allowed to do on a protected sheet, in the order of Excel's dialog. */
 export const PERMISSIONS = [
   ['allowSelectLockedCells', 'Select locked cells'],
@@ -64,9 +67,22 @@ export function isCellLocked(wb: Workbook, sheet: Sheet, row: number, col: numbe
   return !editRangesAt(sheet, row, col).some((r) => rangeOpen(wb, sheet.id, r))
 }
 
+/** Whether the protection lets this cell be selected (a cell of an edit range is: its password may be given). */
+export function isSelectable(wb: Workbook, sheet: Sheet, row: number, col: number): boolean {
+  const p = protectionOf(sheet)
+  if (!p || permits(p, 'allowSelectLockedCells')) return true
+  return permits(p, 'allowSelectUnlockedCells') && (!lockedStyle(wb, sheet.styleIdAt(row, col)) || editRangesAt(sheet, row, col).length > 0)
+}
+
 /** The formula of this cell must not be shown to anybody: marked Hidden on a protected sheet. */
 export function isFormulaHidden(wb: Workbook, sheet: Sheet, row: number, col: number): boolean {
   return !!protectionOf(sheet) && wb.styles.get(sheet.styleIdAt(row, col)).protection?.hidden === true
+}
+
+/** The formula of a cell for showing it to somebody; undefined for values and for hidden formulas. */
+export function shownFormula(wb: Workbook, sheet: Sheet | undefined, row: number, col: number): string | undefined {
+  const f = sheet?.getCell(row, col)?.formula
+  return f !== undefined && isFormulaHidden(wb, sheet!, row, col) ? undefined : f
 }
 
 /**

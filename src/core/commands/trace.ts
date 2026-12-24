@@ -1,6 +1,7 @@
 /** Trace Precedents / Dependents / Error and the list of circular references. Read-only. */
 import { cellKey, MAX_COLS, type CellAddress, type RangeAddress } from '../model/address'
 import { isError } from '../model/types'
+import { isFormulaHidden } from '../model/protection'
 import type { Workbook } from '../model/workbook'
 import type { Sheet } from '../model/sheet'
 import { getEngine } from '../engine'
@@ -48,6 +49,12 @@ function formulasIn(sheet: Sheet, r: RangeAddress, limit: number): CellAddress[]
   return out
 }
 
+/** What a cell reads. A formula hidden by sheet protection does not tell. */
+function precedentsOf(wb: Workbook, sheetId: string, at: CellAddress): { sheetId: string; range: RangeAddress }[] {
+  const s = wb.getSheet(sheetId)
+  return s && isFormulaHidden(wb, s, at.row, at.col) ? [] : getEngine(wb)?.getPrecedents(sheetId, at.row, at.col) ?? []
+}
+
 /**
  * Arrows for `levels` levels of precedents or dependents of a cell. As in Excel the trail stops at
  * another sheet, unless `acrossSheets`.
@@ -74,13 +81,15 @@ export function traceArrows(wb: Workbook, sheetId: string, at: CellAddress, kind
       else arrows.push({ ...a, level })
     }
     for (const n of front) {
-      if (kind === 'precedents') for (const p of engine.getPrecedents(n.sheetId, n.at.row, n.at.col)) {
+      if (kind === 'precedents') for (const p of precedentsOf(wb, n.sheetId, n.at)) {
         const s = wb.getSheet(p.sheetId)
         add({ from: { sheetId: p.sheetId, range: p.range }, to: { sheetId: n.sheetId, ...n.at }, error: hasError(s, p.range) })
         if (s && level < levels) for (const c of formulasIn(s, p.range, MAX_ARROWS)) visit(p.sheetId, c)
       } else {
         const error = hasError(wb.getSheet(n.sheetId), one(n.at))
         for (const d of engine.getDependents(n.sheetId, n.at.row, n.at.col)) {
+          const s = wb.getSheet(d.sheetId)
+          if (s && isFormulaHidden(wb, s, d.row, d.col)) continue
           add({ from: { sheetId: n.sheetId, range: one(n.at) }, to: d, error })
           visit(d.sheetId, d)
         }
@@ -102,7 +111,7 @@ export function traceError(wb: Workbook, sheetId: string, at: CellAddress): Trac
   for (let level = 1; front.length && arrows.length < MAX_ARROWS; level++) {
     const next: typeof front = []
     for (const n of front) {
-      const reads = engine.getPrecedents(n.sheetId, n.at.row, n.at.col)
+      const reads = precedentsOf(wb, n.sheetId, n.at)
       const bad = reads.filter((p) => hasError(wb.getSheet(p.sheetId), p.range))
       if (!bad.length) for (const p of reads) arrows.push({ from: { sheetId: p.sheetId, range: p.range }, to: { sheetId: n.sheetId, ...n.at }, error: false, level })
       for (const p of bad) {

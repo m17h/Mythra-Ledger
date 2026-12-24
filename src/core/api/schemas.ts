@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { auditRegistry, filterColumns, sortKeys } from './auditSchemas'
 import { borderSchema, color, edge, fillSchema, fontSchema, formatRegistry } from './formatSchemas'
+import { protectionRegistry } from './protectionSchemas'
 import { pivotRegistry } from './pivotSchemas'
 import { expandTables, tableRegistry } from './tableSchemas'
 import { whatifRegistry } from './whatifSchemas'
@@ -56,6 +57,7 @@ const registry = {
   redo: { description: 'Redo only if the top redo step belongs to a Mythra Ledger Claude tool.', schema: z.object({}) },
   create_new_workbook: { description: 'Replace an EMPTY or SAVED workbook only. Unsaved nonempty workbooks must be saved by user first. confirmed must be true after asking user.', schema: z.object({ confirmed: z.literal(true) }) },
   ...pivotRegistry,
+  ...protectionRegistry,
   apply_operations: { description: 'Execute up to 50 mutating Mythra Ledger operations atomically in ONE undo step. No nested batches, undo/redo, selection/sheet activation, reads, recalculate or new workbook.', schema: z.object({ operations: z.array(z.object({ tool: z.string(), args: record })).min(1).max(50) }) }
 }
 export const toolRegistry = registry

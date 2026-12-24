@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import * as core from '@core/commands'
 import type { Scenario } from '@core/model/types'
 import { formatRange } from '@core/model/address'
+import { permits, protectionOf } from '@core/model/protection'
 import type { Workbook } from '@core/model/workbook'
 import { Field, Modal } from '../dialogs/Modal'
 import { useDoc } from '../state/doc'
@@ -35,7 +36,7 @@ export function ScenarioDialog(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   useDoc((s) => s.version)
   const task = useTask(), sheet = wb.getSheet(home)
-  const guarded = !!sheet?.props.protection?.enabled
+  const guarded = !permits(protectionOf(sheet), 'allowEditScenarios')
   const all = (sheet?.props.scenarios ?? []).filter((s) => !(guarded && s.hidden))
   const i = Math.min(at, all.length - 1), s = all[i] as Scenario | undefined, frozen = guarded && !!s && s.locked !== false
   const back = (name?: string) => { setView({ kind: 'list' }); if (name) { const k = (useDoc.getState().workbook.getSheet(home)?.props.scenarios ?? []).findIndex((x) => x.name === name); if (k >= 0) setAt(k) } }
