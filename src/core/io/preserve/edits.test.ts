@@ -9,7 +9,7 @@ import * as obj from '../../commands/objects'
 import { Workbook } from '../../model/workbook'
 import { parseRange } from '../../model/address'
 import { everythingFile, Package, THREAD, VBA_BYTES, X14_RULE, zipFiles, type FixtureOptions } from './fixture'
-import { claimDrawingObjects, claimElement, claimExt, claimPart, keptParts, keptText, lossText, saveLosses } from '.'
+import { keptObject, claimElement, claimExt, claimPart, keptParts, keptText, lossText, saveLosses } from '.'
 
 const concat = (d: Uint8Array | Uint8Array[]) => { const l = Array.isArray(d) ? d : [d]; const out = new Uint8Array(l.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of l) { out.set(x, at); at += x.length } return out }
 const bytesOf = async (wb: Workbook, format?: 'xlsx' | 'xlsm') => zipFiles(Object.fromEntries((await exportLeanPackage(wb, undefined, format)).map((p) => [p.name, concat(p.data)])))
@@ -409,7 +409,7 @@ describe('claiming preserved content', { timeout: 60_000 }, () => {
     claimPart(wb, keptParts(wb, null, 'pivotCacheDefinition')[0])
     claimPart(wb, keptParts(wb, null, 'slicerCache')[0])
     claimPart(wb, keptParts(wb, data, 'slicer')[0])
-    expect(claimDrawingObjects(wb, data, (a) => a.label === 'slicer' || a.label === 'SmartArt graphic').map((a) => a.z)).toEqual([4, 5])
+    expect((wb.getSheet(data)!.props.shapes ?? []).filter((s) => s.kind === 'other').map((s) => s.z)).toEqual([4, 5, 6, 7, 8])
     claimElement(wb, data, 'protectedRanges')
     claimElement(wb, null, 'workbookProtection')
     claimExt(wb, data, '{78C0D931-6437-407D-A8EE-F0AAD7539E65}')

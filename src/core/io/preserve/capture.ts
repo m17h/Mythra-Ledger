@@ -18,7 +18,9 @@ import { tableXml } from '../tableXml'
 import { isGeneratedChart, type NativeChart } from '../chartsXml'
 import { CLAIMED, MERGED_SHEET_ELEMENTS, relKind } from './claims'
 import type { StyleSource } from './styles'
-import type { PreservedAnchor, PreservedForeignSheet, PreservedLoss, PreservedPackage, PreservedRel, PreservedSheet } from './types'
+import type { ObjectProps } from '../../shapes/types'
+import type { ReadDrawing } from '../shapes/read'
+import { emptyPackage, type PreservedForeignSheet, type PreservedLoss, type PreservedObject, type PreservedPackage, type PreservedRel, type PreservedSheet } from './types'
 import { attr, elementEnd, elementsOf, kid, kidsNamed, local, parseEl, serialize, sliceKids, walk, type El, type Slices } from './xml'
 
 const NO_ROOT: Slices = { open: { name: '', attrs: {}, kids: [] }, kids: [] }
@@ -55,6 +57,8 @@ export interface SheetSource {
   xml: string
   /** Native charts read from the drawing, in order, and the model charts they became. */
   charts: { native: NativeChart; id: string }[]
+  /** The drawing as it was read into the model. */
+  drawing?: ReadDrawing | null
 }
 
 export class Capture {
@@ -224,65 +228,37 @@ export class Capture {
     return significant
   }
 
+  /** What the drawing says beyond the model (io/shapes/read.ts has read it already). */
   private drawing(sheet: Sheet, rels: PreservedRel[], out: PreservedSheet, src: SheetSource): void {
     const part = rels.find((r) => relKind(r.type) === 'drawing')?.part
-    const xml = part && this.texts.get(part)
-    const p = sheet.props
-    // Pictures the grid cannot show (EMF, WMF, TIFF …) stay in the file instead of the model.
-    const images = p.images.filter((im) => SHOWN_IMAGE.test(im.src))
-    if (images.length !== p.images.length) p.images = images
-    if (!xml) return
-    const root = sliceKids(xml)
-    const drels = this.rels(part)
-    const anchors: PreservedAnchor[] = []
-    let significant = false
-    const free = [...images]
-    let at = -1
-    for (const k of root.kids) {
-      at++
-      const z = at
-      let el: El
-      try { el = parseEl(k.xml) } catch { continue }
-      const pic = kid(el, 'pic')
-      const text = serialize(el)
-      const blip = pic && kid(kid(pic, 'blipFill'), 'blip')
-      const embed = blip && Object.entries(blip.attrs).find(([a]) => local(a) === 'embed')?.[1]
-      if (pic && embed) {
-        const from = kid(el, 'from'), n = (t: string) => Number(textOfKid(from, t)) || 0
-        const i = free.findIndex((im) => im.anchor.from.row === n('row') && im.anchor.from.col === n('col') && Math.abs((im.anchor.from.dx ?? 0) * 9525 - n('colOff')) < 9525 && Math.abs((im.anchor.from.dy ?? 0) * 9525 - n('rowOff')) < 9525)
-        if (i >= 0) {
-          const im = free.splice(i, 1)[0]
-          const alt = attr(kid(kid(pic, 'nvPicPr'), 'cNvPr'), 'descr')
-          if (alt && im.alt === undefined) im.alt = alt
-          anchors.push({ kind: 'image', z, xml: text, id: im.id, embed, was: JSON.stringify([im.anchor, im.alt ?? null]) })
-          if (adds(el, parseEl(pictureAnchor({ ...im, name: undefined }, 1, embed)), PICTURE_TRIVIA)) significant = true
-          continue
-        }
+    const xml = part && this.texts.get(part), drawn = src.drawing, p = sheet.props
+    if (!xml || !drawn) return
+    let significant = drawn.shapes.length > 0
+    const images = new Map(drawn.images.map((im) => [im.id, im])), made = new Set<string>()
+    const objects = drawn.objects.map((o): PreservedObject => {
+      if (o.type === 'chart') {
+        const native = src.charts.find((c) => c.id === o.id)?.native, def = p.charts.find((c) => c.id === o.id)
+        if (def && native && !isGeneratedChart(this.texts.get(native.part) ?? '')) { significant = true; return { ...o, chart: chartKey(def) } }
+        if (o.rel) made.add(o.rel)
+        return { ...o, xml: '', rel: undefined }
       }
-      const chart = src.charts.find((c) => c.native.at === at)
-      if (chart) {
-        const partXml = this.texts.get(chart.native.part) ?? ''
-        const def = p.charts.find((c) => c.id === chart.id)
-        if (def && !isGeneratedChart(partXml)) {
-          anchors.push({ kind: 'chart', z, xml: text, id: chart.id, rel: chart.native.rel, was: chartKey(def), anchor: JSON.stringify(def.anchor) })
-          significant = true
-        } else anchors.push({ kind: 'chart', z, xml: '', id: chart.id, rel: '', was: '', anchor: '' })
-        continue
-      }
-      anchors.push({ kind: 'opaque', z, xml: text, label: describe(el) })
-      significant = true
+      const im = images.get(o.id), frame = drawn.frames.find((f) => f.id === o.id)
+      if (im && !significant && (!frame || adds(parseEl(frame.xml.replace('<object/>', () => o.xml)), parseEl(pictureAnchor({ ...im, name: undefined }, 1, 'pic:')), PICTURE_TRIVIA))) significant = true
+      return o
+    })
+    if (!significant) {
+      // Only what our own writer makes: names it gave by itself say nothing.
+      p.images = p.images.map(plainName)
+      p.charts = p.charts.map(plainName)
+      return
     }
-    // Pictures inside groups and alternates belong to an object that is kept whole.
-    if (free.length) p.images = p.images.filter((im) => !free.includes(im))
-    if (!significant) return
-    // File order is back to front for everything; give the model's objects their place in it.
-    const zOf = new Map(anchors.flatMap((a) => (a.kind === 'opaque' ? [] : [[a.id, a.z] as const])))
-    p.images = p.images.map((im) => ({ ...im, z: zOf.get(im.id) ?? im.z }))
-    p.charts = p.charts.map((c) => ({ ...c, z: zOf.get(c.id) ?? c.z }))
-    const bitmaps = new Set(anchors.flatMap((a) => (a.kind === 'image' ? [a.embed] : [])))
-    // The bitmaps of pictures live in the model; do not hold them twice.
-    const others = drels.filter((r) => !bitmaps.has(r.id) || anchors.some((a) => a.kind === 'opaque' && a.xml.includes(`"${r.id}"`)))
-    out.drawing = { root: { ...(root.open.attrs.xmlns ? { xmlns: root.open.attrs.xmlns } : {}), ...prefixed(root.open) }, anchors, rels: this.keepRels(others.filter((r) => !generatedOnly(r, anchors, src))) }
+    // File order is back to front for everything.
+    p.images = p.images.map((im) => ({ ...im, z: images.get(im.id)?.z ?? im.z }))
+    p.charts = p.charts.map((c) => ({ ...c, z: drawn.charts.get(c.id)?.z ?? c.z }))
+    const root = sliceKids(xml).open, texts = objects.map((o) => o.xml).join('\n')
+    // Bitmaps and links the model has are not held twice.
+    const keep = this.rels(part).filter((r) => !made.has(r.id) && (!/^(image|hyperlink)$/.test(relKind(r.type)) || texts.includes(`"${r.id}"`)))
+    out.drawing = { root: { ...(root.attrs.xmlns ? { xmlns: root.attrs.xmlns } : {}), ...prefixed(root) }, objects, frames: drawn.frames, rels: this.keepRels(keep) }
   }
 
   private legacyDrawing(sheet: Sheet, rels: PreservedRel[], legacyId: string | undefined, out: PreservedSheet): void {
@@ -416,10 +392,7 @@ export class Capture {
     const message = error instanceof Error && error.message === STRICT
       ? 'Everything Mythra Ledger has no feature for: the file is in the “Strict Open XML” format, which it can only read'
       : 'Everything Mythra Ledger has no feature for: that part of the file is damaged'
-    wb.preserved = {
-      parts: new Map(), rootRels: [], order: wb.sheets.map((s) => ({ id: s.id, name: s.name })), sheets: new Map(), core: [], app: [], macros: false,
-      lost: [{ kind: 'unreadable', message }], book: { root: {}, rels: [], elements: [], sheetIds: {}, foreign: [], nameAttrs: {}, builtinNames: [] }
-    }
+    wb.preserved = { ...emptyPackage(wb), lost: [{ kind: 'unreadable', message }] }
     wb.structuralLog = []
   }
 }
@@ -431,6 +404,7 @@ const DATA_TYPES: PreservedLoss = { kind: 'data-types', message: 'Linked data ty
 const MODEL_RULES = new Set(['cellIs', 'expression', 'beginsWith', 'endsWith', 'notContainsText', 'containsText', 'top10', 'aboveAverage', 'duplicateValues', 'uniqueValues', 'containsBlanks', 'notContainsBlanks', 'colorScale', 'dataBar', 'iconSet'])
 const RULE_TRIVIA = new Set(['dxfId', 'priority', 'uid'])
 const PICTURE_TRIVIA = new Set(['id', 'name', 'x', 'y', 'cx', 'cy', 'embed', 'cstate', 'descr', 'uid'])
+const plainName = <T extends ObjectProps>(o: T): T => { if (o.name === undefined || !/^(Picture|Chart) \d+$/.test(o.name)) return o; const { name: _n, ...rest } = o; return rest as T }
 /** Picture formats the grid shows and our writer puts into the file. */
 export const SHOWN_IMAGE = /^data:image\/(png|jpeg|jpg|gif|bmp);base64,/
 
@@ -452,41 +426,13 @@ const richDxf = (xml: string | undefined): boolean => !!xml && /<(gradientFill|e
 const kidsOfProps = (xml: string | undefined, want: (tag: string) => boolean): string[] =>
   xml ? sliceKids(xml).kids.filter((k) => want(k.tag) && !/^<[^>]*(?:\/>|><\/[^>]*>)$/.test(k.xml)).map((k) => k.xml) : []
 
-/** Relationships of charts our own writer made: they are written afresh. */
-function generatedOnly(r: PreservedRel, anchors: PreservedAnchor[], src: SheetSource): boolean {
-  const c = src.charts.find((x) => x.native.rel === r.id)
-  return !!c && anchors.some((a) => a.kind === 'chart' && a.id === c.id && !a.xml)
-}
-
 /**
  * What "the user has not changed this chart" compares: the definition without place and identity.
  * The text also is what `was` keeps, so everything the part itself says is in it.
  */
-export function chartKey(def: { id: string; anchor: unknown; z?: number; alt?: string; altTitle?: string; pivot?: { id: string } }): string {
-  const { id: _id, anchor: _anchor, z: _z, alt: _alt, altTitle: _title, ...rest } = def
+export function chartKey(def: ObjectProps & { id: string; anchor: unknown; pivot?: { id: string } }): string {
+  const { id: _id, anchor: _anchor, z: _z, name: _name, alt: _alt, altTitle: _title, hidden: _hidden, locked: _locked, noPrint: _print, link: _link, macro: _macro, group: _group, inGroup: _box, ...rest } = def
   // PivotTables get their id after the charts were read.
   return JSON.stringify(rest.pivot ? { ...rest, pivot: { ...rest.pivot, id: '' } } : rest)
 }
 
-
-/** A drawing object in plain words. */
-function describe(el: El): string {
-  const names = new Set<string>()
-  let uri = ''
-  let textBox = false
-  walk(el, (e) => {
-    names.add(local(e.name))
-    if (local(e.name) === 'graphicData') uri = attr(e, 'uri') ?? uri
-    if (local(e.name) === 'cNvSpPr' && attr(e, 'txBox') === '1') textBox = true
-  })
-  if (uri.includes('timeslicer')) return 'timeline'
-  if (uri.includes('slicer')) return 'slicer'
-  if (uri.includes('chartex') || uri.endsWith('/chart')) return 'chart'
-  if (uri.includes('diagram')) return 'SmartArt graphic'
-  if (names.has('compatExt')) return 'form control'
-  if (names.has('contentPart')) return 'ink drawing'
-  if (names.has('grpSp')) return 'group of shapes'
-  if (names.has('pic')) return 'picture'
-  if (textBox) return 'text box'
-  return 'shape'
-}

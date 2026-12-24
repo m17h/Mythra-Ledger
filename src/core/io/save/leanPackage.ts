@@ -41,6 +41,7 @@ import { HEAD, MAIN, richTexts, StyleSheetWriter } from './styleXml'
 import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
 import type { PreservedLoss } from '../preserve/types'
 import type { OutPart } from '../preserve/parts'
+import { plainDrawing } from '../shapes/plain'
 import type { FileFormat, SheetKeeper } from '../preserve/save'
 import { findTable } from '../../model/tables'
 import { sliceKids } from '../preserve/xml'
@@ -243,7 +244,7 @@ function base64Bytes(b64: string): Uint8Array {
 
 export function pictureAnchor(image: SheetProps['images'][number], n: number, relId: string): string {
   const pt = (a: typeof image.anchor.from, tag: string) => `<xdr:${tag}><xdr:col>${a.col}</xdr:col><xdr:colOff>${Math.round((a.dx ?? 0) * 9525)}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${Math.round((a.dy ?? 0) * 9525)}</xdr:rowOff></xdr:${tag}>`
-  return `<xdr:twoCellAnchor editAs="oneCell">${pt(image.anchor.from, 'from')}${pt(image.anchor.to, 'to')}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${escapeXml(image.name ?? `Picture ${n}`)}"${image.alt ? ` descr="${escapeXml(image.alt)}"` : ''}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="${relId}" cstate="print"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`
+  return `<xdr:twoCellAnchor${image.anchor.ext ? ' editAs="oneCell"' : ''}>${pt(image.anchor.from, 'from')}${pt(image.anchor.to, 'to')}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${escapeXml(image.name ?? `Picture ${n}`)}"${image.alt ? ` descr="${escapeXml(image.alt)}"` : ''}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="${relId}" cstate="print"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`
 }
 
 const relsXml = (rels: { id: string; type: string; target: string; external?: boolean }[]) =>
@@ -284,8 +285,9 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   // (-1 is format 0) until the merge has re-pointed the file's.
   const ownDxf = (s: CellStyle | string) => -1 - dxf(s)
   const settleDxfs = (xml: string) => xml.replace(/\bdxfId="-(\d+)"/g, (_m, i: string) => `dxfId="${Number(i) - 1}"`)
-  // Loaded only for files that brought something along: plain workbooks never pay for it.
-  const keep = wb.preserved ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
+  // Loaded only for files that brought something along and for drawings with more than charts and
+  // pictures: plain workbooks never pay for it.
+  const keep = wb.preserved || !wb.sheets.every(s => plainDrawing(s.props)) ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
   const pivots = wb.sheets.some(s => s.props.pivots?.length) ? await (await import('../pivot/save')).PivotBook.create(wb, { format: code => styleWriter.numFmt(code), keep, losses: opts.losses }) : null
   const meta: SidecarMetadata = { props: sidecarProps(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
@@ -300,7 +302,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const titles = wb.sheets.map((s, i) => printTitlesName(s, i)).join('')
   const builtins = printAreaNames(titles, wb.sheets.map(s => ({ name: s.name, print: s.props.print })))
   /** Store a picture's bitmap; returns the relationship target. */
-  const writeMedia = (im: ImageDef): string => {
+  const writeMedia = (im: Pick<ImageDef, 'src'>): string => {
     const ext = IMAGE_SRC.exec(im.src)![1].replace('jpg', 'jpeg')
     const media = `image${++counters.media}.${ext}`
     zip.file(`xl/media/${media}`, base64Bytes(im.src.slice(im.src.indexOf(',') + 1)))
@@ -360,9 +362,9 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     const withNative = (byId: Map<string, { nativeName: string; nativeHash: string }>) => p.charts.map(c => ({ ...cloneJson(c), nativeName: byId.get(c.id)?.nativeName, nativeHash: byId.get(c.id)?.nativeHash }))
     if (kept) {
       // One drawing for everything, in stacking order.
-      if (kept.hasDrawing || pictures.length || p.charts.length) {
+      if (kept.hasDrawing || pictures.length || p.charts.length || p.shapes?.length) {
         const dn = ++chartCounter.drawing
-        const drawn = await kept.drawing(`xl/drawings/drawing${dn}.xml`, { writable: im => IMAGE_SRC.test(im.src), write: writeMedia, anchor: pictureAnchor }, () => ++chartCounter.chart)
+        const drawn = await kept.drawing(`xl/drawings/drawing${dn}.xml`, { writable: src => IMAGE_SRC.test(src), write: writeMedia }, () => ++chartCounter.chart)
         if (drawn) {
           chartsMeta = withNative(drawn)
           rels.push({ id: 'rIdCellarPictures', type: `${REL}/drawing`, target: `../drawings/drawing${dn}.xml` })

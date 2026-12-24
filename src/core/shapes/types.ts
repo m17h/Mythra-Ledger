@@ -120,6 +120,8 @@ export interface ShapeText {
   /** Size of the shrunk text, 0..1. */
   scale?: number
   turn?: 'right' | 'left' | 'stacked'
+  /** What does not fit is cut off (new shapes); otherwise it hangs out. */
+  clip?: boolean
 }
 
 export type ControlType = 'checkBox' | 'optionButton' | 'groupBox' | 'listBox' | 'comboBox' | 'scrollBar' | 'spinner' | 'label' | 'button'
