@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { auditRegistry, filterColumns, sortKeys } from './auditSchemas'
 import { borderSchema, color, edge, fillSchema, fontSchema, formatRegistry } from './formatSchemas'
 import { chartRegistry } from './chartSchemas'
+import { objectRegistry } from './objectSchemas'
 import { pivotRegistry } from './pivotSchemas'
 import { expandTables, tableRegistry } from './tableSchemas'
 import { whatifRegistry } from './whatifSchemas'
@@ -48,7 +49,7 @@ const registry = {
   ...auditRegistry,
   ...whatifRegistry,
   ...formatRegistry(styleSchema),
-  comment: { description: 'Set/remove a comment on range top-left (omit text to remove).', schema: z.object({ sheet, range, text: z.string().optional(), author: z.string().optional() }) },
+  ...objectRegistry,
   hyperlink: { description: 'Set/remove hyperlink on range top-left. target is https/mailto URL or #Sheet!A1; omit to remove.', schema: z.object({ sheet, range, target: z.string().optional(), tooltip: z.string().optional() }) },
   evaluate_formula: { description: 'Evaluate a scratch formula without writing any cell. at defaults to active cell.', schema: z.object({ sheet, formula: z.string(), at: z.string().optional() }) },
   recalculate: { description: 'Recalculate workbook formulas (full rebuild optional).', schema: z.object({ full: z.boolean().default(true) }) },

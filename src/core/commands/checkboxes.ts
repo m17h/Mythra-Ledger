@@ -63,6 +63,13 @@ export function toggleCheckboxes(wb: Workbook, sheetId: string, ranges: RangeAdd
   wb.transact(opts?.label ?? (to ? 'Check' : 'Uncheck'), () => { for (const b of all) if (b.cell.value !== to) put(wb, sheetId, b, to) }, origin(opts))
 }
 
+/** Tick or untick the checkboxes of `ranges`; how many changed. */
+export function setCheckboxes(wb: Workbook, sheetId: string, ranges: RangeAddress[], value: boolean, opts?: CmdOpts): number {
+  const todo = boxes(wb, wb.getSheet(sheetId)!, ranges).filter((b) => b.cell.value !== value)
+  if (todo.length) wb.transact(opts?.label ?? (value ? 'Check' : 'Uncheck'), () => { for (const b of todo) put(wb, sheetId, b, value) }, origin(opts))
+  return todo.length
+}
+
 /**
  * The Delete key: clears contents. Ticked checkboxes are only unticked; where none is ticked they
  * go, with their format, as in Excel.
