@@ -13,7 +13,7 @@ import { MAX_COLS as MAX_COLS_, MAX_ROWS as MAX_ROWS_ } from '../model/address'
 import type { EngineHost } from './evaluator'
 import { scalarBinary as scalarBinary_ } from './evaluator'
 import type { Node } from './parser'
-import { ERR as ERR_, isErr as isErr_, toNumber as toNumber_, type Scalar } from './values'
+import { ERR as ERR_, errorOf, isErr as isErr_, toNumber as toNumber_, type Scalar } from './values'
 import type { CellValue } from '../model/types'
 
 // Hot imports rebound to module-local bindings: under vitest's SSR transform every imported
@@ -210,7 +210,7 @@ function compile(node: Node, at: { i: number }): K {
             for (let c = c1; c <= c2; c++) {
               const v = e.host.readCell(e.sheetId, r, c)
               if (typeof v === 'number') add(v)
-              else if (isErr(v)) return v
+              else if (typeof v === 'object' && v) return errorOf(v)
             }
           }
         }
@@ -578,9 +578,9 @@ function vcompile(node: Node, at: { i: number }): VKernel {
                 const t = s + y
                 comp = t - s - y
                 s = t
-              } else if (kd === 2 && isErr(c.others[x])) {
+              } else if (kd === 2 && errorOf(c.others[x])) {
                 // SUM's result is its range's first error (row-major)
-                if (e.err === null) e.err = c.others[x]
+                if (e.err === null) e.err = errorOf(c.others[x])
                 return 0
               }
             }

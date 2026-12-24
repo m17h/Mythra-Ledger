@@ -22,7 +22,7 @@ import { typedFormula } from './links'
 import { showLinks, type WorkbookLink } from '../links'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
-import type { BorderEdge, Cell, CellData, CellStyle, CellValue, Comment, ConditionalFormat, DataValidation, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
+import { pictureText, type BorderEdge, type Cell, type CellData, type CellStyle, type CellValue, type Comment, type ConditionalFormat, type DataValidation, type Hyperlink, type SheetProps, type StructuralChange, type TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
 import { assertBandAllowed, assertPermitted, assertStructure, assertUnlocked, assertUnprotected, isFormulaHidden, permits, protectionOf } from '../model/protection'
@@ -80,6 +80,7 @@ export * from './quickAnalysis'
 export * from './whatifForms'
 export * from './protection'
 export * from './links'
+export * from './online'
 export * from './queries'
 
 export interface CmdOpts {
@@ -1438,7 +1439,7 @@ export function editText(cell: Cell | undefined, numberFormat?: string, links?: 
   const v = cell.value
   if (v === null) return ''
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-  if (typeof v === 'object') return v.code
+  if (typeof v === 'object') return v.picture ? pictureText(v.picture) : v.code
   if (typeof v === 'string') {
     const looksParsed = parseInput(v)
     return looksParsed.value !== v || looksParsed.formula !== undefined ? "'" + v : v

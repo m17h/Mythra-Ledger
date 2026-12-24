@@ -9,6 +9,7 @@ import { DEFAULT_THEME, resolveColor, resolveStyle, type WorkbookTheme } from '.
 import type { StructuralLogEntry } from './structuralLog'
 import type { PreservedPackage } from '../io/preserve/types'
 import { linkBytes, type WorkbookLink } from '../links/model'
+import { Online } from '../online'
 import type {
   Cell,
   CellData,
@@ -191,6 +192,8 @@ export class Workbook {
   links: readonly WorkbookLink[] = []
   /** Folder of the file, once there is one: what relative paths typed in formulas are relative to. */
   folder?: string
+  /** What the web answered to WEBSERVICE and IMAGE, and the pictures in cells. */
+  online = new Online()
   props: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11, scheme: 'minor' } }
   engine: WorkbookEngine | null = null
   /**

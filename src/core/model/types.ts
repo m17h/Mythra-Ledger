@@ -29,6 +29,23 @@ export interface ErrorValue {
   type: 'error'
   code: ErrorCode
   message?: string
+  /**
+   * The cell holds a picture (IMAGE). In a file such a cell is the error #VALUE! with a rich value
+   * beside it, and anything that calculates with it gets that error: so it is one here, but for
+   * what knows about pictures (`pictureOf`).
+   */
+  picture?: CellPicture
+}
+
+/** How IMAGE fits a picture into its cell: 0 whole picture, 1 fill the cell, 2 its own size, 3 the given size. */
+export interface CellPicture {
+  /** Its address; the bytes are in `Workbook.online.pictures`. */
+  src: string
+  alt?: string
+  sizing: 0 | 1 | 2 | 3
+  /** In pixels, for sizing 3 (one of them may be missing). */
+  height?: number
+  width?: number
 }
 
 /**
@@ -40,6 +57,21 @@ export type CellValue = number | string | boolean | null | ErrorValue
 export function isError(v: unknown): v is ErrorValue {
   return typeof v === 'object' && v !== null && (v as ErrorValue).type === 'error'
 }
+
+export const pictureOf = (v: unknown): CellPicture | undefined => (isError(v) ? v.picture : undefined)
+
+export const pictureValue = (picture: CellPicture): ErrorValue => ({ type: 'error', code: '#VALUE!', picture })
+
+/** What stands for a picture where only text can: its alternative text, as in Excel's CSV files. */
+export const pictureText = (p: CellPicture): string => p.alt || 'Picture'
+
+/** An error or picture as one string (tiles, blocks of a save), and back. */
+export const errorText = (v: ErrorValue): string => (v.picture ? `${v.code}\u0001${JSON.stringify(v.picture)}` : v.code)
+export function errorFromText(text: string): ErrorValue {
+  const at = text.indexOf('\u0001')
+  return at < 0 ? { type: 'error', code: text as ErrorCode } : { type: 'error', code: text.slice(0, at) as ErrorCode, picture: JSON.parse(text.slice(at + 1)) as CellPicture }
+}
+export const sameError = (a: ErrorValue, b: ErrorValue): boolean => a.code === b.code && (a.picture === b.picture || (!!a.picture && !!b.picture && errorText(a) === errorText(b)))
 
 export function makeError(code: ErrorCode, message?: string): ErrorValue {
   return message ? { type: 'error', code, message } : { type: 'error', code }

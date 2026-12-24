@@ -13,6 +13,7 @@ import {
   MISSING,
   RefValue,
   compareText,
+  errorOf,
   lookupEquals,
   numEq,
   parseNumber,
@@ -132,14 +133,14 @@ export function collectNumbers(args: Value[], ctx: Ctx, opts: CollectOpts = {}):
           out.push(0)
           return
         }
-        if (isErr(v)) {
+        if (errorOf(v)) {
           if (opts.ignoreErrors) return
-          throw v
+          throw errorOf(v)
         }
         if (typeof v === 'number') out.push(v)
         else if (typeof v === 'boolean') out.push(v ? 1 : 0)
         else {
-          const n = parseNumber(v)
+          const n = parseNumber(v as string)
           if (n === null) throw ERR.VALUE
           out.push(n)
         }
@@ -151,8 +152,8 @@ export function collectNumbers(args: Value[], ctx: Ctx, opts: CollectOpts = {}):
 
 function pushRefValue(v: Scalar, out: number[], opts: CollectOpts): void {
   if (typeof v === 'number') out.push(v)
-  else if (isErr(v)) {
-    if (!opts.ignoreErrors) throw v
+  else if (errorOf(v)) {
+    if (!opts.ignoreErrors) throw errorOf(v)
   } else if (opts.aMode) {
     if (typeof v === 'boolean') out.push(v ? 1 : 0)
     else if (typeof v === 'string') out.push(0)

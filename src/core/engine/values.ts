@@ -8,7 +8,7 @@
  *
  * Coercion and comparison follow Excel's rules (en-US).
  */
-import type { CellValue, ErrorCode, ErrorValue } from '../model/types'
+import { errorText, isError, type CellValue, type ErrorCode, type ErrorValue } from '../model/types'
 import { parseInput } from '../commands/input'
 import type { Node } from './parser'
 
@@ -48,9 +48,15 @@ export function errorFromCode(code: string): ErrorValue | undefined {
 
 export const ERROR_CODES = Object.keys(ERR_BY_CODE)
 
+/** An error. A picture in a cell is none (as for ISERROR), though calculating with it gives #VALUE!. */
 export function isErr(v: unknown): v is ErrorValue {
-  return typeof v === 'object' && v !== null && (v as ErrorValue).type === 'error'
+  return typeof v === 'object' && v !== null && (v as ErrorValue).type === 'error' && (v as ErrorValue).picture === undefined
 }
+
+/** What an error or a picture gives in a calculation. */
+const fault = (v: Scalar): ErrorValue => (isErr(v) ? v : ERR.VALUE)
+/** The error a value brings into a sum: its own, or #VALUE! for a picture; null for any other value. */
+export const errorOf = (v: unknown): ErrorValue | null => (isError(v) ? fault(v) : null)
 
 // ---------------------------------------------------------------------------
 // Composite values
@@ -238,7 +244,7 @@ export function toNumber(v: Scalar): number | ErrorValue {
       return n === null ? ERR.VALUE : n
     }
     default:
-      return v === null ? 0 : (v as ErrorValue)
+      return v === null ? 0 : fault(v)
   }
 }
 
@@ -251,7 +257,7 @@ export function toText(v: Scalar): string | ErrorValue {
     case 'boolean':
       return v ? 'TRUE' : 'FALSE'
     default:
-      return v === null ? '' : (v as ErrorValue)
+      return v === null ? '' : fault(v)
   }
 }
 
@@ -268,7 +274,7 @@ export function toBool(v: Scalar): boolean | ErrorValue {
       return ERR.VALUE
     }
     default:
-      return v === null ? false : (v as ErrorValue)
+      return v === null ? false : fault(v)
   }
 }
 
@@ -332,7 +338,7 @@ export function lookupEquals(a: Scalar, b: Scalar): boolean {
   if (typeof a === 'number' && typeof b === 'number') return numEq(a, b)
   if (typeof a === 'string' && typeof b === 'string') return a.length === b.length ? a.toLowerCase() === b.toLowerCase() : false
   if (typeof a === 'boolean' && typeof b === 'boolean') return a === b
-  if (isErr(a) && isErr(b)) return a.code === b.code
+  if (isError(a) && isError(b)) return errorText(a) === errorText(b)
   return false
 }
 
@@ -395,6 +401,6 @@ export function lookupKey(v: Scalar): string | null {
     case 'boolean':
       return v ? 'b1' : 'b0'
     default:
-      return v === null ? null : 'e' + (v as ErrorValue).code
+      return v === null ? null : 'e' + errorText(v as ErrorValue)
   }
 }

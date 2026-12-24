@@ -43,6 +43,7 @@ export function standIn(wb: Workbook, host: Set<string>): Workbook {
   s.names = structuredClone(wb.names)
   s.links = wb.links // replaced, never edited
   s.folder = wb.folder
+  s.online = wb.online
   s.preserved = wb.preserved // never edited
   s.structuralLog = wb.structuralLog && [...wb.structuralLog]
   for (const sheet of wb.sheets) {
