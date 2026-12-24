@@ -11,6 +11,8 @@
 # A result that spills is a list of rows; an error is {"e":"#N/A"}; a formula Excel refuses gives {"bad":true}.
 #   save  C:\folder\file.xlsx                saves what is there so far (.xlsx, .xlsb, .xls or .ods by its extension)
 #   keep                                     from here on the cells of old/new/cse lines keep their formulas
+#   read  C:\folder\file.xlsx                opens a file, calculates everything anew, and gives one line per formula:
+#                                            {"at": "Sheet!C2", "f2", "f", "v", "kind": "" | "array" | "dynamic"}
 # The cell is emptied again after each question (unless "keep").
 param([Parameter(Mandatory = $true)][string]$Ask, [Parameter(Mandatory = $true)][string]$Answers)
 $ErrorActionPreference = 'Stop'
@@ -73,6 +75,18 @@ try {
       'table' { $c = Cell $x[1]; $o = $c.Worksheet.ListObjects.Add(1, $c, [Type]::Missing, 1); $o.Name = $x[2] }
       'keep' { $keep = $true }
       'save' { Remove-Item $x[1] -Force -ErrorAction SilentlyContinue; $wb.SaveAs($x[1], $(switch ([IO.Path]::GetExtension($x[1])) { '.xls' { 56 } '.xlsb' { 50 } '.ods' { 60 } default { 51 } })) }
+      'read' {
+        $file = $xl.Workbooks.Open($x[1], 0, $true)
+        $xl.CalculateFullRebuild()
+        foreach ($s in $file.Worksheets) {
+          $all = $null; try { $all = $s.UsedRange.SpecialCells(-4123) } catch { }
+          if ($all) { foreach ($c in $all.Cells) {
+            $kind = if ($c.HasSpill -and $c.SpillParent.Address() -eq $c.Address()) { 'dynamic' } elseif ($c.HasArray) { 'array' } else { '' }
+            $out.WriteLine('{"at":' + [J]::S($s.Name + '!' + $c.Address($false, $false)) + ',"f2":' + [J]::S($c.Formula2) + ',"f":' + [J]::S($c.Formula) + ',"v":' + [J]::V($c.Value2) + ',"kind":"' + $kind + '"}'); $count++
+          } }
+        }
+        $file.Close($false)
+      }
       default {
         $c = Cell $x[1]
         try {

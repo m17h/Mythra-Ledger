@@ -138,8 +138,6 @@ export class Cooperative {
 const INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g
 const text = (s: string) => escapeXml(s.replace(INVALID_XML, ''))
 
-const DYNAMIC_FN = /(?:^|[^A-Z0-9_.])(?:_xlfn\.)?(?:_xlws\.)?(SEQUENCE|FILTER|UNIQUE|SORT|SORTBY|RANDARRAY|TAKE|DROP|TOCOL|TOROW|HSTACK|VSTACK|CHOOSECOLS|CHOOSEROWS|WRAPCOLS|WRAPROWS|EXPAND)\s*\(/i
-
 export interface NativeRow {
   /** Attribute text of ExcelJS's <row> (height, hidden, outline, style), without r/spans. */
   attrs: string
@@ -154,8 +152,9 @@ export interface SheetDataOptions {
   nativeRows: Map<number, NativeRow>
   /** Model formula -> file formula (prefixes _xlfn. etc.). */
   formulaToFile: (formula: string) => string
-  /** Addresses that were dynamic-array formulas in the source file (cm attribute). */
-  dynamic?: Iterable<string>
+  /** Which formulas are dynamic arrays, and their text without implied "@" (io/fileFormulas.ts). */
+  write: (formula: string) => { text: string; dynamic: boolean }
+  /** Known spill ranges by anchor (A1); those of the snapshot's spill cells go before. */
   dynamicRanges?: Record<string, string>
   co?: Cooperative
 }
@@ -193,16 +192,12 @@ export async function writeSheetData(snap: CellSnapshot, opts: SheetDataOptions)
     bytes += u.length
     buf = ''
   }
-  // Pass 1: dynamic arrays (anchors and their spill extents).
-  const dynamic = new Set<string>(opts.dynamic ?? [])
+  // Pass 1: how far results spill.
+  const dynamic = new Set<string>()
   const ranges: Record<string, string> = { ...(opts.dynamicRanges ?? {}) }
   const n = snap.keys.length
   for (let j = 0; j < n; j++) {
     const c = snap.cells[j]
-    if (c.formula && !c.arrayRange && DYNAMIC_FN.test(c.formula)) {
-      const r = Math.floor(snap.keys[j] / MAX_COLS)
-      dynamic.add(formatAddress({ row: r, col: snap.keys[j] - r * MAX_COLS }))
-    }
     if (c.spillParent) {
       const r = Math.floor(snap.keys[j] / MAX_COLS)
       const col = snap.keys[j] - r * MAX_COLS
@@ -259,10 +254,11 @@ export async function writeSheetData(snap: CellSnapshot, opts: SheetDataOptions)
           buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}>${table}${v === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(v)) : v}</v>`}</c>`
           continue
         }
-        const dyn = !c.arrayRange && dynamic.has(ref)
+        const w = c.arrayRange ? { text: c.formula, dynamic: false } : opts.write(c.formula)
+        const dyn = !c.arrayRange && (w.dynamic || dynamic.has(ref))
         if (dyn) hasDynamic = true
-        const f = text(opts.formulaToFile(c.formula))
-        const fTag = c.arrayRange ? `<f t="array" ref="${formatRange(c.arrayRange)}">` : dyn ? `<f t="array" ref="${escapeXml(ranges[ref] ?? ref)}" aca="1">` : '<f>'
+        const f = text(opts.formulaToFile(w.text))
+        const fTag = c.arrayRange ? `<f t="array" ref="${formatRange(c.arrayRange)}">` : dyn ? `<f t="array" ref="${escapeXml(ranges[ref] ?? ref)}">` : '<f>'
         buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${dyn ? ' cm="1"' : ''}>${fTag}${f}</f>${v === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(v)) : v}</v>`}</c>`
       } else {
         const { t, v } = valueXml(c.value, false)

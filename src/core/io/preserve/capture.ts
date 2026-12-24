@@ -17,6 +17,7 @@ import { cfBlockXml, mergedElements, pictureAnchor } from '../save/leanPackage'
 import { tableXml } from '../tableXml'
 import { isGeneratedChart, type NativeChart } from '../chartsXml'
 import { CLAIMED, MERGED_SHEET_ELEMENTS, relKind } from './claims'
+import type { FileFormulas } from '../fileFormulas'
 import type { StyleSource } from './styles'
 import type { PreservedAnchor, PreservedForeignSheet, PreservedLoss, PreservedPackage, PreservedRel, PreservedSheet } from './types'
 import { attr, elementEnd, elementsOf, kid, kidsNamed, local, parseEl, serialize, sliceKids, walk, type El, type Slices } from './xml'
@@ -68,7 +69,7 @@ export class Capture {
   /** Something besides the always-present trimmings (window position, app properties) was found. */
   private significant = false
 
-  private constructor(private bytes: Uint8Array, private workbook: Slices, readonly styles: StyleSource, sheets: { name: string; path?: string }[]) {
+  private constructor(private bytes: Uint8Array, private workbook: Slices, readonly styles: StyleSource, sheets: { name: string; path?: string }[], private writeFormula: FileFormulas['write']) {
     this.entries = readCentralDirectory(bytes)
     this.sheetPaths = new Map(sheets.filter((s) => s.path).map((s) => [s.name, s.path!]))
     this.out = {
@@ -78,9 +79,9 @@ export class Capture {
   }
 
   /** Read everything needed up front, so that the calls below are synchronous. */
-  static async open(bytes: Uint8Array, source: { workbook: string; sheets: { name: string; path?: string }[] }, styles: StyleSource): Promise<Capture> {
+  static async open(bytes: Uint8Array, source: { workbook: string; sheets: { name: string; path?: string }[] }, styles: StyleSource, formulas: FileFormulas): Promise<Capture> {
     if (source.workbook.includes('purl.oclc.org/ooxml')) throw new Error(STRICT)
-    const c = new Capture(bytes, sliceKids(unprefixMain(source.workbook)), styles, source.sheets)
+    const c = new Capture(bytes, sliceKids(unprefixMain(source.workbook)), styles, source.sheets, formulas.write)
     const types = await c.text('[Content_Types].xml')
     for (const t of types ? elementsOf(parseEl(types)) : []) {
       if (local(t.name) === 'Default') c.defaults.set((attr(t, 'Extension') ?? '').toLowerCase(), attr(t, 'ContentType') ?? '')
@@ -217,7 +218,7 @@ export class Capture {
       const raw = parseEl(unprefixMain(xml)), name = attr(raw, 'displayName') ?? attr(raw, 'name')
       const t: TableDef | undefined = sheet.props.tables.find((x) => x.name === name)
       if (!t) continue
-      const was = tableXml(t, Number(attr(raw, 'id')) || 1, () => 0)
+      const was = tableXml(t, Number(attr(raw, 'id')) || 1, () => 0, this.writeFormula)
       if (adds(raw, parseEl(was), new Set(['uid', 'name', 'displayName'])) || this.rels(r.part).length) significant = true
       out.tables.push({ id: t.id, xml: serialize(raw), was, rels: this.keepRels(this.rels(r.part)) })
     }

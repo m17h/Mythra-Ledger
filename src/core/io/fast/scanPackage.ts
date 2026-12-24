@@ -7,6 +7,7 @@ import { inflateChunks, inflateText, readCentralDirectory, relsPathOf, resolveTa
 import { findTag, parseSharedStrings, tagAttributes } from './xmlText'
 import { richSharedStrings } from '../preserve/richSst'
 import type { FileTable } from '../../model/dataTable'
+import { dynamicByDefault, fileFormulas } from '../fileFormulas'
 import { SheetScanner, type RowAttrs, type ScanCounters, type Slab } from './sheetScanner'
 
 export interface SheetEntry {
@@ -97,6 +98,9 @@ export async function scanPackage(bytes: Uint8Array, emit: Emit, signal?: { abor
   const activeTab = visible(requested) ? requested : Math.max(0, sheets.findIndex((_, i) => visible(i)))
   const sstRich = richSharedStrings(sstXml)
   emit({ type: 'package', workbookXml, workbookRels, sheets, activeTab, date1904: pr?.date1904 === '1' || pr?.date1904 === 'true', stylesXml, themeXml, sst, ...(sstRich.size ? { sstRich } : {}) })
+  let asTheyAre = false
+  for (const s of sheets) if (s.state === 'veryHidden' && s.path && !asTheyAre) asTheyAre = dynamicByDefault(await inflateText(bytes, entry(s.path)))
+  const formulas = fileFormulas(workbookXml, asTheyAre)
   // Active sheet first (first screen), then the rest in workbook order.
   const order = sheets.map((_, i) => i)
   if (activeTab > 0) { order.splice(activeTab, 1); order.unshift(activeTab) }
@@ -105,7 +109,7 @@ export async function scanPackage(bytes: Uint8Array, emit: Emit, signal?: { abor
     const s = sheets[index]
     if (!s.path && s.rId && rels.has(s.rId)) continue
     const e = s.path ? entry(s.path) : undefined
-    const scanner = new SheetScanner({ sheet: index, onSlab: slab => emit({ type: 'slab', slab }, slabTransfer(slab)) })
+    const scanner = new SheetScanner({ sheet: index, formula: formulas.read(index), onSlab: slab => emit({ type: 'slab', slab }, slabTransfer(slab)) })
     if (e) {
       checked.add(e.name)
       const dec = new TextDecoder()

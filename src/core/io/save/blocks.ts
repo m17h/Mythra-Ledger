@@ -17,12 +17,19 @@ import { encodeXString } from '../strings'
 import { tableToFile } from '../../model/dataTable'
 import type { LongStringCell } from '../longStrings'
 import type { NativeRow } from '../sheetWriter'
+import type { FileFormula } from '../fileFormulas'
 
 export const BLOCK_ROWS = 4096
 export const blockOf = (row: number) => Math.floor(row / BLOCK_ROWS)
 
 export const V_NULL = 0, V_NUM = 1, V_STR = 2, V_BOOL = 3, V_ERR = 4, V_NONFINITE = 5
-export const B_FORMULA = 1, B_ARRAY = 2
+/** B_DYNAMIC: the formula has to be a dynamic array in files (io/fileFormulas.ts). */
+export const B_FORMULA = 1, B_ARRAY = 2, B_DYNAMIC = 4
+/** Model formula of a cell -> what files say for it. */
+export type WriteFormula = (formula: string) => FileFormula
+const AS_IS: WriteFormula = text => ({ text, dynamic: false })
+/** Whether a block has formulas that are dynamic arrays. */
+export const hasDynamicFormula = (b: EncodedBlock): boolean => b.flags.some(f => (f & B_DYNAMIC) !== 0)
 
 export interface EncodedBlock {
   /** Stable identity of this exact content (changes whenever the block is re-encoded). */
@@ -54,7 +61,7 @@ export const blockBuffers = (b: EncodedBlock): ArrayBuffer[] => [b.rows, b.cols,
  * Encode cells (already sorted row-major, all inside `block`). `styleAt` resolves the effective
  * style like the classic writer: the cell's own, else row style, else column style.
  */
-export function encodeBlock(key: string, block: number, keys: ArrayLike<number>, cells: ArrayLike<Cell>, styleAt: (row: number, col: number, cell: Cell) => number): EncodedBlock {
+export function encodeBlock(key: string, block: number, keys: ArrayLike<number>, cells: ArrayLike<Cell>, styleAt: (row: number, col: number, cell: Cell) => number, write: WriteFormula = AS_IS): EncodedBlock {
   const n = keys.length
   const rows = new Int32Array(n), cols = new Int32Array(n), vkind = new Uint8Array(n), num = new Float64Array(n)
   const style = new Int32Array(n), flags = new Uint8Array(n), str = new Int32Array(n).fill(-1), fml = new Int32Array(n).fill(-1), arr = new Int32Array(n).fill(-1)
@@ -73,7 +80,11 @@ export function encodeBlock(key: string, block: number, keys: ArrayLike<number>,
     else if (isError(v)) { vkind[i] = V_ERR; str[i] = add(v.code) }
     else { vkind[i] = V_STR; str[i] = add(String(v)) }
     let f = 0
-    if (c.formula !== undefined) { f |= B_FORMULA; fml[i] = add(c.formula) }
+    if (c.formula !== undefined) {
+      f |= B_FORMULA
+      if (c.arrayRange) fml[i] = add(c.formula)
+      else { const w = write(c.formula); fml[i] = add(w.text); if (w.dynamic) f |= B_DYNAMIC }
+    }
     if (c.arrayRange) { f |= B_ARRAY; arr[i] = add(formatRange(c.arrayRange)) }
     flags[i] = f
   }
@@ -99,7 +110,7 @@ const SNAP_NUM = 2, SNAP_STR = 3, SNAP_TRUE = 4, SNAP_FALSE = 5, SNAP_ERR = 7
  * Encode straight from the columnar store's typed block snapshot (no Cell objects). Same output
  * as encodeBlock over the same cells.
  */
-export function encodeSnapshot(key: string, block: number, snap: StoreBlockSnapshot, styleAt: (row: number, col: number, own: number) => number): EncodedBlock {
+export function encodeSnapshot(key: string, block: number, snap: StoreBlockSnapshot, styleAt: (row: number, col: number, own: number) => number, write: WriteFormula = AS_IS): EncodedBlock {
   const n = snap.keys.length
   const base = block * BLOCK_ROWS
   const rows = new Int32Array(n), cols = new Int32Array(n), vkind = new Uint8Array(n), num = new Float64Array(n)
@@ -119,9 +130,12 @@ export function encodeSnapshot(key: string, block: number, snap: StoreBlockSnaps
     else if (t === SNAP_ERR) { vkind[i] = V_ERR; str[i] = add(snap.strings[v]) }
     else vkind[i] = V_NULL
     let f = 0
-    const formula = snap.formulas[i]
-    if (formula !== undefined) { f |= B_FORMULA; fml[i] = add(formula) }
-    const range = snap.arrays.get(i)
+    const formula = snap.formulas[i], range = snap.arrays.get(i)
+    if (formula !== undefined) {
+      f |= B_FORMULA
+      if (range) fml[i] = add(formula)
+      else { const w = write(formula); fml[i] = add(w.text); if (w.dynamic) f |= B_DYNAMIC }
+    }
     if (range) { f |= B_ARRAY; arr[i] = add(formatRange(range)) }
     flags[i] = f
   }
@@ -156,7 +170,7 @@ export interface BlockXmlContext {
   /** Row attributes written by the skeleton (1-based row -> attrs), all rows of the sheet. */
   nativeRows: Map<number, NativeRow>
   formulaToFile: (formula: string) => string
-  /** Dynamic-array anchors (A1) -> spill ref. */
+  /** Cells whose results spill (A1) -> spill ref. Other dynamic arrays have B_DYNAMIC only. */
   dynamic: Set<string>
   dynamicRanges: Record<string, string>
   /** Content of <is> for a text with formatting inside it. */
@@ -221,10 +235,10 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
           buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}>${table}${vText === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(vText)) : vText}</v>`}</c>`
           continue
         }
-        const dyn = !isArray && ctx.dynamic.has(ref)
+        const dyn = !isArray && ((b.flags[j] & B_DYNAMIC) !== 0 || ctx.dynamic.has(ref))
         if (dyn) hasDynamic = true
         const f = text(ctx.formulaToFile(strings[b.fml[j]]))
-        const fTag = isArray ? `<f t="array" ref="${strings[b.arr[j]]}">` : dyn ? `<f t="array" ref="${escapeXml(ctx.dynamicRanges[ref] ?? ref)}" aca="1">` : '<f>'
+        const fTag = isArray ? `<f t="array" ref="${strings[b.arr[j]]}">` : dyn ? `<f t="array" ref="${escapeXml(ctx.dynamicRanges[ref] ?? ref)}">` : '<f>'
         buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${dyn ? ' cm="1"' : ''}>${fTag}${f}</f>${vText === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(vText)) : vText}</v>`}</c>`
       } else if (vText === null) buf += `<c r="${ref}"${s}/>`
       else if (isStr && ctx.rich && (inner = ctx.rich(sid, vText)) !== undefined) buf += `<c r="${ref}"${s} t="inlineStr"><is>${inner}</is></c>`

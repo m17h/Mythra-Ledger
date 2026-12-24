@@ -30,6 +30,7 @@ import { richInline, richSharedStrings } from './preserve/richSst'
 import type { Capture } from './preserve/capture'
 import { hasRuns } from './fast/xmlText'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
+import { META_MARKER, dynamicByDefault, fileFormulas, modelFormulas, sidecarStart, type FileFormulas } from './fileFormulas'
 import { outlineLevels } from '../model/outline'
 import { advancedFilterFrom, advancedFilterNames, withFilterMode } from './advancedFilterXml'
 import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, hideTableFilters, ignoredErrorsFrom, ignoredErrorsXml, outlineToFile, readOutline, sortStateFrom, sortStateXml, spliceSheetState, tableFrom, tableXml, watchesFrom, watchesXml, type AddDxf } from './tableXml'
@@ -47,6 +48,8 @@ const nativeExtras = new WeakMap<Sheet, Xml>()
 /** Carry a sheet's preserved native OOXML details to a save snapshot's stand-in sheet. */
 /** Preserved native OOXML details of a sheet (veryHidden state, dynamic-array anchors …). */
 export const nativeExtrasOf = (sheet: Sheet): Xml => nativeExtras.get(sheet)
+/** Spill ranges as the file had them, for a workbook that was never calculated (an engine knows better). */
+export const knownSpills = (wb: Workbook, sheet: Sheet): Record<string, string> => (wb.engine ? undefined : nativeExtras.get(sheet)?.dynamicRanges) ?? {}
 
 /**
  * Whether an imported workbook's cached formula values can be trusted on open (engine load hint):
@@ -224,7 +227,6 @@ function bytesBase64(bytes: Uint8Array): string {
 // ExcelJS cannot write arbitrary/scoped names, threaded comments, charts,
 // filter predicates, or all model settings. A versioned veryHidden sidecar keeps
 // those Cellar-only fields round-trippable, without replacing native cell data.
-const META_MARKER = 'Cellar metadata v1'
 interface Metadata { props: Workbook['props']; names: Workbook['names']; sheets: Record<string, Xml> }
 function fingerprint(s: string): string {
   let hash = 2166136261
@@ -305,6 +307,7 @@ export interface ImportContext {
   sheetXml: Map<string, string>
   sharedStrings: string[]
   wb: Workbook
+  formulas: FileFormulas
   /** The file, for what the model does not hold (io/preserve). */
   bytes: Uint8Array
   styleSource?: StyleSource
@@ -319,7 +322,8 @@ export async function importContext(x: Xml, source: ImportContext['source'], sty
   const base = styleBase(themeXml, stylesXml, source.workbook)
   const sheetXml = sheetXmlOverride ?? new Map(await Promise.all(source.sheets.filter(s => s.path).map(async s => [s.name, await source.zip.file(s.path!)!.async('string')] as const)))
   const sharedStrings = parseSharedStrings(await source.zip.file('xl/sharedStrings.xml')?.async('string') ?? '')
-  return { x, source, stylesXml, tableXml, base, sheetXml, sharedStrings, wb, bytes: new Uint8Array(0) }
+  const asTheyAre = source.sheets.some(s => s.state === 'veryHidden' && dynamicByDefault(sheetXml.get(s.name) ?? ''))
+  return { x, source, stylesXml, tableXml, base, sheetXml, sharedStrings, wb, formulas: fileFormulas(source.workbook, asTheyAre), bytes: new Uint8Array(0) }
 }
 
 /** Theme and default font of a file. */
@@ -394,6 +398,7 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
   const { richStrings, notes } = side
   const { x, wb, base } = ctx
   const rawXml = ctx.sheetXml.get(ws.name) ?? ''
+  const plain = ctx.formulas.read(ctx.source.sheets.findIndex(s => s.name === ws.name))
   // Raw <c> elements matter only for a few cases (date caches, "" formula results, array and
   // dynamic-array formulas). Index them lazily: regex-parsing every cell of a 4M-cell sheet up
   // front (plus a RegExp per cell) cost seconds on large imports.
@@ -412,6 +417,7 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
     return hit && { attrs: attributes(hit.a), body: hit.body }
   }
   const dynamic = rawXml.includes(' cm="') ? [...rawXml.matchAll(/<c\b(?=[^>]*\bcm=")([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map(m => { const attrs = attributes(m[1]); return { address: attrs.r, ref: elements(m[2] ?? '', 'f')[0]?.attrs.ref } }) : []
+  const dynamicAt = new Set(dynamic.map(d => d.address))
   const formulaLinks = new Map<string, { target: string; tooltip?: string }>()
   let ids: Map<string, string> | undefined
   const linkIds = () => (ids ??= new Map(elements(rawXml, 'hyperlink').filter(h => h.attrs['r:id']).map(h => [h.attrs.ref, h.attrs['r:id']])))
@@ -464,11 +470,12 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
           // ExcelJS drops an empty string cache (<c t="str"><f>…</f><v></v></c>) of a formula
           // returning "", which would otherwise read back as blank/0.
           if (formula && value === null && raw?.attrs.t === 'str') value = ''
-          wb.setCell(sheet.id, n - 1, col - 1, { value, formula: formula ? modelFormula(formula) : undefined,
+          const read = v?.shareType === 'array' || dynamicAt.has(c.address) ? modelFormula : plain
+          wb.setCell(sheet.id, n - 1, col - 1, { value, formula: formula ? read(formula) : undefined,
             arrayRange: v?.shareType === 'array' && v.ref && !raw?.attrs.cm ? parseRange(v.ref) ?? undefined : undefined,
             styleId: wb.ownStyleId(sheet, n - 1, col - 1, styleIdFor(c.style)) || undefined })
           // Shared-formula master: a group hint for the engine's first rebuild (text stays expanded).
-          if (v?.shareType === 'shared' && v.ref && formula) { const range = parseRange(v.ref); if (range) addLoadFormulaGroupHint(wb, sheet.id, { row: n - 1, col: col - 1 }, range, modelFormula(formula)) }
+          if (v?.shareType === 'shared' && v.ref && formula) { const range = parseRange(v.ref); if (range) addLoadFormulaGroupHint(wb, sheet.id, { row: n - 1, col: col - 1 }, range, plain(formula)) }
           if (c.hyperlink) wb.setHyperlink(sheet.id, n - 1, col - 1, { target: c.hyperlink, tooltip: v?.tooltip })
           else if (formulaLinks.has(c.address)) wb.setHyperlink(sheet.id, n - 1, col - 1, formulaLinks.get(c.address))
         })
@@ -537,7 +544,7 @@ async function openCapture(ctx: ImportContext): Promise<{ sheet(...a: Parameters
   const module = await import('./preserve/capture')
   let capture: Capture | null = null, failure: unknown
   const attempt = (fn: () => void) => { if (!failure) try { fn() } catch (e) { failure = e; console.warn('Could not keep all content of the opened file:', e) } }
-  try { capture = await module.Capture.open(ctx.bytes, ctx.source, ctx.styleSource ?? StyleSource.of(ctx.stylesXml)) } catch (e) { failure = e }
+  try { capture = await module.Capture.open(ctx.bytes, ctx.source, ctx.styleSource ?? StyleSource.of(ctx.stylesXml), ctx.formulas) } catch (e) { failure = e }
   return {
     sheet: (...a) => attempt(() => capture!.sheet(...a)),
     chartSheet: (...a) => attempt(() => capture!.chartSheet(...a)),
@@ -557,7 +564,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   const meta = metadata(x)
   const dxfs = dxfColors(stylesXml, a => attrColor(a))
   // Table parts by name (names are unique in a workbook).
-  const tables = new Map(elements(tableXml, 'table').flatMap(t => { const def = tableFrom(t.source, dxfs); return def ? [[def.name.toLowerCase(), def] as const] : [] }))
+  const tables = new Map(elements(tableXml, 'table').flatMap(t => { const def = tableFrom(t.source, dxfs, ctx.formulas.read(-1)); return def ? [[def.name.toLowerCase(), def] as const] : [] }))
   // Native charts (DrawingML) per sheet name; merged with the sidecar's chart definitions below.
   const nativeCharts = new Map<string, NativeChart[]>()
   for (const s of source.sheets) if (s.path) { const list = await readSheetCharts(source.zip, s.path).catch(() => []); if (list.length) nativeCharts.set(s.name, list) }
@@ -774,7 +781,7 @@ export interface HostModeOptions {
   /** Sheet ids whose cells the io-host writes (their cells are never read here). */
   hostSheets: Set<string>
   /** Dynamic-array anchors/ranges of a host sheet, from the save snapshot. */
-  dynamicFor(sheetId: string): { dynamic: Iterable<string>; ranges: Record<string, string> }
+  dynamicFor(sheetId: string): { dynamic: Iterable<string>; ranges: Record<string, string>; hasDynamic: boolean }
   out: HostSheet[]
 }
 
@@ -805,6 +812,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   if ((wb.preserved || opts.format === 'xlsm' || needsLean(wb) || wb.sheets.some(s => s.props.pivots?.length || s.props.chartSheet)) && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
   const host = opts.host
   const hostSet = new Set<Sheet>()
+  const write = modelFormulas(wb), dynamicCells = new Map<Sheet, Set<string>>()
   const x: Xml = new ExcelJS.Workbook()
   /** Big sheets' streamed XML, kept as chunks (never concatenated into one buffer). */
   const chunked = new Map<string, Uint8Array[]>()
@@ -850,7 +858,13 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     else if (big) bigSheets.set(sheet, snapshotCells(sheet))
     if (!big) for (const [key, cell] of sheet.cells) {
       const a = keyToAddress(key), c = ws.getCell(a.row + 1, a.col + 1)
-      c.value = cell.formula !== undefined ? { formula: excelFormula(cell.formula), result: excelValue(cell.value, true) ?? undefined, ...(cell.arrayRange ? { shareType: 'array', ref: formatRange(cell.arrayRange) } : {}) } : excelValue(cell.value)
+      let formula = cell.formula
+      if (formula !== undefined && !cell.arrayRange) {
+        const w = write(formula, sheet.id)
+        formula = w.text
+        if (w.dynamic) dynamicCells.set(sheet, (dynamicCells.get(sheet) ?? new Set()).add(formatAddress(a)))
+      }
+      c.value = formula !== undefined ? { formula: excelFormula(formula), result: excelValue(cell.value, true) ?? undefined, ...(cell.arrayRange ? { shareType: 'array', ref: formatRange(cell.arrayRange) } : {}) } : excelValue(cell.value)
       c.style = excelStyle(sheet.styleIdAt(a.row, a.col))
     }
     for (const [key, note] of sheet.comments) {
@@ -924,7 +938,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   for (const file of tableRefs.size ? output.zip.file(/^xl\/tables\/[^/]+\.xml$/) : []) {
     const attrs = attributes(/<table\b([^>]*)>/.exec(await file.async('string'))?.[1] ?? '')
     const t = tableRefs.get(attrs.name ?? '')
-    if (t) output.zip.file(file.name, tableXml(t, Number(attrs.id), dxf))
+    if (t) output.zip.file(file.name, tableXml(t, Number(attrs.id), dxf, f => write(f, '')))
   }
   const finalStyles = addDxfs(nativeStyles, filterDxfs).replace(/(<fonts\b[^>]*>\s*)<font>[\s\S]*?<\/font>/, (_m, open: string) => open + defaultFontXml(wb.props.defaultFont))
   output.zip.file('xl/theme/theme1.xml', themeToXml(wb.theme))
@@ -983,32 +997,27 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     if (sheet.props.hidden && original?.state === 'veryHidden') bookXml = bookXml.replace(new RegExp(`(<sheet\\b[^>]*name="${escapeXml(sheet.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*state=")hidden("[^>]*>)`), '$1veryHidden$2')
     const locks = sheetProtectionXml(sheet.props)
     if (locks) xml = xml.replace(/<\/sheetData>|<sheetData\s*\/>/, m => m + locks)
-    const dynamic = new Set<string>(original?.dynamic ?? [])
-    const dynamicRanges: Record<string, string> = { ...(original?.dynamicRanges ?? {}) }
+    const dynamic = dynamicCells.get(sheet) ?? new Set<string>()
+    const dynamicRanges: Record<string, string> = { ...knownSpills(wb, sheet) }
     const snap = bigSheets.get(sheet)
     const isHost = hostSet.has(sheet)
     if (isHost) {
       const d = host!.dynamicFor(sheet.id)
       for (const a of d.dynamic) dynamic.add(a)
       Object.assign(dynamicRanges, d.ranges)
-      // Same rule as the writers: an anchor that is a (non-legacy-array) formula cell.
-      for (const a of dynamic) { const at = parseAddress(a), c = at && sheet.getCell(at.row, at.col); if (c?.formula !== undefined && !c.arrayRange) hasDynamic = true }
+      if (d.hasDynamic) hasDynamic = true
     }
-    if (!snap && !isHost) for (const [key, cell] of sheet.cells) {
-      const a = keyToAddress(key)
-      if (cell.formula && !cell.arrayRange && /(?:^|[^A-Z0-9_.])(?:_xlfn\.)?(?:_xlws\.)?(SEQUENCE|FILTER|UNIQUE|SORT|SORTBY|RANDARRAY|TAKE|DROP|TOCOL|TOROW|HSTACK|VSTACK|CHOOSECOLS|CHOOSEROWS|WRAPCOLS|WRAPROWS|EXPAND)\s*\(/i.test(cell.formula)) dynamic.add(formatAddress(a))
-      if (cell.spillParent) {
-        const parent = formatAddress(cell.spillParent), prior = dynamicRanges[parent] ? parseRange(dynamicRanges[parent]) : null
-        dynamic.add(parent)
-        dynamicRanges[parent] = formatRange({ start: cell.spillParent, end: { row: Math.max(a.row, prior?.end.row ?? a.row), col: Math.max(a.col, prior?.end.col ?? a.col) } })
-      }
+    if (!snap && !isHost) for (const [key, cell] of sheet.cells) if (cell.spillParent) {
+      const a = keyToAddress(key), parent = formatAddress(cell.spillParent), prior = dynamicRanges[parent] ? parseRange(dynamicRanges[parent]) : null
+      dynamic.add(parent)
+      dynamicRanges[parent] = formatRange({ start: cell.spillParent, end: { row: Math.max(a.row, prior?.end.row ?? a.row), col: Math.max(a.col, prior?.end.col ?? a.col) } })
     }
     if (dynamic.size && !snap && !isHost) xml = xml.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>/g, (cellXml, attrs, body) => {
       const address = /\br="([^"]+)"/.exec(attrs)?.[1]
       if (!address || !dynamic.has(address) || !/<f\b/.test(body)) return cellXml
       hasDynamic = true
       const range = dynamicRanges[address] ?? address
-      const formula = body.replace(/<f\b[^>]*>/, `<f t="array" ref="${escapeXml(range)}" aca="1">`)
+      const formula = body.replace(/<f\b[^>]*>/, `<f t="array" ref="${escapeXml(range)}">`)
       return `<c${attrs} cm="1">${formula}</c>`
     })
     const tableCells = new Map<string, string>()
@@ -1054,7 +1063,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     }
     if (snap) {
       const sd = /<sheetData\b[^>]*\/>|<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/.exec(xml)!
-      const data = await writeSheetData(snap, { xf: id => xfOf.get(id) ?? 0, nativeRows: nativeRowsFrom(sd[0]), formulaToFile: excelFormula, dynamic, dynamicRanges, co: exportCo })
+      const data = await writeSheetData(snap, { xf: id => xfOf.get(id) ?? 0, nativeRows: nativeRowsFrom(sd[0]), formulaToFile: excelFormula, write: f => write(f, sheet.id), dynamicRanges, co: exportCo })
       bigSheets.delete(sheet)
       if (data.hasDynamic) hasDynamic = true
       const head = xml.slice(0, sd.index).replace(/<dimension\b[^>]*\/>/, `<dimension ref="${data.dimension}"/>`)
@@ -1079,7 +1088,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   const metaEntry = output.sheets.find(s => s.name === name)!
   const updatedJson = JSON.stringify(meta), rows: string[] = []
   const inline = (row: number, text: string) => `<row r="${row}"><c r="A${row}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(encodeXString(text))}</t></is></c></row>`
-  rows.push(inline(1, META_MARKER))
+  rows.push(sidecarStart())
   splitString(updatedJson).forEach((text, i) => rows.push(inline(i + 2, text)))
   const metaXml = await output.zip.file(metaEntry.path)!.async('string')
   output.zip.file(metaEntry.path, metaXml.replace(/<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/, () => `<sheetData>${rows.join('')}</sheetData>`))
@@ -1120,5 +1129,5 @@ export function listSourceToFile(source: string): string {
 }
 
 /** Shared with the lean package writer (save/leanPackage.ts): sidecar and rule semantics. */
-export { fingerprint, signatures, META_MARKER, ruleToExcel, ruleFormulaToFile, clone as cloneJson }
+export { fingerprint, signatures, ruleToExcel, ruleFormulaToFile, clone as cloneJson }
 export type { Metadata as SidecarMetadata }

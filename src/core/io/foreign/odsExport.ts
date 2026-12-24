@@ -19,6 +19,7 @@ import { changesXml, fontLook, lookOf, lookXml, ncName, NumberStyles, plainFill,
 import { odsFilterXml } from './odsFilter'
 import { duration, serial } from './odsTime'
 import { rangeToOpen, toOpen } from './openFormula'
+import { modelFormulas } from '../fileFormulas'
 
 export interface OdsOptions { activeSheetId?: string }
 export interface OdsExport {
@@ -114,6 +115,7 @@ class Writer {
   private out = new Text()
 
   constructor(private wb: Workbook, private options: OdsOptions) {
+    this.fileFormula = modelFormulas(wb)
     this.base = resolveStyle({ font: wb.props.defaultFont }, wb.theme).font!
     const normal = findCellStyle(wb.props, NORMAL.name)?.style ?? {}
     this.normal = this.look(resolveStyle(normal, wb.theme))
@@ -157,6 +159,7 @@ class Writer {
   }
 
   // ---- formulas ----
+  private fileFormula: ReturnType<typeof modelFormulas>
   /** Table references as plain ones: tables are no part of the format. */
   private plain(formula: string, sheet: Sheet | undefined, row: number | null): string {
     const tables = this.sheets.flatMap((s) => s.props.tables.map((t) => ({ s, t })))
@@ -476,10 +479,12 @@ class Writer {
     const style = this.wb.styles.get(styleId), { value } = cell, a: Record<string, string | number | undefined> = {}
     if (cell.formula !== undefined) {
       let f: string | undefined
+      // LibreOffice, too, takes one cell of a range where one value is expected, unless the formula is a matrix.
+      const w = cell.array ? { text: cell.formula, dynamic: false } : this.fileFormula(cell.formula, s.id)
       if (x.isProtected && style.protection?.hidden) this.miss('hidden')
-      else if (isTableFormula(cell.formula) || (f = this.open(cell.formula, s, r)) === undefined) this.miss('formulas')
+      else if (isTableFormula(cell.formula) || (f = this.open(w.text, s, r)) === undefined) this.miss('formulas')
       if (f !== undefined) {
-        const area = cell.array ?? x.spills.get(r * MAX_COLS + c)
+        const area = cell.array ?? x.spills.get(r * MAX_COLS + c) ?? (w.dynamic ? { start: { row: r, col: c }, end: { row: r, col: c } } : undefined)
         a['table:formula'] = f
         if (area) { a['table:number-matrix-columns-spanned'] = area.end.col - area.start.col + 1; a['table:number-matrix-rows-spanned'] = area.end.row - area.start.row + 1 }
       }

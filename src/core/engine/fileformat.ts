@@ -116,7 +116,7 @@ function splice(text: string, edits: [at: number, del: number, put: string][]): 
 
 /** The operators "@" and "#" are functions in files: SINGLE(A1:A4), ANCHORARRAY(A1). (The "@" of [@Column] is another one.) */
 const HAS_OPERATOR = /(?<!\[)@|[\w)\]]#/
-function operatorsToFile(formula: string): string {
+export function operatorsToFile(formula: string): string {
   const { ast } = tryParse(formula)
   if (!ast) return formula
   const edits: [number, number, string][] = []

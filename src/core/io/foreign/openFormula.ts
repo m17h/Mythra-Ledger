@@ -1,7 +1,7 @@
 /** Formulas and cell addresses of OpenDocument files (OpenFormula): `of:=SUM([.A1:.B3];[$'Q 1'.C2])`. */
 import { MAX_COLS, MAX_ROWS, colToLetters } from '../../model/address'
 import { getFunction } from '../../engine/functions/registry'
-import { toFileFormula } from '../../engine/fileformat'
+import { operatorsToFile, toFileFormula } from '../../engine/fileformat'
 import { tokenize, type RefInfo } from '../../engine/tokenizer'
 import { FUNCTIONS } from './functions'
 import { rectText, type Rect } from './package'
@@ -190,12 +190,13 @@ export function rangeToOpen(sheet: string, r: Rect, fixed = false): string {
 export function toOpen(formula: string): string | undefined {
   const out: string[] = [], stack: boolean[] = []
   let array = 0
-  const toks = tokenize(formula)
+  // ("@" as Excel writes it here; "#" has no words)
+  const toks = tokenize(formula.includes('@') ? operatorsToFile(formula) : formula)
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i]
     switch (t.type) {
       case 'ref': if (!t.ref || t.ref.trim || t.ref.sheet?.startsWith('[')) return undefined; out.push(`[${refToOpen(t.ref)}]`); break
-      case 'function': { const name = t.text.toUpperCase().replace(/^_XLFN\.(_XLWS\.)?/, ''); if (name === 'BETA.DIST') return undefined; out.push(SAME.has(name) ? name : TO_OPEN[name] ?? `COM.MICROSOFT.${name}`); break }
+      case 'function': { const name = t.text.toUpperCase().replace(/^_XLFN\.(_XLWS\.)?/, ''); if (name === 'BETA.DIST' || name === 'ANCHORARRAY') return undefined; out.push(SAME.has(name) ? name : TO_OPEN[name] ?? `COM.MICROSOFT.${name}`); break }
       case 'open': stack.push(toks[i - 1]?.type === 'function'); out.push('('); break
       case 'close': stack.pop(); out.push(')'); break
       case 'comma': out.push(array ? ';' : stack[stack.length - 1] ? ';' : '~'); break
