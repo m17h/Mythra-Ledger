@@ -5,14 +5,14 @@
  */
 import type { CellStyle, NamedStyle, NativePart, NativeStyle, StylePart, WorkbookProps } from '../../model/types'
 import type { DeepReadonly } from '../../model/styles'
-import { builtinStyle, partKey, STYLE_PARTS } from '../../model/cellStyles'
+import { builtinStyle, overDefaultFont, partKey, STYLE_PARTS } from '../../model/cellStyles'
 import type { PreservedStyles } from './types'
 import { readBag, XF_EXT, xfComplement, type FeatureBag } from '../featureBag'
 import { BUILTIN_FORMATS } from '../../format'
 import { unescapeXml, unprefixMain } from '../ooxml'
 import { decodeXString } from '../strings'
 import { readAlignment, readBorder, readFill, readFont, type StyleBase } from '../styleParts'
-import { alignmentXml, borderXml, defaultFontXml, fillXml, fontXml, fullFont, hasBorder, hasFont } from '../save/styleXml'
+import { alignmentXml, borderXml, fillXml, fontXml, fullFont, hasBorder, hasFont, normalFontXml } from '../save/styleXml'
 import { COLORS, elementsOf, kid, kidsNamed, local, mergeFormat, parseEl, serialize, sliceKids, type El } from './xml'
 
 type Style = DeepReadonly<CellStyle>
@@ -91,6 +91,9 @@ const KNOWN_FORMAT = (id: number, custom: Set<number>) => id === 0 || custom.has
 
 const APPLY: Record<StylePart, string> = { number: 'applyNumberFormat', alignment: 'applyAlignment', font: 'applyFont', border: 'applyBorder', fill: 'applyFill', protection: 'applyProtection' }
 
+/** What new tables and PivotTables look like in a workbook nobody changed that in. */
+const PLAIN_DEFAULTS = [['defaultTableStyle', 'TableStyleMedium2'], ['defaultPivotStyle', 'PivotStyleLight16']] as const
+
 /** The parts of styles.xml this layer looks at, split up once. */
 export class StyleSource {
   private root: Record<string, string> = {}
@@ -154,28 +157,38 @@ export class StyleSource {
     return out
   }
 
+  /** The look of cells without a style, when it is more than the default font (see StyleTable.setNormal). */
+  normal(base: StyleBase): CellStyle | undefined {
+    return this.cellStyles(base).find((s) => s.builtinId === 0)?.style
+  }
+
   /** The named cell styles of the file. */
   cellStyles(base: StyleBase): NamedStyle[] {
     const xfs = this.list('cellStyleXfs'), formats = this.customFormats(), out: NamedStyle[] = [], seen = new Set<string>()
     const list = (tag: string, id: string | undefined) => { const xml = this.list(tag)[Number(id ?? 0)]; return xml ? parseEl(xml) : undefined }
-    for (const xml of this.list('cellStyles')) {
-      const a = parseEl(xml).attrs, name = decodeXString(unescapeXml(a.name ?? '')), src = xfs[Number(a.xfId ?? 0)]
+    const listed = this.list('cellStyles'), entries = listed.some((x) => /\bbuiltinId="0"/.test(x)) ? listed : ['<cellStyle name="Normal" xfId="0" builtinId="0"/>', ...listed]
+    for (const xml of entries) {
+      const a = parseEl(xml).attrs, name = decodeXString(unescapeXml(a.name ?? '')), isNormal = a.builtinId === '0'
+      // Cells without a style show cellXfs entry 0, whatever stands in the style's own entry.
+      const src = (isNormal ? this.list('cellXfs')[0] : undefined) ?? xfs[Number(a.xfId ?? 0)]
       if (!name || !src || seen.has(name.toLowerCase())) continue
       seen.add(name.toLowerCase())
       const xf = parseEl(src), x = xf.attrs, off = (k: string) => x[k] === '0' || x[k] === 'false'
-      const parts = STYLE_PARTS.filter((p) => !off(APPLY[p]))
+      const parts = isNormal ? STYLE_PARTS : STYLE_PARTS.filter((p) => !off(APPLY[p]))
       const font = list('fonts', x.fontId), border = list('borders', x.borderId), fill = list('fills', x.fillId), al = kid(xf, 'alignment'), pr = kid(xf, 'protection')
       const id = Number(x.numFmtId ?? 0), code = formats.get(id) ?? BUILTIN_FORMATS[id]
       const native: NativeStyle = {}
       const style: CellStyle = {}
       const put = <K extends keyof CellStyle>(k: K, v: CellStyle[K] | undefined) => { if (v !== undefined && (typeof v !== 'object' || Object.keys(v as object).length)) style[k] = v }
-      if (parts.includes('font') && font) { put('font', readFont(font, base)); if (style.font && !plainFont(font)) native.font = { raw: serialize(font), was: fontXml(fullFont(style.font, { theme: base.theme, defaultFont: base.font })) } }
+      if (isNormal && font) put('font', overDefaultFont(readFont(font, base), base.font))
+      else if (parts.includes('font') && font) { put('font', readFont(font, base)); if (style.font && !plainFont(font)) native.font = { raw: serialize(font), was: fontXml(fullFont(style.font, { theme: base.theme, defaultFont: base.font })) } }
       if (parts.includes('fill') && fill) { put('fill', readFill(fill)); if (style.fill && !plainFill(fill)) native.fill = { raw: serialize(fill), was: fillXml(style.fill) } }
       if (parts.includes('border') && border) { put('border', readBorder(border)); if (style.border && !plainBorder(border)) native.border = { raw: serialize(border), was: borderXml(style.border) } }
       if (parts.includes('number') && id) { if (code) put('numberFormat', code); else native.numFmtId = id }
       if (parts.includes('alignment') && al) { put('alignment', readAlignment(al)); if (Object.keys(al.attrs).some((k) => !ALIGN_MODEL.has(k))) native.align = { raw: serialize(al), was: style.alignment ? alignmentXml(style.alignment) : '' } }
       if (parts.includes('protection') && pr) put('protection', Object.fromEntries(['locked', 'hidden'].flatMap((k) => (pr.attrs[k] === undefined ? [] : [[k, pr.attrs[k] === '1' || pr.attrs[k] === 'true']]))))
-      if (Object.keys(native).length) style.native = native
+      if (Object.keys(native).length && !isNormal) style.native = native
+      if (isNormal && style.fill?.pattern === 'none') delete style.fill
       const flag = (k: string) => a[k] === '1' || a[k] === 'true'
       out.push({ name, style, parts, ...(a.builtinId === undefined ? {} : { builtinId: Number(a.builtinId) }), ...(a.iLevel === undefined ? {} : { iLevel: Number(a.iLevel) }), ...(flag('customBuiltin') ? { custom: true } : {}), ...(flag('hidden') ? { hidden: true } : {}) })
     }
@@ -225,13 +238,13 @@ export class StyleSource {
   }
 
   /** Workbook-wide style content: named styles, dxfs for preserved parts, table styles, palettes. */
-  preserved(defaultFont: WorkbookProps['defaultFont']): PreservedStyles | undefined {
+  preserved(props: Pick<WorkbookProps, 'theme' | 'defaultFont' | 'cellStyles'>): PreservedStyles | undefined {
     if (!this.lists.size) return undefined
     const out: PreservedStyles = { root: this.root, dxfs: this.list('dxfs') }
-    const fonts = this.list('fonts'), first = fonts[0] && parseEl(fonts[0])
-    if (first && !plainFont(first)) out.font = { raw: serialize(first), was: defaultFontXml(defaultFont) }
+    const fonts = this.list('fonts'), own = fonts[Number(/\bfontId="(\d+)"/.exec(this.list('cellXfs')[0] ?? '')?.[1] ?? 0)] ?? fonts[0], first = own && parseEl(own)
+    if (first && !plainFont(first)) out.font = { raw: serialize(first), was: normalFontXml(props) }
     const table = this.lists.get('tableStyles')
-    if (table && kidsNamed(parseEl(table), 'tableStyle').length) out.tableStyles = table
+    if (table && (kidsNamed(parseEl(table), 'tableStyle').length || !PLAIN_DEFAULTS.every(([k, v]) => { const own = new RegExp(`\\b${k}="([^"]*)"`).exec(table)?.[1]; return own === undefined || own === v }))) out.tableStyles = table
     out.colors = this.lists.get('colors')
     out.ext = this.lists.get('extLst')
     if (this.bag && !this.bag.plain) out.bag = this.bag

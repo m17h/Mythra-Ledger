@@ -25,6 +25,7 @@ import { foreignSigns, invariantInput } from '@core/locale/formulaText'
 import { noteTyped } from '../data/links'
 import { isAttached } from '../windows/attached'
 import { passTyped } from '../windows/windows'
+import { fitNumbers } from '../grid/fitNumbers'
 import { growTables } from '../tables/growTables'
 
 export function isCellLocked(sheetId: string, row: number, col: number): boolean {
@@ -188,6 +189,7 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
     await ui.showMessage('Mythra Ledger', err instanceof Error ? err.message : String(err))
     return false
   }
+  if (text !== '') fitNumbers(e.sheetId, opts.fill ? sel.ranges : [{ start: { row: e.row, col: e.col }, end: { row: e.row, col: e.col } }])
   if (text !== '') growTables(e.sheetId, opts.fill ? sel.ranges : [{ start: { row: e.row, col: e.col }, end: { row: e.row, col: e.col } }])
   if (ui.clip && !ui.clip.cut) ui.set({ clip: null })
   finish(e)

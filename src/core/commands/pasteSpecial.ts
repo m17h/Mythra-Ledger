@@ -135,6 +135,7 @@ export function pasteSpecial(wb: Workbook, sheetId: string, dest: RangeAddress, 
     if (what === 'comments') return pasteNotes(wb, sheetId, clip, t, skip)
     if (plain && (what === 'allMergingConditionalFormats' || what === 'allAndColumnWidths')) {
       const own = sheet.props.conditionalFormats
+      if (what === 'allMergingConditionalFormats') clip = { ...clip, objects: undefined }
       base('all')
       if (what === 'allAndColumnWidths') pasteWidths(wb, sheetId, clip, t)
       else {
@@ -245,7 +246,7 @@ export function pasteLink(wb: Workbook, sheetId: string, dest: RangeAddress, cli
 
 /** Rows of `range` that no filter hides, or undefined when that is all of them. Rows hidden by hand are copied. */
 export function unfilteredRows(sheet: Sheet, range: RangeAddress): number[] | undefined {
-  if (!sheet.hiddenRows.size) return undefined
+  if (!sheet.hiddenRows.size && sheet.props.hiddenFrom === undefined) return undefined
   const spans: [number, number][] = []
   const af = sheet.props.autoFilter
   if (af && Object.keys(af.columns).length) spans.push([af.range.start.row + 1, af.range.end.row])

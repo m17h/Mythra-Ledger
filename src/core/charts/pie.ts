@@ -1,6 +1,7 @@
 /** Pie, doughnut, pie of pie and bar of pie. */
 import type { ChartDef } from '../model/types'
 import { chartColor } from './colors'
+import { layered } from './gradient'
 import { categoryName, pointFormats, SeriesLabels, seriesLabels } from './labels'
 import { autoColor } from './palette'
 import { fmtNum, LABEL_SIZE, maxOf, r1, textWidth, type Box, type Paint, type Painter, type SceneMarks } from './shapes'
@@ -101,8 +102,8 @@ function ring(p: Painter, k: number, slices: Slice[], centre: (s: Slice) => [num
   p.as(`series:${k}`, () => {
     for (const [at, sl] of slices.entries()) {
       const f = own.get(sl.index), [cx, cy] = centre(sl), auto = name?.(sl.index) !== undefined ? sliceColor(p, data.categories.length) : sliceColor(p, sl.index)
-      const fill = p.fill({ ...d?.fill, ...f?.fill }, auto)
-      p.add({ t: 'path', d: arcPath(cx, cy, r, ri, sl.a0, sl.a1), ...fill, ...p.line({ ...d?.line, ...f?.line }, (sl.a1 - sl.a0) * r < 2 ? undefined : 'bg', 1.5) })
+      const fill = p.fill(layered(d?.fill, f?.fill), auto)
+      p.add({ t: 'path', d: arcPath(cx, cy, r, ri, sl.a0, sl.a1), ...fill, ...p.line(layered(d?.line, f?.line), (sl.a1 - sl.a0) * r < 2 ? undefined : 'bg', 1.5) })
       const label = name?.(sl.index) ?? categoryName(data, sl.index), mid = (sl.a0 + sl.a1) / 2, cos = Math.cos(mid), sin = Math.sin(mid)
       m.index.push(sl.index); m.x.push(cx + ((r + ri) / 2) * cos); m.y.push(cy + ((r + ri) / 2) * sin); m.arcs!.push({ cx, cy, r0: ri, r1: r, a0: sl.a0, a1: sl.a1 })
       tips.push(`${data.series.length > 1 ? s.name + '\n' : ''}${label}: ${fmtNum(sl.value, s.format ?? data.valueFormat)} (${fmtNum(sl.fraction, '0%')})`)
@@ -157,9 +158,9 @@ function drawSplit(p: Painter, area: Box): void {
   let y = cy - r2
   const texts: (() => void)[] = []
   p.as('series:0', () => [...second].sort((x, z) => x - z).forEach((i) => {
-    const v = Math.abs(s.values[i] ?? 0), h = rest ? (v / rest) * 2 * r2 : 0, f = own.get(i), fill = p.fill({ ...def.series[0]?.fill, ...f?.fill }, sliceColor(p, i)), top = y
+    const v = Math.abs(s.values[i] ?? 0), h = rest ? (v / rest) * 2 * r2 : 0, f = own.get(i), fill = p.fill(layered(def.series[0]?.fill, f?.fill), sliceColor(p, i)), top = y
     if (!h) return
-    p.add({ t: 'rect', x: r1(left), y: r1(y), w: r1(r2), h: r1(h), ...fill, ...p.line({ ...def.series[0]?.line, ...f?.line }, 'bg', 1.5) })
+    p.add({ t: 'rect', x: r1(left), y: r1(y), w: r1(r2), h: r1(h), ...fill, ...p.line(layered(def.series[0]?.line, f?.line), 'bg', 1.5) })
     m.index.push(i); m.x.push(left); m.y.push(y); m.w!.push(r2); m.h!.push(h)
     tips.push(`${categoryName(data, i)}: ${fmtNum(s.values[i]!, s.format ?? data.valueFormat)} (${fmtNum(v / all, '0%')})`)
     const l = lab.of(i)

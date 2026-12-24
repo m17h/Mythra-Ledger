@@ -142,6 +142,18 @@ function apply(wb: Workbook, sheet: Sheet, heights: Map<number, number | undefin
 }
 commitHooks.push(follow)
 
+/** The default font changed: every automatic row, inside the step that changes it. */
+export function refitRows(wb: Workbook): void {
+  if (!on) return
+  for (const sheet of wb.sheets) {
+    if (sheet.props.chartSheet) continue
+    const fit = new Fitter(wb, sheet, undefined), rows = new Set<number>(), add = (row: number) => { if (!sheet.hiddenRows.has(row) && isAutoHeight(sheet.rowHeights.get(row))) rows.add(row) }
+    for (const row of [...sheet.rowHeights.keys(), ...sheet.rowStyles.keys()]) add(row)
+    sheet.cells.forEach((c, key) => { if (fit.matters(c)) add(Math.floor(key / MAX_COLS)) })
+    if (rows.size) apply(wb, sheet, heightsOf(fit, wb, sheet, rows), false)
+  }
+}
+
 /** Format > AutoFit Row Height: also rows with a height of their own become automatic again. */
 export function autofitRows(wb: Workbook, sheetId: string, from: number, to: number, opts?: { label?: string; origin?: 'user' | 'claude' }): void {
   const sheet = wb.getSheet(sheetId)

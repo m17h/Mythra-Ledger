@@ -119,6 +119,39 @@ describe('how sheets are shown', () => {
     await tick()
     expect(words(await stopRecording())).toEqual(['Unfreeze panes'])
   })
+  it('keeps outline symbols, deleted items of slicers and merged labels of PivotTables, and says nothing of saving', async () => {
+    const make = (wb: Workbook, s: string) => {
+      core.createPivot(wb, { source: { sheetId: s, range: R('A1:D6') }, sheetId: s, location: { row: 0, col: 6 }, name: 'P1', rows: [{ field: 'Region' }, { field: 'Product' }], values: [{ field: 'Sales', agg: 'sum' }], layout: 'tabular' } as core.CreatePivotInput)
+      core.insertSlicers(wb, s, { target: { pivot: wb.sheets[0].props.pivots![0].id }, fields: ['Region'] })
+    }
+    fresh(make)
+    startRecording()
+    hosted.setSheetView(doc().workbook, id(), { hideOutline: true })
+    await tick()
+    hosted.setSlicerSettings(doc().workbook, id(), sheet().props.shapes![0].id, { showDeleted: false }, {})
+    await tick()
+    const p = sheet().props.pivots![0]
+    await call('editPivot', id(), p.id, [{ op: 'set', patch: { options: { ...p.options, mergeLabels: true } } }], {})
+    hosted.setBookWindows(doc().workbook, [{ sheet: id(), sheets: {} }])
+    await docOp('fitNumbers', { sheetId: id(), ranges: [R('A1:D6')] })
+    await tick()
+    const r = await stopRecording(), look = () => [sheet().props.hideOutline, doc().workbook.props.slicers![0].showDeleted, sheet().props.pivots![0].options?.mergeLabels], seen = look()
+    expect(seen).toEqual([true, false, true])
+    expect(r!.steps).toHaveLength(3)
+    fresh(make)
+    await play(act(r))
+    expect(look()).toEqual(seen)
+  })
+  it('says that pictures cannot be put into cells by an action', async () => {
+    fresh()
+    startRecording()
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    await call('placeInCell', id(), A('F1'), { src: png })
+    await call('placeOverCells', id(), [R('F1')])
+    const r = await stopRecording()
+    expect(r!.steps).toEqual([])
+    expect(r!.cannot.join()).toMatch(/pictures into cells.*pictures above the cells/)
+  })
   it('keeps custom views, each as one step', async () => {
     fresh()
     startRecording()

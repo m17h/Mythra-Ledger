@@ -2,7 +2,7 @@
 import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import { currentRegion } from '../model/region'
 import { isError, type Cell, type CellValue, type DataValidation } from '../model/types'
-import type { Sheet } from '../model/sheet'
+import type { LineSet, Sheet } from '../model/sheet'
 import { objectTree } from '../shapes/place'
 import type { Workbook } from '../model/workbook'
 import { getEngine } from '../engine'
@@ -62,7 +62,7 @@ function wantsType(v: CellValue, t: Required<GoToTypes>): boolean {
   if (typeof v === 'number') return t.numbers
   if (typeof v === 'string') return t.text
   if (typeof v === 'boolean') return t.logicals
-  if (isError(v)) return v.picture ? t.text : t.errors
+  if (isError(v)) return v.picture || v.data ? t.text : t.errors
   return t.text // a formula whose result is empty
 }
 
@@ -187,13 +187,12 @@ function blanks(sheet: Sheet, scope: RangeAddress[]): CellSet {
 }
 
 function visibleCells(sheet: Sheet, scope: RangeAddress[], found: (s: CellSet) => GoToResult): GoToResult {
-  const runs = (from: number, to: number, hidden: Iterable<number> & { has(i: number): boolean; size: number }): [number, number][] => {
-    const gone = [...hidden].filter((i) => i >= from && i <= to).sort((a, b) => a - b)
+  const runs = (from: number, to: number, hidden: LineSet): [number, number][] => {
     const out: [number, number][] = []
     let at = from
-    for (const h of gone) {
-      if (h > at) out.push([at, h - 1])
-      at = h + 1
+    for (const [a, b] of hidden.spans(from, to)) {
+      if (a > at) out.push([at, a - 1])
+      at = b + 1
     }
     if (at <= to) out.push([at, to])
     return out

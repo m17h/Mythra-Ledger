@@ -6,6 +6,7 @@
 import { Cfb } from '../cfb'
 import { BUILTIN_THEMES } from '../../model/themes'
 import { themeToXml } from '../themeXml'
+import { BookLink, linkError, virtualPath } from './bookLinks'
 import { Bytes, Damaged, errorText, rkValue, utf16 } from './bytes'
 import { barXml, BUILTIN_NAMES, iconsXml, Palette, ruleXml, scaleXml, styleName, validationXml, type CfRule, type Point } from './look'
 import { a1, attrs, colorXml, fontXml, concat, OutBook, rectText, Styles, validRect, xmlText, type Cached, type Color, type Font, type OutSheet, type Rect } from './package'
@@ -21,7 +22,9 @@ const BOF = 0x809, EOF = 0x0a
 interface Tab { name: string; at: number; kind: number; state: number; out?: OutSheet; index: number }
 interface Formula { code: Uint8Array; extra: Uint8Array }
 interface Shared extends Formula { rect: Rect }
-interface Link { self: boolean; addin: boolean; names: string[] }
+interface Link { self: boolean; addin: boolean; names: string[]; /** Another workbook. */ book?: BookLink }
+/** Excel 5 names a sheet in each such record: one of this workbook, or one of another. */
+interface OldSheet { name?: string; book?: BookLink; sheet?: string; addin?: boolean; /** Names it uses there. */ names: string[] }
 
 export async function xlsToPackage(file: Uint8Array): Promise<OutBook> {
   const cfb = new Cfb(file), stream = cfb.stream('Workbook') ?? cfb.stream('Book')
@@ -56,8 +59,10 @@ class XlsBook {
   private strings: number[] = []
   private links: Link[] = []
   private xti: { book: number; first: number; last: number }[] = []
-  /** Excel 5: sheets named by EXTERNSHEET records; undefined for other workbooks. */
-  private own: (string | undefined)[] = []
+  /** Excel 5: sheets named by EXTERNSHEET records. */
+  private own: OldSheet[] = []
+  /** The workbook whose values follow. */
+  private linked?: BookLink
   private names: { name: string; builtin: boolean; hidden: boolean; sheet: number; on?: string; f: Formula; func: boolean; comment?: string }[] = []
   /** Cell format number -> `s`. */
   private s = new Map<number, number>()
@@ -76,20 +81,28 @@ class XlsBook {
       biff: this.biff, ansi: this.text.ansi,
       sheets: (i) => {
         const x = this.xti[i], link = x && this.links[x.book]
+        if (link?.book) return link.book.sheets(x.first, x.last)
         if (!link?.self) throw new NoFormula('link')
         return this.sheets(x.first, x.last)
       },
       sheets5: (i, first, last) => {
         if (i < 0) return this.sheets((first << 16) >> 16, (last << 16) >> 16)
-        const name = this.own[i - 1]
-        if (name === undefined) throw new NoFormula('link')
-        return name
+        const x = this.own[i - 1]
+        if (x?.book && x.sheet !== undefined) return `[${x.book.number}]${x.sheet}`
+        if (x?.name === undefined) throw new NoFormula('link')
+        return x.name
       },
       name: (i) => { const n = this.names[i - 1]; if (!n) throw new NoFormula('name'); return n.builtin ? '_xlnm.' + n.name : n.name },
       nameX: (sheet, i) => {
-        if (this.biff === 5) { if (sheet < 0) return this.ctx.name(i); throw new NoFormula('link') }
+        if (this.biff === 5) {
+          if (sheet < 0) return this.ctx.name(i)
+          const x = this.own[sheet - 1], n = x?.names[i - 1]
+          if (n === undefined || !(x.book || x.addin)) throw new NoFormula('link')
+          return x.book ? `'[${x.book.number}]'!${n}` : n
+        }
         const x = this.xti[sheet], link = x && this.links[x.book]
         if (link?.addin) { const n = link.names[i - 1]; if (n) return n }
+        if (link?.book) return link.book.name(i)
         if (!link?.self) throw new NoFormula('link')
         const n = this.names[i - 1], tab = n && this.tabs[n.sheet - 1]
         if (!n) throw new NoFormula('name')
@@ -130,6 +143,7 @@ class XlsBook {
     this.styles()
     this.definedNames()
     for (const t of this.tabs) if (t.out) new XlsSheet(this, t.out, t.index).read(records(this.b, t.at))
+    for (const b of this.books) b.finish()
     const active = this.tabs[this.out.activeTab]
     this.out.activeTab = active?.out ? active.index : 0
     return this.out
@@ -163,13 +177,15 @@ class XlsBook {
           case 0xe0: this.xfs.push(readXf(r, this.biff, this.palette)); break
           case 0xfc: sst.push([rec.data, ...rec.more]); break
           case 0x1ae: {
-            r.skip(2)
-            const kind = r.u16()
-            this.links.push({ self: kind === 0x401, addin: kind === 0x3a01, names: [] })
+            const sheets = r.u16(), kind = r.u16(), link: Link = { self: kind === 0x401, addin: kind === 0x3a01, names: [] }
+            this.links.push(link)
+            this.linked = undefined
+            if (link.self || link.addin) break
+            const to = virtualPath(this.text.chars(r, kind))
+            if (to) { link.book = this.linked = this.otherBook(to.path); for (let i = 0; i < sheets; i++) link.book.link.sheets.push({ name: this.text.long(r) }) }
             break
           }
-          case 0x23: { const link = this.links[this.links.length - 1]; if (this.biff === 8 && link) { r.skip(6); link.names.push(this.text.short(r)) } break }
-          case 0x17: this.externSheet(r); break
+          case 0x17: case 0x23: case 0x59: case 0x5a: this.linkRecord(rec.id, r); break
           case 0x18: this.name(r); break
           case 0x894: { r.skip(12); const n = r.u16(), m = r.u16(), name = this.text.chars(r, n), hit = this.names.find((x) => x.name === name); if (hit) hit.comment = this.text.chars(r, m); break }
           case 0x12: if (r.u16()) this.protect({ lockStructure: '1' }); break
@@ -206,18 +222,59 @@ class XlsBook {
   private protect(a: Record<string, string>): void { this.out.protection = { ...this.out.protection, ...a } }
 
   /** Every sheet of an Excel 5 file has such a list of its own. */
-  resetSheets(): void { this.own = [] }
-  externSheet(r: Bytes): void {
+  resetSheets(): void { this.own = []; this.linked = undefined }
+  /** What other sheets and workbooks formulas refer to, and the values last read from those. */
+  linkRecord(id: number, r: Bytes): void {
+    if (id === 0x17) this.externSheet(r)
+    else if (id === 0x23) this.externName(r)
+    else if (id === 0x59) { const n = r.i16(); this.linked?.table(this.biff === 8 ? r.u16() : this.linked.link.sheets.findIndex((s) => s.name === this.own[this.own.length - 1]?.sheet), n < 0) }
+    else {
+      const last = r.u8(), first = r.u8(), row = r.u16()
+      for (let col = first; col <= last; col++) {
+        const type = r.u8()
+        if (type === 1) this.linked?.cell(row, col, r.f64())
+        else if (type === 2) this.linked?.cell(row, col, this.biff === 8 ? this.text.long(r) : this.text.short(r))
+        else { const v = r.u8(); r.skip(7); this.linked?.cell(row, col, type === 4 ? v !== 0 : type === 16 ? linkError(v) : null) }
+      }
+    }
+  }
+  private otherBook(path: string): BookLink {
+    const link = { path, sheets: [], names: [] }, book = new BookLink(link, this.out.links.push(link))
+    this.books.push(book)
+    return book
+  }
+  private books: BookLink[] = []
+  private externSheet(r: Bytes): void {
     if (this.biff === 8) { for (let n = r.u16(); n > 0; n--) this.xti.push({ book: r.u16(), first: r.i16(), last: r.i16() }); return }
-    const n = r.u8(), kind = r.u8()
-    this.own.push(kind === 3 ? this.text.ansi(r.bytes(n)) : undefined)
+    const n = r.u8(), kind = r.u8(), x: OldSheet = { names: [] }
+    this.own.push(x)
+    this.linked = undefined
+    if (kind === 3) { x.name = this.text.ansi(r.bytes(n)); return }
+    if (kind === 0x3a) { x.addin = true; return }
+    r.at--
+    const to = kind > 2 || kind === 1 ? virtualPath(this.text.ansi(r.bytes(r.left === n + 1 ? r.left : Math.min(n, r.left))), true) : undefined
+    if (!to) return
+    // One record for every sheet; each sheet of this workbook has a list of its own.
+    const same = this.books.find((b) => b.link.path === to.path) ?? this.otherBook(to.path)
+    x.book = this.linked = same
+    x.sheet = to.sheet
+    if (to.sheet !== undefined && !same.link.sheets.some((s) => s.name === to.sheet)) same.link.sheets.push({ name: to.sheet })
+  }
+  private externName(r: Bytes): void {
+    const flags = r.u16(), on = r.u16()
+    r.skip(2)
+    const text = this.text.short(r), name = flags & 1 && BUILTIN_NAMES[text.charCodeAt(0)] ? `_xlnm.${BUILTIN_NAMES[text.charCodeAt(0)]}` : text
+    if (this.biff === 8) { this.links[this.links.length - 1]?.names.push(name); this.linked?.addName(name, on, r.left >= 2 ? r.bytes(r.u16()) : undefined); return }
+    const x = this.own[this.own.length - 1], names = this.linked?.link.names
+    x?.names.push(name)
+    if (names && !names.some((n) => n.name === name)) names.push({ name })
   }
   private name(r: Bytes): void {
     const flags = r.u16()
     r.skip(1)
     const n = r.u8(), size = r.u16()
     // Excel 5 has the sheet as a place in its list of sheet names, which came before; the sheets come later.
-    const named = r.u16(), sheet = r.u16(), on = this.biff === 5 && named ? this.own[named - 1] ?? '' : undefined
+    const named = r.u16(), sheet = r.u16(), on = this.biff === 5 && named ? this.own[named - 1]?.name ?? '' : undefined
     r.skip(4)
     const text = this.text.chars(r, n), builtin = !!(flags & 0x20) || text === '_FilterDatabase'
     this.names.push({ name: flags & 0x20 ? BUILTIN_NAMES[text.charCodeAt(0)] ?? text : text, builtin, hidden: !!(flags & 1), func: !!(flags & 0x0a), sheet, on, f: { code: r.bytes(size), extra: r.bytes(r.left) } })
@@ -423,7 +480,7 @@ class XlsSheet {
         this.table = `<f${attrs({ t: 'dataTable', ref: rectText(range), dt2D: two, dtr: two || !!(flags & 4), r1, r2: two ? r2 : undefined })}/>`
         break
       }
-      case 0x17: if (biff === 5) this.book.externSheet(r); break
+      case 0x17: case 0x23: case 0x59: case 0x5a: if (biff === 5) this.book.linkRecord(rec.id, r); break
       // ---- rows and columns
       case 0x208: {
         const row = r.u16()

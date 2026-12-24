@@ -38,6 +38,7 @@ import { saveViaHostPort, type PortBridge } from '../host/ioRoute'
 import { ViewSheet } from '../host/viewWorkbook'
 import { isDocumentLoading } from '../files/loadingState'
 import { lockArg, setLock, unlock } from '../files/lock'
+import { showAsSaved } from '../windows/fileWindows'
 
 type Meta = { path: string | null; title: string }
 export interface RecoveryBridge {
@@ -513,6 +514,7 @@ export async function loadRecovered(id: string): Promise<boolean> {
       setLock(view, lock)
       recovered.set(view, { title: info.title || 'Book1', path: info.path })
       useDoc.getState().setWorkbook(view, null, { unsaved: true })
+      showAsSaved(view)
       lastSaved = { wb: view, version: useDoc.getState().version }
       lastSavedAt = Date.now()
       if (api.journal) journalFor(view).needSnapshot = true
@@ -530,6 +532,7 @@ export async function loadRecovered(id: string): Promise<boolean> {
     hasCopy = true
     recovered.set(wb, { title: info.title || 'Book1', path: info.path })
     useDoc.getState().setWorkbook(wb, null, { unsaved: true })
+    showAsSaved(wb)
     lastSaved = { wb, version: useDoc.getState().version }
     lastSavedAt = Date.now()
     // New journal records need a base of their own: the next tick snapshots the adopted entry.

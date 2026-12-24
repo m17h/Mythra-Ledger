@@ -15,7 +15,7 @@
 import { MAX_COLS } from '../../model/address'
 import { SNAP_ERR, type Sheet } from '../../model/sheet'
 import type { Workbook, ChangeSet } from '../../model/workbook'
-import { errorText, isError, pictureOf, sameError, type Cell, type CellValue, type ErrorValue } from '../../model/types'
+import { errorText, isError, sameError, type Cell, type CellValue, type ErrorValue } from '../../model/types'
 import { formatAddress, formatRange, parseRange } from '../../model/address'
 import { modelFormulas } from '../fileFormulas'
 import { BLOCK_ROWS, encodeBlock, encodeSnapshot, hasDynamicFormula, type StoreBlockSnapshot } from './blocks'
@@ -348,7 +348,7 @@ function describe(key: string, revision: number, keys: number[], cells: Cell[]):
     const c = cells[i]
     const r = Math.floor(keys[i] / MAX_COLS), col = keys[i] - r * MAX_COLS
     if (c.formula !== undefined) { formulaCells.push(c); formulaValues.push(c.value) }
-    if (pictureOf(c.value)) pictures.add(errorText(c.value as ErrorValue))
+    if (isError(c.value) && (c.value.picture || c.value.data)) pictures.add(errorText(c.value as ErrorValue))
     if (c.spillParent) spills.push([formatAddress(c.spillParent), r, col])
   }
   return { key, revision, formulaCells, formulaValues, spills, pictures: [...pictures] }

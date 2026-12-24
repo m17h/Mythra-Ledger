@@ -16,6 +16,7 @@ import type { PivotDef } from '../pivot/types'
 import { anchorFor, placeAll, sheetAxes } from '../shapes/place'
 import type { ShapeDef } from '../shapes/types'
 import { columnItems, connectedPivots, dayOf, isDateField, slicedColumn, slicerCache, slicerCaches, slicerData, slicerTitle } from '../slicers/state'
+import { remembered } from '../slicers/deleted'
 import type { SlicerCache, SlicerView } from '../slicers/types'
 import { applyAutoFilter } from './filter'
 import type { CmdOpts } from './index'
@@ -105,6 +106,8 @@ function pivotCache(wb: Workbook, pivotId: string, field: string, timeline: bool
   const old = slicerCaches(wb).find((c) => c.kind === kind && c.pivots?.includes(hit.pivot.id) && sameName(c.field ?? '', field))
   if (old) return old
   const cache: SlicerCache = { id: newId('slicer'), name: slicerCacheName(wb, kind, field), kind, pivots: [hit.pivot.id], field }
+  const seen = remembered(cache, hit.pivot, source)
+  if (seen.length) cache.seen = [...seen]
   put(wb, [...slicerCaches(wb), cache])
   return cache
 }
@@ -139,7 +142,7 @@ export function showTimeline(wb: Workbook, sheetId: string, id: string, patch: P
   wb.transact(opts?.label ?? 'Timeline', () => wb.unguarded(() => wb.setSheetProp(sheetId, 'shapes', wb.getSheet(sheetId)!.props.shapes!.map((x) => (x.id === id ? { ...x, slicer } : x)))), o(opts))
 }
 
-export type SlicerSettings = Partial<Pick<SlicerCache, 'name' | 'descending' | 'customLists' | 'noData'>>
+export type SlicerSettings = Partial<Pick<SlicerCache, 'name' | 'descending' | 'customLists' | 'noData' | 'showDeleted'>>
 /** Slicer Settings: what all views of the cache share, together with those of one view. */
 export function setSlicerSettings(wb: Workbook, sheetId: string, id: string, settings: SlicerSettings, view?: Partial<Omit<SlicerView, 'cache'>> & { objectName?: string }, opts?: CmdOpts): void {
   const s = viewOf(wb, sheetId, id), cur = slicerCache(wb, s.slicer.cache)
@@ -182,6 +185,11 @@ export function connectSlicer(wb: Workbook, cacheId: string, pivotIds: readonly 
     const list = () => fieldLabels(from!, readPivotSource(wb, from!.source), c.field!)
     const filter = from && fieldFilter(from, c.field!, list)
     put(wb, slicerCaches(wb).map((x) => (x.id === cacheId ? { ...x, pivots: [...pivotIds] } : x)))
+    // One slicer goes with one cache: from now on they refresh, group and change their source together.
+    if (pivotIds.length > 1) {
+      const cache = pivotIds.map((id) => findPivot(wb, id)!.pivot.cache).find((x) => x !== undefined) ?? newId('cache')
+      for (const s of wb.sheets) if (s.props.pivots?.some((p) => wanted.has(p.id) && p.cache === undefined)) wb.setSheetProp(s.id, 'pivots', s.props.pivots.map((p) => (wanted.has(p.id) && p.cache === undefined ? { ...p, cache } : p)))
+    }
     if (filter) for (const id of pivotIds) if (!before.some((b) => b.pivot.id === id)) { const at = findPivot(wb, id)!; writePivotFilter(wb, at.sheetId, id, c.field!, filter, opts?.force) }
     for (const b of before) if (!wanted.has(b.pivot.id)) release(wb, b.pivot.id, c, opts?.force)
   }, o(opts))
@@ -296,13 +304,13 @@ function pickTable(wb: Workbook, c: SlicerCache, pick: SlicerPick, label: string
 // ---------------------------------------------------------------------------
 
 /**
- * After every change: slicers whose table or column is gone go too, a cache without views is dropped
+ * After every change: slicers whose table, column or (last) PivotTable is gone go too, a cache without views is dropped
  * (and with it a filter only it could show). All inside the undo step that caused it.
  */
 commitHooks.push((wb, cs) => {
   const list = slicerCaches(wb)
   if (!list.length || !(cs.sheetProps.size || cs.sheetList || cs.names)) return
-  const lost = new Set(list.filter((c) => c.table !== undefined && !slicedColumn(wb, c)).map((c) => c.id))
+  const lost = new Set(list.filter((c) => (c.table !== undefined ? !slicedColumn(wb, c) : !!c.pivots?.length && !connectedPivots(wb, c).length)).map((c) => c.id))
   const used = new Set<string>()
   for (const sheet of wb.sheets) {
     const gone: string[] = []

@@ -201,6 +201,27 @@ describe('version history in the window', { timeout: 60_000 }, () => {
     expect(await restoreVersion(list[0])).toBe(true)
     expect([input('Plan', 0, 0), input('Plan', 4, 0)]).toEqual(['two', 'not saved'])
   })
+  it('restores the workbook without moving the user: the sheet and cell they are at stay, not those of then', async () => {
+    const [, older] = await two(), stay = async (name: string) => {
+      const s = wb().getSheetByName(name)!, active = { row: 7, col: 2 }
+      doc().setActiveSheet(s.id); doc().setSelection({ active, ranges: [{ start: active, end: active }] })
+      expect(await restoreVersion(older)).toBe(true)
+      return [wb().getSheet(doc().activeSheetId)!.name, doc().selection.active, wb().props.windows?.length]
+    }
+    expect(await stay('Plan')).toEqual(['Plan', { row: 7, col: 2 }, 1])
+    doc().setActiveSheet(wb().getSheetByName('Notes')!.id)
+    expect(await stay('Notes')).toEqual(['Notes', { row: 7, col: 2 }, 1])
+    // A sheet the version does not have.
+    await cmd.addSheet(wb(), 'New')
+    await until(() => wb().getSheetByName('New'))
+    expect((await stay('New'))[0]).toBe('Plan')
+  })
+  it('where the windows are is no change: nothing to save, nothing to undo, nothing to compare', async () => {
+    const [newer] = await two(), id = wb().getSheetByName('Plan')!.id
+    cmd.setBookWindows(wb(), [{ sheet: id, sheets: { [id]: { top: { row: 9, col: 1 } } } }])
+    await hostFor(wb())?.query('docInfo').catch(() => {})
+    expect([doc().dirty, wb().canUndo, (await compareWithNow(newer))!.diff.sheets]).toEqual([false, false, []])
+  })
   it('asks when the current contents cannot be kept, and changes nothing when the answer is no', async () => {
     const [, older] = await two()
     openReadOnly(wb())

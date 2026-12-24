@@ -313,7 +313,7 @@ const PKG_REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
 
 const LOST = {
   macros: ['macros', 'macros'], charts: ['a chart', 'charts'], chartSheets: ['a chart sheet', 'chart sheets'], pivots: ['a PivotTable (its cells are there)', 'PivotTables (their cells are there)'],
-  pictures: ['a picture', 'pictures'], objects: ['a shape or control', 'shapes and controls'], links: ['a formula that refers to another workbook (its value is there)', 'formulas that refer to other workbooks (their values are there)'],
+  pictures: ['a picture', 'pictures'], objects: ['a shape or control', 'shapes and controls'], links: ['a formula with data of another program or file that could not be read (its value is there)', 'formulas with data of other programs or files that could not be read (their values are there)'],
   formulas: ['a formula Mythra Ledger cannot read (its value is there)', 'formulas Mythra Ledger cannot read (their values are there)'], macroSheets: ['a macro or dialog sheet', 'macro and dialog sheets'],
   rules: ['a conditional format', 'conditional formats'], slicers: ['a slicer', 'slicers'], tables: ['a table (its cells are there)', 'tables (their cells are there)'], scenarios: ['a scenario', 'scenarios'], connections: ['data connections', 'data connections'], sparklines: ['sparklines', 'sparklines'], damaged: ['a damaged part of the file', 'damaged parts of the file']
 } as const

@@ -67,6 +67,10 @@ describe('fill, format_range, sheet view and recalculate', () => {
     t.call('sheet_operation', { action: 'view', gridlines: false, headings: false, zoom: 80 })
     expect([t.s.props.showGridlines, t.s.props.showHeaders, t.s.props.zoom]).toEqual([false, false, 0.8])
     expect(() => t.call('sheet_operation', { action: 'view' })).toThrow()
+    t.call('sheet_operation', { action: 'view', outlineSymbols: false })
+    expect(t.s.props.hideOutline).toBe(true)
+    t.call('sheet_operation', { action: 'view', outlineSymbols: true })
+    expect(t.s.props.hideOutline).toBeUndefined()
   })
   it('changes how the workbook calculates', () => {
     const t = setup({ A1: '=A1+1' })

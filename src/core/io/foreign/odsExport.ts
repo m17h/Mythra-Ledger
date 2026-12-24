@@ -19,7 +19,8 @@ import { attrs, concat, plainXml, XML } from './package'
 import { changesXml, fontLook, lookOf, lookXml, ncName, NumberStyles, plainFill, pt, type Look } from './odsLook'
 import { odsFilterXml } from './odsFilter'
 import { duration, serial } from './odsTime'
-import { rangeToOpen, toOpen } from './openFormula'
+import { linkRefs } from '../../links/text'
+import { linkIri, rangeToOpen, toOpen } from './openFormula'
 import { modelFormulas } from '../fileFormulas'
 
 export interface OdsOptions { activeSheetId?: string }
@@ -168,7 +169,38 @@ class Writer {
     const find = (name: string | undefined) => tables.find((x) => x.t.name.toLowerCase() === name?.toLowerCase())
     return mapStructured(formula, (spec) => { const x = find(spec.table); return x ? structuredToA1(x.t, spec, row, x.s === sheet ? undefined : x.s.name) : null }, (name) => !!find(name))
   }
-  private open(formula: string, sheet: Sheet | undefined, row: number | null): string | undefined { return toOpen(this.plain(formula, sheet, row)) }
+  private open(formula: string, sheet: Sheet | undefined, row: number | null): string | undefined {
+    const f = toOpen(this.plain(formula, sheet, row), this.wb.links)
+    if (f !== undefined) for (const { link } of linkRefs(formula)) this.linked.add(link - 1)
+    return f
+  }
+  /** Links that formulas in the file have. */
+  private linked = new Set<number>()
+  /** Their values, as sheets nobody sees: `'file:///C:/x.ods'#Sheet1`. */
+  private linkedSheets(): void {
+    const done = new Set<string>()
+    for (const i of [...this.linked].sort((a, b) => a - b)) for (const s of this.wb.links[i]?.sheets ?? []) {
+      const iri = linkIri(this.wb.links[i]), name = `'${iri}'#${s.name}`, c = s.cells
+      if (!c || done.has(name)) continue
+      done.add(name)
+      this.out.add(`<table:table${attrs({ 'table:name': name, 'table:print': 'false', 'table:style-name': 'ta_extref' })}><table:table-source${attrs({ 'xlink:type': 'simple', 'xlink:href': iri, 'table:table-name': s.name, 'table:mode': 'copy-results-only' })}/><table:table-column${attrs({ 'table:number-columns-repeated': c.cols.reduce((a, b) => Math.max(a, b), 0) + 1 })}/>`)
+      let next = 0
+      for (let k = 0; k < c.rows.length;) {
+        const row = c.rows[k]
+        if (row > next) this.out.add(`<table:table-row${attrs({ 'table:number-rows-repeated': row - next })}><table:table-cell/></table:table-row>`)
+        this.out.add('<table:table-row>')
+        for (let col = 0; k < c.rows.length && c.rows[k] === row; k++) {
+          if (c.cols[k] > col) this.out.add(`<table:table-cell${attrs({ 'table:number-columns-repeated': c.cols[k] - col })}/>`)
+          const v = c.values[k], text = typeof v === 'object' && v ? v.code : String(v)
+          this.out.add(`<table:table-cell${attrs(typeof v === 'number' ? { 'office:value-type': 'float', 'office:value': text } : typeof v === 'boolean' ? { 'office:value-type': 'boolean', 'office:boolean-value': text } : { 'office:value-type': 'string', 'office:string-value': text, 'calcext:value-type': typeof v === 'object' ? 'error' : undefined })}>${paragraphs(typeof v === 'boolean' ? text.toUpperCase() : text)}</table:table-cell>`)
+          col = c.cols[k] + 1
+        }
+        this.out.add('</table:table-row>')
+        next = row + 1
+      }
+      this.out.add(`${c.rows.length ? '' : '<table:table-row><table:table-cell/></table:table-row>'}</table:table>`)
+    }
+  }
   /** A formula inside a condition. */
   private inner(formula: string, sheet: Sheet, row: number): string {
     const f = this.open(formula.replace(/^=/, ''), sheet, row)
@@ -188,6 +220,10 @@ class Writer {
     if (this.checks.xml) this.out.add(`<table:content-validations>${this.checks.xml}</table:content-validations>`)
     visible.forEach((s, i) => this.sheet(s, i, checks.get(s)!))
     const names = this.names(undefined)
+    if (this.linked.size) {
+      this.sheetStyles += '<style:style style:name="ta_extref" style:family="table"><style:table-properties table:display="false"/></style:style>'
+      this.linkedSheets()
+    }
     if (names) this.out.add(`<table:named-expressions>${names}</table:named-expressions>`)
     const lists = visible.map((s) => this.lists(s)).join('')
     if (lists) this.out.add(`<table:database-ranges>${lists}</table:database-ranges>`)
@@ -393,6 +429,7 @@ class Writer {
   private body(s: Sheet, overlays: Overlay[], maps: string[], columnStyle: (col: number) => number, isProtected: boolean): void {
     const p = s.props, marks = new Set([0, MAX_ROWS]), mark = (a: number, b: number) => { marks.add(a); marks.add(Math.min(MAX_ROWS, b + 1)) }, groups = normalizeGroups(p.rowGroups), titles = p.print?.printTitlesRows
     for (const r of [...s.rowHeights.keys(), ...s.hiddenRows, ...s.rowStyles.keys()]) mark(r, r)
+    if (p.hiddenFrom !== undefined) mark(p.hiddenFrom, MAX_ROWS - 1)
     for (const g of groups) mark(g.start, g.end)
     if (titles) mark(titles[0], titles[1])
     for (const o of overlays) mark(o.rect.start.row, o.rect.end.row)

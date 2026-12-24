@@ -55,9 +55,7 @@ export interface ShapeGeom {
   path?: string
 }
 
-export interface GradientStop { at: number; color: ChartColor; transparency?: number }
 export interface ShapeFill extends FillFormat {
-  gradient?: { stops: GradientStop[]; /** Degrees clockwise, 0 = left to right. */ angle?: number; path?: 'circle' | 'rect' | 'shape'; /** Centre of a path gradient, 0..1. */ center?: [number, number] }
   /** Preset pattern of DrawingML; `color` is the foreground. */
   pattern?: { name: string; back: ChartColor }
   /** data URL */

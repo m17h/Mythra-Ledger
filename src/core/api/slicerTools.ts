@@ -27,7 +27,7 @@ export function slicerBrief(wb: Workbook, shape: ShapeDef, whole = false): Json 
   return given({
     field: d.title, table: hit?.table.name, pivots: c.pivots && connectedPivots(wb, c).map((x) => x.pivot.name), filtered: d.filtered, off: d.off,
     items: d.items.length || undefined, chosen: c.kind === 'slicer' && d.filtered ? on.slice(0, 50).map((x) => x.text) : undefined, from: iso(d.line?.from), to: iso(d.line?.to),
-    ...(whole ? { ...(d.line ? { data: { from: iso(d.line.min), to: iso(d.line.max) } } : { allItems: d.items.slice(0, 1000).map((x) => x.text), withoutRows: d.items.filter((x) => !x.data).slice(0, 1000).map((x) => x.text) }), formulaName: c.name, descending: c.descending, customLists: c.customLists, noData: c.noData } : {})
+    ...(whole ? { ...(d.line ? { data: { from: iso(d.line.min), to: iso(d.line.max) } } : { allItems: d.items.slice(0, 1000).map((x) => x.text), withoutRows: d.items.filter((x) => !x.data).slice(0, 1000).map((x) => x.text) }), formulaName: c.name, descending: c.descending, customLists: c.customLists, noData: c.noData, showDeleted: c.showDeleted !== false } : {})
   })
 }
 
@@ -71,7 +71,7 @@ export function changeSlicer(wb: Workbook, s: Sheet, id: string, p: SlicerPatch,
   if (p.style && !styles.includes(p.style)) throw new Error(`Unknown style ${p.style}. There are ${styles.join(', ')}.`)
 
   const flag = (v: boolean | undefined, k: 'header' | 'selectionLabel' | 'levelLabel' | 'scrollbar') => (v === undefined ? {} : { [k]: v ? undefined : false })
-  const settings: SlicerSettings = { ...(p.formulaName !== undefined ? { name: p.formulaName } : {}), ...(p.descending !== undefined ? { descending: p.descending || undefined } : {}), ...(p.customLists !== undefined ? { customLists: p.customLists ? undefined : false } : {}), ...(p.noData !== undefined ? { noData: p.noData === 'last' ? undefined : p.noData } : {}) }
+  const settings: SlicerSettings = { ...(p.formulaName !== undefined ? { name: p.formulaName } : {}), ...(p.descending !== undefined ? { descending: p.descending || undefined } : {}), ...(p.customLists !== undefined ? { customLists: p.customLists ? undefined : false } : {}), ...(p.noData !== undefined ? { noData: p.noData === 'last' ? undefined : p.noData } : {}), ...(p.showDeleted !== undefined ? { showDeleted: p.showDeleted ? undefined : false } : {}) }
   const look: Partial<Omit<SlicerView, 'cache'>> = {
     ...(p.caption !== undefined ? { caption: p.caption ?? undefined } : {}), ...(p.style !== undefined ? { style: p.style ?? undefined } : {}), ...(p.columns !== undefined ? { columns: p.columns } : {}), ...(p.buttonHeight !== undefined ? { rowHeight: p.buttonHeight } : {}),
     ...(p.fixed !== undefined ? { fixed: p.fixed || undefined } : {}), ...flag(p.header, 'header'), ...flag(p.selectionLabel, 'selectionLabel'), ...flag(p.levelLabel, 'levelLabel'), ...flag(p.scrollbar, 'scrollbar')

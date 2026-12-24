@@ -20,7 +20,7 @@ import { sealed } from '../crypto/sealed'
 import { versions } from '../versions'
 import { isOpenable, OPENABLE, WORKBOOK } from '../../shared/fileTypes'
 import { announceSaved } from '../data'
-import { closeInstead, documentChanged, documentWindow, finishAttached, finishOthers, isAttachedWindow } from '../windows/views'
+import { closeInstead, documentChanged, documentWindow, finishAttached, finishOthers, isAttachedWindow, unhide } from '../windows/views'
 
 interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
 const sessions = new Map<number, Session>()
@@ -121,6 +121,8 @@ async function checkDiscard(win: BrowserWindow): Promise<boolean> {
   if (!state.ready && !state.dirty) { discardApprovals.set(win.id, -1); return true }
   const answer = await askRenderer(win, 'query')
   if (win.isDestroyed()) return true
+  // A hidden window comes up for the question about its document.
+  if (!answer || answer.dirty) unhide(win)
   if (!answer) {
     await dialog.showMessageBox(win, { type: 'warning', message: 'Mythra Ledger could not check for unsaved changes.', detail: 'Please wait for the document to respond, then try again.', buttons: ['Keep Open'] })
     return false

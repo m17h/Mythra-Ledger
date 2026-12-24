@@ -18,11 +18,13 @@ import { withQuitWork } from '../lifecycle/quitGate'
 import { useDoc, type Selection } from '../state/doc'
 import { useUi, type BackstagePage, type ClipState } from '../state/ui'
 import { connection, isAttached } from './attached'
+import { viewsApi } from './api'
+import { windowNow } from './fileWindows'
 import { useViews } from './state'
 import { followScroll } from './syncScroll'
 import { applyView, captureView, isWindowView } from './viewState'
 
-export const viewsApi = () => (typeof window === 'undefined' ? undefined : window.api?.views)
+export { viewsApi }
 
 // ----- the window with the document ------------------------------------------------------------------
 
@@ -102,6 +104,7 @@ async function settle(): Promise<boolean> {
 }
 async function answer(q: WindowQuestion): Promise<WindowAnswer> {
   if (q.what === 'take') { if (isWindowView(q.state)) applyView(q.state); return { ok: true } }
+  if (q.what === 'place') return { ok: true, state: windowNow() }
   if (!await withQuitWork(settle)) return { ok: false }
   return q.what === 'state' ? { ok: true, state: captureView() } : { ok: true }
 }
@@ -128,6 +131,12 @@ let lastClip: ClipState | null = null
 export async function newWindow(): Promise<void> {
   if (useUi.getState().editing && await commitEdit(null) === false) return
   await viewsApi()?.open(captureView())
+}
+
+/** View > Hide: what is being typed is finished first. */
+export async function hideWindow(): Promise<void> {
+  if (useUi.getState().editing && await commitEdit(null) === false) return
+  if (await viewsApi()?.hide() === false) void useUi.getState().showMessage('Hide', 'This is the only window that can be seen. Open another one first.')
 }
 
 /** Install once per page, after the commands are registered. */

@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, Columns3, Filter, FunctionSquare, Group, ListCollapse, ListTree, Maximize2, Palette, Settings2, Shrink, SquareMinus, SquarePlus, Table, Trash2, Ungroup } from 'lucide-react'
-import { TABLE_STYLE_GROUPS, tableCellStyle, tableStyle, tableStyleLabel, type TableCellStyle } from '@core/model/tableStyles'
+import { customStyleGroup, TABLE_STYLE_GROUPS, tableCellStyle, tableStyle, tableStyleLabel, type TableCellStyle } from '@core/model/tableStyles'
 import { tableAt } from '@core/model/tables'
 import { TOTALS_FUNCTIONS } from '@core/commands'
 import type { TableDef } from '@core/model/types'
@@ -31,12 +31,12 @@ const PLAIN: LookOptions = { headerRow: true, totalsRow: false, showBandedRows: 
 
 /** A small picture of a style: 5 rows of 5 cells, with the table's own options (as Excel previews them). */
 export function StyleThumb({ name, options = PLAIN }: { name: string; options?: LookOptions }): React.JSX.Element {
-  const colors = useDoc((s) => s.workbook.theme.colors)
+  const colors = useDoc((s) => s.workbook.theme.colors), custom = useDoc((s) => s.workbook.props.tableStyles)
   const cells = useMemo(() => {
-    const def = name ? tableStyle(name, colors) : undefined
+    const def = name ? tableStyle(name, colors, custom) : undefined
     const t = { ...options, range: { start: { row: 0, col: 0 }, end: { row: 4, col: 4 } } }
     return Array.from({ length: 25 }, (_, i) => (def ? tableCellStyle(def, t, Math.floor(i / 5), i % 5) : null))
-  }, [name, options, colors])
+  }, [name, options, colors, custom])
   return <StylePicture cells={cells} />
 }
 
@@ -129,8 +129,15 @@ export function GalleryButton({ label, large, disabled, ...gallery }: GalleryPro
   )
 }
 
+/** The styles of the gallery: those of the file first, then Excel's. */
+function useTableStyleGroups(): { label: string; names: string[] }[] {
+  const custom = useDoc((s) => s.workbook.props.tableStyles)
+  return useMemo(() => [...customStyleGroup(custom, 'table'), ...TABLE_STYLE_GROUPS], [custom])
+}
+
 export function StyleGalleryButton({ label, large, table, onPick }: { label: string; large?: boolean; table?: TableDef; onPick: (name: string | null) => void }): React.JSX.Element {
-  return <GalleryButton label={label} large={large} title="Table styles" groups={TABLE_STYLE_GROUPS} current={table ? (table.styleName ?? '') : undefined} nameOf={tableStyleLabel} thumb={(n) => <StyleThumb name={n} options={table} />} clear="Clear (no table style)" onPick={onPick} />
+  const groups = useTableStyleGroups()
+  return <GalleryButton label={label} large={large} title="Table styles" groups={groups} current={table ? (table.styleName ?? '') : undefined} nameOf={tableStyleLabel} thumb={(n) => <StyleThumb name={n} options={table} />} clear="Clear (no table style)" onPick={onPick} />
 }
 
 /** Home > Format as Table: pick a style; outside a table the Create Table dialog follows. */
@@ -209,12 +216,13 @@ export function TableDesignTab(): React.JSX.Element | null {
 
 /** The seven styles around the current one, as the ribbon shows them before the gallery opens. */
 function QuickStyles({ table }: { table: TableDef }): React.JSX.Element {
+  const groups = useTableStyleGroups()
   const names = useMemo(() => {
-    const g = TABLE_STYLE_GROUPS.find((x) => x.names.includes(table.styleName ?? '')) ?? TABLE_STYLE_GROUPS[1]
+    const g = groups.find((x) => x.names.includes(table.styleName ?? '')) ?? TABLE_STYLE_GROUPS[1]
     const i = Math.max(0, g.names.indexOf(table.styleName ?? ''))
     const from = Math.min(Math.floor(i / 7) * 7, Math.max(0, g.names.length - 7))
     return g.names.slice(from, from + 7)
-  }, [table.styleName])
+  }, [table.styleName, groups])
   return (
     <div className="ts-quick" role="group" aria-label="Table styles">
       {names.map((n) => (

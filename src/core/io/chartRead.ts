@@ -152,7 +152,8 @@ class Reader {
     if (own !== undefined && own !== auto && !pie) s.color = own
     const color = s.color ?? auto
     if (!stroke) {
-      if (fill && !pie) { if (fill.none) s.fill = { none: true }; else if (fill.transparency) s.fill = { transparency: fill.transparency } }
+      if (fill?.gradient) s.fill = { gradient: fill.gradient }
+      else if (fill && !pie) { if (fill.none) s.fill = { none: true }; else if (fill.transparency) s.fill = { transparency: fill.transparency } }
       const l = lessAuto(line, kind === 'bubble' || pie ? 'bg1' : null, pie ? 1.5 : 0.75)
       if (l) s.line = l
     } else if (kind === 'line' || kind === 'radar') {

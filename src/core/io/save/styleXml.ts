@@ -81,6 +81,12 @@ export const hasFont = (s: Style): boolean => !!s.font && Object.values(s.font).
 export const hasBorder = (s: Style): boolean => !!s.border && Object.values(s.border).some((e) => typeof e === 'object')
 export const defaultFontXml = (f: WorkbookProps['defaultFont']): string => `<font><sz val="${f.size}"/>${color('color', f.color)}<name val="${escapeXml(f.name)}"/><family val="2"/>${f.scheme ? `<scheme val="${f.scheme}"/>` : ''}</font>`
 
+/** Font 0: that of the Normal style. */
+export const normalFontXml = (props: Pick<WorkbookProps, 'theme' | 'defaultFont' | 'cellStyles'>): string => {
+  const own = props.cellStyles?.find(isNormal)?.style.font
+  return own ? fontXml(fullFont(own as NonNullable<Style['font']>, props)) : defaultFontXml(props.defaultFont)
+}
+
 export const BUILTIN_IDS = new Map(Object.entries(BUILTIN_FORMATS).map(([id, code]) => [code, Number(id)]))
 
 /** CT_Dxf order: font, numFmt, fill, alignment, border, protection, extLst. */
@@ -131,6 +137,8 @@ function namedStyles(wb: Workbook): NamedStyle[] {
  */
 export class StyleSheetWriter {
   private fonts: Pool
+  /** The default font without what Normal adds to it. */
+  private plain: number
   private fills = new Pool(['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'])
   private borders = new Pool(['<border><left/><right/><top/><bottom/><diagonal/></border>'])
   private numFmts: string[] = []
@@ -142,7 +150,8 @@ export class StyleSheetWriter {
   private base: Map<string, number>
 
   constructor(private wb: Workbook, private keep?: PreservedStyles) {
-    this.fonts = new Pool([defaultFontOf(defaultFontXml(wb.props.defaultFont), keep)])
+    this.fonts = new Pool([defaultFontOf(normalFontXml(wb.props), keep)])
+    this.plain = hasFont(wb.styles.get(0)) ? this.fonts.add(defaultFontXml(wb.props.defaultFont)) : 0
     this.named = namedStyles(wb)
     this.base = new Map(this.named.map((s, i) => [s.name.toLowerCase(), i]))
     const all = wb.styles.all().map((s, id) => this.xfXml(s, id))
@@ -170,7 +179,7 @@ export class StyleSheetWriter {
 
   /** The parts of an <xf>: ids into the lists, and its children. */
   private parts(s: Style) {
-    const fontId = hasFont(s) ? this.fonts.add(fontOf(s, fontXml(fullFont(s.font!, this.wb.props)))) : 0
+    const fontId = hasFont(s) ? this.fonts.add(fontOf(s, fontXml(fullFont(s.font!, this.wb.props)))) : this.plain
     const fillId = s.fill ? this.fills.add(fillOf(s, fillXml(s.fill))) : 0
     const borderId = hasBorder(s) ? this.borders.add(borderOf(s, borderXml(s.border!))) : 0
     const align = alignmentOf(s, s.alignment ? alignmentXml(s.alignment) : '')
@@ -181,13 +190,17 @@ export class StyleSheetWriter {
   }
 
   private xfXml(s: Style, id: number): string {
-    if (id === 0) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    const normal = this.wb.styles.get(0)
+    if (id === 0 && !Object.keys(normal).length) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    if (id === 0) { const p = this.parts(s), body = p.align + p.prot; return `<xf ${this.normalIds(p)} xfId="0"${p.align ? ' applyAlignment="1"' : ''}${p.prot ? ' applyProtection="1"' : ''}${body ? `>${body}</xf>` : '/>'}` }
     const p = this.parts(s)
-    const apply = `${p.numFmtId ? ' applyNumberFormat="1"' : ''}${p.fontId ? ' applyFont="1"' : ''}${p.fillId ? ' applyFill="1"' : ''}${p.borderId ? ' applyBorder="1"' : ''}${p.align ? ' applyAlignment="1"' : ''}${p.prot ? ' applyProtection="1"' : ''}`
+    const apply = `${p.numFmtId || normal.numberFormat ? ' applyNumberFormat="1"' : ''}${p.fontId ? ' applyFont="1"' : ''}${p.fillId || normal.fill ? ' applyFill="1"' : ''}${p.borderId || normal.border ? ' applyBorder="1"' : ''}${p.align || normal.alignment ? ' applyAlignment="1"' : ''}${p.prot || normal.protection ? ' applyProtection="1"' : ''}`
     const xfId = s.named === undefined ? 0 : this.base.get(s.named.toLowerCase()) ?? 0
     const body = p.align + p.prot + p.ext
     return `<xf ${p.ids} xfId="${xfId}"${p.attrs}${xfId ? this.applied(s, this.named[xfId]) : apply}${body ? `>${body}</xf>` : '/>'}`
   }
+
+  private normalIds(p: { numFmtId: number; fillId: number; borderId: number }): string { return `numFmtId="${p.numFmtId}" fontId="0" fillId="${p.fillId}" borderId="${p.borderId}"` }
 
   /** For a cell with a named style the flags say what was formatted by hand since: Excel leaves that alone when the style changes. */
   private applied(s: Style, base: NamedStyle): string {
@@ -199,8 +212,8 @@ export class StyleSheetWriter {
 
   private namedXml(): { xfs: string[]; styles: string[] } {
     const xfs = this.named.map((s, i) => {
-      if (!i) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
-      const p = this.parts(s.style), body = p.align + p.prot
+      const p = this.parts(i ? s.style : this.wb.styles.get(0)), body = p.align + p.prot
+      if (!i) return `<xf ${this.normalIds(p)}${body ? `>${body}</xf>` : '/>'}`
       return `<xf ${p.ids}${p.attrs}${PART_FLAGS.map(([part, flag]) => (s.parts.includes(part) ? '' : ` ${flag}="0"`)).join('')}${body ? `>${body}</xf>` : '/>'}`
     })
     const styles = this.named.map((s, i) => `<cellStyle name="${escapeXml(encodeXString(s.name))}" xfId="${i}"${s.builtinId === undefined ? '' : ` builtinId="${s.builtinId}"`}${s.iLevel === undefined ? '' : ` iLevel="${s.iLevel}"`}${s.hidden ? ' hidden="1"' : ''}${s.custom ? ' customBuiltin="1"' : ''}/>`)

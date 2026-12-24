@@ -20,6 +20,7 @@ import { focusGrid } from '../grid/controller'
 import { editChart } from './chartActions'
 import { elementGroups, POSITION_LABELS, TREND_LABELS } from './elementMenu'
 import { Check, Choice, ColorField, NumberField, Section, Slider, TextField } from './fields'
+import { GradientFields, newGradient } from './GradientFields'
 import { currentChart, selectElement, shownChart, useCharts, useCurrentChart } from './state'
 import './charts.css'
 
@@ -67,30 +68,33 @@ function Body({ chart: def, element: el }: { sheetId: string; chart: ChartDef; e
 
 const percent = (v: number | undefined) => Math.round((v ?? 0) * 100)
 
+const toGradient = (color = 'accent1') => { const gradient = newGradient(color); return { gradient, color: gradient.stops[0].color, transparency: undefined } }
+
 function Fill({ def, el, set }: P): React.JSX.Element {
-  const f = fillOf(def, el)!, mode = f.none ? 'none' : f.color ? 'solid' : 'auto'
+  const f = fillOf(def, el)!, mode = f.none ? 'none' : f.gradient ? 'gradient' : f.color ? 'solid' : 'auto'
   const change = (patch: Parameters<typeof setFill>[2]) => set('Fill', (d) => setFill(d, el, patch))
   return (
     <Section title="Fill">
-      <Choice label="Fill" value={mode} options={[['auto', 'Automatic'], ['none', 'No fill'], ['solid', 'Solid fill']]} onPick={(v) => change(v === 'auto' ? null : v === 'none' ? { none: true, color: undefined } : { none: undefined, color: f.color ?? 'accent1' })} />
-      {mode !== 'none' && <ColorField label="Color" value={f.color} onPick={(c) => change({ color: c })} />}
-      {mode !== 'none' && <Slider label="Transparency" min={0} max={100} value={percent(f.transparency)} onCommit={(v) => change({ transparency: v ? v / 100 : undefined })} />}
+      <Choice label="Fill" value={mode} options={[['auto', 'Automatic'], ['none', 'No fill'], ['solid', 'Solid fill'], ['gradient', 'Gradient fill']]} onPick={(v) => change(v === 'auto' ? null : v === 'none' ? { none: true, color: undefined } : v === 'gradient' ? toGradient(f.color) : { none: undefined, color: f.color ?? 'accent1' })} />
+      {f.gradient && mode === 'gradient' && <GradientFields gradient={f.gradient} onChange={(gradient) => change({ gradient, color: gradient.stops[0].color })} />}
+      {(mode === 'auto' || mode === 'solid') && <ColorField label="Color" value={f.color} onPick={(c) => change({ color: c })} />}
+      {(mode === 'auto' || mode === 'solid') && <Slider label="Transparency" min={0} max={100} value={percent(f.transparency)} onCommit={(v) => change({ transparency: v ? v / 100 : undefined })} />}
     </Section>
   )
 }
 
 const DASHES: [DashStyle, string][] = [['solid', 'Solid'], ['sysDot', 'Round dot'], ['sysDash', 'Square dot'], ['dash', 'Dash'], ['dashDot', 'Dash dot'], ['lgDash', 'Long dash'], ['lgDashDot', 'Long dash dot'], ['lgDashDotDot', 'Long dash dot dot']]
 function LineOptions({ l, change, title }: { l: LineFormat; change: (patch: Partial<LineFormat> | null) => void; title: string }): React.JSX.Element {
-  const mode = l.none ? 'none' : l.color ? 'solid' : 'auto'
+  const mode = l.none ? 'none' : l.gradient ? 'gradient' : l.color ? 'solid' : 'auto'
   return (
     <Section title={title}>
-      <Choice label={title} value={mode} options={[['auto', 'Automatic'], ['none', 'No line'], ['solid', 'Solid line']]} onPick={(v) => change(v === 'auto' ? null : v === 'none' ? { none: true, color: undefined } : { none: undefined, color: l.color ?? 'accent1' })} />
+      <Choice label={title} value={mode} options={[['auto', 'Automatic'], ['none', 'No line'], ['solid', 'Solid line'], ['gradient', 'Gradient line']]} onPick={(v) => change(v === 'auto' ? null : v === 'none' ? { none: true, color: undefined } : v === 'gradient' ? toGradient(l.color) : { none: undefined, color: l.color ?? 'accent1' })} />
       {mode !== 'none' && (
         <>
-          <ColorField label="Color" value={l.color} onPick={(c) => change({ color: c })} />
+          {l.gradient ? <GradientFields gradient={l.gradient} onChange={(gradient) => change({ gradient, color: gradient.stops[0].color })} /> : <ColorField label="Color" value={l.color} onPick={(c) => change({ color: c })} />}
           <NumberField label="Width (pt)" value={l.width} auto="Automatic" min={0} max={100} onCommit={(width) => change({ width })} />
           <Choice label="Dash type" value={l.dash ?? 'solid'} options={DASHES} onPick={(dash) => change({ dash: dash === 'solid' ? undefined : dash })} />
-          <Slider label="Transparency" min={0} max={100} value={percent(l.transparency)} onCommit={(v) => change({ transparency: v ? v / 100 : undefined })} />
+          {!l.gradient && <Slider label="Transparency" min={0} max={100} value={percent(l.transparency)} onCommit={(v) => change({ transparency: v ? v / 100 : undefined })} />}
         </>
       )}
     </Section>

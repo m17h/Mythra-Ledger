@@ -21,8 +21,8 @@ const MACROS: PreservedLoss = { kind: 'macros', message: 'Macros (VBA code): the
 
 export async function saveLosses(wb: Workbook, opts: { format?: FileFormat } = {}): Promise<SaveLoss[]> {
   const kept = wb.preserved
-  // The common case costs nothing: nothing came along, and every picture has a format files can hold.
-  if (!kept && wb.sheets.every((s) => s.props.images.every((im) => IMAGE_SRC.test(im.src)))) return []
+  // The common case costs nothing: nothing came along, and nothing made here can be beyond a file.
+  if (!kept && !wb.props.slicers?.length && !wb.sheets.some((s) => s.props.pivots?.length) && wb.sheets.every((s) => s.props.images.every((im) => IMAGE_SRC.test(im.src)))) return []
   const losses: SaveLoss[] = []
   if (kept?.macros && opts.format === 'xlsx') losses.push({ ...MACROS })
   for (const l of kept?.lost ?? []) losses.push({ ...l, sheets: l.sheets && [...l.sheets] })

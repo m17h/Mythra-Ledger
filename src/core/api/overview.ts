@@ -43,7 +43,7 @@ function sheetOverview(wb: Workbook, s: Sheet, counted: boolean): ToolResult {
     })), ...some('comments', s.comments.size), ...some('sparklines', p.sparklines?.length),
     ...some('dataTables', dataTables(wb, s.id).map((t) => at(t.range))), ...some('scenarios', (p.scenarios ?? []).filter((x) => !(hide && x.hidden)).map((x) => x.name)),
     ...(filter ? { filter: `${p.autoFilter ? 'AutoFilter' : 'advanced filter'} on ${at(filter.range)}` } : {}),
-    ...(p.rowGroups.length || p.colGroups.length ? { outline: { ...some('rowLevels', levels(p.rowGroups)), ...some('columnLevels', levels(p.colGroups)) } } : {}),
+    ...(p.rowGroups.length || p.colGroups.length ? { outline: { ...some('rowLevels', levels(p.rowGroups)), ...some('columnLevels', levels(p.colGroups)), ...some('symbolsHidden', p.hideOutline) } } : {}),
     ...some('conditionalFormats', p.conditionalFormats.length), ...some('dataValidations', p.dataValidations.length), ...some('merges', p.merges.map(at)), ...some('freeze', p.freeze), ...(p.split ? { split: (({ rows, cols }) => ({ rows, cols }))(paneLines(s, p.split, p)) } : {}),
     ...(p.print?.printArea ? { printArea: [p.print.printArea, ...(p.print.extraPrintAreas ?? [])].map(at).join(',') } : {})
   }
@@ -56,6 +56,7 @@ export function workbookOverview(wb: Workbook): ToolResult {
     ...some('structureProtected', p.protection?.structure && (hasPassword(p.protection) ? 'with a password' : true)), ...some('markedAsFinal', p.final),
     ...(p.calcMode === 'automatic' ? {} : { calculation: p.calcMode === 'manual' ? 'manual' : 'automatic except data tables' }), ...some('iterativeCalculation', p.iterativeCalc?.enabled),
     ...some('theme', p.theme?.name), ...some('ownCellStyles', (p.cellStyles ?? []).filter((x) => x.builtinId === undefined && !x.hidden).map((x) => x.name)),
+    ...some('ownTableStyles', (p.tableStyles ?? []).filter((x) => x.table).map((x) => x.name)), ...some('ownPivotStyles', (p.tableStyles ?? []).filter((x) => x.pivot).map((x) => x.name)),
     ...some('queries', (p.queries ?? []).map((q) => { const t = queryTable(wb, q); return { name: q.name, ...(t ? { table: t.table.name } : { connectionOnly: true }) } })),
     ...some('links', wb.links.map((l) => l.path)), ...some('actions', (p.actions ?? []).map((a) => a.name)), ...some('customViews', (p.customViews ?? []).map((v) => v.name)),
     ...(userRegion() === US ? {} : { userRegion: `${userRegion().tag}: the user sees and types numbers, dates and formulas like that; the tools take and give the US form` }),

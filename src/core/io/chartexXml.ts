@@ -1,7 +1,7 @@
 /**
  * The chart types of Excel 2016 (histogram, Pareto, box and whisker, waterfall, treemap, sunburst,
- * funnel) as cx:chartSpace parts, both ways. Map charts (regionMap) are not read: they stay in the
- * file as they are.
+ * funnel) as cx:chartSpace parts, both ways. Of map charts (regionMap) the model has the data and the
+ * formats; projection, region and the cached outlines stay in the file's part.
  */
 import type { ChartDef, ChartSeries, ChartType } from '../model/types'
 import type { Workbook } from '../model/workbook'
@@ -9,18 +9,19 @@ import { AUTO, autoGap, AXIS_TITLE_PT, TEXT_PT, TITLE_PT, WHITE_LABELS } from '.
 import { readRef, resolveChartData, type ChartData } from '../charts/data'
 import { saysNothing } from '../charts/labels'
 import type { AxisFormat, AxisId, BoxOptions, ChartOptions, DataLabels, DisplayUnits, HistogramBins, LabelPosition, PointFormat, TextFormat } from '../charts/types'
-import { lessAuto, lessAutoFill, lnXml, plainText, readFill, readLine, readText, shapeOf, solidXml, spPrXml } from './drawingml'
+import { fillXml, lessAuto, lessAutoFill, lnXml, plainText, readFill, readLine, readText, shapeOf, solidXml, spPrXml } from './drawingml'
 import { escapeXml } from './ooxml'
 import { child, children, parseXml, path, type XNode } from './xmlTree'
 
 export const NS_CX = 'http://schemas.microsoft.com/office/drawing/2014/chartex'
 export const NS_CX2 = 'http://schemas.microsoft.com/office/drawing/2015/10/21/chartex'
+export const NS_CX4 = 'http://schemas.microsoft.com/office/drawing/2016/5/10/chartex'
 export const REL_CHARTEX = 'http://schemas.microsoft.com/office/2014/relationships/chartEx'
 export const CT_CHARTEX = 'application/vnd.ms-office.chartex+xml'
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
-const LAYOUT: Partial<Record<ChartType, string>> = { histogram: 'clusteredColumn', pareto: 'clusteredColumn', boxWhisker: 'boxWhisker', waterfall: 'waterfall', treemap: 'treemap', sunburst: 'sunburst', funnel: 'funnel' }
+const LAYOUT: Partial<Record<ChartType, string>> = { histogram: 'clusteredColumn', pareto: 'clusteredColumn', boxWhisker: 'boxWhisker', waterfall: 'waterfall', treemap: 'treemap', sunburst: 'sunburst', funnel: 'funnel', map: 'regionMap' }
 const bare = (f: string) => escapeXml(f.replace(/^=/, ''))
 const num = (v: number) => String(Number(v.toPrecision(12)))
 
@@ -74,6 +75,7 @@ function layoutPr(def: ChartDef, s: ChartSeries): string {
       if (b?.by === 'category' || (!b && def.type === 'pareto' && s.categories)) return '<cx:layoutPr><cx:aggregation/></cx:layoutPr>'
       return `<cx:layoutPr><cx:binning intervalClosed="r"${b?.underflow !== undefined ? ` underflow="${num(b.underflow)}"` : ''}${b?.overflow !== undefined ? ` overflow="${num(b.overflow)}"` : ''}>${b?.by === 'width' && b.width ? `<cx:binSize val="${num(b.width)}"/>` : b?.by === 'count' && b.count ? `<cx:binCount val="${Math.round(b.count)}"/>` : ''}</cx:binning></cx:layoutPr>`
     }
+    case 'map': return '<cx:layoutPr><cx:geography cultureLanguage="en-US" cultureRegion="US" attribution="Powered by Bing"/></cx:layoutPr>'
     default: return ''
   }
 }
@@ -98,15 +100,15 @@ function axisXml(ctx: Ctx, id: 'cat' | 'val' | 'val2', n: number): string {
 export function chartexXml(wb: Workbook, sheetId: string, def: ChartDef): string {
   const ctx: Ctx = { wb, sheetId, def, data: resolveChartData(wb, sheetId, def) }, type = def.type, hierarchy = HIERARCHY.has(type)
   const list = type === 'boxWhisker' ? def.series : def.series.slice(0, 1)
-  const data = list.map((s, i) => `<cx:data id="${i}">${s.categories ? dim(ctx, 'strDim', 'cat', s.categories) : ''}${dim(ctx, 'numDim', hierarchy ? 'size' : 'val', s.values)}</cx:data>`).join('')
+  const data = list.map((s, i) => `<cx:data id="${i}">${s.categories ? dim(ctx, 'strDim', 'cat', s.categories) : ''}${type === 'map' && ctx.data.series[i]?.labelTexts ? dim(ctx, 'strDim', 'colorStr', s.values) : dim(ctx, 'numDim', type === 'map' ? 'colorVal' : hierarchy ? 'size' : 'val', s.values)}</cx:data>`).join('')
   const pareto = type === 'pareto'
   const series = list.map((s, i) => {
-    const shape = s.color || s.fill || s.line ? `<cx:spPr>${s.fill?.none ? '<a:noFill/>' : s.color ? solidXml(s.color, s.fill?.transparency) : ''}${lnXml(s.line, undefined)}</cx:spPr>` : ''
+    const shape = s.color || s.fill || s.line ? `<cx:spPr>${fillXml(s.fill, s.color)}${lnXml(s.line, undefined)}</cx:spPr>` : ''
     const pts = (s.points ?? []).filter((p) => p.fill || p.line).map((p) => `<cx:dataPt idx="${p.index}">${spPrXml(p, undefined, undefined, 0.75, 'cx:spPr')}</cx:dataPt>`).join('')
     const name = s.name ? txData(ctx.data.series[i]?.name ?? '', /!/.test(s.name) ? s.name : undefined) : ''
     return `<cx:series layoutId="${LAYOUT[type]}" uniqueId="{0000000${i.toString(16)}-4D59-4C65-8000-000000000000}">${name}${shape}${pts}${labelsXml(ctx, s)}<cx:dataId val="${i}"/>${layoutPr(def, s)}${pareto ? '<cx:axisId val="1"/>' : ''}</cx:series>`
   }).join('') + (pareto ? '<cx:series layoutId="paretoLine" ownerIdx="0" uniqueId="{00000001-4D59-4C65-8000-000000000000}"><cx:axisId val="2"/></cx:series>' : '')
-  const axes = hierarchy ? '' : axisXml(ctx, 'cat', 0) + (type === 'funnel' ? '' : axisXml(ctx, 'val', 1)) + (pareto ? axisXml(ctx, 'val2', 2) : '')
+  const axes = hierarchy || type === 'map' ? '' : axisXml(ctx, 'cat', 0) + (type === 'funnel' ? '' : axisXml(ctx, 'val', 1)) + (pareto ? axisXml(ctx, 'val2', 2) : '')
 
   const text = def.titleRef ? ctx.data.titles?.chart ?? '' : def.title ?? (list.length === 1 ? undefined : 'Chart Title')
   const title = def.title === '' && !def.titleRef ? '' : `<cx:title pos="t" align="ctr" overlay="${def.titleOverlay ? 1 : 0}">${text === undefined ? '' : txData(text, def.titleRef)}${def.titleFormat ? spPrXml(def.titleFormat, undefined, undefined, 0.75, 'cx:spPr') : ''}${text === undefined && !def.titleText && !def.text ? '' : txPr(over(def, def.titleText, true), TITLE_PT, AUTO.title, text)}</cx:title>`
@@ -125,12 +127,12 @@ export const isGeneratedChartex = (xml: string): boolean => xml.includes('-4D59-
 // reading
 // ---------------------------------------------------------------------------
 
-const KIND: Record<string, ChartType> = { boxWhisker: 'boxWhisker', waterfall: 'waterfall', treemap: 'treemap', sunburst: 'sunburst', funnel: 'funnel', clusteredColumn: 'histogram' }
+const KIND: Record<string, ChartType> = { boxWhisker: 'boxWhisker', waterfall: 'waterfall', treemap: 'treemap', sunburst: 'sunburst', funnel: 'funnel', regionMap: 'map', clusteredColumn: 'histogram' }
 const BACK: Record<string, LabelPosition> = { ctr: 'center', inEnd: 'insideEnd', inBase: 'insideBase', outEnd: 'outsideEnd', t: 'above', b: 'below', l: 'left', r: 'right', bestFit: 'bestFit' }
 const yes = (v: string | undefined, missing = false) => (v === undefined ? missing : v === '1' || v === 'true')
 const n = (v: string | undefined): number | undefined => { const x = v === undefined || v === '' || v === 'auto' ? NaN : Number(v); return Number.isFinite(x) ? x : undefined }
 
-/** Null for map charts and kinds this reader does not know. References may be hidden names of the workbook. */
+/** Null for kinds this reader does not know. References may be hidden names of the workbook. */
 export function readChartex(xml: string): Omit<ChartDef, 'id' | 'anchor'> | null {
   const root = parseXml(xml), chart = child(root, 'chart'), plot = child(chart, 'plotArea'), region = child(plot, 'plotAreaRegion')
   const all = children(region, 'series'), main = all.filter((s) => s.attrs.layoutId !== 'paretoLine')
@@ -142,15 +144,16 @@ export function readChartex(xml: string): Omit<ChartDef, 'id' | 'anchor'> | null
   const data = new Map(children(child(root, 'chartData'), 'data').map((d) => [d.attrs.id, d]))
   const first = child(main[0], 'layoutPr')
   for (const s of main) {
-    const d = data.get(child(s, 'dataId')?.attrs.val ?? '0'), out: ChartSeries = { values: path(d, 'numDim', 'f')?.text.trim() ?? '' }
+    const d = data.get(child(s, 'dataId')?.attrs.val ?? '0'), text = children(d, 'strDim'), out: ChartSeries = { values: (path(d, 'numDim', 'f') ?? child(text.find((x) => x.attrs.type === 'colorStr'), 'f'))?.text.trim() ?? '' }
     if (!out.values) continue
-    const cat = path(d, 'strDim', 'f')?.text.trim()
+    const cat = child(text.find((x) => x.attrs.type === 'cat') ?? text.find((x) => x.attrs.type !== 'colorStr'), 'f')?.text.trim()
     if (cat) out.categories = cat
     const tx = path(s, 'tx', 'txData'), name = child(tx, 'f')?.text.trim() || child(tx, 'v')?.text
     if (name) out.name = name
     const sp = child(s, 'spPr'), fill = readFill(sp), line = readLine(sp)
     if (fill?.color) out.color = fill.color
     if (fill?.none) out.fill = { none: true }
+    else if (fill?.gradient) out.fill = { gradient: fill.gradient }
     else if (fill?.transparency) out.fill = { transparency: fill.transparency }
     if (line) out.line = line
     const points = new Map<number, PointFormat>(), point = (i: number) => { let q = points.get(i); if (!q) points.set(i, (q = { index: i })); return q }

@@ -9,6 +9,9 @@ import type { Sheet } from '../../model/sheet'
 import type { TableDef } from '../../model/types'
 import type { SlicerCache, SlicerLook, SlicerPart, SlicerStyle, SlicerView } from '../../slicers/types'
 import { SLICER_ROW, TIMELINE_LEVELS } from '../../slicers/types'
+import { sameName } from '../../pivot/fields'
+import { connectedPivots } from '../../slicers/state'
+import { readCache, type CacheInfo } from '../pivot/cache'
 import { flag, isoToSerial, num, str } from '../pivot/xml'
 import { keptParts, keptText } from '../preserve'
 import { attr, elementsOf, kid, kidsNamed, local, parseEl, walk, type El } from '../preserve/xml'
@@ -19,11 +22,11 @@ import { HIDE_EXT, TABLE_EXT, viewAttrs } from './xml'
 export async function addNativeSlicers(wb: Workbook): Promise<void> {
   const kept = wb.preserved
   if (!kept) return
-  const caches = new Map<string, SlicerCache>(), native = new Map<string, string>()
+  const caches = new Map<string, SlicerCache>(), native = new Map<string, string>(), infos = new Map<string, CacheInfo | null>()
   for (const kind of ['slicerCache', 'timelineCache']) for (const part of keptParts(wb, null, kind)) {
     try {
       const xml = await keptText(wb, part), found = xml && readSlicerCache(wb, part, parseEl(xml), kind === 'timelineCache' ? 'timeline' : 'slicer')
-      if (found) caches.set(found.name.toLowerCase(), found)
+      if (found) { if (found.pivots && found.kind === 'slicer') await readSeen(wb, found, infos); caches.set(found.name.toLowerCase(), found) }
     } catch (e) { console.warn(`${part} was not read:`, e) }
   }
   readStyles(wb)
@@ -109,7 +112,17 @@ function readSlicerCache(wb: Workbook, part: string, root: El, kind: SlicerCache
     return def && !def.readOnly && def.native && !def.source.broken ? def : undefined
   })
   if (pivots.some((p) => !p)) return undefined
-  return { ...base, pivots: pivots.map((p) => p!.id), field, ...(kind === 'slicer' ? settings(tabular) : {}) }
+  return { ...base, pivots: pivots.map((p) => p!.id), field, ...(kind === 'slicer' ? { ...settings(tabular), ...(flag(tabular!, 'showMissing', true) ? {} : { showDeleted: false as const }) } : {}) }
+}
+
+/** The items the file lists for the field, also those its data no longer has. */
+async function readSeen(wb: Workbook, c: SlicerCache, infos: Map<string, CacheInfo | null>): Promise<void> {
+  const def = connectedPivots(wb, c)[0]?.pivot
+  if (!def?.cache || def.groups?.some((g) => sameName(g.name, c.field!))) return
+  let info = infos.get(def.cache)
+  if (info === undefined) { const xml = await keptText(wb, def.cache); infos.set(def.cache, (info = xml ? readCache(xml) : null)) }
+  const seen = info?.fields.find((f) => sameName(f.name, c.field!))?.shared.filter((x) => x.calc === undefined).map((x) => x.value)
+  if (seen?.length && seen.length <= 5000) c.seen = seen
 }
 
 /** A table by its number in the file, and the column with that number. */

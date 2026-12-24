@@ -5,7 +5,7 @@ import { parseInput } from '../commands/input'
 import { formatRange } from '../model/address'
 import { findTable, tableAt } from '../model/tables'
 import { isModern } from '../pivot/getPivotData'
-import { DEFAULT_PIVOT_STYLE, pivotStyle } from '../pivot/styles'
+import { newPivotStyle, pivotStyle } from '../pivot/styles'
 import type { PivotAxisField, PivotDef, PivotFilterField, PivotLabelFilter } from '../pivot/types'
 import { need, target, type ToolContext, type ToolResult } from './index'
 import type { pivotRegistry } from './pivotSchemas'
@@ -68,7 +68,7 @@ export function pivotTool(ctx: ToolContext, a: PivotArgs): ToolResult {
     if (a.values) out.values = a.values.map((x) => { const v = typeof x === 'string' ? { field: x } : x; return { ...v, agg: v.agg ?? (isCalc(def, v.field) ? 'sum' : cmd.suggestValueField(wb, now, v.field).agg) } })
     for (const k of ['layout', 'subtotals', 'rowGrandTotals', 'colGrandTotals', 'autoRefresh', 'valuesOn', 'valuesAt'] as const) if (a[k] !== undefined) (out as Record<string, unknown>)[k] = a[k]
     if (a.style !== undefined) {
-      if (a.style && !pivotStyle(a.style)) throw new Error(`Unknown PivotTable style "${a.style}". Use PivotStyleLight1-28, PivotStyleMedium1-28, PivotStyleDark1-28 or null.`)
+      if (a.style && !pivotStyle(a.style, undefined, wb.props.tableStyles)) throw new Error(`Unknown PivotTable style "${a.style}". Use PivotStyleLight1-28, PivotStyleMedium1-28, PivotStyleDark1-28 or null.`)
       out.style = a.style ?? ''
     }
     if (a.styleOptions) out.styleOptions = { ...def.styleOptions, ...a.styleOptions }
@@ -88,7 +88,7 @@ export function pivotTool(ctx: ToolContext, a: PivotArgs): ToolResult {
     return hit
   }
   const change = (sheetId: string, def: PivotDef) => {
-    const look = isModern(def) ? {} : { style: DEFAULT_PIVOT_STYLE }
+    const look = isModern(def) ? {} : { style: newPivotStyle(wb) }
     const patch = settings(def)
     const all: PivotEdit[] = [{ op: 'set', patch: { ...look, ...patch } }, ...edits]
     // A refresh leaves out fields that are gone; a name given here must exist.
@@ -112,7 +112,7 @@ export function pivotTool(ctx: ToolContext, a: PivotArgs): ToolResult {
       case 'delete': { const { sheetId, pivot } = find(); cmd.deletePivot(wb, sheetId, pivot.id, opts); return { message: `Deleted ${pivot.name}` } }
       case 'update': { const { sheetId, pivot } = find(); return { message: 'Updated PivotTable', ...describe(sheetId, change(sheetId, pivot)) } }
       case 'create': {
-        const made = cmd.createPivot(wb, { source: source(need(a.source, 'source')), ...place(), name: a.name, style: DEFAULT_PIVOT_STYLE, force: a.overwrite }, opts)
+        const made = cmd.createPivot(wb, { source: source(need(a.source, 'source')), ...place(), name: a.name, style: newPivotStyle(wb), force: a.overwrite }, opts)
         const final = change(made.sheetId, made.pivot)
         return { message: `Created ${final.name}`, ...describe(made.sheetId, final) }
       }

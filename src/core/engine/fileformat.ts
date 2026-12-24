@@ -230,7 +230,7 @@ export function fromFileFormula(formula: string): string {
       i += 3
       continue
     }
-    if (t.type === 'function') out += t.text.replace(/^(?:_xlfn\.|_xlws\.)+/i, '')
+    if (t.type === 'function') out += /^_xlfn\._FV$/i.test(t.text) ? t.text : t.text.replace(/^(?:_xlfn\.|_xlws\.)+/i, '') // (a field of a data type, A1.Price: files have it with and without)
     else if (t.type === 'name') out += t.text.replace(/^_xlpm\./i, '')
     else out += t.text
   }

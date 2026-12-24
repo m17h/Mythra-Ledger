@@ -1,8 +1,8 @@
 /** DrawingML pieces of chart parts: colours, fills, lines, text formats, both ways. */
 import { chartForm } from '../charts/colors'
-import type { ChartColor, DashStyle, FillFormat, LineFormat, ShapeFormat, TextFormat } from '../charts/types'
+import type { ChartColor, DashStyle, FillFormat, Gradient, LineFormat, ShapeFormat, TextFormat } from '../charts/types'
 import { escapeXml } from './ooxml'
-import { child, findAll, local, type XNode } from './xmlTree'
+import { child, children, findAll, local, type XNode } from './xmlTree'
 
 export const EMU_PT = 12700
 
@@ -19,17 +19,26 @@ export function colorXml(c: ChartColor, transparency?: number): string {
 }
 export const solidXml = (c: ChartColor, transparency?: number): string => `<a:solidFill>${colorXml(c, transparency)}</a:solidFill>`
 
+const pct = (v: number) => Math.round(v * 100000)
+export function gradientXml(g: Gradient): string {
+  const [x, y] = g.center ?? [0.5, 0.5], stops = [...g.stops].sort((a, b) => a.at - b.at).map((s) => `<a:gs pos="${pct(s.at)}">${colorXml(s.color, s.transparency)}</a:gs>`).join('')
+  const way = g.path ? `<a:path path="${g.path}"><a:fillToRect l="${pct(x)}" t="${pct(y)}" r="${pct(1 - x)}" b="${pct(1 - y)}"/></a:path>` : `<a:lin ang="${Math.round((((g.angle ?? 0) % 360) + 360) % 360 * 60000)}" scaled="0"/>`
+  return `<a:gradFill flip="none" rotWithShape="1"><a:gsLst>${stops}</a:gsLst>${way}</a:gradFill>`
+}
+
 /** Fill of a shape; `auto` null = no fill by default, undefined = say nothing. */
 export function fillXml(f: FillFormat | undefined, auto: ChartColor | null | undefined): string {
   if (f?.none) return '<a:noFill/>'
+  if (f?.gradient?.stops.length) return gradientXml(f.gradient)
   const c = f?.color ?? auto
   return c ? solidXml(c, f?.transparency) : c === null ? '<a:noFill/>' : ''
 }
 export function lnXml(l: LineFormat | undefined, auto: ChartColor | null | undefined, width = 0.75, round = false): string {
-  if (l?.none || (l?.color === undefined && auto === null)) return '<a:ln><a:noFill/></a:ln>'
+  const g = l?.gradient?.stops.length ? gradientXml(l.gradient) : ''
+  if (l?.none || (l?.color === undefined && auto === null && !g)) return '<a:ln><a:noFill/></a:ln>'
   const c = l?.color ?? auto
-  if (!c && l?.width === undefined && !l?.dash) return ''
-  return `<a:ln w="${Math.round((l?.width ?? width) * EMU_PT)}"${round ? ' cap="rnd"' : ''}>${c ? solidXml(c, l?.transparency) : ''}${l?.dash ? `<a:prstDash val="${l.dash}"/>` : ''}${round ? '<a:round/>' : ''}</a:ln>`
+  if (!c && !g && l?.width === undefined && !l?.dash) return ''
+  return `<a:ln w="${Math.round((l?.width ?? width) * EMU_PT)}"${round ? ' cap="rnd"' : ''}>${g || (c ? solidXml(c, l?.transparency) : '')}${l?.dash ? `<a:prstDash val="${l.dash}"/>` : ''}${round ? '<a:round/>' : ''}</a:ln>`
 }
 export function spPrXml(f: ShapeFormat | undefined, fill: ChartColor | null | undefined, line: ChartColor | null | undefined, width?: number, tag = 'c:spPr'): string {
   const inner = fillXml(f?.fill, fill) + lnXml(f?.line, line, width)
@@ -82,13 +91,23 @@ export function colorOf(holder: XNode | undefined, ph?: ChartColor): { color: Ch
   return { color: base, ...(transparency ? { transparency } : {}) }
 }
 
-/** Fill of a shape's properties; gradients and patterns are taken by their first colour. */
+const share = (v: string | undefined) => (v?.endsWith('%') ? Number(v.slice(0, -1)) / 100 : (Number(v) || 0) / 100000)
+/** A gradient; `color` is its first one. */
+export function readGradient(k: XNode, paint: (holder: XNode) => { color: ChartColor; transparency?: number } | null | undefined = colorOf): { color: ChartColor; gradient: Gradient } | undefined {
+  const stops = children(child(k, 'gsLst'), 'gs').flatMap((g) => { const c = paint(g); return c ? [{ at: share(g.attrs.pos), ...c }] : [] })
+  if (!stops.length) return undefined
+  const lin = child(k, 'lin'), way = child(k, 'path'), color = stops[0].color
+  if (!way) return { color, gradient: { stops, ...(lin ? { angle: (Number(lin.attrs.ang) || 0) / 60000 } : {}) } }
+  const r = child(way, 'fillToRect')?.attrs ?? {}, l = share(r.l), t = share(r.t)
+  return { color, gradient: { stops, path: (['circle', 'rect', 'shape'] as const).find((p) => p === way.attrs.path) ?? 'circle', center: [(l + 1 - share(r.r)) / 2, (t + 1 - share(r.b)) / 2] } }
+}
+/** Fill of a shape's properties; patterns are taken by their foreground. */
 export function readFill(spPr: XNode | undefined): FillFormat | undefined {
   for (const k of spPr?.children ?? []) {
     const name = local(k.name)
     if (name === 'noFill') return { none: true }
     if (name === 'solidFill') return colorOf(k) ?? undefined
-    if (name === 'gradFill') return colorOf(findAll(k, 'gs')[0]) ?? undefined
+    if (name === 'gradFill') return readGradient(k)
     if (name === 'pattFill') return colorOf(child(k, 'fgClr')) ?? undefined
   }
   return undefined
@@ -121,7 +140,7 @@ export function lessAuto(l: LineFormat | undefined, color: ChartColor | null | u
 export function lessAutoFill(f: FillFormat | undefined, color: ChartColor | null | undefined): FillFormat | undefined {
   if (!f) return undefined
   if (f.none) return color === null ? undefined : f
-  return f.color === color && !f.transparency ? undefined : f
+  return f.color === color && !f.transparency && !f.gradient ? undefined : f
 }
 export function shapeOf(fill: FillFormat | undefined, line: LineFormat | undefined): ShapeFormat | undefined {
   return fill || line ? { ...(fill ? { fill } : {}), ...(line ? { line } : {}) } : undefined

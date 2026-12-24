@@ -81,6 +81,14 @@ const BUILTIN = new Map(STYLE_GROUPS.flatMap((g) => g.styles).map((s) => [lower(
 export const NORMAL = BUILTIN.get('normal')!
 export const isNormal = (s: DeepReadonly<NamedStyle>): boolean => s.builtinId === 0
 
+/** What a font has beyond the workbook's default font: all that the Normal style keeps itself. */
+export function overDefaultFont(font: FontStyle, d: WorkbookProps['defaultFont']): FontStyle | undefined {
+  const { name, scheme, size, color, ...rest } = font
+  const out: FontStyle = { ...rest, ...(size !== undefined && size !== d.size ? { size } : {}), ...(color !== undefined && color !== d.color ? { color } : {}) }
+  if (scheme !== undefined ? scheme !== d.scheme : name !== undefined && name !== d.name) Object.assign(out, scheme !== undefined ? { scheme } : { name })
+  return Object.values(out).some((v) => v !== undefined && v !== false) ? out : undefined
+}
+
 type Props = Pick<WorkbookProps, 'cellStyles'>
 
 /** A style by name: the workbook's version, else the built-in one. */

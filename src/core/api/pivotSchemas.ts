@@ -62,7 +62,7 @@ const edit = z.discriminatedUnion('op', [
 ])
 const options = z.object({
   emptyText: z.string(), errorText: z.string(), grandTotalCaption: z.string(), rowCaption: z.string(), colCaption: z.string(), showHeaders: z.boolean(), showButtons: z.boolean(),
-  autofit: z.boolean(), keepFormat: z.boolean(), indent: z.number().int().min(0).max(127), filterWrap: z.number().int().min(0).max(255), filtersOver: z.boolean(), multipleFilters: z.boolean(),
+  autofit: z.boolean(), mergeLabels: z.boolean(), keepFormat: z.boolean(), indent: z.number().int().min(0).max(127), filterWrap: z.number().int().min(0).max(255), filtersOver: z.boolean(), multipleFilters: z.boolean(),
   refreshOnOpen: z.boolean(), saveData: z.boolean(), showDetails: z.boolean(), altTitle: z.string(), altText: z.string()
 }).partial().strict()
 

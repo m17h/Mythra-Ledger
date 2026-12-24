@@ -7,6 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { argAt, functionArgs, listFunctions, type FunctionInfo } from '@core/engine'
+import { fitNumbers } from '../grid/fitNumbers'
 import { cmd } from '../host/cmd'
 import { shownFormula } from '@core/model/protection'
 import type { CellValue } from '@core/model/types'
@@ -262,6 +263,7 @@ export function FunctionArgsDialog({ name, args: initialArgs, replace }: { name:
       return false
     }
     cmd.setCellInput(doc.workbook, doc.activeSheetId, a.row, a.col, invariantInput(formula), { label: 'Insert Function' })
+    fitNumbers(doc.activeSheetId, [{ start: a, end: a }])
     return true
   }
   if (!info) {

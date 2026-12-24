@@ -9,7 +9,7 @@ import { dashArray } from '../../charts/shapes'
 import type { ImageDef } from '../../model/types'
 import type { ArrowHead, Box, ObjectAnchor, ObjectProps, ShapeDef, ShapeFill, ShapeLine, ShapeShadow, ShapeText, TextLook, TextPara, TextRun, Turned } from '../../shapes/types'
 import { DEFAULT_INSETS, TEXT_SIZE } from '../../shapes/render'
-import { colorXml, EMU_PT, solidXml } from '../drawingml'
+import { colorXml, EMU_PT, gradientXml, solidXml } from '../drawingml'
 import { escapeXml } from '../ooxml'
 import { encodeXString } from '../strings'
 import { clone, elementsOf, kid, kidsNamed, local, merge3, parseEl, serialize, setAttr, walk, type El } from '../preserve/xml'
@@ -45,12 +45,7 @@ export interface WriteOptions {
 
 function fillXml(f: ShapeFill | undefined, o: WriteOptions): string {
   if (!f || f.none) return '<a:noFill/>'
-  const g = f.gradient
-  if (g?.stops.length) {
-    const [x, y] = g.center ?? [0.5, 0.5], stops = [...g.stops].sort((a, b) => a.at - b.at).map((s) => `<a:gs pos="${pct(s.at)}">${colorXml(s.color, s.transparency)}</a:gs>`).join('')
-    const way = g.path ? `<a:path path="${g.path}"><a:fillToRect l="${pct(x)}" t="${pct(y)}" r="${pct(1 - x)}" b="${pct(1 - y)}"/></a:path>` : `<a:lin ang="${Math.round((((g.angle ?? 0) % 360) + 360) % 360 * 60000)}" scaled="0"/>`
-    return `<a:gradFill flip="none" rotWithShape="1"><a:gsLst>${stops}</a:gsLst>${way}</a:gradFill>`
-  }
+  if (f.gradient?.stops.length) return gradientXml(f.gradient)
   if (f.pattern) return `<a:pattFill prst="${escapeXml(f.pattern.name)}"><a:fgClr>${colorXml(f.color ?? '#000000')}</a:fgClr><a:bgClr>${colorXml(f.pattern.back)}</a:bgClr></a:pattFill>`
   const key = f.picture && o.picture?.(f.picture.src)
   if (f.picture && key !== undefined) return `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="pic:${key}">${f.transparency ? `<a:alphaModFix amt="${pct(1 - f.transparency)}"/>` : ''}</a:blip><a:srcRect/>${f.picture.tile ? '<a:tile tx="0" ty="0" sx="100000" sy="100000" flip="none" algn="tl"/>' : '<a:stretch><a:fillRect/></a:stretch>'}</a:blipFill>`

@@ -72,14 +72,10 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Version history compares cells by address, so an inserted row shows as many changes; charts, sizes and settings are
   not compared. Restoring a sheet or cells goes by the contents of the file, so what a file cannot say is not in it.
 - `FORECAST.ETS*` picks another season than Excel in about 1 of 17 series; the rest agrees (see the engine README).
-- 3 Stars, 3 Triangles and 5 Boxes: sorting by icon is stored as a sort by value.
-- Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.
-- Modifying the Normal style changes the font only. Outline symbols on/off is not stored.
-- Slicers: "Show items deleted from the data source" is kept but not offered; they cannot be rotated; those without
-  a PivotTable or table are placeholders when a file has them, and are not saved (with a warning) when they lose it here.
-- Split panes: the file gets the first cell of the lower right pane, not where each pane is scrolled to.
-- Several windows: only the first window's view is saved, and a file with several opens one (the others are kept);
-  no Hide/Unhide; no pointing at cells in another window while writing a formula. Commands for files, data and Claude
+- Slicers cannot be rotated. Without
+  a PivotTable they are placeholders. They go when their PivotTable is deleted (Excel leaves them standing, with nothing to
+  filter), and one the user connects to nothing is not saved (with a warning).
+- Several windows: no pointing at cells in another window while writing a formula. Commands for files, data and Claude
   act in the first window, and so do saved actions and version history; opening another file or restoring a whole
   version there closes its other windows.
 - Page Break Preview only draws the breaks (they cannot be dragged); there is no Page Layout view.
@@ -87,26 +83,22 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Regional formats: no Indian digit grouping, AM/PM is always English, formats 15 to 17 keep their order, counts in
   messages and labels of number groups in PivotTables are in the US form. macOS: only language and region are read,
   not separators the user changed.
-- A date or number typed into a column too narrow for it shows #### (Excel widens the column).
-- Renaming a column of a PivotTable's source and inserting columns there in one session saves the changed PivotTables
-  as values (with a warning).
-- Pivots: "merge and center labels" and custom styles are not shown.
 - Quick Analysis has no preview on hover.
-- `.xls` and `.xlsb`: formulas to other workbooks become values when such a file is opened, and when an `.ods` is saved.
 - Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,
   no pages that build their tables with scripts, no proxy of the system. M beyond the common steps is kept, not run.
 - Nothing free and without an account answers STOCKHISTORY, TRANSLATE, DETECTLANGUAGE or data types (stocks, places):
-  they show #BLOCKED!, or the value of the file. Linked data types become plain values on save, with a warning.
-- Pictures in cells come from IMAGE or a file; there is no Insert > Place in Cell yet. How Excel shows the ones
-  saved here could not be seen: under automation it does not show its own either.
-- Map charts are kept in files but not shown. Chart gradients show as their first colour.
+  they show #BLOCKED!, or the value of the file. Linked data types of files stay what they are (with their fields), but
+  are not refreshed and have no card.
+- How Excel shows pictures in cells saved here could not be seen: under automation it does not show its own either.
 - Shapes: bevels, glow, 3-D and WordArt warps are kept but not drawn; no smart guides; form controls cannot be
-  grouped here. Objects do not go with cut cells or sorted rows. ActiveX controls are only a frame.
+  grouped here. ActiveX controls are only a frame.
 - Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no
   print option for comments (the attribute of the file is kept).
 - Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
   with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas; save files of ours with slicers in Excel
-  and open them here (opening, filtering and refreshing there were checked).
+  and open them here (opening, filtering and refreshing there were checked);
+  open a file with real stocks or places, save it here and look at the cells and their fields in Excel; use Place in
+  Cell and Place over Cells there and look at pictures and a map chart saved here.
 
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with

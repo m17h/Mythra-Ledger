@@ -156,7 +156,7 @@ export function sanitizePivotDef(raw: unknown, sheetIdFor: (name: string) => str
   const def: PivotDef = {
     id: raw.id,
     name: raw.name,
-    source: { sheetId: sheetId ?? '', range: srcRange, ...(isStr(src.table) ? { table: src.table } : {}), ...(isStr(src.name) ? { name: src.name } : {}), ...(sheetId && !src.broken ? {} : { broken: true }) },
+    source: { sheetId: sheetId ?? '', range: srcRange, ...(isStr(src.table) ? { table: src.table } : {}), ...(isStr(src.name) ? { name: src.name } : {}), ...(strList(src.fields) ? { fields: strList(src.fields) } : {}), ...(sheetId && !src.broken ? {} : { broken: true }) },
     location,
     rows,
     cols,

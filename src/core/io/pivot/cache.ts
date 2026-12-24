@@ -1,8 +1,8 @@
 /** Reads a pivotCacheDefinition part. */
 import type { PivotCalcItem, PivotDateUnit, PivotGroupField } from '../../pivot/types'
 import { pivotItemKey, pivotItemLabel } from '../../pivot/items'
-import type { PivotItem } from '../../pivot/fields'
-import { attr, elementsOf, kid, kidsNamed, parseEl, type El } from '../preserve/xml'
+import type { PivotItem, PivotSource } from '../../pivot/fields'
+import { attr, elementsOf, kid, kidsNamed, local, parseEl, type El } from '../preserve/xml'
 import { cacheValue, EXT, flag, isoToSerial, num, str } from './xml'
 
 export interface CacheField {
@@ -27,6 +27,16 @@ export interface CacheInfo {
   calcItems: PivotCalcItem[]
   /** Id slicers and timelines know the cache by. */
   slicerId?: string
+}
+
+/** The source data as the cache holds it (Excel's own copy, from the last refresh). */
+export function cachedSource(cache: CacheInfo, records: string): PivotSource {
+  const cols = cache.fields.map((f, i) => ({ f, i })).filter(({ f }) => f.database)
+  const rows = kidsNamed(parseEl(records), 'r').map((r) => {
+    const cells = elementsOf(r)
+    return cols.map(({ f, i }) => { const c = cells[i]; return !c ? null : local(c.name) === 'x' ? (f.shared[num(c, 'v') ?? -1]?.value ?? null) : cacheValue(c) })
+  })
+  return { headers: cols.map(({ f }) => f.name), rows }
 }
 
 /** Thrown for parts that do not fit together: such pivots stay preserved and are not shown. */

@@ -5,7 +5,7 @@
  * open without #NAME?. A value cached in the file (computed by Excel) is kept while the formula
  * is unchanged, the way Excel shows the last result until it can reach the service.
  */
-import { pictureValue, type ErrorValue } from '../../model/types'
+import { isError, pictureValue, type ErrorValue } from '../../model/types'
 import { MAX_ANSWER, onlineKey, webAddress, type OnlineAnswer } from '../../online'
 import type { Ctx } from '../evaluator'
 import { US } from '../../locale/region'
@@ -127,6 +127,24 @@ define('Lookup & Reference', [{
     return pictureValue({ src: u.href, ...(text ? { alt: text } : {}), sizing: how as 0 | 1 | 2 | 3, ...(h !== undefined ? { height: h } : {}), ...(w !== undefined ? { width: w } : {}) })
   }
 }])
+
+/**
+ * A field of a linked data type (`A1.Price` is stored as `_FV(A1,"Price")`). The fields are those of
+ * the opened file: nothing free and without an account refreshes them.
+ */
+const field = (name: string): FnSpec => ({
+  name,
+  sig: `${name}(value, field_name)`,
+  desc: 'Returns a field of a linked data type (a stock, a place) in the workbook, as the file has it.',
+  kinds: 'ev',
+  fn: ([value, what], ctx) => {
+    if (isErr(value)) throw value
+    if (!isError(value) || !value.data) throw ERR.VALUE
+    const v = ctx.host.workbook.preserved?.rich?.fields.get(value.data.vm)?.get(str(what).toLowerCase())
+    return v === undefined ? unavailable(name, ERR.VALUE, ctx) : v
+  }
+})
+define('Lookup & Reference', [field('FIELDVALUE'), field('_FV')])
 
 /** Text from XML becomes a number, date or logical value when it reads as one; without text there is #VALUE!. */
 function xmlValue(s: string): Scalar {

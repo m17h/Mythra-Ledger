@@ -48,11 +48,11 @@ export function SlicerSettingsDialog({ sheetId, id }: { sheetId: string; id: str
 function Settings({ sheetId, shape, view, cache }: { sheetId: string; shape: ShapeDef; view: SlicerView; cache: SlicerCache }): React.JSX.Element {
   const wb = useDoc((s) => s.workbook), line = cache.kind === 'timeline', source = slicerTitle(wb, cache), what = line ? 'Timeline' : 'Slicer'
   const [name, setName] = useState(view.name ?? shape.name ?? ''), [caption, setCaption] = useState(view.caption ?? source), [header, setHeader] = useState(view.header !== false)
-  const [desc, setDesc] = useState(!!cache.descending), [lists, setLists] = useState(cache.customLists !== false), [noData, setNoData] = useState<string>(cache.noData ?? 'last'), [error, setError] = useState('')
+  const [desc, setDesc] = useState(!!cache.descending), [lists, setLists] = useState(cache.customLists !== false), [noData, setNoData] = useState<string>(cache.noData ?? 'last'), [deleted, setDeleted] = useState(cache.showDeleted !== false), [error, setError] = useState('')
   const hide = noData === 'hide', mark = noData === 'last' || noData === 'inPlace'
   const ok = (): boolean | void => {
     try {
-      cmd.setSlicerSettings(wb, sheetId, shape.id, line ? {} : { descending: desc || undefined, customLists: lists ? undefined : false, noData: noData === 'last' ? undefined : (noData as SlicerCache['noData']) },
+      cmd.setSlicerSettings(wb, sheetId, shape.id, line ? {} : { descending: desc || undefined, customLists: lists ? undefined : false, noData: noData === 'last' ? undefined : (noData as SlicerCache['noData']), ...(cache.pivots ? { showDeleted: deleted ? undefined : false } : {}) },
         { objectName: name, caption: caption === source ? undefined : caption, header: header ? undefined : false }, { label: `${what} Settings` })
     } catch (e) { setError(errorText(e)); return false }
   }
@@ -74,6 +74,7 @@ function Settings({ sheetId, shape, view, cache }: { sheetId: string; shape: Sha
             {box('Hide items with no data', hide, (v) => setNoData(v ? 'hide' : 'last'))}
             {box('Visually indicate items with no data', mark, (v) => setNoData(v ? 'last' : 'plain'), hide)}
             {box('Show items with no data last', noData === 'last', (v) => setNoData(v ? 'last' : 'inPlace'), !mark)}
+            {box('Show items deleted from the data source', !!cache.pivots && deleted, setDeleted, !cache.pivots || hide)}
           </fieldset>
         </>
       )}

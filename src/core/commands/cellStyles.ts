@@ -1,8 +1,10 @@
 /** Cell styles and workbook themes: apply, create, change, delete; switch theme, colours and fonts. */
 import { accountingCode, US, userRegion } from '../locale/region'
 import { iterateRange, MAX_COLS, MAX_ROWS, type RangeAddress } from '../model/address'
-import { builtinStyle, findCellStyle, followStyle, isNormal, NORMAL, STYLE_PARTS, withCellStyle } from '../model/cellStyles'
+import { digitPixels, refitPixels, standardPixels, standardRowPixels } from '../io/colWidths'
+import { builtinStyle, findCellStyle, followStyle, isNormal, NORMAL, overDefaultFont, STYLE_PARTS, withCellStyle } from '../model/cellStyles'
 import type { FrozenStyle } from '../model/styles'
+import { refitRows } from './autoHeight'
 import { THEME_SLOTS, type ThemeColors, type WorkbookTheme } from '../model/theme'
 import type { CellStyle, NamedStyle, StylePart, WorkbookProps } from '../model/types'
 import type { Workbook } from '../model/workbook'
@@ -109,29 +111,57 @@ export function modifyCellStyle(wb: Workbook, name: string, change: Partial<Cell
     ...(was.builtinId === undefined ? {} : { custom: true })
   }
   wb.transact(opts?.label ?? 'Modify cell style', () => {
-    if (isNormal(was)) return changeNormal(wb, change.style?.font ?? {})
+    if (isNormal(was)) return changeNormal(wb, was, now)
     const before = wb.props
     putStyles(wb, [...others(wb, was.name), now])
     restyle(wb, (s) => (s.named !== undefined && same(s.named, was.name) ? followStyle(s, was, now, before) : null))
   }, origin(opts))
 }
 
-/** Normal is the look of every unformatted cell: here that is the workbook's default font. */
-function changeNormal(wb: Workbook, font: NonNullable<CellStyle['font']>): void {
-  const old = wb.props.defaultFont
-  const scheme = font.scheme ?? (font.name === undefined ? old.scheme : undefined)
-  const next = { name: scheme ? wb.theme[scheme] : font.name ?? old.name, size: font.size ?? old.size, ...(scheme ? { scheme } : {}) }
-  const oldName = old.name
-  wb.setWorkbookProps({ ...wb.props, defaultFont: next })
-  // Cells from a file spell the default font out.
-  restyle(wb, (s) => {
-    const f = s.font
-    if (!f || (f.size !== old.size && f.size !== undefined)) return null
-    const name = f.name ?? (f.scheme ? wb.theme[f.scheme] : oldName)
-    if (name !== oldName || (f.size === undefined && f.name === undefined && !f.scheme)) return null
-    const { name: _n, scheme: _s, size: _z, ...rest } = f
-    return { ...(s as CellStyle), font: rest }
+type DefaultFont = WorkbookProps['defaultFont']
+
+/** Widths and heights count digits and lines of the default font: the sheets keep them when the font changes. */
+function refitSheets(wb: Workbook, from: DefaultFont, to: DefaultFont): void {
+  const was = digitPixels(from), now = digitPixels(to), h0 = standardRowPixels(from), h1 = standardRowPixels(to)
+  wb.unguarded(() => {
+    for (const s of wb.sheets) {
+      if (was !== now) {
+        const d = s.props.defaultColWidth
+        wb.setSheetProp(s.id, 'defaultColWidth', d === standardPixels(was) ? standardPixels(now) : refitPixels(d, was, now))
+        for (const [c, w] of [...s.colWidths]) wb.setColWidth(s.id, c, refitPixels(w, was, now), s.bestFit.has(c))
+      }
+      if (h0 !== h1 && Math.abs(s.props.defaultRowHeight - h0) <= 1) wb.setSheetProp(s.id, 'defaultRowHeight', h1)
+    }
+    if (from.name !== to.name || from.size !== to.size) refitRows(wb)
   })
+}
+
+/**
+ * Normal is the look of every unformatted cell. Name and size of its font are the workbook's default
+ * font; the rest is what style 0 shows (StyleTable.setNormal). Formatted cells follow in the kinds of
+ * formatting that still were Normal's.
+ */
+function changeNormal(wb: Workbook, was: NamedStyle, now: NamedStyle): void {
+  const before = wb.props, old = before.defaultFont, font = now.style.font ?? {}
+  const scheme = font.scheme ?? (font.name === undefined ? old.scheme : undefined)
+  const next: DefaultFont = { name: scheme ? wb.theme[scheme] : font.name ?? old.name, size: font.size ?? old.size, ...(scheme ? { scheme } : {}), ...(old.color !== undefined && font.color === old.color ? { color: old.color } : {}) }
+  const own = overDefaultFont(font, next), { font: _f, ...look } = now.style, style: CellStyle = { ...look, ...(own ? { font: own } : {}) }
+  const normal: NamedStyle = { ...now, style, custom: true }
+  if (wb.guards && wb.sheets.some((s) => protectionOf(s)) && JSON.stringify(style.protection ?? {}) !== JSON.stringify(was.style.protection ?? {})) throw new Error(PROTECTED_CELL)
+  const rest = others(wb, was.name), list = Object.keys(style).length ? [...rest, normal] : rest
+  wb.setWorkbookProps({ ...before, defaultFont: next, cellStyles: list.length ? list : undefined })
+  restyle(wb, (s) => {
+    // Cells from a file spell the default font out.
+    let out = s as CellStyle
+    const f = s.font, name = f?.name ?? (f?.scheme ? wb.theme[f.scheme] : old.name)
+    if (f && (f.size === old.size || f.size === undefined) && name === old.name && (f.size !== undefined || f.name !== undefined || f.scheme)) {
+      const { name: _n, scheme: _s, size: _z, ...own } = f
+      out = { ...out, font: own }
+    }
+    if (s.named === undefined) out = followStyle(out as FrozenStyle, was, { ...normal, style }, before)
+    return out === s ? null : out
+  })
+  refitSheets(wb, old, next)
 }
 
 export function duplicateCellStyle(wb: Workbook, name: string, as?: string, opts?: CmdOpts): string {
@@ -178,7 +208,11 @@ function putTheme(wb: Workbook, theme: WorkbookTheme, label: string, opts?: CmdO
   if (!theme.major.trim() || !theme.minor.trim()) throw new Error('A theme needs a font for headings and one for the body')
   const font = wb.props.defaultFont
   // One property: colours and fonts that refer to the theme change without touching a cell.
-  wb.transact(opts?.label ?? label, () => wb.setWorkbookProps({ ...wb.props, theme, defaultFont: font.scheme ? { ...font, name: theme[font.scheme] } : font }), origin(opts))
+  const next = font.scheme ? { ...font, name: theme[font.scheme] } : font
+  wb.transact(opts?.label ?? label, () => {
+    wb.setWorkbookProps({ ...wb.props, theme, defaultFont: next })
+    refitSheets(wb, font, next)
+  }, origin(opts))
 }
 export const setTheme = (wb: Workbook, theme: WorkbookTheme, opts?: CmdOpts): void => putTheme(wb, theme, `Theme ${theme.name}`, opts)
 export const setThemeColors = (wb: Workbook, name: string, colors: ThemeColors, opts?: CmdOpts): void =>

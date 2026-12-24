@@ -10,7 +10,7 @@ import { familyOf, FONT_SIZES, fontLabel, fontOptions } from './fonts'
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
-  Eye, Filter, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
+  Eye, EyeOff, Filter, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
   ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, RefreshCw, Rows3, Scissors,
   Search, ShieldCheck, Sigma, Snowflake, Grid2x2, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
   WrapText, ZoomIn, ZoomOut, Lock, Hash, ChevronDown, ChevronUp
@@ -410,7 +410,11 @@ function ViewTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Window" icon={Snowflake} compact>
         <RDropdown icon={Snowflake} label="Freeze Panes" large items={freezeMenu} />
-        <RButton icon={Grid2x2} label="Split" command="view.split" active={split} large />
+        <RStack>
+          <RButton icon={Grid2x2} label="Split" command="view.split" active={split} showLabel />
+          <RButton icon={EyeOff} label="Hide" command="view.hideWindow" title="Hide this window; it stays open" showLabel />
+          <RButton icon={Eye} label="Unhide" command="view.unhideWindow" title="Show a hidden window again" showLabel />
+        </RStack>
         <WindowButtons />
         <RButton icon={ClaudeLogo} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
       </RGroup>

@@ -64,12 +64,12 @@ const PASSWORDS = 'protection (a password never goes into an action)'
 /** Never part of an action, and nothing the user did: follow-ups, answers from outside, notes about runs. */
 const SILENT = new Set([
   'cmd.autoExpandTables', 'cmd.autoRefreshPivots', 'cmd.onlineAnswers', 'cmd.askAgain', 'cmd.noteRun', 'cmd.placeWorkbook', 'cmd.saveAction', 'cmd.deleteAction', 'cmd.goalSeek', 'cmd.revertGoalSeek',
-  'cmd.startSolver', 'cmd.stepSolver', 'cmd.stopSolver', 'cmd.cancelSolver', 'cmd.solverModel', 'op.recalc', 'op.actionNext', 'op.actionCancel'
+  'cmd.setBookWindows', 'op.fitNumbers', 'cmd.startSolver', 'cmd.stepSolver', 'cmd.stopSolver', 'cmd.cancelSolver', 'cmd.solverModel', 'op.recalc', 'op.actionNext', 'op.actionCancel'
 ])
 const WHY: Record<string, string> = {
   'cmd.protectSheet': PASSWORDS, 'cmd.unprotectSheet': PASSWORDS, 'cmd.protectWorkbook': PASSWORDS, 'cmd.unprotectWorkbook': PASSWORDS, 'cmd.setEditRanges': PASSWORDS, 'cmd.unlockEditRange': PASSWORDS, 'cmd.setFileSharing': PASSWORDS, 'cmd.setFinal': 'marking as final',
   'cmd.saveQuery': 'editing queries', 'cmd.saveAndLoad': 'getting data (refreshing it can be recorded)', 'cmd.setQueryProperties': 'editing queries', 'cmd.breakLinks': 'breaking links', 'cmd.changeLinkSource': 'changing the source of a link',
-  'objects.addImage': 'inserting pictures', 'objects.updateImage': 'changing pictures', 'objects.pasteObjects': 'pasting objects', 'cmd.moveLines': 'moving rows or columns by dragging (cut and insert instead)', 'findReplace.replaceOne': 'replacing one match (Replace All can be recorded)',
+  'objects.addImage': 'inserting pictures', 'objects.updateImage': 'changing pictures', 'objects.pasteObjects': 'pasting objects', 'cmd.placeInCell': 'putting pictures into cells', 'cmd.placeObjectsInCells': 'putting pictures into cells', 'cmd.placeOverCells': 'putting pictures above the cells', 'cmd.moveLines': 'moving rows or columns by dragging (cut and insert instead)', 'findReplace.replaceOne': 'replacing one match (Replace All can be recorded)',
   'cmd.addWatches': 'the Watch Window', 'cmd.deleteWatches': 'the Watch Window', 'op.addWatches': 'the Watch Window', 'op.versionSheet': 'restoring from an older version', 'op.versionCells': 'restoring from an older version', 'op.actionStart': 'running another action'
 }
 
@@ -550,7 +550,7 @@ def<[PasteClipArg]>('op.pasteClip', (f, [a]) => {
   if (d.rows || d.cols) return 'pasting only the visible cells of a copy'
   if (!f.wb.getSheet(d.sourceSheetId)) return 'pasting from another workbook'
   const what = a.what ?? a.mode ?? 'all'
-  return [step('paste_special', { ...on(f, f.sheetId), source: far(f, d.sourceSheetId, d.source, f.sheetId), range: at(f, f.sheetId, a.dest), ...(what === 'all' ? {} : { what }), ...(a.operation && a.operation !== 'none' ? { operation: a.operation } : {}), ...(a.skipBlanks ? { skipBlanks: true } : {}), ...(a.transpose ? { transpose: true } : {}), ...(a.link ? { link: true } : {}) })]
+  return [step('paste_special', { ...on(f, f.sheetId), source: far(f, d.sourceSheetId, d.source, f.sheetId), range: at(f, f.sheetId, a.dest), ...(what === 'all' && a.what === undefined ? {} : { what }), ...(a.operation && a.operation !== 'none' ? { operation: a.operation } : {}), ...(a.skipBlanks ? { skipBlanks: true } : {}), ...(a.transpose ? { transpose: true } : {}), ...(a.link ? { link: true } : {}) })]
 })
 def<[{ source: RangeAddress; target: RangeAddress }]>('op.copyRange', (f, [a]) => [step('paste_special', { ...on(f, f.sheetId), source: at(f, f.sheetId, a.source), range: formatRange(a.target) })])
 
@@ -602,7 +602,7 @@ def<[]>('cmd.applyLinks', () => [step('data_source', { action: 'update_links' })
 
 def<[string, Partial<SheetViewProps>]>('cmd.setSheetView', (f, [s, given]) => {
   const p = sheetOf(f, s).props, patch = viewPatch(given), here = on(f, s), now = { ...p, ...patch }, out: Draft[] = []
-  const view = defined({ gridlines: 'showGridlines' in patch && patch.showGridlines !== p.showGridlines ? patch.showGridlines : undefined, headings: 'showHeaders' in patch && patch.showHeaders !== p.showHeaders ? patch.showHeaders : undefined, zoom: patch.zoom !== undefined && patch.zoom !== p.zoom ? Math.max(10, Math.min(400, Math.round(patch.zoom * 100))) : undefined })
+  const view = defined({ gridlines: 'showGridlines' in patch && patch.showGridlines !== p.showGridlines ? patch.showGridlines : undefined, headings: 'showHeaders' in patch && patch.showHeaders !== p.showHeaders ? patch.showHeaders : undefined, outlineSymbols: 'hideOutline' in patch && !!patch.hideOutline !== !!p.hideOutline ? !patch.hideOutline : undefined, zoom: patch.zoom !== undefined && patch.zoom !== p.zoom ? Math.max(10, Math.min(400, Math.round(patch.zoom * 100))) : undefined })
   if (Object.keys(view).length) out.push(step('sheet_operation', { ...here, action: 'view', ...view }))
   if (patch.split && !eq(patch.split, p.split)) { const n = paneLines(sheetOf(f, s), patch.split, now, f.first?.(s)); out.push(step('freeze_panes', { ...here, rows: n.rows, cols: n.cols, split: true })) }
   else if (patch.freeze && !eq(patch.freeze, p.freeze)) out.push(step('freeze_panes', { ...here, rows: patch.freeze.rows, cols: patch.freeze.cols }))
@@ -647,6 +647,7 @@ def<[string, string, SlicerSettings, (Partial<Omit<SlicerView, 'cache'>> & { obj
   if ('descending' in set && !!set.descending !== !!c?.descending) out.descending = !!set.descending
   if ('customLists' in set && set.customLists !== c?.customLists) out.customLists = set.customLists !== false
   if ('noData' in set && set.noData !== c?.noData) out.noData = set.noData ?? 'last'
+  if ('showDeleted' in set && set.showDeleted !== c?.showDeleted) out.showDeleted = set.showDeleted !== false
   if (set.name !== undefined && set.name.trim() !== c?.name) out.formulaName = set.name.trim()
   const name = objectName?.trim(), renamed = name && name !== (was?.slicer?.name ?? was?.name) ? { name } : {}
   return Object.keys(out).length || 'name' in renamed ? [slicerStep(f, s, [id], out, renamed)] : null

@@ -2,7 +2,8 @@
 import { boxNumber } from '@core/commands/boxText'
 import { useEffect, useState } from 'react'
 import {
-  Accessibility, AlignHorizontalJustifyCenter, BringToFront, CaseUpper, Group, Layers, Link, PaintBucket, PanelRight, PenLine, RotateCcw, RotateCw, Ruler, SendToBack, Shapes, Square, Sparkles, TextCursorInput, Trash2, Type
+  Accessibility, AlignHorizontalJustifyCenter, BringToFront, CaseUpper, Group, Layers, Link, PaintBucket, PanelRight, PenLine, RotateCcw, RotateCw, Ruler, SendToBack, Shapes, Square, Sparkles, TextCursorInput, Trash2, Type,
+  ImageDown
 } from 'lucide-react'
 import { chartColor } from '@core/charts/colors'
 import type { ImageDef } from '@core/model/types'
@@ -152,6 +153,7 @@ export function PictureFormatTab(): React.JSX.Element {
   return (
     <>
       <RGroup label="Adjust" icon={RotateCcw}>
+        <RButton icon={ImageDown} label="Place in Cell" command="picture.placeInCell" large title="Place in Cell: the picture becomes what the cell under its corner holds" />
         <RButton icon={RotateCcw} label="Reset Picture Size" command="picture.resetSize" large />
         <RPopup icon={Shapes} label="Crop to Shape" large title="Crop to Shape: show the picture inside the outline of a shape">{(close) => <ShapeGallery only onPick={(id) => { close(); const n = newShape(id); if (n) changeParts('Crop to shape', (r) => (r.kind === 'image' ? { geom: id === 'rect' ? undefined : n.geom } : null)); focusGrid() }} />}</RPopup>
       </RGroup>

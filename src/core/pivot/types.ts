@@ -234,6 +234,8 @@ export interface PivotDef {
     /** The source is this table (id) or defined name; `range` is where it was at the last refresh. */
     table?: string
     name?: string
+    /** Names of the columns at the last refresh, by position ('' = inserted since); see kept.ts. */
+    fields?: string[]
   }
   /** Top-left cell of the report (report filters, when present, start here). */
   location: CellAddress

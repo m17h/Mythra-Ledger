@@ -66,7 +66,8 @@ export function viewAttrs(kind: SlicerCache['kind'], v: SlicerView, name: string
   return { name, cache, caption, columnCount: v.columns && v.columns !== 1 ? String(v.columns) : undefined, showCaption: off(v.header), style: v.style, lockedPosition: v.fixed ? '1' : undefined, rowHeight: String(Math.round((v.rowHeight ?? SLICER_ROW) * EMU)) }
 }
 /** Attributes of what a cache lists its items by. */
-export const cacheAttrs = (c: Pick<SlicerCache, 'descending' | 'customLists' | 'noData'>): Attrs => ({
+export const cacheAttrs = (c: Pick<SlicerCache, 'descending' | 'customLists' | 'noData' | 'showDeleted'>): Attrs => ({
   sortOrder: c.descending ? 'descending' : undefined, customListSort: c.customLists === false ? '0' : undefined,
-  crossFilter: c.noData === 'plain' ? 'none' : c.noData === 'inPlace' ? 'showItemsWithNoData' : undefined
+  crossFilter: c.noData === 'plain' ? 'none' : c.noData === 'inPlace' ? 'showItemsWithNoData' : undefined,
+  showMissing: c.showDeleted === false ? '0' : undefined
 })

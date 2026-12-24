@@ -3,11 +3,15 @@ import type { ChartDef } from '../model/types'
 import { OFFICE_THEME, type ThemeColors } from '../model/theme'
 import { formatCellValue } from '../format'
 import { chartColor } from './colors'
+import { stopsSvg } from './gradient'
 import type { ChartData } from './data'
-import type { DashStyle, FillFormat, LineFormat, MarkerFormat, MarkerSymbol, ShapeFormat, TextFormat } from './types'
+import type { DashStyle, FillFormat, Gradient, LineFormat, MarkerFormat, MarkerSymbol, ShapeFormat, TextFormat } from './types'
 
 /** "#rrggbb", or a token ('bg', 'text', 'muted', 'grid', 'axis', 'border') the renderer maps to its theme. */
 export type Paint = string
+
+/** A gradient with its colours resolved. One object for all shapes that have it. */
+export interface GradientPaint extends Pick<Gradient, 'angle' | 'path' | 'center'> { stops: string }
 
 interface Common {
   /** Chart element the shape belongs to (see ChartScene.elements). */
@@ -15,6 +19,9 @@ interface Common {
   /** Fill / line opacity. */
   fo?: number
   so?: number
+  /** Gradient instead of the fill / line colour. */
+  grad?: GradientPaint
+  sgrad?: GradientPaint
   /** Cut off at the edges of the plot area. */
   clip?: boolean
 }
@@ -134,16 +141,25 @@ export class Painter {
   }
   element(id: string, label: string, b: Box): void { this.elements.push({ id, label, x: r1(b.x), y: r1(b.y), w: r1(Math.max(0, b.w)), h: r1(Math.max(0, b.h)) }) }
 
-  fill(f: FillFormat | undefined, auto: Paint | undefined): { fill?: Paint; fo?: number } {
+  private readonly grads = new Map<Gradient, GradientPaint>()
+  private gradient(g: Gradient | undefined): GradientPaint | undefined {
+    if (!g?.stops.length) return undefined
+    let paint = this.grads.get(g)
+    if (!paint) this.grads.set(g, (paint = { stops: stopsSvg(g, this.theme), ...(g.path ? { path: g.path, ...(g.center ? { center: g.center } : {}) } : { angle: g.angle ?? 0 }) }))
+    return paint
+  }
+
+  fill(f: FillFormat | undefined, auto: Paint | undefined): { fill?: Paint; fo?: number; grad?: GradientPaint } {
     if (f?.none) return {}
-    const fill = f?.color === undefined ? auto : this.color(f.color, 'muted')
-    return { ...(fill === undefined ? {} : { fill }), ...(f?.transparency ? { fo: 1 - f.transparency } : {}) }
+    const grad = this.gradient(f?.gradient), fill = f?.color === undefined ? auto ?? (grad && this.color(f!.gradient!.stops[0].color, 'muted')) : this.color(f.color, 'muted')
+    return { ...(grad ? { grad } : {}), ...(fill === undefined ? {} : { fill }), ...(f?.transparency ? { fo: 1 - f.transparency } : {}) }
   }
   /** Line of `width` px unless the format says otherwise; `auto` undefined = no line by default. */
-  line(l: LineFormat | undefined, auto: Paint | undefined, width = 1): { stroke?: Paint; sw?: number; dash?: string; so?: number } {
-    if (l?.none || (auto === undefined && l?.color === undefined)) return {}
+  line(l: LineFormat | undefined, auto: Paint | undefined, width = 1): { stroke?: Paint; sw?: number; dash?: string; so?: number; sgrad?: GradientPaint } {
+    const sgrad = this.gradient(l?.gradient)
+    if (l?.none || (auto === undefined && l?.color === undefined && !sgrad)) return {}
     const sw = l?.width === undefined ? width : Math.max(0.25, l.width * PT), dash = dashArray(l?.dash, sw)
-    return { stroke: this.color(l?.color, auto ?? 'muted'), sw, ...(dash ? { dash } : {}), ...(l?.transparency ? { so: 1 - l.transparency } : {}) }
+    return { ...(sgrad ? { sgrad } : {}), stroke: this.color(l?.color, auto ?? 'muted'), sw, ...(dash ? { dash } : {}), ...(l?.transparency ? { so: 1 - l.transparency } : {}) }
   }
   box(f: ShapeFormat | undefined, b: Box, autoFill?: Paint, autoLine?: Paint, r?: number): void {
     const fill = this.fill(f?.fill, autoFill), line = this.line(f?.line, autoLine)

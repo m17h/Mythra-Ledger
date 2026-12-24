@@ -147,6 +147,8 @@ export function snapshot(wb: WB): Snapshot {
       return out
     }
     const props = { ...s.props, merges: [...s.props.merges].map((m) => JSON.stringify(m)).sort() }
+    // Column names at the last refresh (pivot/kept.ts) are only for saving; v1 has no such note.
+    if (props.pivots) props.pivots = props.pivots.map((p) => ({ ...p, source: Object.fromEntries(Object.entries(p.source).filter(([k]) => k !== 'fields')) as typeof p.source }))
     return {
       name: s.name,
       props: canon(props),
@@ -160,8 +162,9 @@ export function snapshot(wb: WB): Snapshot {
   return {
     sheets,
     names: canon(wb.names),
+    // v1 does not know which sheet, cell and place a file was saved at (windows).
     // The default font is a theme font since themes have a model; v1 only has its name and size.
-    props: canon({ ...wb.props, defaultFont: { name: wb.props.defaultFont.name, size: wb.props.defaultFont.size } }),
+    props: canon({ ...wb.props, windows: undefined, defaultFont: { name: wb.props.defaultFont.name, size: wb.props.defaultFont.size } }),
     history: { canUndo: wb.canUndo, canRedo: wb.canRedo, undoLabel: wb.undoLabel, redoLabel: wb.redoLabel }
   }
 }

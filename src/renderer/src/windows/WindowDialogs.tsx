@@ -1,4 +1,4 @@
-/** Arrange Windows, Compare Side by Side (which window, when there are several) and Custom Views. */
+/** Arrange Windows, Compare Side by Side (which window, when there are several), Unhide and Custom Views. */
 import { useState } from 'react'
 import type { Arrangement, WindowEntry } from '../../../shared/views'
 import { closeDialog, Modal } from '../dialogs/Modal'
@@ -30,6 +30,20 @@ export function CompareWindowsDialog({ windows }: { windows: WindowEntry[] }): R
     <Modal title="Compare Side by Side" width={360} onOk={compare}>
       <label className="field"><span>Compare side by side with:</span>
         <select size={Math.min(8, Math.max(3, windows.length))} aria-label="Compare side by side with" value={id} onChange={(e) => setId(Number(e.target.value))} onDoubleClick={() => { compare(); closeDialog() }}>
+          {windows.map((w) => <option key={w.id} value={w.id}>{w.title}</option>)}
+        </select>
+      </label>
+    </Modal>
+  )
+}
+
+export function UnhideWindowDialog({ windows }: { windows: WindowEntry[] }): React.JSX.Element {
+  const [id, setId] = useState(windows[0]?.id)
+  const show = () => { if (id !== undefined) viewsApi()?.activate(id) }
+  return (
+    <Modal title="Unhide" width={360} onOk={show}>
+      <label className="field"><span>Unhide workbook window:</span>
+        <select size={Math.min(8, Math.max(3, windows.length))} aria-label="Unhide workbook window" value={id} onChange={(e) => setId(Number(e.target.value))} onDoubleClick={() => { show(); closeDialog() }}>
           {windows.map((w) => <option key={w.id} value={w.id}>{w.title}</option>)}
         </select>
       </label>

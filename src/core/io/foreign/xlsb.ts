@@ -6,6 +6,8 @@ import { decodeXString } from '../strings'
 import { attributes, elements } from '../ooxml'
 import { resolveTarget, relsPathOf } from '../fast/zipReader'
 import { relationships } from '../fast/scanPackage'
+import { pathFromTarget } from '../../links/model'
+import { BookLink, linkError } from './bookLinks'
 import { Bytes, Damaged, errorText, rkValue } from './bytes'
 import { barXml, iconsXml, Palette, ruleXml, scaleXml, styleName, validationXml, type CfRule, type Point } from './look'
 import { a1, alignXml, attr, attrs, BORDERS, borderXml, colorXml, fillXml, fontXml, gradientXml, HALIGN, OutBook, PATTERNS, rectText, Styles, UNDERLINES, VALIGN, validRect, xmlText, MAIN, XML, type Border, type Cached, type Color, type Edge, type Font, type OutSheet, type Rect, type XfParts } from './package'
@@ -45,7 +47,7 @@ class XlsbBook {
   readonly out = new OutBook()
   private palette = new Palette()
   private tabs: { name: string; path?: string; state: number; type: string; out?: OutSheet; index: number }[] = []
-  private links: ('self' | 'same' | 'addin' | 'other')[] = []
+  private links: { kind: 'self' | 'same' | 'addin' | 'other'; rel?: string; /** Another workbook. */ book?: BookLink }[] = []
   private xti: { book: number; first: number; last: number }[] = []
   private names: { name: string; f: Formula; sheet: number; flags: number; comment: string }[] = []
   private tables = new Map<number, Table>()
@@ -58,7 +60,8 @@ class XlsbBook {
     this.ctx = {
       biff: 12,
       sheets: (i) => {
-        const x = this.xti[i], kind = x && this.links[x.book]
+        const x = this.xti[i], link = x && this.links[x.book], kind = link?.kind
+        if (link?.book) return link.book.sheets(x.first, x.last)
         if (kind !== 'self' && kind !== 'same') throw new NoFormula('link')
         const a = this.tabs[x.first], b = this.tabs[x.last]
         if (!a || !b) return null
@@ -67,8 +70,9 @@ class XlsbBook {
       },
       name: (i) => { const n = this.names[i - 1]; if (!n) throw new NoFormula('name'); return n.flags & 0x20 ? '_xlnm.' + n.name : n.name },
       nameX: (sheet, i) => {
-        const x = this.xti[sheet]
-        if (!x || this.links[x.book] !== 'self') throw new NoFormula('link')
+        const x = this.xti[sheet], link = x && this.links[x.book]
+        if (link?.book) return link.book.name(i)
+        if (link?.kind !== 'self') throw new NoFormula('link')
         const n = this.names[i - 1], tab = n && this.tabs[n.sheet]
         if (!n) throw new NoFormula('name')
         return tab ? `${quoteSheet(tab.out?.name ?? tab.name)}!${n.name}` : n.name
@@ -125,6 +129,7 @@ class XlsbBook {
       sheetRels.set(t.out, list)
       for (const r of list) if (r.type === 'table') this.tableNames(await this.zip.bytes(r.target), r.target)
     }
+    for (const l of this.links) { const part = l.rel && rels.find((r) => r.id === l.rel)?.target; if (part) l.book = await this.otherBook(part) }
     this.definedNames()
     for (const t of this.tabs) if (t.out) {
       const list = sheetRels.get(t.out)!, reader = new XlsbSheet(this, t.out, new Map(list.map((r) => [r.id, r])))
@@ -165,10 +170,10 @@ class XlsbBook {
           this.out.calc = { calcMode: mode === 0 ? 'manual' : mode === 2 ? 'autoNoTable' : undefined, iterateCount: count === 100 ? undefined : count, iterateDelta: delta === 0.001 ? undefined : delta, iterate: !!(f & 4), fullCalcOnLoad: !!(f & 1) }
           break
         }
-        case 357: this.links.push('self'); break
-        case 358: this.links.push('same'); break
-        case 667: this.links.push('addin'); break
-        case 355: this.links.push('other'); break
+        case 357: this.links.push({ kind: 'self' }); break
+        case 358: this.links.push({ kind: 'same' }); break
+        case 667: this.links.push({ kind: 'addin' }); break
+        case 355: this.links.push({ kind: 'other', rel: maybe(r) }); break
         case 362: for (let n = Math.min(r.u32(), r.left / 12); n > 0; n--) this.xti.push({ book: r.u32(), first: r.i32(), last: r.i32() }); break
         case 39: { const flags = r.u32(); r.skip(1); const sheet = r.u32(), name = str(r), f = formula(r); this.names.push({ flags, sheet, name, f, comment: r.left >= 4 ? maybe(r) : '' }); break }
         case 534: { const hash = r.u16(); r.skip(2); const f = r.u16(); this.out.protection ??= { lockStructure: f & 1 ? '1' : undefined, lockWindows: f & 2 ? '1' : undefined, workbookPassword: hash ? hex(hash) : undefined }; break }
@@ -178,6 +183,34 @@ class XlsbBook {
       }
     })
     if (!calculated) this.out.calc.fullCalcOnLoad = true
+  }
+
+  /** An externalLink part; undefined for data of other programs (DDE, OLE). */
+  private async otherBook(part: string): Promise<BookLink | undefined> {
+    const rels = await this.rels(part)
+    let book: BookLink | undefined, row = 0, name = '', code: Uint8Array | undefined
+    this.records(await this.zip.bytes(part), (id, r) => {
+      if (id === 360) {
+        const kind = r.u16(), rel = maybe(r), to = kind === 0 && !book ? rels.find((x) => x.id === rel)?.target : undefined
+        if (to !== undefined) { const link = { path: pathFromTarget(to), sheets: [], names: [] }; book = new BookLink(link, this.out.links.push(link)) }
+        return
+      }
+      if (!book) return
+      switch (id) {
+        case 359: for (let n = r.u32(); n > 0; n--) book.link.sheets.push({ name: str(r) }); break
+        case 577: name = str(r); code = undefined; break
+        case 585: code = r.bytes(r.u32()); break
+        case 586: r.skip(2); book.addName(name, r.u32(), code); break
+        case 363: { const sheet = r.u32(); book.table(sheet, !!(r.u8() & 1)); break }
+        case 366: row = r.u32(); break
+        case 368: book.cell(row, r.u32(), r.f64()); break
+        case 369: book.cell(row, r.u32(), r.u8() !== 0); break
+        case 370: book.cell(row, r.u32(), linkError(r.u8())); break
+        case 371: book.cell(row, r.u32(), str(r)); break
+      }
+    })
+    book?.finish()
+    return book
   }
 
   color(r: Bytes): Color | undefined {

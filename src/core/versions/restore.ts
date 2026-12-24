@@ -76,10 +76,14 @@ export function restoreSheet(wb: Workbook, from: Workbook, name: string, opts?: 
     const lines = <T>(now: Map<number, T>, then: Map<number, T>, set: (at: number, v: T | undefined) => void) => { for (const k of [...now.keys()]) if (!then.has(k)) set(k, undefined); for (const [k, v] of then) if (now.get(k) !== v) set(k, v) }
     const styled = (m: Map<number, number>) => new Map([...m].flatMap(([k, v]): [number, number][] => { const to = style(v); return to ? [[k, to]] : [] }))
     lines(sheet.rowHeights, src.rowHeights, (r, v) => wb.setRowHeight(id, r, v))
-    lines(sheet.colWidths, src.colWidths, (c, v) => wb.setColWidth(id, c, v))
+    lines(sheet.colWidths, src.colWidths, (c, v) => wb.setColWidth(id, c, v, src.bestFit.has(c)))
+    for (const c of src.colWidths.keys()) if (sheet.bestFit.has(c) !== src.bestFit.has(c)) wb.setColWidth(id, c, src.colWidths.get(c), src.bestFit.has(c))
     lines(sheet.rowStyles, styled(src.rowStyles), (r, v) => wb.setRowStyle(id, r, v))
     lines(sheet.colStyles, styled(src.colStyles), (c, v) => wb.setColStyle(id, c, v))
-    for (const r of [...sheet.hiddenRows]) if (!src.hiddenRows.has(r)) wb.setRowHidden(id, r, false)
+    // Rows hidden one by one, then the hidden rest of the sheet, which would swallow those beyond it.
+    const single = new Set(src.hiddenRows)
+    for (const r of [...sheet.hiddenRows]) if (!single.has(r)) wb.setRowHidden(id, r, false)
+    if (sheet.props.hiddenFrom !== src.props.hiddenFrom) wb.setSheetProp(id, 'hiddenFrom', src.props.hiddenFrom)
     for (const r of src.hiddenRows) wb.setRowHidden(id, r, true)
     for (const c of [...sheet.hiddenCols]) if (!src.hiddenCols.has(c)) wb.setColHidden(id, c, false)
     for (const c of src.hiddenCols) wb.setColHidden(id, c, true)

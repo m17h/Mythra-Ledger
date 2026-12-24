@@ -298,7 +298,7 @@ export function readPivot(ctx: ReadContext, sheetId: string, part: string, cache
     ...(flag(style, 'showRowStripes', false) ? { rowStripes: true } : {}), ...(flag(style, 'showColStripes', false) ? { colStripes: true } : {})
   }
 
-  const source = findSource(wb, cache)
+  const source = { ...findSource(wb, cache), fields: cache.fields.filter((f) => f.database).map((f) => f.name) }
   const groups = cache.fields.flatMap((f) => (f.group ? [f.group] : []))
   const calcFields = cache.fields.flatMap((f) => (!f.database && f.formula !== undefined ? [{ name: f.name, formula: f.formula }] : []))
   const valuesAt = [rowIdx.indexOf(VALUES), colIdx.indexOf(VALUES)]

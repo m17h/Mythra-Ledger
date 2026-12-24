@@ -9,6 +9,7 @@ import type { CellData, StructuralChange, TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
 import type { PivotDef } from '../pivot/types'
+import { trackPivotColumns } from '../pivot/kept'
 import { adjustAllFormulas, adjustRangeForBand, type CmdOpts } from './index'
 import { assertWholeArrays } from './arrays'
 import { shiftSparklineLocations } from './sparklines'
@@ -75,6 +76,7 @@ export function shiftCells(wb: Workbook, sheetId: string, s: CellShift, own?: Ta
   const x = cross(axis)
   const d = s.insert ? s.count : -s.count
   wb.transact(opts?.label ?? (s.insert ? 'Insert cells' : 'Delete cells'), () => {
+    trackPivotColumns(wb, sheetId, axis, s.at, s.count, s.insert, block(s, 0, 0))
     const max = axis === 'row' ? MAX_ROWS : MAX_COLS
     const area = block(s, s.at, max - 1)
     const inArea = (key: number) => {

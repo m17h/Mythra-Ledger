@@ -21,13 +21,14 @@ import { Sheet } from '../model/sheet'
 import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { applyFileTables } from '../model/dataTable'
 import { jsDateToSerial } from '../model/dates'
+import { fromStrict } from './strict'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
 import { readComments } from './commentsXml'
-import { hideTableFilters } from './tableXml'
+import { hideOtherRows, hideTableFilters } from './tableXml'
 import { addGroup, buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, styleBase, type SheetCellSource } from './xlsx'
 import { escapeXml, forExcelJS, elements, openXml, unprefixMain } from './ooxml'
 import { addLoadFormulaGroupHint } from '../engine'
-import { F_ARRAY, F_CM, F_FORMULA, F_STR_RESULT, K_BOOL, K_DATE, K_ERR, K_NUM, K_SST, K_STR, type Slab } from './fast/sheetScanner'
+import { F_ARRAY, F_CM, F_FORMULA, F_STR_RESULT, K_BOOL, K_DATE, K_ERR, K_NUM, K_SST, K_STR, ZERO_HEIGHT, type Slab } from './fast/sheetScanner'
 import { relationships, scanPackage, startTags, type PackageMessage, type ScanMessage, type SheetEndMessage } from './fast/scanPackage'
 import { relsPathOf, resolveTarget, ZipError } from './fast/zipReader'
 import { findClose, findTag, runText } from './fast/xmlText'
@@ -112,9 +113,15 @@ export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workb
     if (!s) read.set(style, (s = fromExcelStyle(style, base)))
     return s
   }
+  // Style 0 as the library tells it, so that cells which name entry 0 get it too.
+  const look = source.normal(base)
+  if (look) wb.styles.setNormal({ ...(normal.index === undefined ? look : model(0)), ...(look.fill?.gradient ? { fill: look.fill } : {}) })
   const natives = source.natives(model, base), extras = source.extras()
-  for (let i = normal.index === undefined ? 1 : 0; i < xfs; i++) {
-    if (natives[i] || extras[i]) native.add(i)
+  // Entry 0 is what cells without a style show: style 0.
+  if (look) native.add(0)
+  if (isDateFormat(styleAt(0)?.numFmt)) isDate[0] = 1
+  for (let i = 1; i < xfs; i++) {
+    if (natives[i] || extras[i] || (look && !Object.keys(model(i)).length)) native.add(i)
     styleOf[i] = wb.styles.intern(native.has(i) ? { ...model(i), ...extras[i], ...(natives[i] ? { native: natives[i] } : {}) } : model(i))
     if (isDateFormat(styleAt(i)?.numFmt)) isDate[i] = 1
   }
@@ -139,7 +146,7 @@ function isoToSerial(s: string): number | null {
 
 /** Load a workbook with the fast path. Rejects on any error (callers fall back to importXlsx). */
 export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastImportOptions = {}): Promise<Workbook> {
-  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  const bytes = await fromStrict(data instanceof Uint8Array ? data : new Uint8Array(data))
   const runner = opts.scan ?? inlineScan
   const wb = new Workbook({ empty: true })
   const META = 'Cellar metadata v1'
@@ -177,6 +184,13 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     wake = () => { clearTimeout(timer); wake = null; resolve() }
   })
 
+  const showFirst = (): void => {
+    firstShown = true
+    // The sheet the file was left on; everything else about its windows comes with the rest (xlsx.ts).
+    const sheet = sheets.get(firstSheet)?.id
+    if (sheet) wb.setWindows([{ sheet, sheets: {} }])
+    opts.onFirstScreen?.(wb)
+  }
   const sheetFor = (index: number): Sheet => {
     let s = sheets.get(index)
     if (s) return s
@@ -250,8 +264,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     loaded += slab.n
     opts.onProgress?.(loaded, Math.max(estimate, loaded))
     if (!firstShown && slab.sheet === firstSheet) {
-      firstShown = true
-      opts.onFirstScreen?.(wb)
+      showFirst()
     }
   }
 
@@ -280,8 +293,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
           ends.set(m.sheet, m)
           if (!firstShown && m.sheet === firstSheet) {
             sheetFor(firstSheet)
-            firstShown = true
-            opts.onFirstScreen?.(wb)
+            showFirst()
           }
         }
       }
@@ -289,7 +301,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
       await new Promise<void>(r => setTimeout(r, 0))
     }
     if (!pkg) throw new Error('Scan produced no package')
-    if (!firstShown) { firstShown = true; opts.onFirstScreen?.(wb) }
+    if (!firstShown) showFirst()
 
     // ---- Non-cell parts: ExcelJS over a skeleton package (no cell data) ----
     const source = await openXml(bytes)
@@ -374,6 +386,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
           const { styleOf } = styles!
           const ra = end?.rowAttrs
           if (ra) {
+            if (ZERO_HEIGHT.test(raw)) hideOtherRows(wb, s, [...ra.rows].filter((_, k) => !(ra.flags[k] & 1)))
             // Same rule as ExcelJS's row model: ht="0" means no height.
             for (let k = 0; k < ra.rows.length; k++) {
               const r = ra.rows[k]

@@ -59,7 +59,7 @@ export async function showView(id: string): Promise<void> {
   }
   const active = view.sheetId && wb.getSheet(view.sheetId) ? view.sheetId : now.sheetId
   // The recorder has the view already.
-  quietly(() => applyView({ sheetId: active, selections, scroll, panes: {}, sheets, ui: { showFormulas: !!view.sheets[active]?.showFormulas } }))
+  quietly(() => applyView({ sheetId: active, selections, scroll, places: now.places, panes: {}, sheets, ui: { showFormulas: !!view.sheets[active]?.showFormulas } }))
   if (!all) useUi.getState().showMessage('Custom Views', 'Some view settings could not be applied, because a sheet or the workbook is protected.')
 }
 

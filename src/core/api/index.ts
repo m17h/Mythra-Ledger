@@ -3,7 +3,7 @@ import { Workbook, newId } from '../model/workbook'
 import { carveValidations } from '../commands/rangeRules'
 import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import { pictureText, type CellStyle, type CellValue } from '../model/types'
+import { shownError, type CellStyle, type CellValue } from '../model/types'
 import { formatCellValue } from '../format'
 import { inInvariant, userRegion } from '../locale/region'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
@@ -81,7 +81,7 @@ function listSource(f: string): string {
 function valueText(v: CellValue): string | null {
   if (v === null) return null
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-  if (typeof v === 'object') return v.picture ? pictureText(v.picture) : v.code
+  if (typeof v === 'object') return shownError(v)
   return String(v)
 }
 function selection(ctx: ToolContext): ToolResult {
@@ -207,7 +207,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       }
       const ds = rangeSize(r), ss = rangeSize(src.r)
       if (ds.rows % ss.rows || ds.cols % ss.cols) throw new Error('Destination dimensions must be multiples of source dimensions.')
-      const clip = cmd.snapshotRange(wb, src.s.id, src.r)
+      const copied = cmd.snapshotRange(wb, src.s.id, src.r), clip = src.s === s && rangesIntersect(src.r, r) ? copied : cmd.withObjects(wb, copied)
       if (!wb.engine && clip.cells.some(row => row.some(c => c?.formula))) throw new Error('Formula engine is not ready.')
       cmd.pasteRange(wb, s.id, r, clip, 'all', false, opts); return { message: `Filled ${s.name}!${formatRange(r)}`, sheet: s.name, range: formatRange(r) }
     }
@@ -253,9 +253,10 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         case 'hide': if (wb.sheets.filter(s => !s.props.hidden).length < 2 && !s.props.hidden) throw new Error('Keep at least one visible sheet.'); wb.setSheetProp(s.id, 'hidden', true); if (ctx.activeSheetId === s.id) ctx.setActiveSheet(wb.sheets.find(sh => !sh.props.hidden)!.id); break
         case 'show': wb.setSheetProp(s.id, 'hidden', false); break
         case 'view':
-          if (a.gridlines === undefined && a.headings === undefined && a.zoom === undefined) throw new Error('view needs gridlines, headings or zoom.')
+          if ([a.gridlines, a.headings, a.outlineSymbols, a.zoom].every(v => v === undefined)) throw new Error('view needs gridlines, headings, outlineSymbols or zoom.')
           if (a.gridlines !== undefined) wb.setSheetProp(s.id, 'showGridlines', a.gridlines)
           if (a.headings !== undefined) wb.setSheetProp(s.id, 'showHeaders', a.headings)
+          if (a.outlineSymbols !== undefined) wb.setSheetProp(s.id, 'hideOutline', a.outlineSymbols ? undefined : true)
           if (a.zoom !== undefined) wb.setSheetProp(s.id, 'zoom', a.zoom / 100)
           break
       }

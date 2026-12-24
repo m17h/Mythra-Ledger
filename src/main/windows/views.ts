@@ -7,10 +7,11 @@
  */
 import { BrowserWindow, ipcMain, MessageChannelMain, screen, type IpcMainEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { ARRANGEMENTS, type Arrangement, type DocumentInfo, type PassedCommand, type WindowAnswer, type WindowEntry, type WindowQuestion, type WindowsInfo } from '../../shared/views'
+import { ARRANGEMENTS, type Arrangement, type DocumentInfo, type OpenWindow, type PassedCommand, type SavedWindow, type WindowAnswer, type WindowEntry, type WindowQuestion, type WindowsInfo } from '../../shared/views'
 import { isQuitPending } from '../quitState'
 import { ipcOwner } from '../security'
 import { arrange, type Place } from './arrange'
+import { onScreen } from './bounds'
 
 interface Group { owner: BrowserWindow; /** In the order of their numbers, the owner among them. */ order: BrowserWindow[]; doc: DocumentInfo }
 const groups = new Map<number, Group>()
@@ -21,8 +22,15 @@ const used = new Map<number, number>()
 let clock = 0
 const questions = new Map<string, { windowId: number; resolve(a: WindowAnswer | null): void }>()
 let pair: { a: BrowserWindow; b: BrowserWindow; sync: boolean; before: [Placement, Placement] } | null = null
+/** Hidden with View > Hide (or in the file). Whatever shows a window ends that. */
+const hidden = new Set<number>()
+/** Windows of a file that is being opened: they come up without taking the keys. */
+const quiet = new Set<number>()
 /** An attached window's answer may wait for a long calculation of the document. */
 const PATIENCE = 60_000
+/** Saving does not wait for a window that is busy: the file then keeps what it had about it. */
+const BRIEF = 2_000
+const MOST = 16
 
 const alive = (w: BrowserWindow | null | undefined): w is BrowserWindow => !!w && !w.isDestroyed()
 const send = (w: BrowserWindow, channel: string, ...args: unknown[]): void => { if (alive(w) && !w.webContents.isDestroyed()) w.webContents.send(channel, ...args) }
@@ -43,7 +51,7 @@ function tell(g: Group): void {
     if (!alive(w)) return
     w.setTitle(`${g.doc.dirty ? '● ' : ''}${shownName(w)} — Mythra Ledger`)
     if (process.platform === 'darwin') { w.setDocumentEdited(g.doc.dirty); w.setRepresentedFilename(g.doc.path ?? '') }
-    send(w, 'views:info', { index: i + 1, count: g.order.length, pair: pairInfo(w), ...(w === g.owner ? {} : { doc: g.doc }) } satisfies WindowsInfo)
+    send(w, 'views:info', { index: i + 1, count: g.order.length, pair: pairInfo(w), hidden: hidden.size, ...(w === g.owner ? {} : { doc: g.doc }) } satisfies WindowsInfo)
   })
   // The document lives in the owner's page: it has to go on working behind the others.
   if (alive(g.owner)) g.owner.webContents.setBackgroundThrottling?.(g.order.length === 1)
@@ -65,8 +73,11 @@ export function trackWindow(win: BrowserWindow, of?: { group: BrowserWindow; sta
   }
   used.set(id, ++clock)
   win.on('focus', () => used.set(id, ++clock))
+  win.on('show', () => { if (hidden.delete(id)) tellAll() })
   win.on('closed', () => {
-    used.delete(id)
+    used.delete(id); quiet.delete(id)
+    const wasHidden = hidden.delete(id)
+    setImmediate(() => { if (wasHidden) tellAll(); neverNone() })
     for (const [q, asked] of questions) if (asked.windowId === id) { questions.delete(q); asked.resolve(null) }
     if (pair && (pair.a === win || pair.b === win)) { pair = null; tellAll() }
     const g = attached.get(id)?.group ?? groups.get(id)
@@ -76,8 +87,22 @@ export function trackWindow(win: BrowserWindow, of?: { group: BrowserWindow; sta
     g.order = g.order.filter((w) => w !== win)
     send(g.owner, 'views:closed', id)
     tell(g)
+    // The last one of its workbook that could be seen: a hidden one takes its place.
+    if (alive(g.owner) && !g.order.some((w) => alive(w) && !hidden.has(w.id))) toFront(g.owner)
   })
 }
+/** Something can always be seen: with the last window that is closed, the hidden one used last comes back. */
+function neverNone(): void {
+  if (isQuitPending() || newest().length) return
+  const next = tracked().filter((w) => hidden.has(w.id)).sort(byUse)[0]
+  if (next) toFront(next)
+}
+/** An attached window that never got its document is shown all the same, unless it is to be hidden. */
+export const showLate = (win: BrowserWindow): void => { if (alive(win) && !win.isVisible() && !hidden.has(win.id)) win.show() }
+/** Something about its document has to be asked: a hidden window comes up for it. */
+export const unhide = (win: BrowserWindow): void => { if (hidden.has(win.id)) win.show() }
+/** The window that was in front last. */
+export const frontWindow = (): BrowserWindow | undefined => newest()[0]
 
 export function documentChanged(win: BrowserWindow, doc: DocumentInfo): void {
   const g = groups.get(win.id)
@@ -92,10 +117,10 @@ function closeOthers(owner: BrowserWindow): void {
 }
 
 /** null: no answer, the window is gone or does not react. */
-function ask(win: BrowserWindow, q: { what: 'commit' | 'state' } | { what: 'take'; state: unknown }): Promise<WindowAnswer | null> {
+function ask(win: BrowserWindow, q: { what: 'commit' | 'state' | 'place' } | { what: 'take'; state: unknown }, patience = PATIENCE): Promise<WindowAnswer | null> {
   if (!alive(win)) return Promise.resolve(null)
   return new Promise((resolve) => {
-    const id = randomUUID(), timer = setTimeout(() => { questions.delete(id); resolve(null) }, PATIENCE)
+    const id = randomUUID(), timer = setTimeout(() => { questions.delete(id); resolve(null) }, patience)
     questions.set(id, { windowId: win.id, resolve: (a) => { clearTimeout(timer); resolve(a) } })
     send(win, 'views:question', { id, ...q } as WindowQuestion)
   })
@@ -140,7 +165,8 @@ function place(w: BrowserWindow, at: Place): void {
 export async function closeInstead(owner: BrowserWindow): Promise<boolean> {
   const g = groups.get(owner.id), others = g?.order.filter((w) => w !== owner && alive(w)) ?? []
   if (!g || !others.length) return false
-  const next = others.reduce((a, b) => ((used.get(b.id) ?? 0) > (used.get(a.id) ?? 0) ? b : a))
+  // One that can be seen, if there is any.
+  const next = [...others].sort((a, b) => Number(hidden.has(a.id)) - Number(hidden.has(b.id)) || byUse(a, b))[0]
   if ((await ask(owner, { what: 'commit' }))?.ok !== true) return true
   const answer = await ask(next, { what: 'state' })
   if (!alive(next) || !alive(owner)) return true
@@ -158,7 +184,9 @@ export async function closeInstead(owner: BrowserWindow): Promise<boolean> {
   return true
 }
 
-const newest = (): BrowserWindow[] => BrowserWindow.getAllWindows().filter((w) => alive(w) && w.isVisible() && (groups.has(w.id) || attached.has(w.id))).sort((a, b) => (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0))
+const tracked = (): BrowserWindow[] => BrowserWindow.getAllWindows().filter((w) => alive(w) && (groups.has(w.id) || attached.has(w.id)))
+const byUse = (a: BrowserWindow, b: BrowserWindow): number => (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0)
+const newest = (): BrowserWindow[] => tracked().filter((w) => w.isVisible()).sort(byUse)
 
 function sideBySide(a: BrowserWindow, b: BrowserWindow): void {
   const area = screen.getDisplayMatching(a.getBounds()).workArea, [top, bottom] = arrange('horizontal', 2, area)
@@ -175,9 +203,42 @@ export function registerViewsIpc(createAttached: (from: BrowserWindow, state: un
   ipcMain.handle('views:open', (event, state: unknown) => {
     const win = ipcOwner(event), g = groupOf(win)
     if (isQuitPending() || !g) return
-    if (g.order.length >= 16) throw new Error('A workbook can be shown in 16 windows at most.')
+    if (g.order.length >= MOST) throw new Error('A workbook can be shown in 16 windows at most.')
     createAttached(win, state)
     tell(g)
+  })
+  ipcMain.handle('views:restore', (event, windows: SavedWindow[]) => {
+    const win = ipcOwner(event), g = groups.get(win.id)
+    if (isQuitPending() || !g || !Array.isArray(windows)) return
+    const [own, ...others] = windows.slice(0, MOST), shown = others.some((w) => !w?.hidden)
+    const at = (w: SavedWindow | undefined) => onScreen(w?.bounds)
+    if (at(own) && !win.isMaximized() && !win.isFullScreen()) place(win, at(own)!)
+    for (const w of others.slice(0, MOST - g.order.length)) {
+      const made = createAttached(win, w?.state), to = at(w)
+      if (to) place(made, to)
+      if (w?.hidden) hidden.add(made.id)
+      else quiet.add(made.id)
+    }
+    if (own?.hidden && shown) hide(win)
+    tellAll()
+  })
+  ipcMain.handle('views:states', async (event): Promise<OpenWindow[]> => {
+    const win = ipcOwner(event), g = groups.get(win.id)
+    if (!g) return []
+    const all = [win, ...g.order.filter((w) => w !== win && alive(w))]
+    return Promise.all(all.map(async (w) => {
+      const { x, y, width, height } = w.getNormalBounds(), bounds = { x, y, width, height }
+      // One that does not have its document yet has nothing to say.
+      const answer = attached.get(w.id)?.state ? null : await ask(w, { what: 'place' }, BRIEF)
+      return { state: answer?.ok ? answer.state : null, bounds, hidden: hidden.has(w.id) }
+    }))
+  })
+  ipcMain.handle('views:hide', (event): boolean => {
+    const win = ipcOwner(event)
+    if (!newest().some((w) => w !== win)) return false
+    hide(win)
+    newest()[0]?.focus()
+    return true
   })
   // The attached page listens: connect it to the page that has the document.
   on('views:ready', (win) => {
@@ -189,7 +250,11 @@ export function registerViewsIpc(createAttached: (from: BrowserWindow, state: un
     a.state = null
     tell(a.group)
   })
-  on('views:shown', (win) => { if (attached.has(win.id) && !win.isVisible()) { win.show(); win.focus() } })
+  on('views:shown', (win) => {
+    if (!attached.has(win.id) || win.isVisible() || hidden.has(win.id)) return
+    if (quiet.delete(win.id)) return win.showInactive()
+    win.show(); win.focus()
+  })
   on('views:close-others', (win) => closeOthers(win))
   ipcMain.handle('views:finish-others', (event) => finishOthers(ipcOwner(event)))
   on('views:answer', (win, _event, id: string, a: WindowAnswer) => {
@@ -208,11 +273,11 @@ export function registerViewsIpc(createAttached: (from: BrowserWindow, state: un
   on('views:clip', (win, _event, clip: unknown) => { for (const w of groupOf(win)?.order ?? []) if (w !== win) send(w, 'views:clip', clip) })
   ipcMain.handle('views:list', (event): WindowEntry[] => {
     const win = ipcOwner(event), g = groupOf(win)
-    return [...groups.values()].flatMap((x) => x.order).filter(alive).map((w) => ({ id: w.id, title: shownName(w), current: w === win, sameWorkbook: groupOf(w) === g }))
+    return [...groups.values()].flatMap((x) => x.order).filter(alive).map((w) => ({ id: w.id, title: shownName(w), current: w === win, sameWorkbook: groupOf(w) === g, hidden: hidden.has(w.id) }))
   })
   on('views:activate', (_win, _event, id: number) => { const w = typeof id === 'number' ? BrowserWindow.fromId(id) : null; if (alive(w) && groupOf(w)) toFront(w) })
   on('views:next', (win, _event, back: boolean) => {
-    const all = [...groups.values()].flatMap((g) => g.order).filter(alive), i = all.indexOf(win)
+    const all = [...groups.values()].flatMap((g) => g.order).filter((w) => alive(w) && !hidden.has(w.id)), i = all.indexOf(win)
     if (all.length > 1) toFront(all[(i + (back ? all.length - 1 : 1)) % all.length])
   })
   ipcMain.handle('views:arrange', (event, how: Arrangement, sameWorkbook: boolean) => {
@@ -226,12 +291,7 @@ export function registerViewsIpc(createAttached: (from: BrowserWindow, state: un
   })
   ipcMain.handle('views:compare', (event, id: number | null) => {
     const win = ipcOwner(event), other = typeof id === 'number' ? BrowserWindow.fromId(id) : null
-    if (pair) {
-      const { a, b, before } = pair
-      pair = null
-      if (alive(a)) put(a, before[0])
-      if (alive(b)) put(b, before[1])
-    }
+    endPair()
     if (alive(other) && other !== win && groupOf(other)) {
       pair = { a: win, b: other, sync: true, before: [placement(win), placement(other)] }
       sideBySide(win, other)
@@ -245,6 +305,19 @@ export function registerViewsIpc(createAttached: (from: BrowserWindow, state: un
     if (win === pair.a) send(pair.b, 'views:scroll', { rows, cols, pane })
     else if (win === pair.b) send(pair.a, 'views:scroll', { rows, cols, pane })
   })
+}
+function endPair(): void {
+  if (!pair) return
+  const { a, b, before } = pair
+  pair = null
+  if (alive(a)) put(a, before[0])
+  if (alive(b)) put(b, before[1])
+}
+function hide(win: BrowserWindow): void {
+  if (pair && (pair.a === win || pair.b === win)) endPair()
+  hidden.add(win.id)
+  win.hide()
+  tellAll()
 }
 function toFront(w: BrowserWindow): void {
   if (w.isMinimized()) w.restore()

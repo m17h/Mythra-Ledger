@@ -7,23 +7,25 @@
  * written anew, with everything of the old parts the model has no field for.
  */
 import type { RangeAddress } from '../../model/address'
-import { formatRange } from '../../model/address'
+import { rangesIntersect } from '../../model/address'
 import type { Workbook } from '../../model/workbook'
 import type { CellValue } from '../../model/types'
 import { computeReport, isModern } from '../../pivot/compute'
-import { pivotFieldNames, sameName, visibleItems, type PivotSource } from '../../pivot/fields'
+import { sameName, visibleItems, type PivotSource } from '../../pivot/fields'
 import { pivotAreas } from '../../pivot/getPivotData'
+import { knownSource, missingFields, sourceNames } from '../../pivot/kept'
+import { rememberedItems } from '../../slicers/deleted'
 import { readPivotSource, resolvePivotSource } from '../../pivot/source'
 import type { PivotDef } from '../../pivot/types'
 import type { SlicerCache } from '../../slicers/types'
 import { escapeXml } from '../ooxml'
-import { relativeTarget, relsXml, type OutPart, type OutRel } from '../preserve/parts'
+import { relativeTarget, relsXml, type OutPart, type OutRel, type PartWriter } from '../preserve/parts'
 import { relKind } from '../preserve/claims'
 import type { Keeper } from '../preserve/save'
 import type { PreservedLoss } from '../preserve/types'
 import { attr, elementsOf, kid, kidsNamed, local, parseEl, serialize, setAttr, walk, type El } from '../preserve/xml'
 import { pivotHash } from './hash'
-import { readCache, type CacheInfo } from './cache'
+import { cachedSource, readCache, type CacheInfo } from './cache'
 import { EXT, PART_TYPES } from './xml'
 import { cacheDefinitionXml, cacheModel, cacheRecordsXml, HEAD, text, type CacheModel } from './writeCache'
 import { alignRaw, movedTableXml, pivotTableXml } from './writeTable'
@@ -105,9 +107,8 @@ export class PivotBook {
     for (const sheet of wb.sheets) {
       for (const def of sheet.props.pivots ?? []) {
         const native = def.native && wb.preserved?.parts.has(def.native.part) ? def.native : undefined
-        if (!def.output) { this.lose('PivotTables whose report area was cut by inserted, deleted or moved cells (their values stay)', sheet.name); continue }
+        if (!def.output) continue // its cells were deleted, and the PivotTable with them
         const raw = !!native && !native.edited && !this.newlySliced(def)
-        if (!raw && resolvePivotSource(wb, def.source).broken) { this.lose('PivotTables whose source data is gone: Excel gets their values only', sheet.name); continue }
         const src = def.source
         const part = def.cache && wb.preserved?.parts.has(def.cache) ? def.cache : undefined
         const key = part ?? def.cache ?? JSON.stringify([src.table ?? src.name ?? [src.sheetId, src.range], def.groups ?? [], def.calcFields ?? [], def.calcItems ?? []])
@@ -145,15 +146,16 @@ export class PivotBook {
     }
     const raw = rawXml === undefined ? undefined : readCache(rawXml)
     if (check) {
-      let have: PivotSource | null = null
-      try { have = withOldNames(readPivotSource(wb, src, 'headers'), raw) } catch { /* no usable header row */ }
-      for (const e of g.entries) if (have && !missingFields(e.def, have).length) place(e); else this.lose('PivotTables that use columns their source data no longer has: Excel gets their values only', wb.getSheet(e.sheetId)!.name)
+      const have = await sourceOf(wb, o.keep?.out, g.entries.map((e) => e.def), g.part, raw, 'headers')
+      for (const e of g.entries) if (have && !missingFields(e.def, have.data).length) place(e); else this.lose('PivotTables whose source data is gone (their values stay; choose their data again with PivotTable Analyze > Change Data Source)', wb.getSheet(e.sheetId)!.name)
       return
     }
-    let source, model: CacheModel
+    const found = await sourceOf(wb, o.keep?.out, g.entries.map((e) => e.def), g.part, raw)
+    if (!found) return
+    const { data: source } = found
+    let model: CacheModel
     try {
-      source = withOldNames(readPivotSource(wb, src), raw)
-      model = cacheModel(g.entries[0].def, source, raw)
+      model = cacheModel(g.entries[0].def, source, raw, rememberedItems(this.wb, g.entries.map((e) => e.def.id)))
     } catch (e) {
       console.warn('A PivotTable was saved as values only:', e)
       return
@@ -169,7 +171,8 @@ export class PivotBook {
     const reports = g.entries.map((e) => {
       try {
         const r = computeReport(e.def, source)
-        const stale = this.isStale(e, r.result.cells)
+        // A refresh in Excel would take the renamed or deleted columns off the report.
+        const stale = this.isStale(e, r.result.cells) && !(found.old && this.fits(e, r.result.rows, r.result.cols))
         return { e, ...r, stale }
       } catch (err) {
         console.warn(`${e.def.name} was saved as values only:`, err)
@@ -182,7 +185,7 @@ export class PivotBook {
     const opt = g.entries.map((e) => e.def.options ?? {})
     const records = !opt.some((x) => x.saveData === false)
     const xml = cacheDefinitionXml(model, g.entries[0].def, {
-      source: sourceXml(src, wb), listed, format: o.format, raw, slicerId, records,
+      source: `<worksheetSource${Object.entries(found.source).map(([k, v]) => ` ${k}="${text(v)}"`).join('')}/>`, listed, format: o.format, raw, slicerId, records,
       refreshOnLoad: !records || reports.some((r) => r.stale) || opt.some((x) => x.refreshOnOpen),
       author: raw ? (attr(raw.el, 'refreshedBy') ?? 'Mythra Ledger') : (wb.props.author || 'Mythra Ledger')
     })
@@ -213,6 +216,13 @@ export class PivotBook {
     sliced.slicerId = slicerId
     sliced.columns = model.columns.map((c) => ({ name: c.name, items: c.items.map((x) => ({ label: x.label.toLowerCase(), calc: x.calc !== undefined })), gone: c.gone, hidden: hiddenItems(model, c, g.entries) }))
     if (g.part) o.keep?.slicerItems(g.part, sliced.columns.map((c) => ({ ...c, items: c.items.length })))
+  }
+
+  /** Is there room for a report of this size at its place? */
+  private fits({ sheetId, def }: Entry, rows: number, cols: number): boolean {
+    const { props } = this.wb.getSheet(sheetId)!, at = def.location
+    const area = { start: at, end: { row: at.row + rows, col: at.col + cols } }
+    return ![...(props.pivots ?? []).filter((p) => p.id !== def.id && p.output).map((p) => p.output!), ...props.merges.filter((m) => !(def.options?.mergeLabels && def.output && rangesIntersect(m, def.output))), ...props.tables.map((t) => t.range)].some((r) => rangesIntersect(r, area))
   }
 
   /** Does the sheet show something else than the source data gives now? Then Excel has to refresh. */
@@ -261,12 +271,6 @@ export class PivotBook {
 }
 
 
-/** Fields of a report that its source data does not have (any more). */
-function missingFields(def: PivotDef, source: PivotSource): string[] {
-  const names = pivotFieldNames(def, source)
-  return [...def.rows, ...def.cols, ...def.filters, ...def.values].map((f) => f.field).filter((f) => !names.some((n) => sameName(n, f)))
-}
-
 /**
  * Columns renamed since the PivotTables were made keep their old names in the cache until it is
  * refreshed, as in Excel: without that, a changed PivotTable could not be written at all.
@@ -276,6 +280,29 @@ function withOldNames(source: PivotSource, raw: CacheInfo | undefined): PivotSou
   const lacks = (list: string[], name: string) => !list.some((n) => sameName(n, name))
   const gone = old.filter((n) => lacks(source.headers, n)), fresh = source.headers.filter((n) => lacks(old, n))
   return gone.length && gone.length === fresh.length ? { ...source, headers: source.headers.map((n) => { const i = fresh.indexOf(n); return i < 0 ? n : gone[i] }) } : source
+}
+
+/** The data of a group: the source as it is, else as it was before columns of it went, else the copy in the file. */
+export async function sourceOf(wb: Workbook, out: PartWriter | undefined, defs: PivotDef[], part: string | undefined, raw: CacheInfo | undefined, only?: 'headers'): Promise<{ data: PivotSource; source: Record<string, string>; old: boolean } | null> {
+  const first = defs[0]
+  const whole = (s: PivotSource) => defs.every((d) => !missingFields(d, s).length)
+  let real: string[] | undefined
+  try { real = readPivotSource(wb, first.source, 'headers').headers } catch { /* an empty header, or gone */ }
+  const live = knownSource(wb, first, only), names = sourceNames(wb, first.source)
+  const now = live && withOldNames(live, raw)
+  const mine = now && whole(now) ? { data: now, source: names!, old: now.headers.some((h, i) => !sameName(h, real?.[i] ?? '')) } : null
+  // Not one of the names is there any more: more likely the header row went than that all were renamed.
+  if (mine && real?.some((h) => mine.data.headers.some((n) => sameName(n, h)))) return mine
+  const kept = defs.map((d) => wb.pivotData.get(d.id)).find((k) => k && whole(k.data))
+  if (kept) return { data: kept.data, source: { ...kept.source, ...names }, old: true }
+  const records = part && raw && wb.preserved?.parts.get(part)?.rels.find((x) => relKind(x.type) === 'pivotCacheRecords')?.part
+  if (records && out) {
+    const data = only ? { headers: raw.fields.filter((f) => f.database).map((f) => f.name), rows: [] } : cachedSource(raw, (await out.text(records)) ?? '')
+    const was = kid(kid(raw.el, 'cacheSource'), 'worksheetSource')
+    if (was && whole(data)) return { data, source: names ?? Object.fromEntries(['name', 'ref', 'sheet'].flatMap((k) => (attr(was, k) === undefined ? [] : [[k, attr(was, k)!]]))), old: true }
+  }
+  // Or some of the PivotTables can still be written.
+  return mine ?? (now ? { data: now, source: names!, old: false } : null)
 }
 
 function hiddenItems(m: CacheModel, c: CacheModel['columns'][number], entries: Entry[]): Set<number> | null {
@@ -291,20 +318,12 @@ function hiddenItems(m: CacheModel, c: CacheModel['columns'][number], entries: E
   return null
 }
 
-function sourceAttrs(source: PivotDef['source'], wb: Workbook): Record<string, string> {
-  const src = resolvePivotSource(wb, source)
-  if (src.table !== undefined) return { name: wb.sheets.flatMap((s) => s.props.tables).find((t) => t.id === src.table)!.name }
-  if (src.name !== undefined) return { name: src.name }
-  return { ref: formatRange(src.range), sheet: wb.getSheet(src.sheetId)!.name }
-}
-const sourceXml = (src: PivotDef['source'], wb: Workbook) => `<worksheetSource${Object.entries(sourceAttrs(src, wb)).map(([k, v]) => ` ${k}="${text(v)}"`).join('')}/>`
-
 /** The cache definition of the file with its source where it is now. */
 function moveSource(xml: string, source: PivotDef['source'], wb: Workbook): string {
   if (source.broken || resolvePivotSource(wb, source).broken) return xml
   return xml.replace(/<(?:[\w.-]+:)?worksheetSource\b[^>]*>/, (tag) => {
     const el = parseEl(tag.endsWith('/>') ? tag : tag.replace(/>$/, '/>'))
-    const now = sourceAttrs(source, wb)
+    const now = sourceNames(wb, source)!
     if (['name', 'ref', 'sheet'].every((k) => (attr(el, k) ?? '') === (now[k] ?? ''))) return tag
     for (const k of ['name', 'ref', 'sheet']) setAttr(el, k, now[k])
     const next = serialize(el)

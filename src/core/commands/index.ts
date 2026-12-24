@@ -18,17 +18,19 @@ import {
   type CellAddress,
   type RangeAddress
 } from '../model/address'
+import { digitPixels, standardPixels, standardRowPixels } from '../io/colWidths'
 import { typedFormula } from './links'
 import { showLinks, type WorkbookLink } from '../links'
 import { isAutoHeight } from '../model/rowHeight'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
-import { pictureText, type BorderEdge, type Cell, type CellData, type CellStyle, type CellValue, type Comment, type ConditionalFormat, type DataValidation, type Hyperlink, type SheetProps, type StructuralChange, type TableDef } from '../model/types'
+import { shownError, type BorderEdge, type Cell, type CellData, type CellStyle, type CellValue, type Comment, type ConditionalFormat, type DataValidation, type Hyperlink, type SheetProps, type StructuralChange, type TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { localFormula } from '../locale/formulaText'
 import { region, US } from '../locale/region'
 import { parseInput, type ParseInputOptions } from './input'
 import { assertBandAllowed, assertPermitted, assertStructure, assertUnlocked, assertUnprotected, isFormulaHidden, permits, protectionOf } from '../model/protection'
+import { keepPivotData, trackPivotColumns } from '../pivot/kept'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, dropPivotsIn, duplicatePivots } from './pivot'
 import { assertBandKeepsPivots } from './pivotGuard'
 import { renamePivotCell } from './pivotActions'
@@ -43,6 +45,7 @@ import { serialToParts } from '../model/dates'
 import { mapSheetRefs } from '../shapes/refs'
 import { shiftAnchor } from '../shapes/place'
 import { shiftObjects } from './objects'
+import { deleteCellObjects, lastWithObjects, moveCellObjects, pasteCellObjects, type ClipObjects } from './cellObjects'
 import { duplicateSlicers } from './slicers'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
@@ -59,6 +62,7 @@ export * from './autoHeight'
 export * from './pivot'
 export * from './pivotActions'
 export * from './goalSeek'
+export * from './cellPictures'
 export * from './flashFill'
 export * from './cleanData'
 export * from './savedActions'
@@ -77,6 +81,7 @@ export * from './watches'
 export * from './richText'
 export * from './cellStyles'
 export * from './checkboxes'
+export { withObjects } from './cellObjects'
 export * from './comments'
 export * from './dataTable'
 export * from './scenarios'
@@ -560,6 +565,12 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     if (JSON.stringify(print) !== JSON.stringify(p.print)) wb.setSheetProp(sheet.id, 'print', print)
   }
 
+  // "All rows from here on are hidden" moves with its first row; lines that come up from the end are hidden too.
+  if (axis === 'row' && p.hiddenFrom !== undefined) {
+    const n = p.hiddenFrom, next = insert ? (at <= n ? n + count : n) : n - Math.max(0, Math.min(n, at + count) - at)
+    if (next !== n) wb.setSheetProp(sheet.id, 'hiddenFrom', next < MAX_ROWS ? next : undefined)
+  }
+
   // Outline groups expand / shrink / shift, and disappear when all their lines are deleted.
   const groupsKey = axis === 'row' ? 'rowGroups' : 'colGroups'
   const groups = p[groupsKey]
@@ -604,7 +615,7 @@ function inheritInsertedFormat(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', 
   else for (const [a, cell] of sheet.cellsInRange({ start: { row: src, col: 0 }, end: { row: src, col: MAX_COLS - 1 } })) consider(a.col, cell)
   for (let i = at; i < at + count; i++) {
     if (lineStyle !== undefined) axis === 'row' ? wb.setRowStyle(sheet.id, i, lineStyle) : wb.setColStyle(sheet.id, i, lineStyle)
-    if (size !== undefined) axis === 'row' ? wb.setRowHeight(sheet.id, i, size) : wb.setColWidth(sheet.id, i, size)
+    if (size !== undefined) axis === 'row' ? wb.setRowHeight(sheet.id, i, size) : wb.setColWidth(sheet.id, i, size, sheet.bestFit.has(src))
     for (const [other, styleId] of styled) {
       const row = axis === 'row' ? i : other
       const col = axis === 'row' ? other : i
@@ -829,6 +840,7 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
   wb.transact(
     opts?.label ?? `${insert ? 'Insert' : 'Delete'} ${what}`,
     () => wb.unguarded(() => {
+      trackPivotColumns(wb, sheetId, axis, at, count, insert)
       if (!insert && axis === 'col' && tableUpkeep) dropTableColumnRefs(wb, sheetId, at, count)
       if (!insert) reanchorRelativeRules(wb, sheet, axis, at, count)
       // Reports deleted with their lines: their charts keep what they show.
@@ -900,7 +912,7 @@ export function moveLines(wb: Workbook, sheetId: string, axis: 'row' | 'col', fr
         wb.setRowHeight(sheetId, to + i, size)
         wb.setRowHidden(sheetId, to + i, isHidden)
       } else {
-        wb.setColWidth(sheetId, to + i, size)
+        wb.setColWidth(sheetId, to + i, size, sheet.bestFit.has(src + i))
         wb.setColHidden(sheetId, to + i, isHidden)
       }
     }
@@ -930,7 +942,8 @@ export function setRowHeights(wb: Workbook, sheetId: string, from: number, to: n
 
 export function setHidden(wb: Workbook, sheetId: string, axis: 'row' | 'col', from: number, to: number, hidden: boolean, opts?: CmdOpts): void {
   wb.transact(opts?.label ?? (hidden ? 'Hide' : 'Unhide'), () => {
-    for (let i = from; i <= to; i++) axis === 'row' ? wb.setRowHidden(sheetId, i, hidden) : wb.setColHidden(sheetId, i, hidden)
+    if (axis === 'row') wb.setRowsHidden(sheetId, from, to, hidden)
+    else for (let i = from; i <= to; i++) wb.setColHidden(sheetId, i, hidden)
   }, o(opts))
 }
 
@@ -970,7 +983,8 @@ export function addSheet(wb: Workbook, name?: string, index?: number, opts?: Cmd
   const finalName = name ?? uniqueSheetName(wb)
   const err = validateSheetName(wb, finalName)
   if (err) throw new Error(err)
-  const sheet = new Sheet(newId('sheet'), finalName)
+  const sheet = new Sheet(newId('sheet'), finalName), font = wb.props.defaultFont
+  Object.assign(sheet.props, { defaultColWidth: standardPixels(digitPixels(font)), defaultRowHeight: standardRowPixels(font) })
   wb.transact(opts?.label ?? 'Insert sheet', () => wb.insertSheet(sheet, index ?? wb.sheets.length), o(opts))
   return sheet
 }
@@ -1036,6 +1050,7 @@ export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void
   assertStructure(wb)
   wb.transact(opts?.label ?? 'Delete sheet', () => wb.unguarded(() => {
     const change: StructuralChange = { kind: 'deleteSheet', sheetId, name: sheet.name }
+    keepPivotData(wb, { sheetId })
     releasePivotCharts(wb, sheet.props.pivots ?? [])
     adjustAllFormulas(wb, change)
     breakPivotSources(wb, sheetId)
@@ -1069,6 +1084,7 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   for (const [k, v] of src.colWidths) copy.colWidths.set(k, v)
   for (const v of src.hiddenRows) copy.hiddenRows.add(v)
   for (const v of src.hiddenCols) copy.hiddenCols.add(v)
+  for (const v of src.bestFit) copy.bestFit.add(v)
   for (const [k, v] of src.rowStyles) copy.rowStyles.set(k, v)
   for (const [k, v] of src.colStyles) copy.colStyles.set(k, v)
   const copied = commentCopier(wb)
@@ -1126,6 +1142,8 @@ export interface ClipboardData {
   validations?: ClipRule<DataValidation>[]
   /** Width of each copied column (undefined = standard width). */
   widths?: (number | undefined)[]
+  /** Drawing objects on the copied cells (withObjects). */
+  objects?: ClipObjects
 }
 
 export interface ClipboardNote {
@@ -1322,6 +1340,7 @@ export function pasteRange(
         }
       }
     }
+    if (mode === 'all' && !transpose && clip.objects) pasteCellObjects(wb, sheetId, clip.objects, Array.from({ length: Math.min(1001, tilesR * tilesC) }, (_, k) => ({ row: dest.start.row + Math.floor(k / tilesC) * h, col: dest.start.col + (k % tilesC) * w })))
   }, o(opts))
   return {
     start: dest.start,
@@ -1391,7 +1410,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   if (fromSheetId !== toSheetId) assertDataTablesStay(wb, fromSheetId, from)
   assertUnlocked(wb, fromSheetId, from)
   assertUnlocked(wb, toSheetId, dest)
-  const notes = collectKeyed(wb.getSheet(fromSheetId)!, from)
+  const notes = collectKeyed(wb.getSheet(fromSheetId)!, from), guarded = wb.guards
   wb.transact(opts?.label ?? 'Move cells', () => wb.unguarded(() => {
     const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []
     const rowStyles = isFullRows(from) ? [...fromSheetStyles(wb, fromSheetId, 'row', from.start.row, from.end.row)] : []
@@ -1428,6 +1447,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     if (moved.length) wb.setSheetProp(toSheetId, 'merges', [...toSheet.props.merges.filter((m) => !moved.some((n) => rangesIntersect(m, n))), ...moved])
     // Sparklines drawn in the moved cells travel with them.
     moveSparklineLocations(wb, fromSheetId, from, toSheetId, dRow, dCol)
+    moveCellObjects(wb, fromSheetId, from, toSheetId, dRow, dCol, guarded)
     moveTables(wb, fromSheetId, from, toSheetId, dRow, dCol)
     moveWatches(wb, fromSheetId, from, toSheetId, dRow, dCol)
     if (fromSheetId === toSheetId) moveProtectedRanges(wb, fromSheetId, from, dRow, dCol)
@@ -1437,6 +1457,28 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     adjustAllFormulas(wb, change)
     adjustPivotsForMove(wb, change, pivots)
   }), o(opts))
+}
+
+/** Insert > Cells: the cells of `range` and those behind them move right or down. */
+export function insertCells(wb: Workbook, sheetId: string, range: RangeAddress, shift: 'right' | 'down', opts?: CmdOpts): void {
+  const last = lastWithObjects(wb.getSheet(sheetId)!), { start, end } = range, size = rangeSize(range)
+  if (!last || last.row < start.row || last.col < start.col) return
+  const block: RangeAddress = shift === 'right' ? { start, end: { row: end.row, col: Math.max(end.col, last.col) } } : { start, end: { row: Math.max(end.row, last.row), col: end.col } }
+  moveRange(wb, sheetId, block, sheetId, shift === 'right' ? { row: start.row, col: Math.min(MAX_COLS - 1, start.col + size.cols) } : { row: Math.min(MAX_ROWS - 1, start.row + size.rows), col: start.col }, { label: 'Insert cells', ...opts })
+}
+
+/** Delete > Cells: what is on them goes, and the cells behind them move left or up. */
+export function deleteCells(wb: Workbook, sheetId: string, range: RangeAddress, shift: 'left' | 'up', opts?: CmdOpts): void {
+  const last = lastWithObjects(wb.getSheet(sheetId)!), { start, end } = range
+  if (!last) return
+  wb.transact(opts?.label ?? 'Delete cells', () => {
+    clearRange(wb, sheetId, range, 'all')
+    deleteCellObjects(wb, sheetId, range)
+    const block: RangeAddress = shift === 'left'
+      ? { start: { row: start.row, col: end.col + 1 }, end: { row: end.row, col: Math.max(end.col + 1, last.col) } }
+      : { start: { row: end.row + 1, col: start.col }, end: { row: Math.max(end.row + 1, last.row), col: end.col } }
+    if (block.start.row < MAX_ROWS && block.start.col < MAX_COLS) moveRange(wb, sheetId, block, sheetId, start)
+  }, o(opts))
 }
 
 // ---------------------------------------------------------------------------
@@ -1455,7 +1497,7 @@ export function editText(cell: Cell | undefined, numberFormat?: string, links?: 
   const v = cell.value
   if (v === null) return ''
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-  if (typeof v === 'object') return v.picture ? pictureText(v.picture) : v.code
+  if (typeof v === 'object') return shownError(v)
   if (typeof v === 'string') {
     const looksParsed = parseInput(v)
     return looksParsed.value !== v || looksParsed.formula !== undefined ? "'" + v : v

@@ -66,7 +66,7 @@ export const variantById = (id: string): ChartVariant | undefined => VARIANTS.fi
 /** The plain subtype of a type. */
 export const defaultVariant = (type: ChartType): ChartVariant => VARIANTS.find((v) => v.type === type)!
 
-/** The subtype a chart is. */
+/** The subtype a chart is (maps have none to choose: the first). */
 export function variantOf(def: Pick<ChartDef, 'type' | 'stacked' | 'style' | 'wireframe' | 'series'>): ChartVariant {
   const all = VARIANTS.filter((v) => v.type === def.type), st = def.style ?? {}
   if (def.type === 'combo') {
@@ -76,7 +76,7 @@ export function variantOf(def: Pick<ChartDef, 'type' | 'stacked' | 'style' | 'wi
   const same = (v: ChartVariant) => (v.stacked ?? 'none') === (def.stacked ?? 'none') && !!v.wireframe === !!def.wireframe &&
     !!v.style?.filled === (st.filled === true) && !!v.style?.lines === (st.lines === true) && !!v.style?.smooth === (st.smooth === true && def.type === 'scatter') &&
     (def.type === 'scatter' ? (v.style?.markers === false) === (st.markers === false) : !!v.style?.markers === (st.markers === true))
-  return all.find(same) ?? all.find((v) => (v.stacked ?? 'none') === (def.stacked ?? 'none')) ?? all[0]
+  return all.find(same) ?? all.find((v) => (v.stacked ?? 'none') === (def.stacked ?? 'none')) ?? all[0] ?? VARIANTS[0]
 }
 
 /** The fields of a chart that make it this subtype; formatting stays. */
@@ -109,4 +109,4 @@ export function typeDefaults(type: ChartType, series: ChartSeries[], was?: { typ
   return {}
 }
 /** Types that plot only their first series. */
-export const ONE_SERIES: ReadonlySet<ChartType> = new Set(['histogram', 'pareto', 'waterfall', 'treemap', 'sunburst', 'funnel'])
+export const ONE_SERIES: ReadonlySet<ChartType> = new Set(['histogram', 'pareto', 'waterfall', 'treemap', 'sunburst', 'funnel', 'map'])

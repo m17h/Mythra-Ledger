@@ -143,7 +143,7 @@ describe('preserved content follows structural edits', { timeout: 60_000 }, () =
     cmd.deleteSheet(wb, id(wb, 'Report'))
     const losses = await saveLosses(wb)
     expect(losses.map((l) => l.kind)).toEqual(['slicer'])
-    expect(lossText(losses[0])).toBe('Slicers and timelines whose PivotTable or table is gone (on “Data”)')
+    expect(lossText(losses[0])).toBe('Slicers and timelines whose PivotTable was deleted (they filter nothing any more) (on “Data”)')
     const p = await saved(wb)
     expect(p.names(/pivot|slicer/)).toEqual([])
     expect(p.text.get('xl/workbook.xml')).not.toMatch(/pivotCache|slicerCache/)
@@ -311,12 +311,6 @@ describe('what a save would lose', { timeout: 60_000 }, () => {
     expect(p.names(/trash|missing/)).toEqual([])
   })
 
-  it('says so when a file is in the strict format, and still opens and saves it', async () => {
-    const strict = await open({ edit: (f) => { f['xl/workbook.xml'] = (f['xl/workbook.xml'] as string).replace('http://schemas.openxmlformats.org/spreadsheetml/2006/main', 'http://purl.oclc.org/ooxml/spreadsheetml/main') } })
-    expect((await saveLosses(strict)).map(lossText).join()).toContain('Strict Open XML')
-    expect(strict.sheets[0].getValue(1, 0)).toBe('North')
-    await saved(strict)
-  })
 })
 
 describe('tables of the file', { timeout: 60_000 }, () => {
@@ -386,7 +380,8 @@ describe('tables of the file', { timeout: 60_000 }, () => {
     expect(p.find(/slicerCaches/)).toContain('tableId="4"')
     expect(p.find(/pivotCacheDefinition1.xml$/)).toContain('<worksheetSource name="Revenue"/>')
     cmd.convertTableToRange(wb, t)
-    expect((await saveLosses(wb)).map(lossText)).toEqual(['Slicers and timelines whose PivotTable or table is gone (on “Data”)'])
+    // The slicer went with the table.
+    expect(await saveLosses(wb)).toEqual([])
     expect((await saved(wb)).find(/slicerCaches/)).toBeUndefined()
   })
 

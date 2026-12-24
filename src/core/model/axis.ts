@@ -13,10 +13,11 @@ export class Axis {
   /** prefix[k] = sum over j<k of (sizes[j] - defaultSize). */
   private prefix: Float64Array
 
-  constructor(count: number, defaultSize: number, overrides: Iterable<[number, number]>) {
+  /** `tail`: everything from this index on has no size. */
+  constructor(count: number, defaultSize: number, overrides: Iterable<[number, number]>, private readonly tail = count) {
     this.count = count
     this.defaultSize = defaultSize
-    const list = [...overrides].filter(([i, s]) => i >= 0 && i < count && s !== defaultSize).sort((a, b) => a[0] - b[0])
+    const list = [...overrides].filter(([i, s]) => i >= 0 && i < Math.min(count, tail) && s !== defaultSize).sort((a, b) => a[0] - b[0])
     // dedupe (last wins)
     const dedup: [number, number][] = []
     for (const e of list) {
@@ -45,6 +46,7 @@ export class Axis {
   }
 
   size(i: number): number {
+    if (i >= this.tail) return 0
     const k = this.lowerBound(i)
     return k < this.idx.length && this.idx[k] === i ? this.sizes[k] : this.defaultSize
   }
@@ -52,7 +54,7 @@ export class Axis {
   /** Start offset of index i (i may equal count => total). */
   offset(i: number): number {
     if (i <= 0) return 0
-    if (i > this.count) i = this.count
+    i = Math.min(i, this.count, this.tail)
     return i * this.defaultSize + this.prefix[this.lowerBound(i)]
   }
 
@@ -99,7 +101,7 @@ export class Axis {
   /** Value equality for rebuilt axes (e.g. a rename changed layoutVersion, not geometry). */
   equals(other: Axis): boolean {
     if (this === other) return true
-    if (this.count !== other.count || this.defaultSize !== other.defaultSize || this.idx.length !== other.idx.length) return false
+    if (this.count !== other.count || this.defaultSize !== other.defaultSize || this.tail !== other.tail || this.idx.length !== other.idx.length) return false
     for (let i = 0; i < this.idx.length; i++) if (this.idx[i] !== other.idx[i] || this.sizes[i] !== other.sizes[i]) return false
     return true
   }
