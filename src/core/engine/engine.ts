@@ -4939,7 +4939,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         if (this.rollingBack) seeds.add(old)
         return
       }
-      if (old.spill) rects.push({ ss, r1: row, c1: col, r2: old.spill.r2, c2: old.spill.c2 })
+      // (also where a circular one would spill: the formulas on that cycle are free now)
+      const box = old.spill ?? old.cycSpill
+      if (box) rects.push({ ss, r1: row, c1: col, r2: box.r2, c2: box.c2 })
       this.removeNode(old)
     }
     const owner = ss.spillOwner.get(pk)
@@ -5420,6 +5422,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       } else this.clearCircSpill(n)
     } else this.clearCircSpill(n)
     if ((this.dynCycle.size && this.dynCycle.delete(n)) || n.dynGen === this.calcGen) {
+      // Where it would have spilled stays a graph edge, as for rule 8: whoever is on the cycle through
+      // that box runs again when either side changes, and comes back whole when the cycle is broken.
+      if (result instanceof Matrix && !n.arrayRange && !n.circSpill && (result.rows > 1 || result.cols > 1)) {
+        n.cycSpill = { r2: Math.min(MAX_ROWS - 1, row + result.rows - 1), c2: Math.min(MAX_COLS - 1, col + result.cols - 1) }
+        this.cycSpills.add(n)
+      }
       result = 0
       n.circular = true
       this.circular.add(n)
