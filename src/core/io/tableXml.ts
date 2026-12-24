@@ -10,6 +10,7 @@ import { newId } from '../model/workbook'
 import { isError, type AutoFilter, type ColumnFilter, type DateGroup, type ErrorCheck, type IconRef, type SheetProps, type SortKey, type SortState, type TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
+import type { FileFormula, ReadFormula } from './fileFormulas'
 import { attributes, elements, escapeXml, unescapeXml } from './ooxml'
 import { decodeXString, encodeXString } from './strings'
 import { colorAttrs } from './colorXml'
@@ -274,20 +275,25 @@ export function spliceSheetState(xml: string, sortState: string, ignoredErrors: 
 // ----- table parts --------------------------------------------------------------
 
 /** A formula without "=" as files want it. */
-const toFile = (f: string) => escapeXml(encodeXString(toFileFormula(f.replace(/^\s*=/, ''))))
-const fromFile = (xml: string) => fromFileFormula(decodeXString(unescapeXml(xml))).replace(/^\s*=/, '')
+const toFile = (f: string) => escapeXml(encodeXString(toFileFormula(f)))
+const fromFile = (xml: string, read: ReadFormula) => read(decodeXString(unescapeXml(xml)).replace(/^\s*=/, ''))
 /** Line breaks in column names are written as _x000a_ (attributes would lose them). */
 const nameAttr = (s: string) => escapeXml(encodeXString(s).replace(/\n/g, '_x000a_').replace(/\t/g, '_x0009_'))
 
-export function tableXml(t: TableDef, id: number, dxf: AddDxf): string {
+/** `write`: formulas as ordinary ones or dynamic arrays (fileFormulas.ts). */
+export function tableXml(t: TableDef, id: number, dxf: AddDxf, write: (formula: string) => FileFormula): string {
+  const formula = (tag: string, f: string) => {
+    const w = write(f.replace(/^\s*=/, ''))
+    return `<${tag}${w.dynamic ? ' array="1"' : ''}>${toFile(w.text)}</${tag}>`
+  }
   const c0 = t.range.start.col
   const cols = t.columns.map((c, i) => {
     let a = ` id="${i + 1}" name="${nameAttr(c.name)}"`
     let body = ''
-    if (c.calculatedFormula) body += `<calculatedColumnFormula>${toFile(c.calculatedFormula)}</calculatedColumnFormula>`
+    if (c.calculatedFormula) body += formula('calculatedColumnFormula', c.calculatedFormula)
     if (c.totalsFormula) {
       a += ' totalsRowFunction="custom"'
-      body += `<totalsRowFormula>${toFile(c.totalsFormula)}</totalsRowFormula>`
+      body += formula('totalsRowFormula', c.totalsFormula)
     } else if (c.totalsFunction && c.totalsFunction !== 'none' && c.totalsFunction !== 'custom') a += ` totalsRowFunction="${escapeXml(c.totalsFunction)}"`
     else if (c.totalsLabel) a += ` totalsRowLabel="${nameAttr(c.totalsLabel)}"`
     return `<tableColumn${a}${body ? `>${body}</tableColumn>` : '/>'}`
@@ -309,7 +315,7 @@ export function tableXml(t: TableDef, id: number, dxf: AddDxf): string {
 }
 
 /** Read one xl/tables/tableN.xml; null when it is not a usable table. */
-export function tableFrom(xml: string, dxfs: DxfColors): TableDef | null {
+export function tableFrom(xml: string, dxfs: DxfColors, plain: ReadFormula = fromFileFormula): TableDef | null {
   const el = elements(xml, 'table')[0]
   if (!el) return null
   const a = el.attrs
@@ -322,9 +328,9 @@ export function tableFrom(xml: string, dxfs: DxfColors): TableDef | null {
     const calc = elements(c.body, 'calculatedColumnFormula')[0]
     const totals = elements(c.body, 'totalsRowFormula')[0]
     if (c.attrs.totalsRowFunction && c.attrs.totalsRowFunction !== 'none') out.totalsFunction = c.attrs.totalsRowFunction
-    if (totals) out.totalsFormula = fromFile(totals.body)
+    if (totals) out.totalsFormula = fromFile(totals.body, on(totals.attrs.array) ? fromFileFormula : plain)
     if (c.attrs.totalsRowLabel) out.totalsLabel = decodeXString(c.attrs.totalsRowLabel)
-    if (calc && !on(calc.attrs.array)) out.calculatedFormula = fromFile(calc.body)
+    if (calc) out.calculatedFormula = fromFile(calc.body, on(calc.attrs.array) ? fromFileFormula : plain)
     return out
   })
   if (columns.length !== range.end.col - range.start.col + 1) return null

@@ -4,7 +4,7 @@ import { isDateFormat } from '../../format'
 import type { Node } from '../parser'
 import { define } from './registry'
 import { implicitIntersect } from '../evaluator'
-import { ERR, isErr, LambdaValue, Matrix, RefValue, num, str, type Scalar, type Value } from './helpers'
+import { ERR, isErr, LambdaValue, Matrix, RefValue, firstOrEach, num, perCell, sheetPrefix, str, type Scalar, type Value } from './helpers'
 
 const C = 'Information'
 
@@ -89,7 +89,8 @@ define(C, [
     refOnly: true,
     fn: ([r], ctx) => {
       const a = (r as RefValue).areas[0]
-      return ctx.host.getFormula(a.sheetId, a.r1, a.c1) !== undefined
+      const has = (row: number, col: number) => ctx.host.getFormula(a.sheetId, row, col) !== undefined
+      return perCell(a, has)
     }
   },
   {
@@ -108,6 +109,7 @@ define(C, [
   {
     name: 'ISEVEN',
     sig: 'ISEVEN(number)',
+    kinds: 'x',
     desc: 'Returns TRUE if the number is even.',
     fn: ([v]) => {
       if (typeof v === 'boolean') throw ERR.VALUE
@@ -117,6 +119,7 @@ define(C, [
   {
     name: 'ISODD',
     sig: 'ISODD(number)',
+    kinds: 'x',
     desc: 'Returns TRUE if the number is odd.',
     fn: ([v]) => {
       if (typeof v === 'boolean') throw ERR.VALUE
@@ -156,8 +159,8 @@ define(C, [
     name: 'N',
     sig: 'N(value)',
     desc: 'Converts non-number values to numbers, dates to serial numbers, TRUE to 1, anything else to 0 (zero).',
-    kinds: 'e',
-    fn: ([v]) => (isErr(v) ? v : typeof v === 'number' ? v : v === true ? 1 : 0)
+    kinds: 'a',
+    fn: ([v], ctx) => firstOrEach(v, ctx, (x) => (isErr(x) ? x : typeof x === 'number' ? x : x === true ? 1 : 0))
   },
   {
     name: 'CELL',
@@ -175,7 +178,8 @@ define(C, [
       const value = ctx.host.readCell(a.sheetId, a.r1, a.c1)
       switch (info) {
         case 'address':
-          return formatAddress({ row: a.r1, col: a.c1 }, true, true)
+          // of another sheet with its name (and the file's, when it has one)
+          return (a.sheetId === ctx.sheetId ? '' : sheetPrefix((wb.props.title ? `[${wb.props.title}]` : '') + (sheet?.name ?? '')) + '!') + formatAddress({ row: a.r1, col: a.c1 }, true, true)
         case 'col':
           return a.c1 + 1
         case 'row':
@@ -206,7 +210,8 @@ define(C, [
         case 'protect':
           return wb.styles.get(cell?.styleId).protection?.locked === false ? 0 : 1
         case 'width':
-          return Math.round((sheet?.colWidth(a.c1) ?? 64) / 7.5)
+          // in characters, and whether it is the standard width
+          return Matrix.row([Math.max(0, Math.round(((sheet?.colWidth(a.c1) ?? 64) - 5) / 7)), !sheet?.colWidths.has(a.c1)])
       }
       throw ERR.VALUE
     }
@@ -284,7 +289,7 @@ define(C, [
       if (v === undefined) return ctx.host.workbook.sheets.length
       if (v instanceof RefValue) return new Set(v.areas.map((a) => a.sheetId)).size
       if (isErr(v)) return v
-      throw ERR.VALUE
+      throw ERR.NA
     }
   }
 ])

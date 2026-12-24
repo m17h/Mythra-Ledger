@@ -1,13 +1,15 @@
 /** .ods workbooks (OpenDocument), as LibreOffice, Excel and Google Sheets write them. */
 import { pixelsToChars } from '../colWidths'
+import { pathFromTarget, type LinkCells, type WorkbookLink } from '../../links/model'
 import { MAX_COLS, MAX_ROWS } from '../../model/address'
+import type { CellValue, ErrorCode } from '../../model/types'
 import { unescapeXml } from '../ooxml'
 import { barXml, COMPARE, ICON_SETS, iconsXml, ruleXml, scaleXml, validationXml, VALID_OPS, type CfRule, type Point } from './look'
 import { Damaged } from './bytes'
 import { odsFilter } from './odsFilter'
 import { OdsStyles, points } from './odsStyles'
 import { duration, serial } from './odsTime'
-import { address, addressText, cut, fromOpen, rangesOf, rectOf, type Shift } from './openFormula'
+import { address, addressText, cut, fromOpen, OTHER, rangesOf, rectOf, type Books, type Shift } from './openFormula'
 import { attrs, colorXml, fontXml, OutBook, rectText, validRect, xmlText, type Cached, type OutSheet, type Rect } from './package'
 import { NoFormula, quoteSheet } from './ptg'
 import { below, kid, kids, Pull, type XmlNode } from './pull'
@@ -29,7 +31,7 @@ export async function odsToPackage(file: Uint8Array): Promise<OutBook> {
   return book.out
 }
 
-const LIMITS = { filled: 5_000_000, blank: 1_000_000, hidden: 100_000 }
+const LIMITS = { linked: 1_000_000, filled: 5_000_000, blank: 1_000_000, hidden: 100_000 }
 const plain = (n: XmlNode | undefined): string => {
   let out = ''
   for (const k of n?.kids ?? []) out += typeof k === 'string' ? k : plain(k)
@@ -81,8 +83,16 @@ class OdsBook {
   /** Name of a sheet here. */
   private sheetName = (name: string): string => this.sheets.find((s) => s.name === name)?.out.name ?? this.renamed.get(name) ?? name
   private renamed = new Map<string, string>()
-  private formula(s: string, shift?: Shift): string | undefined {
-    try { return fromOpen(s, this.sheetName, shift) } catch (e) {
+  /** Where the copies of sheets of other files are among the links: by file, then the sheets. */
+  private books = new Map<string, { number: number; link: WorkbookLink }>()
+  private linked = 0
+  private book = (file: string, sheet: string): number => {
+    const b = this.books.get(file)
+    if (!b || !b.link.sheets.some((s) => s.name === sheet)) throw new NoFormula('link')
+    return b.number
+  }
+  private formula(s: string, shift?: Shift, books?: Books): string | undefined {
+    try { return fromOpen(s, this.sheetName, shift, books) } catch (e) {
       if (!(e instanceof NoFormula)) throw e
       this.out.lost.add(e.message === 'link' ? 'links' : 'formulas')
       return undefined
@@ -92,7 +102,7 @@ class OdsBook {
   content(xml: string): void {
     const p = new Pull(xml), { out } = this
     // Formulas name sheets that come later, so the names are needed first.
-    for (const m of xml.matchAll(/<table:table [^>]*?table:name="([^"]*)"/g)) { const name = new Pull(`<x table:name="${m[1]}"/>`); name.next(); const s = name.attrs()['table:name'] ?? ''; if (!s.startsWith("'")) this.renamed.set(s, s.replace(/[\\/?*[\]:]/g, '_').slice(0, 31)) }
+    for (const m of xml.matchAll(/<table:table [^>]*?table:name="([^"]*)"/g)) { const name = new Pull(`<x table:name="${m[1]}"/>`); name.next(); const s = name.attrs()['table:name'] ?? ''; if (OTHER.test(s)) this.copyOf(s); else this.renamed.set(s, s.replace(/[\\/?*[\]:]/g, '_').slice(0, 31)) }
     let started = false, spreadsheet = false
     for (let kind = p.next(); kind; kind = p.next()) {
       if (kind !== 'open') continue
@@ -120,10 +130,48 @@ class OdsBook {
     }
   }
 
+  /** The sheet of a link that a table named `'file:///C:/x.ods'#Sheet1` holds the values of. */
+  private copyOf(name: string): WorkbookLink['sheets'][number] {
+    const [, quoted, rest] = OTHER.exec(name)!, file = quoted.replace(/''/g, "'"), sheet = /^\$?'(.*)'$/s.exec(rest)?.[1].replace(/''/g, "'") ?? rest.replace(/^\$/, '')
+    let b = this.books.get(file)
+    if (!b) {
+      const path = pathFromTarget(file), link: WorkbookLink = { path: /^[a-z]:/i.test(path) ? path.replace(/\//g, '\\') : path, sheets: [], names: [] }
+      this.books.set(file, b = { number: this.out.links.push(link), link })
+    }
+    let s = b.link.sheets.find((x) => x.name === sheet)
+    if (!s) b.link.sheets.push(s = { name: sheet })
+    return s
+  }
+  private copy(p: Pull, name: string): void {
+    const cells: LinkCells = { rows: [], cols: [], values: [] }
+    this.copyOf(name).cells = cells
+    if (p.empty) return
+    let row = 0
+    for (;;) {
+      const kind = p.next()
+      if (!kind || (kind === 'close' && p.name === 'table:table')) return
+      if (kind === 'close' || /^table:table-(?:rows|header-rows|row-group)$/.test(p.name)) continue
+      if (p.name !== 'table:table-row') { if (!p.empty) p.skip(); continue }
+      const tall = times(p.attrs()['table:number-rows-repeated'], MAX_ROWS), values: { col: number; value: CellValue }[] = []
+      let col = 0
+      for (const c of p.empty ? [] : kids(p.tree())) {
+        const wide = times(c.a['table:number-columns-repeated'], MAX_COLS), v = this.value(c.a, c.a['office:value-type'] ?? c.a['calcext:value-type'], textOf(c))
+        const value: CellValue = !v ? null : 'n' in v ? v.n : 'str' in v ? v.str : 'b' in v ? v.b : 'e' in v ? { type: 'error', code: v.e as ErrorCode } : null
+        if (value !== null) for (let i = 0; i < wide && col + i < MAX_COLS && values.length < LIMITS.linked; i++) values.push({ col: col + i, value })
+        col += wide
+      }
+      if (values.length) for (let r = row; r < Math.min(row + tall, MAX_ROWS); r++) {
+        if ((this.linked += values.length) > LIMITS.linked) { this.out.lost.add('damaged'); break }
+        for (const x of values) { cells.rows.push(r); cells.cols.push(x.col); cells.values.push(x.value) }
+      }
+      row += tall
+    }
+  }
+
   private table(p: Pull): void {
     const a = p.attrs(), name = a['table:name'] ?? ''
     // Copies of cells in other files that formulas refer to.
-    if (/^'(?:[^']|'')*'#/.test(name)) { p.skip(); return }
+    if (OTHER.test(name)) { this.guard(() => this.copy(p, name)); return }
     const out = this.out.sheet(name), look = this.styles.get('table', a['table:style-name']), t = this.styles.props('table', a['table:style-name'])
     const sheet: Sheet = { name, out, areas: new Map(), checks: new Map(), rules: false, cf: '', priority: 1 }
     this.sheets.push(sheet)
@@ -245,7 +293,7 @@ class OdsBook {
       if (text?.url) this.link(out, area, text.url)
       let f: string | undefined
       if (formula !== undefined) {
-        f = this.formula(formula)
+        f = this.formula(formula, undefined, this.book)
         const tall = a['table:number-matrix-rows-spanned'], wide = a['table:number-matrix-columns-spanned']
         if (f !== undefined && (tall || wide)) { const r = { r1: row, r2: row + times(tall, MAX_ROWS) - 1, c1: at, c2: at + times(wide, MAX_COLS) - 1 }; if (validRect(r)) f = `<f t="array" ref="${rectText(r)}">${xmlText(f)}</f>` }
       }
@@ -292,7 +340,7 @@ class OdsBook {
       const name = n.a['table:name'], range = n.a['table:cell-range-address'], text = n.a['table:expression']
       if (!name) return
       const base = n.a['table:base-cell-address'], from = base ? address(base).from : undefined, shift = from ? { row: -(from.row ?? 0), col: -(from.col ?? 0) } : undefined
-      const f = range !== undefined ? cut(range, ' ').filter(Boolean).map((r) => addressText(address(r), shift, this.sheetName)).join(',') : text !== undefined ? this.formula(text, shift) : undefined
+      const f = range !== undefined ? cut(range, ' ').filter(Boolean).map((r) => addressText(address(r), shift, this.sheetName)).join(',') : text !== undefined ? this.formula(text, shift, this.book) : undefined
       if (!f) return
       if (name === 'Print_Area' || name === 'Print_Titles') { if (out) this.printName(out, `_xlnm.${name}`, f.replace(/(^|[!:,])\$?([A-Z]{1,3})\$?(\d+)/g, '$1$$$2$$$3')); return }
       if (/^(_xlnm|_xlfn)|^_FilterDatabase$/i.test(name)) return

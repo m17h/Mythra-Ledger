@@ -15,26 +15,29 @@ const SALES: Record<string, string | number> = {
 }
 
 describe('GROUPBY', () => {
-  it('groups, aggregates and adds a grand total; headers are auto-detected', () => {
+  // The expected values are Excel's.
+  it('groups, aggregates and adds a grand total; headers are auto-detected but not shown', () => {
     const t = book(SALES)
-    // Automatic headers (Microsoft docs): detected (text then number) but shown only with multiple levels.
     expect(t.ev('GROUPBY(A1:A6,C1:C6,SUM)')).toEqual([['East', 16], ['West', 35], ['Total', 51]])
     expect(t.ev('GROUPBY(A1:A6,C1:C6,SUM,3)')).toEqual([['Region', 'Sales'], ['East', 16], ['West', 35], ['Total', 51]])
-    expect((t.ev('GROUPBY(A1:B6,C1:C6,SUM)') as unknown[][])[0]).toEqual(['Region', 'Product', 'Sales'])
+    expect((t.ev('GROUPBY(A1:B6,C1:C6,SUM)') as unknown[][])[0]).toEqual(['East', 'Apple', 11])
     expect((t.ev('GROUPBY(A1:A6,C1:C6,SUM,1)') as unknown[][])[0]).toEqual(['East', 16])
     expect(t.ev('GROUPBY(A2:A6,C2:C6,SUM)')).toEqual([['East', 16], ['West', 35], ['Total', 51]])
   })
 
-  it('adds subtotals for multi-level row fields by default', () => {
+  it('adds subtotals for multi-level row fields when asked', () => {
     const t = book(SALES)
     expect(t.ev('GROUPBY(A2:B6,C2:C6,SUM)')).toEqual([
+      ['East', 'Apple', 11], ['East', 'Pear', 5], ['West', 'Apple', 20], ['West', 'Pear', 15], ['Total', '', 51]
+    ])
+    expect(t.ev('GROUPBY(A2:B6,C2:C6,SUM,,2)')).toEqual([
       ['East', 'Apple', 11], ['East', 'Pear', 5], ['East', '', 16],
       ['West', 'Apple', 20], ['West', 'Pear', 15], ['West', '', 35],
-      ['Total', '', 51]
+      ['Grand Total', '', 51]
     ])
     // totals at the top
     expect(t.ev('GROUPBY(A2:B6,C2:C6,SUM,,-2)')).toEqual([
-      ['Total', '', 51],
+      ['Grand Total', '', 51],
       ['East', '', 16], ['East', 'Apple', 11], ['East', 'Pear', 5],
       ['West', '', 35], ['West', 'Apple', 20], ['West', 'Pear', 15]
     ])
@@ -70,7 +73,7 @@ describe('GROUPBY', () => {
     const t = book(SALES)
     expect(t.ev('GROUPBY(A2:A6,C2:C5,SUM)')).toEqual(err('#VALUE!'))
     expect(t.ev('GROUPBY(A2:A6,C2:C6,5)')).toEqual(err('#VALUE!'))
-    expect(t.ev('GROUPBY(A2:A6,C2:C6,SUM,,,,A2:A6="none")')).toEqual(err('#CALC!'))
+    expect(t.ev('GROUPBY(A2:A6,C2:C6,SUM,,,,A2:A6="none")')).toEqual(err('#VALUE!'))
   })
 
   it('spills into the sheet', () => {
@@ -85,7 +88,7 @@ describe('GROUPBY / PIVOTBY function vectors', () => {
     const t = book(SALES)
     expect(t.ev('GROUPBY(A2:A6,C2:C6,HSTACK(SUM,MAX),,0)')).toEqual([['', 'SUM', 'MAX'], ['East', 16, 10], ['West', 35, 20]])
     expect(t.ev('GROUPBY(A2:A6,C2:C6,VSTACK(SUM,MAX),,0)')).toEqual([['East', 'SUM', 16], ['East', 'MAX', 10], ['West', 'SUM', 35], ['West', 'MAX', 20]])
-    expect(t.ev('GROUPBY(A2:A6,C2:C6,HSTACK(SUM,LAMBDA(x,COUNT(x))),,1)')).toEqual([['', 'SUM', 'LAMBDA'], ['East', 16, 3], ['West', 35, 2], ['Total', 51, 5]])
+    expect(t.ev('GROUPBY(A2:A6,C2:C6,HSTACK(SUM,LAMBDA(x,COUNT(x))),,1)')).toEqual([['', 'SUM', 'CUSTOM'], ['East', 16, 3], ['West', 35, 2], ['Total', 51, 5]])
     expect(t.ev('PIVOTBY(A2:A6,B2:B6,C2:C6,HSTACK(SUM,COUNT),,0,,0)')).toEqual([
       ['', 'Apple', 'Apple', 'Pear', 'Pear'],
       ['', 'SUM', 'COUNT', 'SUM', 'COUNT'],
@@ -97,7 +100,8 @@ describe('GROUPBY / PIVOTBY function vectors', () => {
       ['East', 'SUM', 11, 5], ['East', 'COUNT', 2, 1],
       ['West', 'SUM', 20, 15], ['West', 'COUNT', 1, 1]
     ])
-    expect(t.ev('GROUPBY(A2:A6,C2:C6,HSTACK(SUM,5))')).toEqual(err('#VALUE!'))
+    expect(t.ev('GROUPBY(A2:A6,C2:C6,HSTACK(5,SUM))')).toEqual(err('#VALUE!'))
+    expect(t.ev('GROUPBY(A2:A6,C2:C6,HSTACK(SUM,5),,0)')).toEqual([['East', 5, 16], ['West', 5, 35]])
   })
 
   it('builds comparison sets only for two-argument functions (fast on large inputs)', () => {
@@ -132,7 +136,9 @@ describe('PIVOTBY', () => {
   it('shows field headers, honours total depths and relative_to for PERCENTOF', () => {
     const t = book(SALES)
     expect(t.ev('PIVOTBY(A1:A6,B1:B6,C1:C6,SUM,,0,,0)')).toEqual([['', 'Apple', 'Pear'], ['East', 11, 5], ['West', 20, 15]])
-    expect(t.ev('PIVOTBY(A1:A6,B1:B6,C1:C6,SUM,3,0,,0)')).toEqual([['Region', 'Apple', 'Pear'], ['East', 11, 5], ['West', 20, 15]])
+    expect(t.ev('PIVOTBY(A1:A6,B1:B6,C1:C6,SUM,3,0,,0)')).toEqual([
+      ['', 'Product', ''], ['', 'Apple', 'Pear'], ['Region', 'Sales', 'Sales'], ['East', 11, 5], ['West', 20, 15]
+    ])
     const pct = t.ev('PIVOTBY(A2:A6,B2:B6,C2:C6,PERCENTOF,,0,,0,,,2)') as number[][]
     expect(pct[1][1]).toBeCloseTo(11 / 51, 12)
     const byRow = t.ev('PIVOTBY(A2:A6,B2:B6,C2:C6,PERCENTOF,,0,,0,,,1)') as number[][]
@@ -288,8 +294,9 @@ describe('FILTERXML', () => {
     expect(t.ev('FILTERXML(A1,"//b[@x=\'p\']")')).toBe(1)
     expect(t.ev('FILTERXML(A1,"//b[.>1]")')).toBe(2)
     expect(t.ev('FILTERXML(A1,"//c")')).toBe('hi & bye')
-    expect(t.ev('FILTERXML(A1,"count(//b)")')).toBe(2)
-    expect(t.ev('FILTERXML(A1,"sum(//b) * 2")')).toBe(6)
+    // only nodes: an expression with a number is an error in Excel
+    expect(t.ev('FILTERXML(A1,"count(//b)")')).toEqual(err('#VALUE!'))
+    expect(t.ev('FILTERXML(A1,"sum(//b) * 2")')).toEqual(err('#VALUE!'))
     expect(t.ev('FILTERXML(A1,"(//*)[last()]")')).toBe('hi & bye')
   })
   it('supports the classic split trick', () => {

@@ -1,17 +1,20 @@
 /** Formulas and cell addresses of OpenDocument files (OpenFormula): `of:=SUM([.A1:.B3];[$'Q 1'.C2])`. */
 import { MAX_COLS, MAX_ROWS, colToLetters } from '../../model/address'
 import { getFunction } from '../../engine/functions/registry'
-import { toFileFormula } from '../../engine/fileformat'
+import { operatorsToFile, toFileFormula } from '../../engine/fileformat'
 import { tokenize, type RefInfo } from '../../engine/tokenizer'
 import { FUNCTIONS } from './functions'
 import { rectText, type Rect } from './package'
 import { NoFormula, quoteSheet } from './ptg'
 
 /** A corner of a reference; `row` or `col` missing for whole columns and rows. */
-interface Corner { sheet?: string; col?: number; row?: number; absCol: boolean; absRow: boolean; broken?: boolean }
-export interface Address { sheet?: string; lastSheet?: string; from: Corner; to?: Corner }
+interface Corner { /** Number of the other workbook it is in. */ book?: number; sheet?: string; col?: number; row?: number; absCol: boolean; absRow: boolean; broken?: boolean }
+export interface Address { book?: number; sheet?: string; lastSheet?: string; from: Corner; to?: Corner }
 /** Moves relative references: those of a formula written for one cell and wanted for another. */
 export interface Shift { row: number; col: number }
+
+/** Number of a sheet's workbook among the links. Throws NoFormula when the file has no values of it. */
+export type Books = (file: string, sheet: string) => number
 
 /** Cuts at a character outside quotes. */
 export function cut(s: string, at: string): string[] {
@@ -24,10 +27,17 @@ export function cut(s: string, at: string): string[] {
   out.push(s.slice(from))
   return out
 }
+/** Of a reference or of the copy of a sheet: the file and the rest. */
+export const OTHER = /^'((?:[^']|'')*)'#(.*)$/s
 const CORNER = /^(?:(\$?)([A-Z]{1,3}))?(?:(\$?)([1-9]\d{0,6}))?$/i
-function corner(s: string): Corner {
+function corner(s: string, books?: Books): Corner {
   // Another file: 'file:///C:/x.ods'#$Sheet1.A1
-  if (/^'(?:[^']|'')*'#/.test(s)) throw new NoFormula('link')
+  const link = OTHER.exec(s)
+  if (link) {
+    const at = corner(link[2])
+    if (!books || at.sheet === undefined) throw new NoFormula('link')
+    return { ...at, book: books(link[1].replace(/''/g, "'"), at.sheet) }
+  }
   const parts = cut(s, '.'), cell = parts.pop()!, name = parts.join('.').replace(/^\$/, '')
   const sheet = !name ? undefined : name.startsWith("'") ? name.slice(1, name.endsWith("'") && name.length > 1 ? -1 : undefined).replace(/''/g, "'") : name
   if (/#REF!/.test(cell) || name === '#REF!') return { sheet: name === '#REF!' ? undefined : sheet, absCol: false, absRow: false, broken: true }
@@ -39,11 +49,12 @@ function corner(s: string): Corner {
   return { sheet, col, row, absCol: !!m[1], absRow: !!m[3] || (row !== undefined && !m[2] && m[1] === '$'), broken: (col ?? 0) >= MAX_COLS || (row ?? 0) >= MAX_ROWS }
 }
 /** `Sheet1.$A$1:.B3`, as in brackets and in attributes. */
-export function address(s: string): Address {
+export function address(s: string, books?: Books): Address {
   const parts = cut(s, ':')
   if (parts.length > 2) throw new NoFormula('reference')
-  const from = corner(parts[0]), to = parts.length > 1 ? corner(parts[1]) : undefined
-  return { sheet: from.sheet, lastSheet: to?.sheet !== undefined && to.sheet !== from.sheet ? to.sheet : undefined, from, to }
+  const from = corner(parts[0], books), to = parts.length > 1 ? corner(parts[1], books) : undefined
+  if (from.book !== undefined && to && (to.book ?? from.book) !== from.book || from.book === undefined && to?.book !== undefined) throw new NoFormula('link')
+  return { book: from.book, sheet: from.sheet, lastSheet: to?.sheet !== undefined && to.sheet !== from.sheet ? to.sheet : undefined, from, to }
 }
 export function rectOf(a: Address): Rect | undefined {
   const { from, to = from } = a
@@ -63,7 +74,8 @@ export function rangesOf(list: string): { sheet?: string; rect: Rect }[] {
 const wrap = (n: number, by: number, size: number): number => (((n + by) % size) + size) % size
 export function addressText(a: Address, shift?: Shift, sheet: (name: string) => string = (s) => s): string {
   const { from, to } = a
-  const names = a.sheet === undefined ? '' : a.lastSheet === undefined ? quoteSheet(sheet(a.sheet)) + '!' : (() => { const x = sheet(a.sheet), y = sheet(a.lastSheet); return (quoteSheet(x) === x && quoteSheet(y) === y ? `${x}:${y}` : `'${`${x}:${y}`.replace(/'/g, "''")}'`) + '!' })()
+  if (a.book !== undefined && a.lastSheet !== undefined) throw new NoFormula('link')
+  const names = a.sheet === undefined ? '' : a.book !== undefined ? `'[${a.book}]${a.sheet.replace(/'/g, "''")}'!` : a.lastSheet === undefined ? quoteSheet(sheet(a.sheet)) + '!' : (() => { const x = sheet(a.sheet), y = sheet(a.lastSheet); return (quoteSheet(x) === x && quoteSheet(y) === y ? `${x}:${y}` : `'${`${x}:${y}`.replace(/'/g, "''")}'`) + '!' })()
   if (from.broken || to?.broken) return names + '#REF!'
   const col = (c: Corner) => (c.absCol ? '$' : '') + colToLetters(c.absCol || !shift ? c.col! : wrap(c.col!, shift.col, MAX_COLS))
   const row = (c: Corner) => (c.absRow ? '$' : '') + ((c.absRow || !shift ? c.row! : wrap(c.row!, shift.row, MAX_ROWS)) + 1)
@@ -114,9 +126,10 @@ const TOKEN = /\s+|"(?:[^"]|"")*"|\[|[-+*/^&=<>%(){}:]|[;~!|]|\$\$(?:'(?:[^']|''
 
 /**
  * Formula text of an .xlsx file. Throws NoFormula for what Excel has no counterpart of.
- * `sheet` gives a sheet's name here: some characters are not allowed in Excel's.
+ * `sheet` gives a sheet's name here: some characters are not allowed in Excel's. Without `books`,
+ * references to other files are refused.
  */
-export function fromOpen(source: string, sheet?: (name: string) => string, shift?: Shift): string {
+export function fromOpen(source: string, sheet?: (name: string) => string, shift?: Shift, books?: Books): string {
   const m = /^\s*(?:([a-z][\w-]*):)?=?/i.exec(source)!, space = m[1]?.toLowerCase()
   const s = source.slice(m[0].length)
   if (space === 'msoxl') return toFileFormula(s)
@@ -141,7 +154,7 @@ export function fromOpen(source: string, sheet?: (name: string) => string, shift
       while (end < s.length && (quoted || s[end] !== ']')) { if (s[end] === "'") quoted = !quoted; end++ }
       if (end >= s.length) throw new NoFormula('reference')
       const ref = s.slice(at, end)
-      out.push(ref === '#REF!' ? '#REF!' : addressText(address(ref), shift, sheet))
+      out.push(ref === '#REF!' ? '#REF!' : addressText(address(ref, books), shift, sheet))
       at = end + 1
     } else if (t === '{') { array = true; out.push(t) } else if (t === '}') { array = false; out.push(t) }
     else if (t === ';') { if (level && !array) { argument(level); level.args++; out.push(','); level.from = out.length } else out.push(',') }
@@ -190,12 +203,13 @@ export function rangeToOpen(sheet: string, r: Rect, fixed = false): string {
 export function toOpen(formula: string): string | undefined {
   const out: string[] = [], stack: boolean[] = []
   let array = 0
-  const toks = tokenize(formula)
+  // ("@" as Excel writes it here; "#" has no words)
+  const toks = tokenize(formula.includes('@') ? operatorsToFile(formula) : formula)
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i]
     switch (t.type) {
       case 'ref': if (!t.ref || t.ref.trim || t.ref.sheet?.startsWith('[')) return undefined; out.push(`[${refToOpen(t.ref)}]`); break
-      case 'function': { const name = t.text.toUpperCase().replace(/^_XLFN\.(_XLWS\.)?/, ''); if (name === 'BETA.DIST') return undefined; out.push(SAME.has(name) ? name : TO_OPEN[name] ?? `COM.MICROSOFT.${name}`); break }
+      case 'function': { const name = t.text.toUpperCase().replace(/^_XLFN\.(_XLWS\.)?/, ''); if (name === 'BETA.DIST' || name === 'ANCHORARRAY') return undefined; out.push(SAME.has(name) ? name : TO_OPEN[name] ?? `COM.MICROSOFT.${name}`); break }
       case 'open': stack.push(toks[i - 1]?.type === 'function'); out.push('('); break
       case 'close': stack.pop(); out.push(')'); break
       case 'comma': out.push(array ? ';' : stack[stack.length - 1] ? ';' : '~'); break

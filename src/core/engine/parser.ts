@@ -24,6 +24,9 @@ interface Pos {
   s: number
   /** end offset (exclusive) */
   e: number
+  /** Where the expression itself starts and ends, when s and e include parentheses around it. */
+  at?: number
+  to?: number
 }
 
 export type Node = Pos &
@@ -235,7 +238,7 @@ class Parser {
         const close = this.next()
         if (close.type !== 'close') this.fail("Expected ')'", close)
         // keep the inner node but widen its span to include the parentheses
-        return { ...first, s: t.start, e: close.end }
+        return { ...first, s: t.start, e: close.end, at: first.at ?? first.s, to: first.to ?? first.e }
       }
       case 'arrayOpen':
         return this.parseArray(t)

@@ -24,31 +24,19 @@ const C = 'Lookup & Reference'
 // Argument helpers
 // ---------------------------------------------------------------------------
 
-function optScalar(v: Value | undefined, ctx: Ctx): Scalar | undefined {
-  if (v === undefined || v === null) return undefined
-  const s = ctx.scalar(v)
-  if (isErr(s)) throw s
-  return s === null ? undefined : s
+/** An optional whole number (a blank cell is 0). */
+function optWhole(v: Scalar | undefined): number | undefined {
+  if (v === undefined) return undefined
+  const n = num(v)
+  if (n !== Math.trunc(n)) throw ERR.VALUE
+  return n
 }
 
-function optInt(v: Value | undefined, ctx: Ctx): number | undefined {
-  const s = optScalar(v, ctx)
-  return s === undefined ? undefined : Math.trunc(num(s))
-}
-
-function optInts(v: Value | undefined, ctx: Ctx): number[] | undefined {
-  if (v === undefined || v === null) return undefined
-  if (v instanceof Matrix || v instanceof RefValue) {
-    const m = ctx.matrix(v)
-    const out: number[] = []
-    for (const x of m.data) {
-      if (isErr(x)) throw x
-      if (x !== null) out.push(Math.trunc(num(x)))
-    }
-    return out.length ? out : undefined
-  }
-  const n = optInt(v, ctx)
-  return n === undefined ? undefined : [n]
+/** An array argument that may be left out. */
+function optMatrix(v: Value | undefined, ctx: Ctx): Matrix | undefined {
+  if (v === undefined) return undefined
+  if (isErr(v)) throw v
+  return ctx.matrix(v)
 }
 
 interface Agg {
@@ -57,40 +45,73 @@ interface Agg {
   two: boolean
 }
 
-function aggOf(v: Value): Agg & { name: string } {
-  if (!(v instanceof LambdaValue)) throw isErr(v) ? v : ERR.VALUE
+function aggOf(v: LambdaValue): Agg {
   if (v.builtin) {
     const d = getFunction(v.builtin)
-    return { fn: v, two: !!d && d.min >= 2, name: v.builtin }
+    return { fn: v, two: !!d && d.min >= 2 }
   }
-  return { fn: v, two: v.params.length >= 2, name: 'LAMBDA' }
+  if (v.params.length < 1 || v.params.length > 2) throw ERR.VALUE
+  return { fn: v, two: v.params.length === 2 }
 }
 
-/** The `function` argument: one aggregation, or HSTACK/VSTACK of several. */
+/** The `function` argument: one aggregation, or an array of several, with their names. */
 interface Aggs {
-  list: (Agg & { name: string })[]
+  list: Agg[]
+  /** Names, when they are shown. */
+  names: Scalar[] | null
+  /** One row per function (VSTACK) instead of one column (HSTACK). */
   vertical: boolean
 }
 
-function aggsOf(node: Node | Value, ctx: Ctx): Aggs {
-  if (node && typeof node === 'object' && 'type' in node && 's' in node) {
-    const n = node as Node
-    if (n.type === 'func' && (n.name === 'HSTACK' || n.name === 'VSTACK') && n.args.length) {
-      return { list: n.args.map((a) => aggOf(ctx.eval(a))), vertical: n.name === 'VSTACK' }
-    }
-    return { list: [aggOf(ctx.eval(n))], vertical: false }
+/** Functions (and names) in rows and columns, as HSTACK and VSTACK put them together. */
+function functionTable(node: Node, ctx: Ctx): (Scalar | LambdaValue)[][] {
+  if (node.type === 'func' && (node.name === 'HSTACK' || node.name === 'VSTACK') && node.args.length) {
+    const parts = node.args.map((a) => functionTable(a, ctx))
+    if (node.name === 'VSTACK') return parts.flat()
+    return parts[0].map((_, r) => parts.flatMap((p) => p[r] ?? []))
   }
-  return { list: [aggOf(node as Value)], vertical: false }
+  const v = ctx.eval(node)
+  if (v instanceof LambdaValue) return [[v]]
+  if (isErr(v)) throw v
+  const m = ctx.matrix(v)
+  return Array.from({ length: m.rows }, (_, r) => m.rowAt(r))
+}
+
+function aggsOf(node: Node, ctx: Ctx): Aggs {
+  const t = functionTable(node, ctx)
+  const isFn = (v: Scalar | LambdaValue): v is LambdaValue => v instanceof LambdaValue
+  const cols = t[0].length
+  if (t.some((r) => r.length !== cols)) throw ERR.VALUE
+  // Functions in the first row (names below them) or in the first column (names beside them).
+  const across = t[0].every(isFn) && !(cols === 1 && t.length > 1 && t.every((r) => isFn(r[0])))
+  const fns = across ? t[0] : t.map((r) => r[0])
+  const given = across ? t[1] : cols > 1 ? t.map((r) => r[1]) : undefined
+  if (!fns.every(isFn) || (across ? t.length : cols) > 2 || given?.some(isFn)) throw ERR.VALUE
+  const custom = fns.filter((f) => !f.builtin).length
+  let k = 0
+  const names = given ?? fns.map((f) => f.builtin ?? (custom > 1 ? `CUSTOM${++k}` : 'CUSTOM'))
+  return { list: fns.map(aggOf), names: given || fns.length > 1 ? (names as Scalar[]) : null, vertical: !across }
+}
+
+/**
+ * The columns (or with a vertical list the rows) of a result: value column j with function f. One
+ * function takes every value column and one value column every function; several of both go in pairs.
+ */
+function measuresOf(aggs: Aggs, m: number): { j: number; f: number }[] {
+  const F = aggs.list.length
+  if (F === 1) return Array.from({ length: m }, (_, j) => ({ j, f: 0 }))
+  if (m > 1 && m !== F) throw ERR.VALUE
+  return aggs.list.map((_, f) => ({ j: m > 1 ? f : 0, f }))
 }
 
 /** `all` is the comparison set, produced only for two-argument functions (PERCENTOF, ...). */
 function runAgg(a: Agg, subset: Scalar[], all: () => Scalar[], ctx: Ctx): Scalar {
-  const args: Value[] = [Matrix.col(subset)]
-  if (a.two) args.push(Matrix.col(all()))
+  // Empty cells arrive as "": COUNTA counts them.
+  const column = (xs: Scalar[]) => Matrix.col(xs.map((x) => x ?? ''))
+  const args: Value[] = [column(subset)]
+  if (a.two) args.push(column(all()))
   const r = ctx.callLambda(a.fn, args)
-  if (r instanceof Matrix) return r.rows === 1 && r.cols === 1 ? r.data[0] : ERR.CALC
-  if (r instanceof RefValue) return r.isCell ? ctx.scalar(r) : ERR.CALC
-  if (r instanceof LambdaValue) return ERR.CALC
+  if (r instanceof Matrix || r instanceof LambdaValue) return ERR.VALUE
   return ctx.scalar(r)
 }
 
@@ -122,16 +143,12 @@ function gridMatrix(rows: Scalar[][]): Matrix {
 }
 
 /**
- * field_headers. Omitted = automatic (Microsoft docs): headers are assumed when the first value is
- * text and the second a number, and they are shown only when there are multiple row or column
- * group levels.
+ * field_headers. Omitted = automatic: there are headers when the first value is text and the
+ * second a number; they are not shown.
  */
-function headerMode(fh: number | undefined, vals: Matrix, multiLevel: boolean): { has: boolean; show: boolean } {
+function headerMode(fh: number | undefined, vals: Matrix | undefined): { has: boolean; show: boolean } {
   switch (fh) {
-    case undefined: {
-      const has = vals.rows >= 2 && typeof vals.get(0, 0) === 'string' && typeof vals.get(1, 0) === 'number'
-      return { has, show: has && multiLevel }
-    }
+    case undefined: return { has: !!vals && vals.rows >= 2 && typeof vals.get(0, 0) === 'string' && typeof vals.get(1, 0) === 'number', show: false }
     case 0: return { has: false, show: false }
     case 1: return { has: true, show: false }
     case 2: return { has: false, show: true }
@@ -186,11 +203,18 @@ interface SortKey {
   dir: 1 | -1
 }
 
-function sortKeys(spec: number[] | undefined, nFields: number, nValues: number): SortKey[] {
+/** sort_order: a field or value column (negative: descending), or several different fields. */
+function sortKeys(v: Value | undefined, nFields: number, nValues: number, ctx: Ctx): SortKey[] {
+  const spec = optMatrix(v, ctx)?.data
   if (!spec) return []
+  const seen = new Set<number>()
   return spec.map((s) => {
-    if (s === 0 || Math.abs(s) > nFields + nValues) throw ERR.VALUE
-    return { idx: Math.abs(s) - 1, dir: s < 0 ? -1 : 1 }
+    if (isErr(s)) throw s
+    if (typeof s !== 'number' || s === 0 || s !== Math.trunc(s)) throw ERR.VALUE
+    const idx = Math.abs(s) - 1
+    if (idx >= nFields + (spec.length > 1 ? 0 : nValues) || seen.has(idx)) throw ERR.VALUE
+    seen.add(idx)
+    return { idx, dir: s < 0 ? -1 : 1 }
   })
 }
 
@@ -250,82 +274,98 @@ function layout(root: GNode, levels: number, depth: number, top: boolean): Line[
 /** Empty output cells. A real blank would spill as 0, so (like Excel's display) they hold "". */
 const PAD = ''
 
-/** Key cells for a line: the group path padded with empty cells; "Total" for the grand total. */
-function lineKeys(line: Line, levels: number): Scalar[] {
-  if (line.kind === 'grand') return ['Total', ...new Array<Scalar>(Math.max(0, levels - 1)).fill(PAD)]
+/** total_depth: 1 (the grand total) when left out; not more than there are fields. */
+function depthOf(v: Scalar | undefined, levels: number): number {
+  const d = optWhole(v) ?? 1
+  if (Math.abs(d) > Math.max(1, levels)) throw ERR.VALUE
+  return d
+}
+
+/** Key cells for a line: the group path padded with empty cells; the grand total has a name of its own. */
+function lineKeys(line: Line, levels: number, depth: number): Scalar[] {
+  if (line.kind === 'grand') return levels ? [Math.abs(depth) > 1 ? 'Grand Total' : 'Total', ...new Array<Scalar>(levels - 1).fill(PAD)] : []
   const p = line.node.path
   return [...p, ...new Array<Scalar>(levels - p.length).fill(PAD)]
 }
 
-function generatedHeaders(prefix: string, n: number, single?: string): Scalar[] {
-  if (n === 1 && single) return [single]
-  return Array.from({ length: n }, (_, i) => `${prefix} ${i + 1}`)
+/** Names of the columns of an array argument: its first row, or generated ones. */
+function headersOf(m: Matrix | undefined, has: boolean, prefix: string): Scalar[] {
+  if (!m) return []
+  return has ? m.rowAt(0) : Array.from({ length: m.cols }, (_, i) => `${prefix} ${i + 1}`)
 }
 
+const pads = (n: number): Scalar[] => new Array<Scalar>(n).fill(PAD)
+
 interface Prepared {
+  /** The rows that count. */
   data: number[]
   has: boolean
   show: boolean
 }
 
 /** Shared validation: equal heights, header handling and the optional filter. */
-function prepare(mats: Matrix[], vals: Matrix, fh: number | undefined, filter: Value | undefined, ctx: Ctx): Prepared {
-  const n = vals.rows
-  for (const m of mats) if (m.rows !== n) throw ERR.VALUE
-  const { has, show } = headerMode(fh, vals, mats.some((m) => m.cols > 1))
-  let keep: Scalar[] | null = null
-  if (filter !== undefined && filter !== null) {
-    const f = ctx.matrix(filter)
-    if (f.cols !== 1 || f.rows !== n) throw ERR.VALUE
-    keep = f.data
-  }
+function prepare(mats: (Matrix | undefined)[], vals: Matrix | undefined, fh: Scalar | undefined, filter: Value | undefined, ctx: Ctx): Prepared {
+  const all = [...mats, vals].filter((m) => m !== undefined)
+  if (!all.length) throw ERR.VALUE
+  const n = all[0].rows
+  if (all.some((m) => m.rows !== n)) throw ERR.VALUE
+  const { has, show } = headerMode(optWhole(fh), vals)
+  const first = has ? 1 : 0
+  const keep = optMatrix(filter, ctx)
+  // With headers the filter may have a row for them or not.
+  if (keep && (keep.cols !== 1 || !(keep.rows === n || keep.rows === n - first || keep.rows === 1))) throw ERR.VALUE
+  const at = keep?.rows === n ? 0 : first
   const data: number[] = []
-  for (let r = has ? 1 : 0; r < n; r++) {
+  for (let r = first; r < n; r++) {
     if (keep) {
-      const k = keep[r]
+      const k = keep.get(keep.rows === 1 ? 0 : r - at, 0)
       if (isErr(k)) throw k
-      if (!(k === true || (typeof k === 'number' && k !== 0))) continue
+      if (typeof k === 'string') throw ERR.VALUE
+      if (!k) continue
     }
     data.push(r)
   }
-  if (!data.length) throw ERR.CALC
+  if (!data.length) throw ERR.VALUE
   return { data, has, show }
+}
+
+/** Lines without fields: only the total. */
+function linesOf(root: GNode, levels: number, depth: number): Line[] {
+  const lines = levels ? layout(root, levels, Math.abs(depth), depth < 0) : depth ? [{ node: root, kind: 'grand' as const }] : []
+  if (!lines.length) throw ERR.VALUE
+  return lines
 }
 
 // ---------------------------------------------------------------------------
 // GROUPBY
 // ---------------------------------------------------------------------------
 
-function groupBy(args: Value[], ctx: Ctx): Value {
-  const [rfV, valsV, fnV, fhV, depthV, sortV, filterV, relV] = args
-  const rf = ctx.matrix(rfV)
-  const vals = ctx.matrix(valsV)
-  const aggs = aggsOf(fnV as unknown as Node, ctx)
-  const k = rf.cols
-  const m = vals.cols
-  const F = aggs.list.length
-  const { data, has, show } = prepare([rf], vals, optInt(fhV, ctx), filterV, ctx)
-  const rel = optInt(relV, ctx) ?? 0
+function groupBy(args: unknown[], ctx: Ctx): Value {
+  const [rfV, valsV, fnV, fhV, depthV, sortV, filterV, relV] = args as [Value, Value, Node, Scalar, Scalar, Value, Value, Scalar]
+  const rf = optMatrix(rfV, ctx)
+  const vals = optMatrix(valsV, ctx)
+  const aggs = aggsOf(fnV, ctx)
+  const k = rf?.cols ?? 0
+  const { data, has, show } = prepare([rf], vals, fhV, filterV, ctx)
+  const rel = optWhole(relV) ?? 0
   if (rel !== 0 && rel !== 1) throw ERR.VALUE
-  const depthArg = optInt(depthV, ctx)
-  const keys = sortKeys(optInts(sortV, ctx), k, m)
-  // Columns of output: value j aggregated with function f (horizontal vectors multiply them).
-  const measures = aggs.vertical ? Array.from({ length: m }, (_, j) => ({ j, f: -1 })) : Array.from({ length: m * F }, (_, i) => ({ j: Math.floor(i / F), f: i % F }))
+  const depth = depthOf(depthV, rel === 1 ? 1 : k)
+  const measures = vals ? measuresOf(aggs, vals.cols) : []
+  const keys = sortKeys(sortV, k, vals ? measures.length : 1, ctx)
   const allCols: Scalar[][] = []
-  const allOf = (j: number) => () => (allCols[j] ??= data.map((r) => vals.get(r, j)))
+  const allOf = (j: number) => () => (allCols[j] ??= data.map((r) => vals!.get(r, j)))
   const memo = new Map<GNode, Scalar[]>()
-  /** Aggregate value column j with function f for a group (memoised). */
-  const agg = (node: GNode, j: number, f: number): Scalar => {
+  /** Measure i for a group (memoised). */
+  const agg = (node: GNode, i: number): Scalar => {
+    if (!vals) return null
     let t = memo.get(node)
     if (!t) memo.set(node, (t = []))
-    const slot = j * F + f
-    if (t[slot] === undefined) t[slot] = runAgg(aggs.list[f], node.rows.map((r) => vals.get(r, j)), allOf(j), ctx)
-    return t[slot]
+    const { j, f } = measures[i]
+    if (t[i] === undefined) t[i] = runAgg(aggs.list[f], node.rows.map((r) => vals.get(r, j)), allOf(j), ctx)
+    return t[i]
   }
-  // Sorting by a value column uses its first function.
-  const total = (node: GNode, j: number): Scalar => agg(node, j, 0)
   let lines: Line[]
-  const root = buildTree(data, rf)
+  const root = rf ? buildTree(data, rf) : { ...newNode(null, null), rows: data }
   if (rel === 1 && k > 1) {
     // Table relationship: flat list of distinct tuples, no subtotals.
     const leaves: GNode[] = []
@@ -336,7 +376,7 @@ function groupBy(args: Value[], ctx: Ctx): Value {
     collect(root, 0)
     leaves.sort((a, b) => {
       for (const s of keys) {
-        const c = s.idx < k ? cmp(a.path[s.idx], b.path[s.idx]) : cmp(total(a, s.idx - k), total(b, s.idx - k))
+        const c = s.idx < k ? cmp(a.path[s.idx], b.path[s.idx]) : cmp(agg(a, s.idx - k), agg(b, s.idx - k))
         if (c) return c * s.dir
       }
       for (let l = 0; l < k; l++) {
@@ -345,40 +385,26 @@ function groupBy(args: Value[], ctx: Ctx): Value {
       }
       return 0
     })
-    const depth = depthArg === undefined ? 1 : Math.min(1, Math.abs(depthArg))
     lines = leaves.map((node) => ({ node, kind: 'leaf' as const }))
-    if (depth >= 1) {
-      if (depthArg !== undefined && depthArg < 0) lines.unshift({ node: root, kind: 'grand' })
-      else lines.push({ node: root, kind: 'grand' })
-    }
+    if (depth < 0) lines.unshift({ node: root, kind: 'grand' })
+    else if (depth) lines.push({ node: root, kind: 'grand' })
   } else {
-    sortTree(root, keys, k, total)
-    const depth = depthArg === undefined ? k : Math.abs(depthArg)
-    lines = layout(root, k, depth, depthArg !== undefined && depthArg < 0)
+    sortTree(root, keys, k, agg)
+    lines = linesOf(root, k, depth)
   }
   const out: Scalar[][] = []
-  const vh = has ? vals.rowAt(0) : generatedHeaders('Value', m, 'Value')
-  const fnHeader = F > 1 && !aggs.vertical
-  if (show || fnHeader) {
-    const rh = show ? (has ? rf.rowAt(0) : generatedHeaders('Row Field', k)) : new Array<Scalar>(k).fill(PAD)
-    const labels = measures.map(({ j, f }) => (f < 0 ? (show ? vh[j] : PAD) : !fnHeader ? vh[j] : m === 1 ? aggs.list[f].name : `${vh[j]} ${aggs.list[f].name}`))
-    out.push(aggs.vertical ? [...rh, show ? '' : PAD, ...labels] : [...rh, ...labels])
+  const rh = headersOf(rf, has, 'Row Field')
+  const vh = headersOf(vals, has, 'Value')
+  if (aggs.vertical && vals) {
+    // A row per function: the row fields, its name, the name of the value column when several are shown, the value.
+    const named = show && vals.cols > 1
+    if (show) out.push([...rh, PAD, ...(named ? pads(2) : [vh[0]])])
+    for (const line of lines) measures.forEach(({ j }, i) => out.push([...lineKeys(line, k, depth), aggs.names![i], ...(named ? [vh[j]] : []), agg(line.node, i)]))
+    return gridMatrix(out)
   }
-  for (const line of lines) {
-    if (aggs.vertical) {
-      // One row per function, named in the column after the row fields.
-      aggs.list.forEach((a, f) => {
-        const row = lineKeys(line, k)
-        row.push(a.name)
-        for (let j = 0; j < m; j++) row.push(agg(line.node, j, f))
-        out.push(row)
-      })
-      continue
-    }
-    const row = lineKeys(line, k)
-    for (const { j, f } of measures) row.push(agg(line.node, j, f))
-    out.push(row)
-  }
+  if (aggs.names && vals) out.push([...pads(k), ...measures.map(({ f }) => aggs.names![f])])
+  if (show) out.push([...rh, ...measures.map(({ j }) => vh[j])])
+  for (const line of lines) out.push([...lineKeys(line, k, depth), ...measures.map((_, i) => agg(line.node, i))])
   return gridMatrix(out)
 }
 
@@ -386,45 +412,45 @@ function groupBy(args: Value[], ctx: Ctx): Value {
 // PIVOTBY
 // ---------------------------------------------------------------------------
 
-function pivotBy(args: Value[], ctx: Ctx): Value {
-  const [rfV, cfV, valsV, fnV, fhV, rDepthV, rSortV, cDepthV, cSortV, filterV, relV] = args
-  const rf = ctx.matrix(rfV)
-  const cf = ctx.matrix(cfV)
-  const vals = ctx.matrix(valsV)
-  const aggs = aggsOf(fnV as unknown as Node, ctx)
-  const agg = aggs.list[0]
-  const F = aggs.list.length
-  const k = rf.cols
+function pivotBy(args: unknown[], ctx: Ctx): Value {
+  const [rfV, cfV, valsV, fnV, fhV, rDepthV, rSortV, cDepthV, cSortV, filterV, relV] = args as [Value, Value, Value, Node, Scalar, Scalar, Value, Scalar, Value, Value, Scalar]
+  if (cfV === undefined && cDepthV === 0) throw ERR.VALUE
+  if (cfV === undefined) return groupBy([rfV, valsV, fnV, fhV, rDepthV, rSortV, filterV], ctx)
+  const rf = optMatrix(rfV, ctx)
+  const cf = optMatrix(cfV, ctx)!
+  const vals = optMatrix(valsV, ctx)
+  const aggs = aggsOf(fnV, ctx)
+  const k = rf?.cols ?? 0
   const c = cf.cols
-  const vm = vals.cols
-  const n = vals.rows
-  // Value columns of the output per column line: value j with function f (HSTACK multiplies them).
-  const measures = aggs.vertical ? Array.from({ length: vm }, (_, j) => ({ j, f: 0 })) : Array.from({ length: vm * F }, (_, i) => ({ j: Math.floor(i / F), f: i % F }))
-  const m = measures.length
-  const { data, has, show } = prepare([rf, cf], vals, optInt(fhV, ctx), filterV, ctx)
-  const rel = optInt(relV, ctx) ?? 0
+  const { data, has, show } = prepare([rf, cf], vals, fhV, filterV, ctx)
+  const n = cf.rows
+  const measures = vals ? measuresOf(aggs, vals.cols) : [{ j: 0, f: 0 }]
+  // Columns of the output for each column line.
+  const across = aggs.vertical ? [0] : measures.map((_, i) => i)
+  const m = across.length
+  const rel = optWhole(relV) ?? 0
   if (rel < 0 || rel > 4) throw ERR.VALUE
-  const rDepthArg = optInt(rDepthV, ctx)
-  const cDepthArg = optInt(cDepthV, ctx)
-  const rKeys = sortKeys(optInts(rSortV, ctx), k, vm)
-  const cKeys = sortKeys(optInts(cSortV, ctx), c, vm)
+  const rDepth = depthOf(rDepthV, k)
+  const cDepth = depthOf(cDepthV, c)
+  const rKeys = sortKeys(rSortV, k, measures.length, ctx)
+  const cKeys = sortKeys(cSortV, c, measures.length, ctx)
 
-  const rowRoot = buildTree(data, rf)
+  const rowRoot = rf ? buildTree(data, rf) : { ...newNode(null, null), rows: data }
   const colRoot = buildTree(data, cf)
   const memo = new Map<GNode, Scalar[]>()
-  const nodeTotal = (node: GNode, j: number): Scalar => {
+  const nodeTotal = (node: GNode, i: number): Scalar => {
+    if (!vals) return null
     let t = memo.get(node)
     if (!t) memo.set(node, (t = []))
-    if (t[j] === undefined) {
-      const xs = node.rows.map((r) => vals.get(r, j))
-      t[j] = runAgg(agg, xs, () => data.map((r) => vals.get(r, j)), ctx)
-    }
-    return t[j]
+    const { j, f } = measures[i]
+    if (t[i] === undefined) t[i] = runAgg(aggs.list[f], node.rows.map((r) => vals.get(r, j)), () => data.map((r) => vals.get(r, j)), ctx)
+    return t[i]
   }
-  sortTree(rowRoot, rKeys, k, nodeTotal)
+  // Rows are sorted by the values of the total column: without one they stay in the order of their fields.
+  sortTree(rowRoot, cDepth ? rKeys : rKeys.filter((x) => x.idx < k), k, nodeTotal)
   sortTree(colRoot, cKeys, c, nodeTotal)
-  const rowLines = layout(rowRoot, k, rDepthArg === undefined ? k : Math.abs(rDepthArg), rDepthArg !== undefined && rDepthArg < 0)
-  const colLines = layout(colRoot, c, cDepthArg === undefined ? c : Math.abs(cDepthArg), cDepthArg !== undefined && cDepthArg < 0)
+  const rowLines = linesOf(rowRoot, k, rDepth)
+  const colLines = linesOf(colRoot, c, cDepth)
 
   // Row membership masks per column line.
   const masks = colLines.map((cl) => {
@@ -433,72 +459,57 @@ function pivotBy(args: Value[], ctx: Ctx): Value {
     return mask
   })
   const out: Scalar[][] = []
-  const lead = k + (aggs.vertical ? 1 : 0)
-  const width = lead + colLines.length * m
-  const vh = has ? vals.rowAt(0) : generatedHeaders('Value', vm, 'Value')
-  const measureName = ({ j, f }: { j: number; f: number }) => (aggs.vertical || F === 1 ? vh[j] : vm === 1 ? aggs.list[f].name : `${vh[j]} ${aggs.list[f].name}`)
-  // Column header block: one row per column-field level, plus a name row when several measures.
-  const headerRows = c + (m > 1 ? 1 : 0)
-  for (let h = 0; h < headerRows; h++) {
-    const row: Scalar[] = new Array(width).fill(PAD)
-    if (show && h === headerRows - 1) {
-      const rh = has ? rf.rowAt(0) : generatedHeaders('Row Field', k)
-      for (let i = 0; i < k; i++) row[i] = rh[i]
-    }
-    colLines.forEach((cl, ci) => {
-      measures.forEach((ms, mi) => {
-        const at = lead + ci * m + mi
-        // Measure names appear on their own row; the column key repeats over each measure.
-        row[at] = h < c ? lineKeys(cl, c)[h] : measureName(ms)
-      })
-    })
-    out.push(row)
+  const rh = headersOf(rf, has, 'Row Field')
+  const vh = headersOf(vals, has, 'Value')
+  /** With a function per row and several value columns, these are named in a column of their own. */
+  const named = aggs.vertical && show && !!vals && vals.cols > 1
+  const lead = k + (aggs.vertical ? (named ? 2 : 1) : 0)
+  const perColumn = (f: (line: Line, i: number) => Scalar) => colLines.flatMap((cl) => across.map((i) => f(cl, i)))
+  // Above the columns: the names of their fields, their values, the functions, the names of the values.
+  if (show) out.push([...pads(lead), headersOf(cf, has, 'Column Field').map((h) => (isErr(h) ? h.code : h ?? '')).join(', '), ...pads(colLines.length * m - 1)])
+  for (let h = 0; h < c; h++) {
+    const left = named && h === c - 1 ? [...rh, ...pads(lead - k)] : pads(lead)
+    out.push([...left, ...perColumn((cl) => lineKeys(cl, c, cDepth)[h])])
   }
+  if (aggs.names && !aggs.vertical && vals) out.push([...pads(lead), ...perColumn((_, i) => aggs.names![measures[i].f])])
+  if (show && !named && vals) out.push([...rh, ...pads(lead - k), ...perColumn((_, i) => vh[measures[i].j])])
   // Comparison sets for two-argument functions, built only when used and shared between cells.
   const valCache = new Map<string, Scalar[]>()
-  const valuesOf = (key: string, rows: number[], j: number) => () => {
-    let v = valCache.get(key + '|' + j)
-    if (!v) valCache.set(key + '|' + j, (v = rows.map((r) => vals.get(r, j))))
-    return v
-  }
   const ids = new Map<GNode, number>()
   const idOf = (g: GNode) => {
     let i = ids.get(g)
     if (i === undefined) ids.set(g, (i = ids.size))
     return i
   }
-  const fnsPerRow = aggs.vertical ? aggs.list.map((_, f) => f) : [-1]
-  for (const rl of rowLines) {
-    const rowSet = rl.node.rows
-    for (const vf of fnsPerRow) {
-      const row = lineKeys(rl, k)
-      if (aggs.vertical) row.push(aggs.list[vf].name)
-      colLines.forEach((cl, ci) => {
-        const mask = masks[ci]
-        const subset = rowSet.filter((r) => mask[r])
-        for (const ms of measures) {
-          if (!subset.length) {
-            row.push(PAD)
-            continue
-          }
-          const a = aggs.list[vf >= 0 ? vf : ms.f]
-          let base: () => Scalar[] = () => []
-          if (a.two) {
-            const cp = cl.node.parent ?? cl.node
-            const rp = rl.node.parent ?? rl.node
-            switch (rel) {
-              case 1: base = valuesOf(`r${idOf(rl.node)}`, rowSet, ms.j); break
-              case 2: base = valuesOf('all', data, ms.j); break
-              case 3: base = cl.node.parent ? valuesOf(`c${idOf(cp)}`, cp.rows, ms.j) : valuesOf('all', data, ms.j); break
-              case 4: base = rl.node.parent ? valuesOf(`r${idOf(rp)}`, rp.rows, ms.j) : valuesOf('all', data, ms.j); break
-              default: base = valuesOf(`c${idOf(cl.node)}`, cl.node.rows, ms.j)
-            }
-          }
-          row.push(runAgg(a, subset.map((r) => vals.get(r, ms.j)), base, ctx))
-        }
-      })
-      out.push(row)
+  const valuesOf = (row: GNode, col: GNode, j: number) => () => {
+    const key = `${idOf(row)}|${idOf(col)}|${j}`
+    let v = valCache.get(key)
+    if (!v) {
+      let rows = row.rows
+      if (row === rowRoot) rows = col.rows
+      else if (col !== colRoot) {
+        const inCol = new Set(col.rows)
+        rows = rows.filter((r) => inCol.has(r))
+      }
+      valCache.set(key, (v = rows.map((r) => vals!.get(r, j))))
     }
+    return v
+  }
+  for (const rl of rowLines) {
+    const subsets = masks.map((mask) => rl.node.rows.filter((r) => mask[r]))
+    const cell = (ci: number, i: number): Scalar => {
+      const subset = subsets[ci]
+      if (!subset.length || !vals) return PAD
+      const { j, f } = measures[i]
+      const col = colLines[ci].node
+      const row = rl.node
+      // What a part is compared with: the total of the column, of the row, of all, or of the group above in the columns or rows.
+      const base = [[rowRoot, col], [row, colRoot], [rowRoot, colRoot], [row, col.parent ?? col], [row.parent ?? row, col]][rel]
+      return runAgg(aggs.list[f], subset.map((r) => vals.get(r, j)), valuesOf(base[0], base[1], j), ctx)
+    }
+    const key = lineKeys(rl, k, rDepth)
+    if (aggs.vertical) measures.forEach(({ j }, i) => out.push([...key, aggs.names![i], ...(named ? [vh[j]] : []), ...colLines.map((_, ci) => cell(ci, i))]))
+    else out.push([...key, ...colLines.flatMap((_, ci) => across.map((i) => cell(ci, i)))])
   }
   return gridMatrix(out)
 }
@@ -507,9 +518,8 @@ function pivotBy(args: Value[], ctx: Ctx): Value {
 // TRIMRANGE
 // ---------------------------------------------------------------------------
 
-function trimMode(v: Value | undefined, ctx: Ctx): number {
-  const n = optInt(v, ctx)
-  if (n === undefined) return 3
+function trimMode(v: Scalar | undefined): number {
+  const n = optWhole(v) ?? 3
   if (n < 0 || n > 3) throw ERR.VALUE
   return n
 }
@@ -542,24 +552,25 @@ define(C, [
     sig: 'GROUPBY(row_fields, values, function, [field_headers], [total_depth], [sort_order], [filter_array], [field_relationship])',
     desc: 'Groups rows by the values in one or more fields and aggregates the related values, with optional totals, sorting and filtering.',
     // `function` is lazy so HSTACK(SUM,AVERAGE) can be read as a vector of functions.
-    kinds: 'aala',
+    kinds: 'bbloobbo',
     fn: (args, ctx) => groupBy(args, ctx)
   },
   {
     name: 'PIVOTBY',
     sig: 'PIVOTBY(row_fields, col_fields, values, function, [field_headers], [row_total_depth], [row_sort_order], [col_total_depth], [col_sort_order], [filter_array], [relative_to])',
     desc: 'Summarizes data by row and column fields, aggregating the values at each intersection (a formula PivotTable).',
-    kinds: 'aaala',
+    kinds: 'bbbloobobbo',
     fn: (args, ctx) => pivotBy(args, ctx)
   },
   {
     name: 'TRIMRANGE',
     sig: 'TRIMRANGE(range, [trim_rows], [trim_cols])',
     desc: 'Removes empty rows and columns from the outer edges of a range or array.',
-    kinds: 'a',
+    kinds: 'boo',
     fn: ([range, tr, tc], ctx) => {
-      const rows = trimMode(tr, ctx)
-      const cols = trimMode(tc, ctx)
+      if (range === undefined) throw ERR.VALUE
+      const rows = trimMode(tr)
+      const cols = trimMode(tc)
       // Nothing to trim: the range comes back unchanged (even when it is entirely blank).
       if (rows === 0 && cols === 0) {
         if (isErr(range)) throw range

@@ -2,8 +2,9 @@
 import { formatNumber, formatValue } from '../../format'
 import type { Ctx } from '../evaluator'
 import { numberToText, parseNumber, toText, wildcardRegex } from '../values'
+import { compileRegex, expandReplacement } from './regex'
 import { define, alias } from './registry'
-import { ERR, isErr, Matrix, RefValue, bool, boolOr, flatten, int, intOr, num, numOr, str, type Scalar, type Value } from './helpers'
+import { ERR, isErr, Matrix, RefValue, bool, boolOr, firstOrEach, flatten, int, intOr, num, numOr, option, str, type Scalar, type Value } from './helpers'
 
 const C = 'Text'
 const MAX_LEN = 32767
@@ -39,10 +40,10 @@ function textsOf(args: Value[], ctx: Ctx): string[] {
 }
 
 function delimiters(v: Value | undefined, ctx: Ctx): string[] {
-  if (v === undefined || v === null) return []
-  return flatten(v, ctx)
-    .map((x) => textOf(x))
-    .filter((x) => x !== '')
+  if (v === undefined) return []
+  const out = flatten(v, ctx).map((x) => textOf(x))
+  if (out.includes('')) throw ERR.VALUE
+  return out
 }
 
 function findNth(text: string, delims: string[], n: number, ci: boolean, fromEnd: boolean, matchEnd: boolean): { start: number; len: number } | null {
@@ -71,17 +72,15 @@ function findNth(text: string, delims: string[], n: number, ci: boolean, fromEnd
   return n - 1 < hits.length ? hits[n - 1] : null
 }
 
-function textBeforeAfter(args: Scalar[], after: boolean): Scalar {
-  // empty optional slots (e.g. TEXTAFTER(a,b,,,,"x")) mean "use the default"
-  const [t, d, inst, mm, me, nf] = args.map((a, i) => (i >= 2 && a === null ? undefined : a))
+function textBeforeAfter(args: Value[], after: boolean, ctx: Ctx): Scalar {
+  const [t, d, inst, mm, me, nf] = args as [Scalar, Value, ...Scalar[]]
   const text = str(t)
-  if (isErr(d)) throw d
-  const delims = [str(d)]
+  const delims = flatten(d, ctx).map(textOf)
   let n = intOr(inst, 1)
   if (n === 0 || Math.abs(n) > text.length + 1) throw ERR.VALUE
-  const ci = intOr(mm, 0) === 1
-  const matchEnd = intOr(me, 0) === 1
-  if (delims[0] === '') {
+  const ci = option(mm) === 1
+  const matchEnd = option(me) === 1
+  if (delims.includes('')) {
     // empty delimiter matches at the start (or end when searching from the end)
     if (after) return n > 0 ? text : ''
     return n > 0 ? '' : text
@@ -89,7 +88,7 @@ function textBeforeAfter(args: Scalar[], after: boolean): Scalar {
   const fromEnd = n < 0
   n = Math.abs(n)
   const hit = findNth(text, delims, n, ci, fromEnd, matchEnd)
-  if (!hit) return nf === undefined ? ERR.NA : nf
+  if (!hit) return nf === undefined ? ERR.NA : isErr(nf) ? nf : textOf(nf)
   return after ? text.slice(hit.start + hit.len) : text.slice(0, hit.start)
 }
 
@@ -104,18 +103,7 @@ function proper(s: string): string {
   return out
 }
 
-function regexFlags(cs: Scalar | undefined, global: boolean): string {
-  const ci = intOr(cs, 0) === 1
-  return (global ? 'g' : '') + (ci ? 'i' : '') + 'u'
-}
-
-function makeRegex(pattern: string, flags: string): RegExp {
-  try {
-    return new RegExp(pattern, flags)
-  } catch {
-    throw ERR.VALUE
-  }
-}
+const regexOf = (p: Scalar, cs: Scalar | undefined) => compileRegex(str(p), option(cs) === 1)
 
 function valueToText(v: Scalar, strict: boolean): string {
   if (typeof v === 'string') return strict ? `"${v.replace(/"/g, '""')}"` : v
@@ -141,10 +129,10 @@ define(C, [
     name: 'TEXTJOIN',
     sig: 'TEXTJOIN(delimiter, ignore_empty, text1, [text2], ...)',
     desc: 'Concatenates a list or range of text strings using a delimiter.',
-    kinds: 'ava',
+    kinds: 'aoa',
     fn: ([d, ig, ...rest], ctx) => {
       const delims = flatten(d, ctx).map((x) => textOf(x))
-      const ignore = bool(ig)
+      const ignore = boolOr(ig, true)
       let parts = textsOf(rest, ctx)
       if (ignore) parts = parts.filter((p) => p !== '')
       let out = ''
@@ -234,6 +222,7 @@ define(C, [
       const old = str(o)
       const rep = str(nw)
       if (old === '') return text
+      if (typeof inst === 'boolean') throw ERR.VALUE
       if (inst === undefined) return limit(text.split(old).join(rep))
       const k = Math.trunc(num(inst))
       if (k < 1) throw ERR.VALUE
@@ -257,7 +246,7 @@ define(C, [
       return limit(text.slice(0, start - 1) + str(nw) + text.slice(start - 1 + k))
     }
   },
-  { name: 'UPPER', sig: 'UPPER(text)', desc: 'Converts a text string to all uppercase letters.', fn: ([t]) => str(t).toUpperCase() },
+  { name: 'UPPER', sig: 'UPPER(text)', desc: 'Converts a text string to all uppercase letters.', fn: ([t]) => str(t).replace(/[^\0-\x7f]/gu, (c) => (c.toUpperCase().length > c.length ? c : c.toUpperCase())).replace(/[a-z]+/g, (s) => s.toUpperCase()) },
   { name: 'LOWER', sig: 'LOWER(text)', desc: 'Converts all letters in a text string to lowercase.', fn: ([t]) => str(t).toLowerCase() },
   {
     name: 'PROPER',
@@ -283,6 +272,7 @@ define(C, [
     sig: 'TEXT(value, format_text)',
     desc: 'Converts a value to text in a specific number format.',
     fn: ([v, f]) => {
+      if (typeof f === 'boolean') throw ERR.VALUE
       const fmt = str(f)
       let val: Scalar = v
       if (typeof v === 'string') {
@@ -311,11 +301,10 @@ define(C, [
     sig: 'NUMBERVALUE(text, [decimal_separator], [group_separator])',
     desc: 'Converts text to number in a locale-independent manner.',
     fn: ([t, ds, gs]) => {
-      if (typeof t === 'number') return t
       let s = str(t).replace(/\s+/g, '')
       if (s === '') return 0
       const dec = ds === undefined ? '.' : str(ds)[0]
-      const grp = gs === undefined ? ',' : str(gs)[0]
+      const grp = gs === undefined ? (dec === ',' ? '.' : ',') : str(gs)[0]
       if (dec === undefined || grp === undefined || dec === grp) throw ERR.VALUE
       let pct = 0
       while (s.endsWith('%')) {
@@ -375,7 +364,8 @@ define(C, [
     desc: 'Returns the Unicode character referenced by the given numeric value.',
     fn: ([n]) => {
       const k = Math.trunc(num(n))
-      if (k < 1 || k > 0x10ffff || (k >= 0xd800 && k <= 0xdfff)) throw ERR.VALUE
+      if (k < 1 || k > 0x10ffff) throw ERR.VALUE
+      if (k >= 0xd800 && k <= 0xdfff) throw ERR.NA
       return String.fromCodePoint(k)
     }
   },
@@ -393,14 +383,16 @@ define(C, [
     name: 'TEXTSPLIT',
     sig: 'TEXTSPLIT(text, col_delimiter, [row_delimiter], [ignore_empty], [match_mode], [pad_with])',
     desc: 'Splits text strings by using column and row delimiters.',
-    kinds: 'vaavvv',
+    kinds: 'vbbooa',
+    max: 6,
     fn: ([t, cd, rd, ig, mm, pad], ctx) => {
       const text = str(t)
+      if (text === '') throw ERR.VALUE
       const cols = delimiters(cd, ctx)
       const rows = delimiters(rd, ctx)
       if (!cols.length && !rows.length) throw ERR.VALUE
       const ignore = boolOr(ig, false)
-      const ci = intOr(mm, 0) === 1
+      const ci = option(mm) === 1
       const split = (s: string, ds: string[]): string[] => {
         if (!ds.length) return [s]
         const out: string[] = []
@@ -427,7 +419,8 @@ define(C, [
       }
       const grid = split(text, rows).map((r) => split(r, cols))
       const width = Math.max(1, ...grid.map((r) => r.length))
-      const padV: Scalar = pad === undefined ? ERR.NA : (pad as Scalar)
+      const padV = pad === undefined ? ERR.NA : pad === null ? 0 : pad instanceof Matrix || (pad instanceof RefValue && ctx.matrix(pad).data.length > 1) ? ERR.VALUE : ctx.firstScalar(pad)
+      if (padV === ERR.VALUE) return padV
       if (!grid.length) return ERR.CALC
       return Matrix.build(grid.length, width, (r, c) => (c < grid[r].length ? grid[r][c] : padV))
     }
@@ -436,21 +429,25 @@ define(C, [
     name: 'TEXTBEFORE',
     sig: 'TEXTBEFORE(text, delimiter, [instance_num], [match_mode], [match_end], [if_not_found])',
     desc: 'Returns text that occurs before a given character or string.',
-    fn: (args: Scalar[]) => textBeforeAfter(args, false)
+    kinds: 'vao',
+    fn: (args: Value[], ctx) => textBeforeAfter(args, false, ctx)
   },
   {
     name: 'TEXTAFTER',
     sig: 'TEXTAFTER(text, delimiter, [instance_num], [match_mode], [match_end], [if_not_found])',
     desc: 'Returns text that occurs after a given character or string.',
-    fn: (args: Scalar[]) => textBeforeAfter(args, true)
+    kinds: 'vao',
+    fn: (args: Value[], ctx) => textBeforeAfter(args, true, ctx)
   },
   {
     name: 'FIXED',
     sig: 'FIXED(number, [decimals], [no_commas])',
+    kinds: 'vov',
     desc: 'Rounds a number to the specified number of decimals and returns the result as text with or without commas.',
     fn: ([n, d, nc]) => {
       const x = num(n)
-      const dec = Math.min(127, Math.trunc(numOr(d, 2)))
+      const dec = Math.trunc(numOr(d, 2))
+      if (dec > 127) throw ERR.VALUE
       const noCommas = boolOr(nc, false)
       if (dec < 0) {
         const f = Math.pow(10, -dec)
@@ -468,6 +465,24 @@ define(C, [
     fn: ([n, d]) => {
       const x = num(n)
       let dec = Math.trunc(numOr(d, 2))
+      if (dec > 127) throw ERR.VALUE
+      let v = x
+      if (dec < 0) {
+        const f = Math.pow(10, -dec)
+        v = Math.round(Math.abs(x) / f) * f * Math.sign(x)
+        dec = 0
+      }
+      const body = '$#,##0' + (dec > 0 ? '.' + '0'.repeat(dec) : '')
+      return formatNumber(v, `${body}_);(${body})`).text.replace(/ $/, '')
+    }
+  },  {
+    name: 'USDOLLAR',
+    sig: 'USDOLLAR(number, [decimals])',
+    desc: 'Converts a number to text, using U.S. currency format.',
+    fn: ([n, d]) => {
+      const x = num(n)
+      let dec = Math.trunc(numOr(d, 2))
+      if (dec > 127) throw ERR.VALUE
       let v = x
       if (dec < 0) {
         const f = Math.pow(10, -dec)
@@ -482,15 +497,15 @@ define(C, [
     name: 'T',
     sig: 'T(value)',
     desc: 'Checks whether a value is text, and returns the text if it is, or returns double quotes (empty text) if it is not.',
-    kinds: 'e',
-    fn: ([v]) => (isErr(v) ? v : typeof v === 'string' ? v : '')
+    kinds: 'a',
+    fn: ([v], ctx) => firstOrEach(v, ctx, (x) => (isErr(x) ? x : typeof x === 'string' ? x : ''))
   },
   {
     name: 'VALUETOTEXT',
     sig: 'VALUETOTEXT(value, [format])',
     desc: 'Returns text from any specified value.',
     kinds: 'ev',
-    fn: ([v, f]) => valueToText(v, intOr(f, 0) === 1)
+    fn: ([v, f]) => valueToText(v, option(f) === 1)
   },
   {
     name: 'ARRAYTOTEXT',
@@ -498,8 +513,10 @@ define(C, [
     desc: 'Returns an array of text values from any specified range.',
     kinds: 'av',
     fn: ([a, f], ctx) => {
-      const strict = intOr(f, 0) === 1
+      const strict = option(f) === 1
+      if (isErr(a)) return a
       const m = ctx.matrix(a)
+      if (m.data.length === 1 && m.data[0] === null) throw ERR.VALUE
       if (!strict) return m.data.map((v) => valueToText(v === null ? '' : v, false)).join(', ')
       const rows = m.toRows().map((r) => r.map((v) => (v === null ? '' : valueToText(v, true))).join(','))
       return `{${rows.join(';')}}`
@@ -511,8 +528,6 @@ define(C, [
     desc: 'Changes full-width (double-byte) characters to half-width (single-byte) characters.',
     fn: ([t]) =>
       str(t)
-        .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-        .replace(/　/g, ' ')
   },
   {
     name: 'DBCS',
@@ -520,34 +535,25 @@ define(C, [
     desc: 'Changes half-width (single-byte) characters within a character string to full-width (double-byte) characters.',
     fn: ([t]) =>
       str(t)
-        .replace(/[!-~]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0))
-        .replace(/ /g, '　')
   },
   {
     name: 'REGEXTEST',
     sig: 'REGEXTEST(text, pattern, [case_sensitivity])',
     desc: 'Determines whether any part of text matches the pattern.',
-    fn: ([t, p, cs]) => makeRegex(str(p), regexFlags(cs, false)).test(str(t))
+    fn: ([t, p, cs]) => str(t).search(regexOf(p, cs).re) >= 0
   },
   {
     name: 'REGEXEXTRACT',
     sig: 'REGEXEXTRACT(text, pattern, [return_mode], [case_sensitivity])',
     desc: 'Extracts strings within the provided text that matches the pattern.',
     fn: ([t, p, rm, cs]) => {
-      const text = str(t)
-      const mode = intOr(rm, 0)
-      if (mode === 1) {
-        const all = [...text.matchAll(makeRegex(str(p), regexFlags(cs, true)))].map((m) => m[0])
-        if (!all.length) throw ERR.NA
-        return Matrix.col(all)
-      }
-      const m = makeRegex(str(p), regexFlags(cs, false)).exec(text)
-      if (!m) throw ERR.NA
-      if (mode === 2) {
-        const groups = m.slice(1).map((g) => g ?? '')
-        return groups.length ? Matrix.row(groups) : m[0]
-      }
-      return m[0]
+      const mode = option(rm, 2)
+      const rx = regexOf(p, cs)
+      if (mode === 2 && rx.groups.length < 2) throw ERR.VALUE
+      const all = [...str(t).matchAll(rx.re)]
+      if (!all.length) throw ERR.NA
+      if (mode === 0) return all[0][0]
+      return Matrix.row(mode === 1 ? all.map((m) => m[0]) : rx.groups.slice(1).map((g) => all[0][g] ?? ERR.NA))
     }
   },
   {
@@ -556,17 +562,18 @@ define(C, [
     desc: 'Replaces strings within the provided text that matches the pattern with replacement.',
     fn: ([t, p, r, occ, cs]) => {
       const text = str(t)
-      const rep = str(r)
+      const by = str(r)
       const n = intOr(occ, 0)
-      const re = makeRegex(str(p), regexFlags(cs, true))
-      if (n === 0) return limit(text.replace(re, rep))
-      const matches = [...text.matchAll(re)]
-      const k = n > 0 ? n - 1 : matches.length + n
-      const m = matches[k]
-      if (!m) return text
-      const single = makeRegex(str(p), regexFlags(cs, false))
-      const replaced = m[0].replace(single, rep)
-      return limit(text.slice(0, m.index!) + replaced + text.slice(m.index! + m[0].length))
+      const rx = regexOf(p, cs)
+      const all = [...text.matchAll(rx.re)]
+      const picked = n === 0 ? all : [all[n > 0 ? n - 1 : all.length + n]].filter((m) => m)
+      let out = ''
+      let at = 0
+      for (const m of picked) {
+        out += text.slice(at, m.index) + expandReplacement(rx, m, by)
+        at = m.index! + m[0].length
+      }
+      return limit(out + text.slice(at))
     }
   },
   {

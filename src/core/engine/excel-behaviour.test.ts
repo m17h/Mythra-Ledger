@@ -164,7 +164,7 @@ describe('Excel behaviour: recalculation, coercion and functions', () => {
     expect(t.ev('ROUNDUP(0.1+0.2,1)')).toBe(0.3)
     expect(t.ev('ROUNDDOWN(1-0.9,1)')).toBe(0.1)
     expect(t.ev('INT(0.1*3/0.3)')).toBe(1)
-    expect(t.ev('MOD(1,0.1)')).toBeCloseTo(0, 9)
+    expect(t.ev('MOD(1,0.1)')).toBe(0.09999999999999995) // as Excel
     expect(t.ev('CEILING(0.1+0.2,0.1)')).toBeCloseTo(0.3, 12)
     expect(t.ev('TRUNC(4.35*100)')).toBe(435)
     expect(t.ev('1*(0.1+0.2)-0.3')).toBe(0)

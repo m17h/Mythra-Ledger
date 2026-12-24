@@ -6,6 +6,8 @@
  */
 import JSZip from 'jszip'
 import { colToLetters, MAX_COLS, MAX_ROWS } from '../../model/address'
+import type { WorkbookLink } from '../../links/model'
+import { linkPart } from '../linksXml'
 import { escapeXml } from '../ooxml'
 import { encodeXString } from '../strings'
 
@@ -227,6 +229,8 @@ export interface OutName { name: string; text: string; sheet?: number; hidden?: 
 export class OutBook {
   readonly sheets: OutSheet[] = []
   readonly names: OutName[] = []
+  /** Other workbooks, by the numbers formulas have for them ('[1]Sheet1'!A1 is the first). */
+  readonly links: WorkbookLink[] = []
   readonly texts = new Texts()
   readonly lost = new Lost()
   styles!: Styles
@@ -263,10 +267,16 @@ export class OutBook {
     this.sheets.forEach((s, i) => s.finish(i + 1, files))
     const sheets = this.sheets.map((s, i) => tag('sheet', { name: s.name, sheetId: i + 1, state: s.state === 'visible' ? undefined : s.state, 'r:id': `rId${i + 1}` })).join('')
     const names = this.names.map((n) => `<definedName${attrs({ name: n.name, localSheetId: n.sheet === undefined ? undefined : String(n.sheet), hidden: n.hidden, comment: n.comment })}>${xmlText(n.text)}</definedName>`).join('')
-    files.set('xl/workbook.xml', `${XML}<workbook xmlns="${MAIN}" xmlns:r="${DOC_REL}">${this.sharing ? tag('fileSharing', this.sharing) : ''}<workbookPr${attrs({ date1904: this.date1904, codeName: this.codeName })}/>${this.protection ? tag('workbookProtection', this.protection) : ''}<bookViews><workbookView activeTab="${this.activeTab < this.sheets.length ? this.activeTab : 0}"/></bookViews><sheets>${sheets}</sheets>${names ? `<definedNames>${names}</definedNames>` : ''}${tag('calcPr', { calcId: 191029, ...this.calc })}</workbook>`)
-    const n = this.sheets.length
+    const n = this.sheets.length, linkRel = (i: number) => n + 5 + i
+    files.set('xl/workbook.xml', `${XML}<workbook xmlns="${MAIN}" xmlns:r="${DOC_REL}">${this.sharing ? tag('fileSharing', this.sharing) : ''}<workbookPr${attrs({ date1904: this.date1904, codeName: this.codeName })}/>${this.protection ? tag('workbookProtection', this.protection) : ''}<bookViews><workbookView activeTab="${this.activeTab < this.sheets.length ? this.activeTab : 0}"/></bookViews><sheets>${sheets}</sheets>${this.links.length ? `<externalReferences>${this.links.map((_, i) => tag('externalReference', { 'r:id': `rId${linkRel(i)}` })).join('')}</externalReferences>` : ''}${names ? `<definedNames>${names}</definedNames>` : ''}${tag('calcPr', { calcId: 191029, ...this.calc })}</workbook>`)
     const rel = (id: number, type: string, target: string) => tag('Relationship', { Id: `rId${id}`, Type: `${DOC_REL}/${type}`, Target: target })
-    files.set('xl/_rels/workbook.xml.rels', `${XML}<Relationships xmlns="${PKG_REL}">${this.sheets.map((_, i) => rel(i + 1, 'worksheet', `worksheets/sheet${i + 1}.xml`)).join('')}${rel(n + 1, 'styles', 'styles.xml')}${rel(n + 2, 'sharedStrings', 'sharedStrings.xml')}${this.theme ? rel(n + 3, 'theme', 'theme/theme1.xml') : ''}${this.macros ? `<Relationship Id="rId${n + 4}" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/>` : ''}</Relationships>`)
+    this.links.forEach((link, i) => {
+      const part = `xl/externalLinks/externalLink${i + 1}.xml`, { xml, rels } = linkPart(link, undefined)
+      files.set(part, xml)
+      files.set(`xl/externalLinks/_rels/externalLink${i + 1}.xml.rels`, `${XML}<Relationships xmlns="${PKG_REL}">${rels.map((r) => tag('Relationship', { Id: r.id, Type: r.type, Target: r.target, TargetMode: 'External' })).join('')}</Relationships>`)
+      this.types.push(`<Override PartName="/${part}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/>`)
+    })
+    files.set('xl/_rels/workbook.xml.rels', `${XML}<Relationships xmlns="${PKG_REL}">${this.sheets.map((_, i) => rel(i + 1, 'worksheet', `worksheets/sheet${i + 1}.xml`)).join('')}${rel(n + 1, 'styles', 'styles.xml')}${rel(n + 2, 'sharedStrings', 'sharedStrings.xml')}${this.theme ? rel(n + 3, 'theme', 'theme/theme1.xml') : ''}${this.macros ? `<Relationship Id="rId${n + 4}" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/>` : ''}${this.links.map((_, i) => rel(linkRel(i), 'externalLink', `externalLinks/externalLink${i + 1}.xml`)).join('')}</Relationships>`)
     if (this.theme) files.set('xl/theme/theme1.xml', this.theme)
     files.set('xl/styles.xml', this.styles.xml())
     files.set('xl/sharedStrings.xml', [`${XML}<sst xmlns="${MAIN}" uniqueCount="${this.texts.list.length}">`, ...this.texts.list, '</sst>'])

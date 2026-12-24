@@ -139,7 +139,7 @@ class Stepper {
     if (!def || def.kinds.includes('l') || args.some((a) => a.type === 'func' && a.name === 'LAMBDA')) return null
     for (const [i, a] of args.entries()) {
       const kind = kindAt(def, i)
-      const x = this.next(a, kind === 'a' || kind === 'r' || !!def.refOnly)
+      const x = this.next(a, 'abzr'.includes(kind) || !!def.refOnly)
       if (x) return x
     }
     return null

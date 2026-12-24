@@ -76,6 +76,20 @@ describe('LibreOffice files', () => {
     expect([lost, calc.fullCalcOnLoad]).toEqual([['a formula that refers to another workbook (its value is there)'], undefined])
   })
 
+  it('formulas to other workbooks, with the values copied from there', async () => {
+    const file = "file:///C:/My%20files/it''s.xlsx", cell = (type: string, more: string, text = '') => `<table:table-cell office:value-type="${type}" ${more}><text:p>${text}</text:p></table:table-cell>`
+    const { wb, lost } = await read(
+      table(row(num(22, ` table:formula="of:=['${file}'#$Data.A1]*2"`) + num(16, ` table:formula="of:=SUM(['${file}'#$'My sheet'.$A$1:.B2])"`) + num(9, ` table:formula="of:=['file:///never.ods'#$Data.A1]"`) + num(8, ` table:formula="of:=['${file}'#$Gone.A1]"`))) +
+      table(row(num(11) + str('x', ' table:number-columns-repeated="2"')) + row(cell('boolean', 'office:boolean-value="false"') + cell('string', 'calcext:value-type="error"', '#N/A'), ' table:number-rows-repeated="2"') + row('<table:table-cell table:number-columns-repeated="16384"/>', ' table:number-rows-repeated="1048573"'), `'${file}'#Data`) +
+      table('<table:table-source xlink:href="x"/><table:table-column/>' + row(num(4, ' table:number-columns-repeated="2"'), ' table:number-rows-repeated="2"'), `'${file}'#My sheet`)
+    )
+    const s = wb.sheets[0], na = { type: 'error', code: '#N/A' }
+    expect(wb.sheets.length).toBe(1)
+    expect([0, 1, 2, 3].map((c) => [s.getCell(0, c)?.formula, s.getValue(0, c)])).toEqual([["'[1]Data'!A1*2", 22], ["SUM('[1]My sheet'!$A$1:B2)", 16], [undefined, 9], [undefined, 8]])
+    expect(wb.links).toEqual([{ path: "C:\\My files\\it's.xlsx", names: [], sheets: [{ name: 'Data', cells: { rows: [0, 0, 0, 1, 1, 2, 2], cols: [0, 1, 2, 0, 1, 0, 1], values: [11, 'x', 'x', false, na, false, na] } }, { name: 'My sheet', cells: { rows: [0, 0, 1, 1], cols: [0, 1, 0, 1], values: [4, 4, 4, 4] } }] }])
+    expect(lost).toEqual(['2 formulas that refer to other workbooks (their values are there)'])
+  })
+
   it('formats: inheritance, borders, alignment, number styles, named styles, row and column formats', async () => {
     const styles = `<number:date-style style:name="N84"><number:year number:style="long"/><number:text>-</number:text><number:month number:style="long"/><number:text>-</number:text><number:day number:style="long"/></number:date-style>
       <number:percentage-style style:name="N11"><number:number number:decimal-places="2" number:min-integer-digits="1"/><number:text>%</number:text></number:percentage-style>

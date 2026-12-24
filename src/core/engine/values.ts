@@ -163,6 +163,30 @@ export class RefValue {
   }
 }
 
+/**
+ * An array of references: OFFSET, INDIRECT, TAKE or DROP with an array of arguments. As values they are #VALUE! (so
+ * this is what the matrix holds), but functions that take a reference work on each: SUBTOTAL(9,OFFSET(A1,{0;1;2},0)).
+ */
+export class RefMatrix extends Matrix {
+  constructor(
+    rows: number,
+    cols: number,
+    data: Scalar[],
+    public readonly refs: (RefValue | undefined)[]
+  ) {
+    super(rows, cols, data)
+  }
+
+  /** The reference (or error) of a position, repeating a single row or column. */
+  at(r: number, c: number): RefValue | Scalar {
+    const rr = this.rows === 1 ? 0 : r
+    const cc = this.cols === 1 ? 0 : c
+    if (rr >= this.rows || cc >= this.cols) return ERR.NA
+    const i = rr * this.cols + cc
+    return this.refs[i] ?? this.data[i]
+  }
+}
+
 export interface ScopeLike {
   get(name: string): Value | undefined
 }
@@ -223,7 +247,13 @@ export function parseNumber(text: string): number | null {
   const t = text.trim()
   if (t === '') return null
   // fast path for plain numbers
-  if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return parseFloat(t)
+  const plain = /^[+-]?(\d+\.?\d*|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(t)
+  if (plain) {
+    const n = parseFloat(t)
+    // Out of the range of a number: text (Excel has no smaller numbers than 2.2E-308 either).
+    if (plain[2] !== undefined && (Math.abs(+plain[2]) > 308 || (n !== 0 && Math.abs(n) < 2.2e-308))) return null
+    return Math.abs(n) < 1e308 ? n : null
+  }
   const p = parseInput(t)
   if (p.formula !== undefined) return null
   return typeof p.value === 'number' ? p.value : null
@@ -232,6 +262,14 @@ export function parseNumber(text: string): number | null {
 // ---------------------------------------------------------------------------
 // Coercion (return ErrorValue on failure)
 // ---------------------------------------------------------------------------
+
+/** x ^ y; as in Excel a negative base has odd roots: (-8)^(1/3) is -2. */
+export function power(x: number, y: number): number {
+  const r = Math.pow(x, y)
+  if (!isNaN(r) || !(x < 0)) return r
+  const inv = 1 / y
+  return Math.abs(inv - Math.round(inv)) < 1e-10 && Math.round(inv) % 2 !== 0 ? -Math.pow(-x, y) : r
+}
 
 export function toNumber(v: Scalar): number | ErrorValue {
   switch (typeof v) {
@@ -284,14 +322,51 @@ export function toBool(v: Scalar): boolean | ErrorValue {
 
 const collator = new Intl.Collator('en', { sensitivity: 'accent', numeric: false })
 
-/** Case-insensitive text comparison following Excel's ordering as closely as practical. */
+/** The order of the ASCII characters in Excel, lower case. */
+const ORDER = ' !"#$%&()*,./:;?@[\\]^_`{|}~+<=>0123456789abcdefghijklmnopqrstuvwxyz'
+const WEIGHT = new Uint8Array(128)
+for (let i = 0; i < ORDER.length; i++) WEIGHT[ORDER.charCodeAt(i)] = 32 + i
+for (let i = 0; i < 32; i++) WEIGHT[i] = i
+
+/**
+ * Case-insensitive text comparison in Excel's order. Hyphens and apostrophes count only between texts that are equal
+ * without them ("coop", "co-op", "corp").
+ */
 export function compareText(a: string, b: string): number {
   if (a === b) return 0
   const la = a.toLowerCase()
   const lb = b.toLowerCase()
   if (la === lb) return 0
-  const c = collator.compare(la, lb)
-  return c < 0 ? -1 : c > 0 ? 1 : la < lb ? -1 : 1
+  const marks = MARKS.test(la) || MARKS.test(lb)
+  const c = marks ? compareLetters(la.replace(ALL_MARKS, ''), lb.replace(ALL_MARKS, '')) : compareLetters(la, lb)
+  if (c) return c
+  return (marks ? compareMarks(la, lb) : 0) || (la < lb ? -1 : 1)
+}
+
+const MARKS = /['-]/
+const ALL_MARKS = /['-]/g
+
+function compareLetters(a: string, b: string): number {
+  const n = Math.min(a.length, b.length)
+  for (let i = 0; i < n; i++) {
+    const x = a.charCodeAt(i)
+    const y = b.charCodeAt(i)
+    if (x > 127 || y > 127) return Math.sign(collator.compare(a, b))
+    if (x !== y) return WEIGHT[x] < WEIGHT[y] ? -1 : 1
+  }
+  return Math.sign(a.length - b.length)
+}
+
+/** The text without marks comes first, then the one whose first mark is further back; "'" comes before "-". */
+function compareMarks(a: string, b: string): number {
+  const of = (s: string) => [...s.matchAll(ALL_MARKS)].map((m, i) => [m.index - i, m[0] === "'" ? 0 : 1])
+  const x = of(a)
+  const y = of(b)
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    if (x[i][0] !== y[i][0]) return x[i][0] > y[i][0] ? -1 : 1
+    if (x[i][1] !== y[i][1]) return x[i][1] - y[i][1]
+  }
+  return Math.sign(x.length - y.length)
 }
 
 /** Numbers are equal when they agree to ~15 significant digits (Excel semantics). */

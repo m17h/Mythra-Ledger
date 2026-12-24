@@ -2,9 +2,10 @@
  * Helpers shared by function implementations. Coercion helpers THROW error
  * values (caught by the dispatcher), which keeps function bodies short.
  */
-import type { ErrorValue } from '../../model/types'
+import { errorText, type ErrorValue } from '../../model/types'
 import type { Ctx } from '../evaluator'
 import type { CritKey } from '../rangecache'
+import { quoteSheetName } from '../../model/address'
 import {
   ERR,
   isErr,
@@ -72,6 +73,28 @@ export function bool(v: Scalar | undefined): boolean {
 
 export function boolOr(v: Scalar | undefined, def: boolean): boolean {
   return v === undefined ? def : bool(v)
+}
+
+/** One of the numbers 0, 1, ..., max of an option; anything else is #VALUE!. */
+export function option(v: Scalar | undefined, max = 1): number {
+  const k = v === undefined || v === null ? 0 : Math.trunc(num(v))
+  if (k < 0 || k > max) throw ERR.VALUE
+  return k
+}
+
+/**
+ * Numbers of a function that was an add-in once (GCD, MULTINOMIAL, ...): texts are read as numbers, also those of
+ * cells; logicals are #VALUE!; blank cells and arguments left empty do not count.
+ */
+export function addInNumbers(args: Value[], ctx: Ctx): number[] {
+  const out: number[] = []
+  for (const a of args)
+    if (a !== undefined)
+      for (const v of flatten(a, ctx)) {
+        if (typeof v === 'boolean') throw ERR.VALUE
+        if (v !== null) out.push(num(v))
+      }
+  return out
 }
 
 /** Throw #NUM! for non-finite results. */
@@ -162,6 +185,8 @@ function pushRefValue(v: Scalar, out: number[], opts: CollectOpts): void {
 
 /** Numbers from a single array-ish argument (refs/arrays: numbers only; errors propagate). */
 export function arrayNumbers(v: Value, ctx: Ctx): number[] {
+  // an argument left empty is 0
+  if (v === null) return [0]
   const out: number[] = []
   ctx.forEach(v, (x, fromRef) => {
     if (isErr(x)) throw x
@@ -195,8 +220,11 @@ export function flatten(v: Value, ctx: Ctx): Scalar[] {
 
 /** Paired numeric data (CORREL, SLOPE, ...): positions where both are numbers. */
 export function pairedNumbers(a: Value, b: Value, ctx: Ctx): [number[], number[]] {
+  if (isErr(a)) throw a
+  if (isErr(b)) throw b
   const ma = ctx.matrix(a)
   const mb = ctx.matrix(b)
+  for (const m of [ma, mb]) if (m.data.length === 1 && (m.data[0] ?? null) === null) throw ERR.VALUE
   if (ma.data.length !== mb.data.length) throw ERR.NA
   const xs: number[] = []
   const ys: number[] = []
@@ -233,15 +261,16 @@ function indexed(p: (v: Scalar) => boolean, idx: CritKey): Predicate {
 
 /** Compile an Excel criteria value ("&gt;5", "a*", 3, "&lt;&gt;", TRUE ...) into a predicate. */
 export function compileCriteria(crit: Scalar): Predicate {
-  if (isErr(crit)) {
-    const code = crit.code
-    return indexed((v) => isErr(v) && v.code === code, { kind: 'key', k: 'e' + code })
+  if (typeof crit === 'object' && crit) {
+    // (an error, or a picture in a cell)
+    const code = errorText(crit)
+    return indexed((v) => typeof v === 'object' && v !== null && errorText(v) === code, { kind: 'key', k: 'e' + code })
   }
   if (typeof crit === 'number') {
     return indexed((v) => (typeof v === 'number' ? numEq(v, crit) : typeof v === 'string' ? numericTextEq(v, crit) : false), { kind: 'num', n: crit })
   }
   if (typeof crit === 'boolean') return indexed((v) => v === crit, { kind: 'key', k: crit ? 'b1' : 'b0' })
-  if (crit === null) return indexed((v) => v === '', { kind: 'text', s: '' })
+  if (crit === null) return compileCriteria(0)
   const cached = critCache.get(crit)
   if (cached) return cached
   const p = buildTextCriteria(crit)
@@ -264,9 +293,8 @@ function buildTextCriteria(crit: string): Predicate {
     rest = crit.slice(m[1].length)
   }
   if (rest === '') {
-    if (op === '=') return (v) => v === null || v === ''
-    // Excel quirk: "=" matches blanks AND formulas returning "", while "<>" excludes only truly
-    // empty cells (a formula returning "" is "not empty"), so the two are not complements.
+    // "" matches empty cells and formulas returning "", "=" only cells that are truly empty, and "<>" all others.
+    if (op === '=') return m ? (v) => v === null : (v) => v === null || v === ''
     if (op === '<>') return (v) => v !== null
     return () => false
   }
@@ -276,7 +304,8 @@ function buildTextCriteria(crit: string): Predicate {
       case '=':
         return indexed((v) => (typeof v === 'number' ? numEq(v, n) : typeof v === 'string' ? numericTextEq(v, n) : false), { kind: 'num', n })
       case '<>':
-        return (v) => !(typeof v === 'number' ? numEq(v, n) : typeof v === 'string' ? numericTextEq(v, n) : false)
+        // Unlike "=5", "<>5" does not look at the numbers in texts.
+        return (v) => !(typeof v === 'number' && numEq(v, n))
       case '<':
         return (v) => typeof v === 'number' && v < n && !numEq(v, n)
       case '>':
@@ -386,26 +415,15 @@ export function approxSearchAsc(values: Scalar[] | { length: number; get(i: numb
   return best
 }
 
-/** Descending approximate search (MATCH type -1): smallest value >= target. */
-export function approxSearchDesc(values: Scalar[] | { length: number; get(i: number): Scalar }, target: Scalar): number {
-  const at = Array.isArray(values) ? (i: number) => values[i] : (i: number) => values.get(i)
-  let lo = 0
-  let hi = values.length - 1
+/** MATCH type -1: goes from the start as long as the values are not smaller, up to the first that is equal. */
+export function searchDesc(values: { length: number; get(i: number): Scalar }, target: Scalar): number {
   let best = -1
-  while (lo <= hi) {
-    let mid = (lo + hi) >> 1
-    let probe = mid
-    while (probe <= hi && isNaN(lookupCompare(at(probe), target))) probe++
-    if (probe > hi) {
-      hi = mid - 1
-      continue
-    }
-    mid = probe
-    const c = lookupCompare(at(mid), target)
-    if (c >= 0) {
-      best = mid
-      lo = mid + 1
-    } else hi = mid - 1
+  for (let i = 0; i < values.length; i++) {
+    const c = lookupCompare(values.get(i), target)
+    if (isNaN(c)) continue
+    if (c < 0) break
+    best = i
+    if (c === 0) break
   }
   return best
 }
@@ -413,6 +431,23 @@ export function approxSearchDesc(values: Scalar[] | { length: number; get(i: num
 // ---------------------------------------------------------------------------
 // Misc
 // ---------------------------------------------------------------------------
+
+/** A value per cell of an area: one value, or an array. */
+export function perCell(a: Area, f: (row: number, col: number) => Scalar): Scalar | Matrix {
+  if (a.r1 === a.r2 && a.c1 === a.c2) return f(a.r1, a.c1)
+  return Matrix.build(a.r2 - a.r1 + 1, a.c2 - a.c1 + 1, (r, c) => f(a.r1 + r, a.c1 + c))
+}
+
+/** N and T: of a range the first cell counts, of an array every element. */
+export function firstOrEach(v: Value, ctx: Ctx, f: (x: Scalar) => Scalar): Scalar | Matrix {
+  return v instanceof Matrix && v.data.length > 1 ? v.map(f) : f(ctx.firstScalar(v))
+}
+
+/** "Sheet1" or "[Book1]Sheet1" as it is written before the "!" (the brackets alone need no quotes). */
+export function sheetPrefix(name: string): string {
+  const plain = /^\[[\w.]+\][\w.]+$/.test(name) && quoteSheetName(name.slice(name.indexOf(']') + 1))[0] !== "'"
+  return plain ? name : quoteSheetName(name)
+}
 
 /** Dimensions of a value as Excel sees them (references use their full size). */
 export function dims(v: Value, ctx: Ctx): { rows: number; cols: number } {
@@ -574,6 +609,7 @@ export function resizedGrid(v: Value, like: Grid, ctx: Ctx): Grid {
   if (v instanceof RefValue) {
     const a = v.areas[0]
     const area = { sheetId: a.sheetId, r1: a.r1, c1: a.c1, r2: a.r1 + like.rows - 1, c2: a.c1 + like.cols - 1 }
+    if (area.r2 > a.r2 || area.c2 > a.c2) ctx.host.readsBeyond?.(ctx.sheetId, ctx.row, ctx.col)
     return toGrid(new RefValue([area]), ctx)
   }
   const g = toGrid(v, ctx)

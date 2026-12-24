@@ -64,14 +64,13 @@ After each wave the lead merges, runs typecheck, both test configs and the build
 ## Known gaps, to close before the end
 Reported by the agents of finished waves. Whoever closes one removes the line.
 - Rows do not grow by themselves for a larger font, wrapped text or a cell style (Excel's auto height).
-- `FORECAST.ETS*` finds a season in noisy data where Excel finds none, and its fit differs, so forecast
-  sheets change when Excel recalculates them. Compare with `scripts/excel/make-whatif.ps1`.
+- `FORECAST.ETS*` picks another season than Excel in about 1 of 17 series; the rest agrees (see the engine README).
 - 3 Stars, 3 Triangles and 5 Boxes: sorting by icon is stored as a sort by value.
 - Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.
 - Modifying the Normal style changes the font only. Outline symbols on/off is not stored.
 - Duplicated sheets do not copy slicers. Pivots: "merge and center labels" and custom styles are not shown.
 - Quick Analysis has no preview on hover.
-- `.xls`, `.xlsb` and `.ods`: formulas to other workbooks become values when such a file is opened.
+- `.xls` and `.xlsb`: formulas to other workbooks become values when such a file is opened, and when an `.ods` is saved.
 - Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,
   no pages that build their tables with scripts, no proxy of the system. M beyond the common steps is kept, not run.
 - Nothing free and without an account answers STOCKHISTORY, TRANSLATE, DETECTLANGUAGE or data types (stocks, places):
@@ -83,6 +82,10 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   grouped here. Objects do not go with cut cells or sorted rows. ActiveX controls are only a frame.
 - Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no
   print option for comments (the attribute of the file is kept).
+- A spilled result that was part of a circular reference comes back only in its first cell when the circle is broken
+  (until the next full calculation): `H8 =SORT(D3:F6)` with `C5 =SUM(OFFSET(H9,0,0,2,3))/UNIQUE(I:J)` (another sheet or not), then `C5 =7`.
+- Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
+  with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas.
 
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with

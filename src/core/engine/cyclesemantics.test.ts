@@ -64,9 +64,9 @@ describe('a spill into its own open-ended precedent is circular (rules 2 and 5)'
     cmd.setCellInput(wb, id, 0, 0, '=SORT(D:D)')
     const s = wb.sheets[0]
     expect([s.getValue(0, 0), s.getValue(1, 0), s.getValue(2, 0)]).toEqual([1, 2, 3])
-    // rule 5's own example: =INDEX(A5:B9,1) in A9 reads only row 5 and spills normally
+    // rule 5's own example: =INDEX(A5:B9,1,0) in A9 reads only row 5 and spills normally
     cmd.setRangeInputs(wb, id, { row: 4, col: 0 }, [['7', '8']])
-    cmd.setCellInput(wb, id, 8, 0, '=INDEX(A5:B9,1)')
+    cmd.setCellInput(wb, id, 8, 0, '=INDEX(A5:B9,1,0)')
     expect([s.getValue(8, 0), s.getValue(8, 1)]).toEqual([7, 8])
   })
 })

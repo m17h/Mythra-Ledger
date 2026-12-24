@@ -18,10 +18,12 @@ import {
   LambdaValue,
   Matrix,
   MISSING,
+  RefMatrix,
   RefValue,
   compareScalars,
   lookupEquals,
   numEq,
+  power,
   toNumber,
   toText,
   errorFromCode,
@@ -46,6 +48,8 @@ export interface EngineHost {
   readonly workbook: Workbook
   /** Value of a cell, recalculating it first if it is a dirty formula. */
   readCell(sheetId: string, row: number, col: number): Scalar
+  /** The formula at this cell reads more than the reference it was given (SUMIF(A1:A9,x,B1)). */
+  readsBeyond?(sheetId: string, row: number, col: number): void
   sheetIdByName(name: string): string | undefined
   /** Sheet ids spanned by a 3D reference, in workbook order. */
   sheetIdsBetween(a: string, b: string): string[] | undefined
@@ -405,12 +409,7 @@ function arith(op: string, a: Scalar, b: Scalar): Scalar {
     case '^':
       if (x === 0 && y === 0) return ERR.NUM
       if (x === 0 && y < 0) return ERR.DIV0
-      r = Math.pow(x, y)
-      if (isNaN(r) && x < 0) {
-        // negative base with fractional exponent: Excel allows odd roots like (-8)^(1/3)
-        const inv = 1 / y
-        if (Math.abs(inv - Math.round(inv)) < 1e-10 && Math.round(inv) % 2 !== 0) r = -Math.pow(-x, y)
-      }
+      r = power(x, y)
       break
     default:
       return ERR.VALUE
@@ -625,14 +624,14 @@ function intersectOp(a: Value, b: Value): Value {
   return out.length ? new RefValue(out) : ERR.NULL
 }
 
-/** The @ operator. */
+/** The @ operator: of a range the cell in the formula's row or column (also on another sheet), of an array the first value. */
 export function implicitIntersect(v: Value, ctx: Ctx): Value {
   if (v instanceof RefValue) {
     const a = v.single
     if (!a) return ERR.VALUE
     if (a.r1 === a.r2 && a.c1 === a.c2) return v
-    if (a.c1 === a.c2 && ctx.row >= a.r1 && ctx.row <= a.r2 && a.sheetId === ctx.sheetId) return RefValue.cell(a.sheetId, ctx.row, a.c1)
-    if (a.r1 === a.r2 && ctx.col >= a.c1 && ctx.col <= a.c2 && a.sheetId === ctx.sheetId) return RefValue.cell(a.sheetId, a.r1, ctx.col)
+    if (a.c1 === a.c2 && ctx.row >= a.r1 && ctx.row <= a.r2) return RefValue.cell(a.sheetId, ctx.row, a.c1)
+    if (a.r1 === a.r2 && ctx.col >= a.c1 && ctx.col <= a.c2) return RefValue.cell(a.sheetId, a.r1, ctx.col)
     return ERR.VALUE
   }
   if (v instanceof Matrix) return v.rows && v.cols ? v.data[0] : ERR.VALUE
@@ -730,9 +729,46 @@ function callImpl(def: FnDef, args: unknown[], ctx: Ctx): Value {
   }
 }
 
+/** Functions that work on each reference of an array of references (OFFSET(A1,{0;1;2},0)). */
+const EACH_REFERENCE = new Set(
+  'SUBTOTAL,SUMIF,SUMIFS,COUNTIF,COUNTIFS,AVERAGEIF,AVERAGEIFS,MAXIFS,MINIFS,COUNTBLANK,RANK,RANK.EQ,RANK.AVG,N,T,ROW,COLUMN'.split(',')
+)
+/** Functions that take the first cell of each. */
+const FIRST_CELLS = new Set('SUM,PRODUCT,MAX,MIN,AVERAGE,COUNT,COUNTA,SUMSQ,STDEV,STDEV.S,STDEV.P,VAR,VAR.S,VAR.P'.split(','))
+/** Functions whose results stay references when they are called with an array of arguments. */
+const GIVES_REFERENCES = new Set(['OFFSET', 'INDIRECT', 'TAKE', 'DROP'])
+
+function forEachReference(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Matrix {
+  let R = 1
+  let C = 1
+  const spread = raw.map((v, i) => v instanceof RefMatrix || (v instanceof Matrix && 'veoxy'.includes(kindAt(def, i))))
+  raw.forEach((v, i) => {
+    if (!spread[i]) return
+    R = Math.max(R, (v as Matrix).rows)
+    C = Math.max(C, (v as Matrix).cols)
+  })
+  return Matrix.build(R, C, (r, c) =>
+    ctx.firstScalar(
+      applyFunction(
+        def,
+        raw.map((v, i) => (!spread[i] ? v : v instanceof RefMatrix ? v.at(r, c) : (pick(v as Matrix, r, c) ?? ERR.NA))),
+        ctx
+      )
+    )
+  )
+}
+
 /** Apply a function definition to evaluated (or lazy) arguments, handling kinds and lifting. */
 export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Value {
   const n = raw.length
+  for (let i = 0; i < n; i++) {
+    if (!(raw[i] instanceof RefMatrix)) continue
+    if (EACH_REFERENCE.has(def.name)) return forEachReference(def, raw, ctx)
+    if (FIRST_CELLS.has(def.name)) {
+      raw = raw.map((v) => (v instanceof RefMatrix ? v.map((x, r, c) => ctx.firstScalar(v.at(r, c))) : v))
+      break
+    }
+  }
   const args: unknown[] = new Array(n)
   let lift = false
   for (let i = 0; i < n; i++) {
@@ -743,12 +779,39 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
         args[i] = v
         break
       case 'v':
-      case 'e': {
-        const s = prepScalar(v as Value, ctx)
+      case 'e':
+      case 'o': {
+        const s = k === 'o' && v === MISSING ? (undefined as unknown as Scalar) : prepScalar(v as Value, ctx)
         if (s instanceof Matrix) lift = true
         args[i] = s
         break
       }
+      case 'x':
+      case 'y': {
+        if (v === MISSING) {
+          args[i] = k === 'x' ? ERR.NA : undefined
+          break
+        }
+        const s = prepScalar(v as Value, ctx)
+        if (s instanceof Matrix) {
+          if (v instanceof RefValue) args[i] = ERR.VALUE
+          else {
+            lift = true
+            args[i] = new Matrix(s.rows, s.cols, s.data.map((e) => (typeof e === 'boolean' ? ERR.VALUE : e)))
+          }
+        } else args[i] = typeof s === 'boolean' ? ERR.VALUE : s
+        break
+      }
+      case 'z':
+        if (v === MISSING) {
+          if (i < def.min) return ERR.NA
+          args[i] = undefined
+        } else if (typeof v === 'boolean') return ERR.VALUE
+        else args[i] = v
+        break
+      case 'b':
+        args[i] = v === MISSING ? undefined : v
+        break
       case 'r':
         if (v instanceof RefValue) args[i] = v
         else if (isErr(v)) return v as ErrorValue
@@ -759,7 +822,7 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
     }
   }
   if (!lift) {
-    for (let i = 0; i < n; i++) if (kindAt(def, i) === 'v' && isErr(args[i])) return args[i] as ErrorValue
+    for (let i = 0; i < n; i++) if ('voxy'.includes(kindAt(def, i)) && isErr(args[i])) return args[i] as ErrorValue
     return callImpl(def, args, ctx)
   }
   // lifted application
@@ -767,12 +830,14 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
   let C = 1
   for (let i = 0; i < n; i++) {
     const a = args[i]
-    if (a instanceof Matrix && 've'.includes(kindAt(def, i))) {
+    if (a instanceof Matrix && 'veoxy'.includes(kindAt(def, i))) {
       R = Math.max(R, a.rows)
       C = Math.max(C, a.cols)
     }
   }
   const out: Scalar[] = new Array(R * C)
+  const refs: (RefValue | undefined)[] | null = GIVES_REFERENCES.has(def.name) ? new Array(R * C) : null
+  let anyRef = false
   const el: unknown[] = new Array(n)
   for (let r = 0; r < R; r++) {
     for (let c = 0; c < C; c++) {
@@ -780,20 +845,25 @@ export function applyFunction(def: FnDef, raw: (Value | Node)[], ctx: Ctx): Valu
       for (let i = 0; i < n; i++) {
         const a = args[i]
         const k = kindAt(def, i)
-        if (a instanceof Matrix && (k === 'v' || k === 'e')) {
+        if (a instanceof Matrix && 'veoxy'.includes(k)) {
           const x = pick(a, r, c)
           el[i] = x === undefined ? ERR.NA : x
         } else el[i] = a
-        if (err === undefined && k === 'v' && isErr(el[i])) err = el[i] as Scalar
+        if (err === undefined && 'voxy'.includes(k) && isErr(el[i])) err = el[i] as Scalar
       }
       if (err !== undefined) {
         out[r * C + c] = err
         continue
       }
       const res = callImpl(def, el.slice(), ctx)
-      out[r * C + c] = ctx.firstScalar(res)
+      if (refs && res instanceof RefValue) {
+        refs[r * C + c] = res
+        out[r * C + c] = ERR.VALUE
+        anyRef = true
+      } else out[r * C + c] = ctx.firstScalar(res)
     }
   }
+  if (refs && anyRef) return new RefMatrix(R, C, out, refs)
   return new Matrix(R, C, out)
 }
 

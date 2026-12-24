@@ -215,6 +215,22 @@ describe('links in Excel files', () => {
     setFolder(back, 'E:\\x')
     expect(await (await JSZip.loadAsync(await exportXlsx(back))).file('xl/externalLinks/_rels/externalLink1.xml.rels')!.async('string')).toContain('Target="file:///C:\\data\\source.xlsx"')
   })
+  it('tell one value ("@") from the whole range, typed and in files', async () => {
+    const wb = linked(['=SUM([source.xlsx]Prices!B2:B4*2)', '=SUM(@[source.xlsx]Prices!B2:B4*2)', '=@[source.xlsx]Prices!B2:B4', '=SUM(source.xlsx!All*2)', '=ABS(@source.xlsx!All)'])
+    const expected = [15.5, 3, 2.25, 15.5, '#VALUE!']
+    expect(values(wb, 5)).toEqual(expected)
+    const bytes = await exportXlsx(wb)
+    const xml = await (await JSZip.loadAsync(bytes)).file('xl/worksheets/sheet1.xml')!.async('string')
+    expect(xml).toContain('<c r="A1" cm="1"><f t="array" ref="A1">SUM([1]Prices!B2:B4*2)</f>')
+    expect(xml).toContain('<c r="A2"><f>SUM([1]Prices!B2:B4*2)</f>')
+    for (const read of [importXlsx, importXlsxFast]) {
+      const back = await read(bytes.slice())
+      createEngine(back)
+      back.engine!.rebuild()
+      expect(back.sheets[0].getCell(1, 0)?.formula).toBe("SUM(@'[1]Prices'!B2:B4*2)")
+      expect(values(back, 5)).toEqual(expected)
+    }
+  })
   it('keeps the last value of a formula whose link has no values', async () => {
     const wb = linked(['=[source.xlsx]Prices!B2'])
     wb.links = wb.links.map((l) => ({ ...l, sheets: l.sheets.map((s) => ({ name: s.name })), names: [] }))
