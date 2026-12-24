@@ -1,10 +1,12 @@
 /* Get Data: the window (what to load, the query editor) and the pane. */
 .link-btn { border: 0; background: none; padding: 0 0 0 8px; color: var(--accent-strong); text-decoration: underline; font: inherit; }
+[data-under-dialogs] .modal-body > p { margin: 0; }
 .gd-cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .gd-gap { flex: 1; }
 .gd-grow { flex: 1; min-width: 0; }
 .gd-row { display: flex; align-items: center; gap: 6px; }
 .gd-row > select, .gd-row > input { flex: 1 1 0; min-width: 0; }
+.gd-row > input { padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
 .gd-row > input[readonly] { background: var(--bg); }
 .gd-row > .field { flex: 1; }
 .gd-row .btn, .gd-row .icon-btn { flex: none; }

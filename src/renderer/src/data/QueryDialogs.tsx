@@ -99,7 +99,7 @@ export function QueryPropertiesDialog({ id }: { id: string }): React.JSX.Element
       <Field label="Name:"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Description:"><textarea className="dlg-textarea" rows={2} value={about} onChange={(e) => setAbout(e.target.value)} /></Field>
       <Check label="Refresh when the workbook opens" checked={open} disabled={!!q.excel?.why} onChange={setOpen} />
-      <div className="gd-row"><Check label="Refresh every" checked={on} disabled={!!q.excel?.why} onChange={setOn} /><input aria-label="Minutes" style={{ width: 64 }} value={every} disabled={!on} onChange={(e) => setEvery(e.target.value)} /> minutes</div>
+      <div className="gd-row"><Check label="Refresh every" checked={on} disabled={!!q.excel?.why} onChange={setOn} /><input aria-label="Minutes" style={{ width: 64, flex: 'none' }} value={every} disabled={!on} onChange={(e) => setEvery(e.target.value)} /> minutes</div>
       <p className="muted small">A workbook refreshes by itself only on computers where someone allowed its sources with Enable Content.</p>
       {q.last && <p className="muted small">Last refreshed {new Date(q.last.at).toLocaleString('en-US')}: {q.last.rows.toLocaleString('en-US')} rows.</p>}
       {why && <p className="muted small">Excel cannot refresh this query: {why} Its table is a normal table there.</p>}
