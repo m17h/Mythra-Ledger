@@ -41,7 +41,7 @@ describe('rows hidden to the end of the sheet', () => {
     cmd.mergeCells(wb, s.id, R('C1:D2'))
     cmd.setHidden(wb, s.id, 'row', 20, LAST, true)
     wb.setSheetProp(s.id, 'conditionalFormats', [{ id: 'cf', ranges: [R('A1:A9')], rules: [{ type: 'blanks', style: { font: { bold: true } } }], priority: 1 }])
-    wb.setSheetProp(s.id, 'dataValidations', [{ id: 'dv', ranges: [R('B1:B9')], type: 'whole', operator: 'greaterThan', formula1: '3' }] as never)
+    wb.setSheetProp(s.id, 'dataValidations', [{ id: 'dv', ranges: [R('B1:B9')], type: 'whole', operator: 'greaterThan', formulas: ['3'] }])
     wb.setSheetProp(s.id, 'charts', [{ id: 'k', type: 'column', series: [{ values: 'Sheet1!$A$1:$A$9' }], anchor: { from: R('E2').start, to: R('J9').start } }])
     cmd.createTable(wb, s.id, R('F12:G14'))
     const bytes = await exportXlsx(wb)
