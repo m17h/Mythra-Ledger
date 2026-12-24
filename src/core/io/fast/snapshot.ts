@@ -47,7 +47,7 @@ export function workbookSnapshot(wb: Workbook): Json {
         return [`${a.row},${a.col}`, { value: c.value, formula: c.formula, arrayRange: c.arrayRange, spillParent: c.spillParent, style: style(c.styleId) }]
       })),
       rowHeights: [...s.rowHeights].sort((a, b) => a[0] - b[0]), colWidths: [...s.colWidths].sort((a, b) => a[0] - b[0]),
-      hiddenRows: [...s.hiddenRows].sort((a, b) => a - b), hiddenCols: [...s.hiddenCols].sort((a, b) => a - b),
+      hiddenRows: [...s.hiddenRows].sort((a, b) => a - b), hiddenCols: [...s.hiddenCols].sort((a, b) => a - b), bestFit: [...s.bestFit].sort((a, b) => a - b),
       rowStyles: [...s.rowStyles].map(([i, id]) => [i, style(id)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
       colStyles: [...s.colStyles].map(([i, id]) => [i, style(id)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
       comments: [...s.comments].sort((a, b) => a[0] - b[0]).map(([k, c]) => [k, c]),

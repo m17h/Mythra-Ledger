@@ -32,6 +32,7 @@ import { boundingRange, cellIsEmpty, clipToUsed, isWholeCols, isWholeRows } from
 import { fontPatch } from '../toolbar/fonts'
 import { adjustDecimals, COMMA_STYLE } from '../format/numfmt'
 import { autofitColumns, autofitRows } from '../grid/autofit'
+import { fitNumbers } from '../grid/fitNumbers'
 import { formatted } from '../grid/render'
 import { hostFor } from '../host/session'
 import { ViewSheet } from '../host/viewWorkbook'
@@ -65,6 +66,7 @@ export function formatSelection(patch: CellStyle, label = 'Format cells'): void 
   wb.transact(label, () => {
     for (const r of sel.ranges) cmd.formatRange(wb, sheetId, r, patch)
   })
+  if (patch.numberFormat !== undefined) fitNumbers(sheetId, sel.ranges)
 }
 
 /** The font to toggle from: of the characters selected in an edit, else of the active cell. */
@@ -212,6 +214,7 @@ export function autoSum(fn = 'SUM'): void {
       }
     }
   })
+  fitNumbers(sheetId, sel.ranges.map((r) => ({ start: { row: r.end.row, col: r.start.col }, end: { row: Math.min(MAX_ROWS - 1, r.end.row + 1), col: r.end.col } })))
 }
 
 function insertDateTime(kind: 'date' | 'time'): void {

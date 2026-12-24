@@ -25,7 +25,9 @@ import { runsOf } from '@core/model/richText'
 import { resolveChartData } from '@core/charts/data'
 import { liveData } from '@core/shapes/live'
 import { chartFromRange, recommendType, type SeriesLayout } from '@core/charts/fromRange'
-import { measureColumnWidthsWith, offscreenMeasure } from '../grid/measure'
+import { measureColumnWidthsWith, offscreenMeasure, textWidth } from '../grid/measure'
+import { fitNumberColumns } from '@core/commands/fitColumns'
+import { digitPixels } from '@core/io/colWidths'
 import type { ChartDef, ChartType } from '@core/model/types'
 import { tableAt, tableAutoFilter } from '@core/model/tables'
 import { advancedAgain, AUDIT_OPS, AUDIT_QUERIES } from './auditOps'
@@ -430,6 +432,11 @@ export const DOC_OPS: Record<string, DocOp> = {
       if (down) fillDownImpl(wb, sheetId, range)
       else fillRightImpl(wb, sheetId, range)
     }))
+  } },
+  fitNumbers: { run: ({ wb }, arg) => {
+    const a = arg as { sheetId: string; ranges: RangeAddress[] }, ctx = offscreenMeasure()
+    // Without a canvas (tests): every character as wide as a digit of the font.
+    fitNumberColumns(wb, a.sheetId, a.ranges, (text, st) => (ctx ? textWidth(ctx, wb, st, text) : text.length * digitPixels({ name: st.font?.name ?? wb.props.defaultFont.name, size: st.font?.size ?? wb.props.defaultFont.size }) + 5))
   } },
   pasteClip: { run: (c, arg) => pasteClipOp(c, arg as PasteClipArg) },
   copyRange: { run: ({ wb, sheetId }, arg) => {

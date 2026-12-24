@@ -600,7 +600,7 @@ function inheritInsertedFormat(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', 
   else for (const [a, cell] of sheet.cellsInRange({ start: { row: src, col: 0 }, end: { row: src, col: MAX_COLS - 1 } })) consider(a.col, cell)
   for (let i = at; i < at + count; i++) {
     if (lineStyle !== undefined) axis === 'row' ? wb.setRowStyle(sheet.id, i, lineStyle) : wb.setColStyle(sheet.id, i, lineStyle)
-    if (size !== undefined) axis === 'row' ? wb.setRowHeight(sheet.id, i, size) : wb.setColWidth(sheet.id, i, size)
+    if (size !== undefined) axis === 'row' ? wb.setRowHeight(sheet.id, i, size) : wb.setColWidth(sheet.id, i, size, sheet.bestFit.has(src))
     for (const [other, styleId] of styled) {
       const row = axis === 'row' ? i : other
       const col = axis === 'row' ? other : i
@@ -897,7 +897,7 @@ export function moveLines(wb: Workbook, sheetId: string, axis: 'row' | 'col', fr
         wb.setRowHeight(sheetId, to + i, size)
         wb.setRowHidden(sheetId, to + i, isHidden)
       } else {
-        wb.setColWidth(sheetId, to + i, size)
+        wb.setColWidth(sheetId, to + i, size, sheet.bestFit.has(src + i))
         wb.setColHidden(sheetId, to + i, isHidden)
       }
     }
@@ -1067,6 +1067,7 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
   for (const [k, v] of src.colWidths) copy.colWidths.set(k, v)
   for (const v of src.hiddenRows) copy.hiddenRows.add(v)
   for (const v of src.hiddenCols) copy.hiddenCols.add(v)
+  for (const v of src.bestFit) copy.bestFit.add(v)
   for (const [k, v] of src.rowStyles) copy.rowStyles.set(k, v)
   for (const [k, v] of src.colStyles) copy.colStyles.set(k, v)
   const copied = commentCopier(wb)

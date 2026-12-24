@@ -80,7 +80,6 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Regional formats: no Indian digit grouping, AM/PM is always English, formats 15 to 17 keep their order, counts in
   messages and labels of number groups in PivotTables are in the US form. macOS: only language and region are read,
   not separators the user changed.
-- A date or number typed into a column too narrow for it shows #### (Excel widens the column).
 - Pivots: "merge and center labels" and custom styles are not shown.
 - Quick Analysis has no preview on hover.
 - `.xls` and `.xlsb`: formulas to other workbooks become values when such a file is opened, and when an `.ods` is saved.

@@ -976,8 +976,10 @@ export class Workbook {
     this.setMapEntry(sheetId, (s) => s.rowHeights, row, height, 'layout', (sheet) => ({ kind: 'rowSize', sheet }))
   }
 
-  setColWidth(sheetId: string, col: number, width: number | undefined): void {
+  /** `fitted`: made wide enough for a number, not a width of the user's (see Sheet.bestFit). */
+  setColWidth(sheetId: string, col: number, width: number | undefined, fitted = false): void {
     checkLine('col', col)
+    this.setSetEntry(sheetId, (s) => s.bestFit, col, fitted && width !== undefined, 'colSize')
     this.setMapEntry(sheetId, (s) => s.colWidths, col, width, 'layout', (sheet) => ({ kind: 'colSize', sheet }))
   }
 

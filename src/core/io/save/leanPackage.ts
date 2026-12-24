@@ -113,7 +113,7 @@ function sheetHead(sheet: Sheet, index: number, digit: number, xf: (id: number) 
     const w = sheet.colWidths.get(c)
     const style = sheet.colStyles.get(c)
     const lvl = outline.levels.get(c)
-    return `<col min="${c + 1}" max="${c + 1}"${w !== undefined ? ` width="${pixelsToChars(w, digit)}" customWidth="1"` : ` width="${pixelsToChars(p.defaultColWidth, digit)}"`}${style ? ` style="${xf(style)}"` : ''}${sheet.hiddenCols.has(c) ? ' hidden="1"' : ''}${lvl ? ` outlineLevel="${lvl}"` : ''}${outline.marked.has(c) ? ' collapsed="1"' : ''}/>`
+    return `<col min="${c + 1}" max="${c + 1}"${w !== undefined ? ` width="${pixelsToChars(w, digit)}"${sheet.bestFit.has(c) ? ' bestFit="1"' : ''} customWidth="1"` : ` width="${pixelsToChars(p.defaultColWidth, digit)}"`}${style ? ` style="${xf(style)}"` : ''}${sheet.hiddenCols.has(c) ? ' hidden="1"' : ''}${lvl ? ` outlineLevel="${lvl}"` : ''}${outline.marked.has(c) ? ' collapsed="1"' : ''}/>`
   }).join('')
   const fit = p.print && (p.print.fitToWidth !== undefined || p.print.fitToHeight !== undefined)
   const pr = (p.tabColor ? `<tabColor ${colorAttrs(p.tabColor)}/>` : '') + outlinePrXml(p) + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')

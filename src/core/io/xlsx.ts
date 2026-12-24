@@ -634,11 +634,13 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       // Columns with formatting the library does not know get theirs below.
       const special = ctx.nativeStyles?.ids.size ? elements(rawXml, 'col').filter(c => ctx.nativeStyles!.ids.has(Number(c.attrs.style))) : []
       const isSpecial = (i: number) => special.some(c => i >= Number(c.attrs.min) - 1 && i < Number(c.attrs.max))
+      // Widths Excel fitted to a number, not set by hand.
+      const fitted = elements(rawXml, 'col').filter(c => /^(1|true)$/.test(c.attrs.bestFit ?? '') || !/^(1|true)$/.test(c.attrs.customWidth ?? ''))
       for (const c of ws.columns ?? []) {
         const i = c.number - 1
         // Columns listed for their formatting only repeat the default width; hidden ones may say 0.
         const px = c.width === undefined ? p.defaultColWidth : toPixels(c.width)
-        if (px !== p.defaultColWidth && !(c.width === 0 && c.hidden)) wb.setColWidth(sheet.id, i, px)
+        if (px !== p.defaultColWidth && !(c.width === 0 && c.hidden)) wb.setColWidth(sheet.id, i, px, fitted.some(f => i >= Number(f.attrs.min) - 1 && i < Number(f.attrs.max)))
         if (c.hidden) wb.setColHidden(sheet.id, i, true)
         const sid = special.length && isSpecial(i) ? 0 : wb.styles.intern(fromExcelStyle(c.style, base)); if (sid) wb.setColStyle(sheet.id, i, sid)
         addGroup(p.colGroups, i, c.outlineLevel)
@@ -1091,6 +1093,11 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       xml = xml.replace(/<autoFilter\b[^>]*(?:\/>|>[\s\S]*?<\/autoFilter>)/, () => filter)
     }
     xml = fixCollapsed(xml, sheet, pixelsToChars(sheet.props.defaultColWidth, digit))
+    if (sheet.bestFit.size) xml = xml.replace(/<col\b[^>]*\/>/g, col => {
+      const a = attributes(col), out: string[] = []
+      for (let i = Number(a.min); i <= Number(a.max); i++) out.push(col.replace(/\bmin="\d+"/, `min="${i}"`).replace(/\bmax="\d+"/, `max="${i}"`).replace('<col', sheet.bestFit.has(i - 1) ? '<col bestFit="1"' : '<col'))
+      return Array.from({ length: Number(a.max) - Number(a.min) + 1 }, (_, i) => sheet.bestFit.has(Number(a.min) - 1 + i)).some(Boolean) ? out.join('') : col
+    })
     let cfIndex = 0
     xml = xml.replace(/<conditionalFormatting\b[^>]*>[\s\S]*?<\/conditionalFormatting>/g, block => {
       const cf = sheet.props.conditionalFormats[cfIndex++]
