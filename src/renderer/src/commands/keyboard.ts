@@ -96,7 +96,9 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'F11', command: 'insert.chartSheet' },
   { key: 'F1', alt: true, command: 'insert.recommendedChart' },
   { key: 'F10', alt: true, command: 'object.selectionPane' },
-  { key: 'F2', shift: true, command: 'insert.comment' },
+  { key: 'F2', shift: true, command: 'notes.edit' },
+  { key: 'm', mod: true, shift: true, command: 'comments.new' },
+  { key: 'F2', mod: true, shift: true, command: 'comments.new' },
   { key: 'PageDown', mod: true, command: 'sheet.next' },
   { key: 'PageUp', mod: true, command: 'sheet.prev' },
   { key: 'F1', mod: true, command: 'view.toggleRibbon' }

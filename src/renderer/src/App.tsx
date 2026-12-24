@@ -19,6 +19,8 @@ import { PivotMenu } from './analysis/PivotMenu'
 import { Dialogs } from './dialogs/Dialogs'
 import { useUi } from './state/ui'
 import { registerActions } from './commands/actions'
+import { registerCommentActions } from './comments/actions'
+import { CommentsPane } from './comments/CommentsPane'
 import { registerObjectActions } from './objects/objectActions'
 import { installObjectSelectionTracking } from './objects/state'
 import { registerFeatureActions } from './commands/featureActions'
@@ -46,6 +48,7 @@ const ClaudePanel = lazy(() => import('./claude/ClaudePanel').then(m => ({ defau
 
 registerActions()
 registerObjectActions()
+registerCommentActions()
 installObjectSelectionTracking()
 registerFeatureActions()
 registerAnalysisActions()
@@ -216,6 +219,7 @@ export function App(): React.JSX.Element {
         </div>
         <ChartFormatPane />
         <ObjectPane />
+        <CommentsPane />
         <PivotFieldsPane />
         {claudeMounted && <ClaudeDock open={showClaude} />}
       </div>

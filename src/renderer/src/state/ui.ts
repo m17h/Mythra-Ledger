@@ -59,7 +59,6 @@ export type DialogState =
   | { type: 'pasteSpecial' }
   | { type: 'insertFunction'; initial?: string }
   | { type: 'hyperlink' }
-  | { type: 'comment' }
   | { type: 'objectLink' }
   | { type: 'control'; sheetId: string; id: string }
   | { type: 'renameSheet'; sheetId: string }

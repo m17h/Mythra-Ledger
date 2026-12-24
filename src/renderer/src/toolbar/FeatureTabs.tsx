@@ -3,10 +3,11 @@
  */
 import { useShallow } from 'zustand/react/shallow'
 import { selectedSheet } from '../state/selectors'
-import { FileText, Grid2x2Plus, Lock, MessageSquarePlus, MessageSquareX, PanelTop, Printer, Ruler, ScanLine, SeparatorHorizontal, SpellCheck2, StickyNote, Table2, Unlock, Maximize } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileText, Grid2x2Plus, Lock, MessageSquare, MessageSquarePlus, MessageSquareX, MessagesSquare, PanelTop, Printer, Ruler, ScanLine, SeparatorHorizontal, SpellCheck2, StickyNote, Table2, Unlock, Maximize } from 'lucide-react'
 import { MARGIN_PRESETS, PAPERS, marginPresetOf, paperOf } from '@core/print/paper'
 import { isFitToPage } from '@core/print/pagination'
-import { cellKey } from '@core/model/address'
+import { isThread } from '@core/comments'
+import { hereNow, useComments } from '../comments/state'
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem } from '../state/ui'
 import { run } from '../commands/registry'
@@ -83,19 +84,35 @@ export function PageLayoutTab(): React.JSX.Element {
   )
 }
 
+const notesMenu = (on: 'comment' | 'note' | null): MenuItem[] => [
+  m(on === 'note' ? 'Edit Note' : 'New Note', 'notes.edit', undefined, { shortcut: 'Shift+F2' }), m('Delete Note', 'notes.delete'),
+  { separator: true }, m('Previous Note', 'notes.prev'), m('Next Note', 'notes.next'),
+  { separator: true }, m('Show/Hide Note', 'notes.toggle'), m('Show All Notes', 'notes.showAll', undefined, { checked: useComments.getState().allNotes }),
+  { separator: true }, m('Convert to Comments', 'notes.convertAll')
+]
+
 export function ReviewTab(): React.JSX.Element {
-  const { hasNote, prot } = useDoc(useShallow((s) => {
-    const sheet = selectedSheet(s), a = s.selection.active
-    return { hasNote: sheet.comments.has(cellKey(a.row, a.col)), prot: !!sheet.props.protection?.enabled }
+  const { on, done, prot } = useDoc(useShallow((s) => {
+    const { comment } = hereNow()
+    return { on: !comment ? null : isThread(comment) ? 'comment' as const : 'note' as const, done: !!comment?.done, prot: !!selectedSheet(s).props.protection?.enabled }
   }))
+  const pane = useComments((s) => s.pane)
   return (
     <>
       <RGroup label="Proofing" icon={SpellCheck2}>
         <RButton icon={SpellCheck2} label="Spelling" command="review.spelling" large />
       </RGroup>
-      <RGroup label="Notes" icon={StickyNote} compact>
-        <RButton icon={hasNote ? StickyNote : MessageSquarePlus} label={hasNote ? 'Edit Note' : 'New Note'} command="review.newComment" large />
-        <RButton icon={MessageSquareX} label="Delete Note" command="review.deleteComment" large />
+      <RGroup label="Comments" icon={MessageSquare}>
+        <RButton icon={MessageSquarePlus} label={on === 'comment' && !done ? 'Reply' : 'New Comment'} command="comments.new" large />
+        <RButton icon={MessageSquareX} label="Delete" command="comments.delete" large />
+        <RStack>
+          <RButton icon={ChevronUp} label="Previous Comment" command="comments.prev" showLabel />
+          <RButton icon={ChevronDown} label="Next Comment" command="comments.next" showLabel />
+        </RStack>
+        <RButton icon={MessagesSquare} label="Show Comments" command="comments.pane" active={pane} large />
+      </RGroup>
+      <RGroup label="Notes" icon={StickyNote}>
+        <RDropdown icon={StickyNote} label="Notes" large items={() => notesMenu(on)} />
       </RGroup>
       <RGroup label="Protect" icon={Lock}>
         <RButton icon={prot ? Unlock : Lock} label={prot ? 'Unprotect Sheet' : 'Protect Sheet'} command="review.protectSheet" active={prot} large />

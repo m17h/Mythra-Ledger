@@ -46,6 +46,7 @@ import { structuredRefs, withStructured } from '../tables/structuredEdit'
 import { growTables } from '../tables/growTables'
 import { ChartSheetView } from '../charts/ChartSheetView'
 import { ObjectLayer } from '../objects/ObjectLayer'
+import { CommentLayer, hoverCard, leaveCard } from '../comments/CommentLayer'
 import { Exit } from '../motion/Exit'
 import { Scrollbar } from './Scrollbar'
 import { copySelection, pasteClipboard } from '../clipboard/clipboard'
@@ -88,6 +89,7 @@ function readTheme(el: HTMLElement): Theme {
     accent: v('--accent', LIGHT_THEME.accent),
     frozenLine: v('--frozen-line', LIGHT_THEME.frozenLine),
     comment: v('--comment-mark', LIGHT_THEME.comment),
+    thread: v('--thread-mark', LIGHT_THEME.thread),
     claude: v('--claude', LIGHT_THEME.claude)
   }
 }
@@ -869,7 +871,7 @@ export function Grid(): React.JSX.Element {
   // hover tooltips (comments, links)
   const hoverRef = useRef<Hit | null>(null)
   const hoverTimer = useRef<number | null>(null)
-  const [hoverTip, setHoverTip] = useState<{ x: number; y: number; kind: 'comment' | 'link'; text: string; author?: string } | null>(null)
+  const [hoverTip, setHoverTip] = useState<{ x: number; y: number; text: string } | null>(null)
   const cancelDrag = () => {
     pointerSerial.current++
     stopAutoScroll()
@@ -898,24 +900,21 @@ export function Grid(): React.JSX.Element {
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current)
     if (hit.zone !== 'cell') {
       setHoverTip(null)
+      leaveCard()
       return
     }
-    const key = hit.row * MAX_COLS + hit.col
+    const m = sheet.mergeAt(hit.row, hit.col), at = m?.start ?? hit
+    const key = at.row * MAX_COLS + at.col
     const comment = sheet.comments.get(key)
     const link = sheet.hyperlinks.get(key)
+    if (!comment) leaveCard()
     if (!comment && !link) {
       setHoverTip(null)
       return
     }
     hoverTimer.current = window.setTimeout(() => {
-      const vp = vpRef.current
-      const host = hostRef.current
-      if (!vp || !host) return
-      const b = host.getBoundingClientRect()
-      const m = sheet.mergeAt(hit.row, hit.col)
-      const rc = m ? mergeRect(vp, m) : cellRect(vp, hit.row, hit.col)
-      if (comment) setHoverTip({ x: b.left + rc.x + rc.w + 6, y: b.top + rc.y, kind: 'comment', text: comment.text, author: comment.author })
-      else if (link) setHoverTip({ x: clientX + 12, y: clientY + 16, kind: 'link', text: `${link.tooltip ? link.tooltip + '\n' : ''}${link.target}\n${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+click to follow link` })
+      if (comment) hoverCard({ sheetId: sheet.id, row: at.row, col: at.col })
+      else if (link) setHoverTip({ x: clientX + 12, y: clientY + 16, text: `${link.tooltip ? link.tooltip + '\n' : ''}${link.target}\n${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+click to follow link` })
     }, 350)
   }
 
@@ -998,6 +997,7 @@ export function Grid(): React.JSX.Element {
           onPointerLeave={() => {
             if (hoverTimer.current) window.clearTimeout(hoverTimer.current)
             setHoverTip(null)
+            leaveCard()
           }}
           onDoubleClick={onDoubleClick}
           onContextMenu={onContextMenu}
@@ -1022,14 +1022,14 @@ export function Grid(): React.JSX.Element {
         <span id="grid-active-description" className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
         {editing && editing.sheetId === sheet.id && <CellEditor />}
         <ObjectLayer />
+        <CommentLayer />
         <GridOverlays />
         <AuditLayer />
         <QuickAnalysisButton />
         <TotalsButton />
         <ResizeTip setter={resizeTip} />
         <Exit>{hoverTip && (
-          <div className={`hover-tip hover-tip-${hoverTip.kind}`} style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }} data-motion="fade" data-state="open">
-            {hoverTip.author && <div className="hover-tip-author">{hoverTip.author}:</div>}
+          <div className="hover-tip" style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }} data-motion="fade" data-state="open">
             {hoverTip.text}
           </div>
         )}</Exit>

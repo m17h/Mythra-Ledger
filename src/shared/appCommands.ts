@@ -23,7 +23,8 @@ export const APP_COMMANDS = [
   'data.showDetail', 'data.hideDetail', 'data.subtotal',
   'edit.goToSpecial', 'data.advancedFilter', 'formulas.defineName', 'formulas.createNames', 'formulas.tracePrecedents', 'formulas.traceDependents',
   'formulas.removeArrows', 'formulas.errorChecking', 'formulas.evaluate', 'formulas.watchWindow',
-  'data.scenarios', 'data.goalSeek', 'data.dataTable', 'data.forecastSheet', 'data.consolidate', 'data.analysis', 'data.solver', 'data.quickAnalysis'
+  'data.scenarios', 'data.goalSeek', 'data.dataTable', 'data.forecastSheet', 'data.consolidate', 'data.analysis', 'data.solver', 'data.quickAnalysis',
+  'review.newNote'
 ] as const
 
 export type AppCommand = (typeof APP_COMMANDS)[number]

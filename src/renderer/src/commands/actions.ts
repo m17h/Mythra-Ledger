@@ -14,7 +14,7 @@ import type { WorkbookTheme } from '@core/model/theme'
 import type { ColorSet, FontPair } from '@core/model/themes'
 import type { Sheet } from '@core/model/sheet'
 import { dateToSerial, timeToSerial } from '@core/model/dates'
-import { register } from './registry'
+import { register, run } from './registry'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
 import { beginEdit, commitEdit } from '../editing/session'
@@ -575,14 +575,10 @@ export function registerActions(): void {
       const on = !sheet.props.protection?.enabled
       cmd.setSheetProps(wb, sheetId, { protection: on ? { enabled: true, allowFormatCells: false } : undefined }, { label: on ? 'Protect sheet' : 'Unprotect sheet' })
     }),
-    D('insert.comment', 'Comment', () => useUi.getState().openDialog({ type: 'comment' }), 'Shift+F2'),
+    D('insert.comment', 'Comment', () => { run('comments.new') }, 'Mod+Shift+M', notEditing),
     D('insert.hyperlink', 'Link', () => useUi.getState().openDialog({ type: 'hyperlink' }), 'Mod+K'),
     D('insert.function', 'Insert Function…', () => useUi.getState().openDialog({ type: 'insertFunction' }), 'Shift+F3'),
     D('edit.openLink', 'Open Hyperlink', () => openHyperlink()),
-    D('edit.deleteComment', 'Delete Comment', () => {
-      const { wb, sheetId, sel } = ctx()
-      wb.setComment(sheetId, sel.active.row, sel.active.col, undefined)
-    }),
 
     // ----- format -----
     D('format.cells', 'Format Cells…', (tab) => {

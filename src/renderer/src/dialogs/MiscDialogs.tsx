@@ -205,27 +205,6 @@ export function ObjectLinkDialog(): React.JSX.Element | null {
   )
 }
 
-export function CommentDialog(): React.JSX.Element {
-  const { sheet, wb, sheetId, sel } = ctx()
-  const a = sel.active
-  const existing = sheet.comments.get(a.row * MAX_COLS + a.col)
-  const [text, setText] = useState(existing?.text ?? '')
-  const [author, setAuthor] = useState(existing?.author ?? (localStorage.getItem('cellar.author') || ''))
-  return (
-    <Modal
-      title={existing ? 'Edit Comment' : 'New Comment'}
-      footer={existing && <button className="btn danger" onClick={() => { wb.setComment(sheetId, a.row, a.col, undefined); closeDialog() }}>Delete</button>}
-      onOk={() => {
-        if (author) localStorage.setItem('cellar.author', author)
-        wb.transact(existing ? 'Edit comment' : 'New comment', () => wb.setComment(sheetId, a.row, a.col, text.trim() ? { ...(existing ?? {}), text, author: author || undefined } : undefined))
-      }}
-    >
-      <Field label="Author:"><input value={author} onChange={(e) => setAuthor(e.target.value)} /></Field>
-      <textarea autoFocus className="dlg-textarea" rows={6} value={text} onChange={(e) => setText(e.target.value)} />
-    </Modal>
-  )
-}
-
 export function UnhideSheetDialog(): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   const hidden = wb.sheets.filter((s) => s.props.hidden)

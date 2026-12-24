@@ -16,7 +16,6 @@ const ValidationDialog = lazy(() => import('./ValidationDialog').then(m => ({ de
 const PageSetupDialog = lazy(() => import('./PageSetupDialog').then(m => ({ default: m.PageSetupDialog })))
 const SpellingDialog = lazy(() => import('./SpellingDialog').then(m => ({ default: m.SpellingDialog })))
 const ObjectLinkDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.ObjectLinkDialog })))
-const CommentDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.CommentDialog })))
 const HyperlinkDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.HyperlinkDialog })))
 const InsertCellsDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.InsertCellsDialog })))
 const MessageDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.MessageDialog })))
@@ -83,7 +82,6 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'pasteSpecial': return <PasteSpecialDialog />
     case 'insertFunction': return <InsertFunctionDialog initial={d.initial} />
     case 'hyperlink': return <HyperlinkDialog />
-    case 'comment': return <CommentDialog />
     case 'objectLink': return <ObjectLinkDialog />
     case 'control': return <ControlDialog sheetId={d.sheetId} id={d.id} />
     case 'unhideSheet': return <UnhideSheetDialog />
