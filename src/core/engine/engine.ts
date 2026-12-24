@@ -37,7 +37,7 @@ import { isTableFormula } from '../model/dataTable'
 import { RangeGroup as RangeGroup_, RangeIndex, type TarjanFields } from './depindex'
 import { Ctx, evalNode, finalizeResult, resolveStructured, type EngineHost, type TableHit } from './evaluator'
 import { isExternalFormula } from './fileformat'
-import { FormulaSyntaxError, parseFormula, tryParse, type Node } from './parser'
+import { FormulaSyntaxError, parseFormula, tryParse, walk, type Node } from './parser'
 import { isBookLink, sameName } from '../links/model'
 import { linkRefs, nameFormula, readLinks } from '../links/text'
 import { shadowSheet } from '../links/cache'
@@ -756,6 +756,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   private errRefNodes = new Set<FNode>()
   private tableUsers = new Set<FNode>()
   private nameUsers = new Set<FNode>()
+  /** Some name has a reference without a sheet: it means the sheet of the formula using the name. */
+  private ownSheetNames = false
   private arrayNodes = new Set<FNode>()
 
   constructor(wb: Workbook, options: EngineOptions = {}) {
@@ -1599,6 +1601,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     if (cs.names) {
       this.buildNames()
       for (const n of [...this.nameUsers]) seeds.add(this.recollect(n, rects))
+    } else if (this.ownSheetNames) {
+      // a name without a sheet ($F$5) stays where it is on the sheet of the formula: other cells are there now
+      for (const n of [...this.nameUsers]) if (n.ss === ss) seeds.add(this.recollect(n, rects))
     }
     // other edits in the same step: their keys may be in pre- or post-step coordinates
     const d = band.count
@@ -3017,6 +3022,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     this.stepSeeds.clear()
     this.stepStarts = []
     this.stepFallback = false
+    // (what a step queued before it fell back to this rebuild: those nodes are gone)
+    this.lateSeeds = []
+    this.lateRects = []
     this.volatile.clear()
     this.onlineNodes.clear()
     this.textRefNodes.clear()
@@ -4432,6 +4440,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   private buildNames(): void {
     this.nameMap.clear()
+    this.ownSheetNames = false
     for (const def of this.workbook.names) {
       let ast: Node | null = null
       try {
@@ -4440,6 +4449,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       } catch {
         ast = null
       }
+      if (ast) walk(ast, (x) => { if (x.type === 'ref' && x.ref.kind !== 'error' && x.ref.sheet === undefined) this.ownSheetNames = true })
       this.nameMap.set(`${def.scopeSheetId ?? ''}|${def.name.toUpperCase()}`, { def, ast, external: this.unreadLinks(def.formula) })
     }
     this.workbook.links.forEach((l, i) => {

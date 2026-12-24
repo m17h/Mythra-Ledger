@@ -95,3 +95,39 @@ describe('readers of spilled cells', () => {
     b.expectValues({ B11: null, H3: 2 })
   })
 })
+
+describe('lines deleted before two spills that meet, with a circular formula on the sheet (209231)', () => {
+  it('the one that is blocked leaves no cells behind', () => {
+    const b = book({ C1: '=A1+C1', H13: '=TRANSPOSE(D5:E7)', E14: '=TRANSPOSE($C:$C)', C13: '3' })
+    cmd.deleteRows(b.wb, b.id, 6, 3)
+    b.expectValues({ E11: '#SPILL!', F11: null, G11: null, H11: 0, I11: 0, J11: null, N11: null })
+  })
+})
+
+describe('a name without a sheet, $F$5 (200576)', () => {
+  it('reads what is there after lines are inserted or deleted on another sheet that uses it', () => {
+    const wb = new Workbook()
+    createEngine(wb)
+    const id = cmd.addSheet(wb, 'Other').id, sheet = wb.getSheet(id)!
+    const set = (a: string, v: string) => cmd.setCellInput(wb, id, R(a).start.row, R(a).start.col, v)
+    const expectValues = (at: string, want: unknown[]) => {
+      const now = () => want.map((_, i) => sheet.getValue(R(at).start.row + i, 0))
+      expect(now()).toEqual(want)
+      wb.engine!.rebuild!()
+      expect(now()).toEqual(want)
+    }
+    for (const [a, v] of Object.entries({ C5: '7', F5: '1', F8: '4' })) set(a, v)
+    cmd.defineName(wb, { name: 'One', formula: '$F$5' })
+    cmd.defineName(wb, { name: 'Two', formula: 'One*2' })
+    for (const [a, f] of [['A11', '=One+1'], ['A12', '=Two'], ['A13', '=SUM(One,1)']] as const) set(a, f)
+    expectValues('A11', [2, 2, 2])
+    cmd.insertCols(wb, id, 1, 3)
+    expectValues('A11', [8, 14, 8])
+    wb.undo()
+    expectValues('A11', [2, 2, 2])
+    cmd.deleteRows(wb, id, 0, 3)
+    expectValues('A8', [5, 8, 5])
+    wb.undo()
+    expectValues('A11', [2, 2, 2])
+  })
+})
