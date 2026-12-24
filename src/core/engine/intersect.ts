@@ -110,6 +110,13 @@ export interface LegacyEnv {
   name(upper: string, sheet?: string): Info | undefined
   /** Results by the shape of the formula; belongs to one state of the names. */
   cache?: Map<string, string | Legacy>
+  /** The last formulas that needed no change, read and written. */
+  read?: Recent[]
+  written?: Recent[]
+}
+interface Recent {
+  formula: string
+  dynamic: boolean
 }
 
 /** What the definition of a name makes of it: single cells and constants stay one value, all else can be more. */
@@ -442,10 +449,69 @@ function byShape<T extends string | Legacy>(formula: string, env: LegacyEnv, pre
   return map(hit, refs)
 }
 
+const isDigit = (c: number) => c >= 48 && c <= 57
+const isLetter = (c: number) => (c | 32) >= 97 && (c | 32) <= 122
+/** Characters that go on with a word (or make it a function or a sheet). */
+const goesOn = (c: number) => isDigit(c) || isLetter(c) || c === 95 || c === 46 || c === 40 || c === 33 || c === 92 || c === 63 || c > 127
+
+/**
+ * Whether two formulas differ in nothing but the row numbers of their cells, as formulas filled down do. (A range
+ * of one row and one of several differ.) Much quicker than working out the shape of both.
+ */
+export function sameButRows(a: string, b: string): boolean {
+  const n = a.length, m = b.length
+  let i = 0, j = 0
+  let quote = 0 // the quote we are in
+  let word = 0 // letters of what may be a cell: 1 to 3; 4: another word
+  let dollar = false // "$" after those letters
+  let a0 = -1, a1 = -1, b0 = -1, b1 = -1 // the row before a ":"
+  while (i < n && j < m) {
+    const c = a.charCodeAt(i)
+    if (quote) {
+      if (c !== b.charCodeAt(j)) return false
+      if (c === quote) quote = 0
+    } else if (isDigit(c)) {
+      const s = i, t = j
+      while (isDigit(a.charCodeAt(i))) i++
+      while (isDigit(b.charCodeAt(j))) j++
+      const cell = word > 0 && word < 4 && !goesOn(a.charCodeAt(i)) && !goesOn(b.charCodeAt(j))
+      if (!cell && a.slice(s, i) !== b.slice(t, j)) return false
+      if (cell) {
+        if (a0 >= 0 && (a.slice(a0, a1) === a.slice(s, i)) !== (b.slice(b0, b1) === b.slice(t, j))) return false
+        if (a.charCodeAt(i) === 58) { a0 = s; a1 = i; b0 = t; b1 = j } else a0 = -1
+      }
+      word = cell ? 0 : 4
+      dollar = false
+      continue
+    } else {
+      if (c !== b.charCodeAt(j)) return false
+      if (isLetter(c)) word = dollar || word > 2 ? 4 : word + 1
+      else if (c === 36) dollar = word > 0
+      else if (c === 95 || c === 46 || c === 92 || c === 63 || c > 127) word = 4
+      else {
+        word = 0
+        dollar = false
+        if (c === 34 || c === 39) quote = c
+        if (c !== 58) a0 = -1
+      }
+    }
+    i++
+    j++
+  }
+  return i === n && j === m
+}
+
+const RECENT = 24
+const known = (list: Recent[] | undefined, formula: string): Recent | undefined => list?.find((x) => sameButRows(x.formula, formula))
+function remember(list: Recent[], formula: string, dynamic: boolean): void {
+  if (list.length === RECENT) list.shift()
+  list.push({ formula, dynamic })
+}
+
 /** The text of an ordinary file formula (no leading "=", prefixes removed) as Excel shows it: with "@" where it matters. */
 export function fromLegacy(formula: string, env: LegacyEnv): string {
-  if (PLAIN.test(formula)) return formula
-  return byShape<string>(
+  if (PLAIN.test(formula) || known(env.read, formula)) return formula
+  const text = byShape<string>(
     formula,
     env,
     '<',
@@ -458,11 +524,15 @@ export function fromLegacy(formula: string, env: LegacyEnv): string {
     },
     (out, refs) => (refs.length ? fill(out, refs) : out)
   )
+  if (text === formula) remember((env.read ??= []), formula, false)
+  return text
 }
 
 /** A formula as shown and stored in the model, in the terms of files. */
 export function toLegacy(formula: string, env: LegacyEnv): Legacy {
   if (PLAIN.test(formula)) return { text: formula, dynamic: false }
+  const before = known(env.written, formula)
+  if (before) return { text: formula, dynamic: before.dynamic }
   const hit = byShape<Legacy>(
     formula,
     env,
@@ -476,7 +546,10 @@ export function toLegacy(formula: string, env: LegacyEnv): Legacy {
     },
     (r) => r
   )
-  if (hit.dynamic || !formula.includes('@')) return { text: formula, dynamic: hit.dynamic }
+  if (hit.dynamic || !formula.includes('@')) {
+    remember((env.written ??= []), formula, hit.dynamic)
+    return { text: formula, dynamic: hit.dynamic }
+  }
   const refs: string[] = []
   shapeOf(formula, refs)
   return { text: fill(hit.text, refs), dynamic: false }

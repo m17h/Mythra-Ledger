@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import fixture from './fixtures/intersect.json'
 import { fromFileFormula, toFileFormula } from './fileformat'
-import { fromLegacy, namesEnv, toLegacy } from './intersect'
+import { fromLegacy, namesEnv, sameButRows, toLegacy } from './intersect'
 
 const { names, shown } = fixture as unknown as { names: [string, string][]; shown: string[] }
 const env = namesEnv(names.map(([name, formula]) => ({ name, formula })))
@@ -56,5 +56,14 @@ describe('implicit intersection', () => {
   it('keeps references as they were typed', () => {
     expect(fromLegacy('SUM($b$2:b$9*Sheet2!C2:C9)', env)).toBe('SUM(@$b$2:b$9*@Sheet2!C2:C9)')
     expect(fromLegacy("'My Sheet'!A1:A4+LOG10(B1:B4)&\"A1:A4\"", env)).toBe("@'My Sheet'!A1:A4+LOG10(@B1:B4)&\"A1:A4\"")
+  })
+})
+
+describe('sameButRows', () => {
+  it('sees formulas filled down', () => {
+    for (const [a, b] of [['A1*2+$B$1', 'A20*2+$B$9'], ['SUM(A$1:A2)', 'SUM(A$1:A30)'], ["'x 1'!C3&\"A1\"", "'x 1'!C4&\"A1\""], ['Sales[Q 1]+A1', 'Sales[Q 1]+A9'], ['A1:A1', 'A3:A3']]) expect([a, sameButRows(a, b)]).toEqual([a, true])
+  })
+  it('sees everything else', () => {
+    for (const [a, b] of [['A1*2', 'A1*3'], ['INDEX(A1:A4,0)', 'INDEX(A1:A4,2)'], ['A1:A1', 'A1:A2'], ['A1:A3', 'A3:A3'], ['A1', 'B1'], ['A1', 'A1+1'], ['A1&"A1"', 'A1&"A2"'], ["'x 1'!C3", "'x 2'!C3"], ['Rate1*2', 'Rate2*2'], ['Q1_a', 'Q2_a'], ['LOG10(1)', 'LOG11(1)'], ['1:1', '1:2'], ['A1B2', 'A1B3'], ['1E5', '1E6'], ['Tab1!A1', 'Tab2!A1']]) expect([a, b, sameButRows(a, b), sameButRows(b, a)]).toEqual([a, b, false, false])
   })
 })

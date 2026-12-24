@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as cmd from '../commands'
+import { fillDown } from '../commands/fill'
 import { book, err } from './testutil'
 
 describe('the @ operator', () => {
@@ -39,5 +40,14 @@ describe('the @ operator', () => {
     expect(t.get('C3')).toBe(70)
     cmd.deleteRows(t.wb, t.sheetId, 0, 1)
     expect([t.get('C2'), t.get('D3')]).toEqual([70, 3])
+  })
+
+  it('goes along with filling', () => {
+    const t = book({ A1: 1, A2: 2, A3: 3, A4: 4, C1: '=SUM(@$A$1:$A$4*2)' })
+    fillDown(t.wb, t.sheetId, { start: { row: 0, col: 2 }, end: { row: 3, col: 2 } })
+    expect([t.get('C1'), t.get('C2'), t.get('C4'), t.wb.getSheet(t.sheetId)!.getCell(3, 2)!.formula]).toEqual([2, 4, 8, 'SUM(@$A$1:$A$4*2)'])
+    cmd.setCellInput(t.wb, t.sheetId, 1, 4, '=@A1:A4')
+    fillDown(t.wb, t.sheetId, { start: { row: 1, col: 4 }, end: { row: 2, col: 4 } })
+    expect([t.get('E3'), t.wb.getSheet(t.sheetId)!.getCell(2, 4)!.formula]).toEqual([3, '@A2:A5'])
   })
 })
