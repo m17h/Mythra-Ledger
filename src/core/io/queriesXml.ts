@@ -131,6 +131,12 @@ export function writable(queries: readonly QueryDef[]): Map<string, string> {
     out = next
   }
 }
+/** A query in Excel's language, or why there is none. */
+export function queryText(queries: readonly QueryDef[], q: QueryDef): { m: string; why?: string } {
+  if (q.excel) return { m: q.excel.m }
+  const why = notInExcel(queries, q)
+  return why ? { m: '', why } : { m: toM(q, { name: (id) => queries.find((x) => x.id === id)?.name }) }
+}
 /** Why Excel cannot refresh a query, for the pane; null when it can. */
 export function notInExcel(queries: readonly QueryDef[], q: QueryDef): string | null {
   if (q.excel) return null

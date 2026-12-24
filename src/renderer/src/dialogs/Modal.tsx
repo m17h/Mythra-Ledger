@@ -20,6 +20,9 @@ export function closeDialog(): void {
   setTimeout(() => {
     // Another dialog opened in the same step keeps its focus.
     if (useUi.getState().dialog) return
+    // The Get Data window stays open under messages: the keys go back to it.
+    const under = document.querySelector<HTMLElement>('[data-under-dialogs] .modal')
+    if (under) return void under.querySelector<HTMLElement>('button.primary:not(:disabled), button:not(:disabled)')?.focus()
     // Dialogs over an open edit leave it open: focusGrid returns to it.
     focusGrid()
   }, 0)

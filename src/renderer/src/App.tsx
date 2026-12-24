@@ -31,6 +31,9 @@ import { registerWhatIfActions } from './whatif/whatifActions'
 import { QuickAnalysisPanel } from './whatif/QuickAnalysis'
 import { registerDataActions } from './data/dataActions'
 import { installLinks } from './data/links'
+import { installQueries } from './data/queries'
+import { QueriesPane } from './data/QueriesPane'
+import { GetDataWindow } from './data/GetDataWindow'
 import { installAuditTracking } from './audit/state'
 import { WatchWindow } from './audit/WatchWindow'
 import { ChartFormatPane } from './charts/FormatPane'
@@ -65,6 +68,7 @@ installPasswordHash()
 showRefusals()
 installAuditTracking()
 installLinks()
+installQueries()
 installFlashTracking()
 answerStyleRequests()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))
@@ -229,6 +233,7 @@ export function App(): React.JSX.Element {
         <ChartFormatPane />
         <ObjectPane />
         <CommentsPane />
+        <QueriesPane />
         <PivotFieldsPane />
         {claudeMounted && <ClaudeDock open={showClaude} />}
       </div>
@@ -237,6 +242,7 @@ export function App(): React.JSX.Element {
       <FilterMenu />
       <PivotMenu />
       <QuickAnalysisPanel />
+      <GetDataWindow />
       <Dialogs />
       <Backstage />
     </div>

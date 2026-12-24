@@ -75,7 +75,7 @@ export type StepBody =
   | { op: 'text'; columns: string[]; how: TextChange; text?: string }
   | { op: 'number'; columns: string[]; how: NumberChange; by?: number }
   | { op: 'date'; columns: string[]; how: DateChange; locale?: string }
-  | { op: 'extract'; columns: string[]; how: Extract; count?: number; start?: number; before?: string; after?: string }
+  | { op: 'extract'; columns: string[]; how: Extract; count?: number; start?: number; /** The delimiter (the first one for `between`). */ before?: string; /** The second delimiter of `between`. */ after?: string }
   | { op: 'split'; column: string; by: 'delimiter' | 'positions' | 'length'; delimiter?: string; at?: 'each' | 'first' | 'last'; positions?: number[]; length?: number; /** New rows instead of columns. */ rows?: boolean; /** Names of the new columns (their number stays the same at every refresh). */ into?: string[] }
   | { op: 'merge'; columns: string[]; separator: string; name: string }
   | { op: 'fill'; columns: string[]; up?: boolean }

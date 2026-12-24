@@ -13,7 +13,9 @@ export function fits(name: string, pattern: string | undefined): boolean {
   return pattern.split(';').some((p) => new RegExp(`^${p.trim().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i').test(name))
 }
 
-const KEPT = 60
+/** Results kept for the preview: this many, and no more cells than this in all of them (beyond the newest). */
+const KEPT = 60, KEPT_CELLS = 20_000_000
+const cells = (t: QueryTable): number => t.rows.length * t.columns.length
 
 export class QueryRunner {
   /** Results of earlier steps, by what led to them, so that a change of the last step does not start over. */
@@ -53,7 +55,9 @@ export class QueryRunner {
         table = known ?? applyStep(table, s, { locale: localeOf(q), query: (x) => others.get(x)! })
         this.memo.delete(key)
         this.memo.set(key, table)
-        if (this.memo.size > KEPT) this.memo.delete(this.memo.keys().next().value!)
+        let total = 0
+        for (const x of this.memo.values()) total += cells(x)
+        for (const [k, x] of this.memo) { if (this.memo.size <= KEPT && (total <= KEPT_CELLS || k === key)) break; total -= cells(x); this.memo.delete(k) }
       }
       return { key, table }
     } catch (e) {

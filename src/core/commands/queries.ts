@@ -8,6 +8,7 @@ import type { Sheet } from '../model/sheet'
 import { findTable, firstDataRow, lastDataRow, tableAutoFilter, type TableHit } from '../model/tables'
 import type { CellValue } from '../model/types'
 import { newId, type Workbook } from '../model/workbook'
+import { ownTable } from '../query/sources'
 import { FORMATS, isError } from '../query/values'
 import { renameIn } from '../query/m'
 import type { QueryDef, QueryTable } from '../query/types'
@@ -95,8 +96,17 @@ export function setQueryRefresh(wb: Workbook, id: string, when: { refreshOnOpen?
   wb.transact(opts?.label ?? 'Query properties', () => put(wb, list(wb).map((x) => (x === q ? { ...rest, ...(when.refreshOnOpen ? { refreshOnOpen: true } : {}), ...(every ? { every } : {}) } : x))), by(opts))
 }
 
+/** Name, description and refreshing, in one step. */
+export function setQueryProperties(wb: Workbook, id: string, p: { name: string; description?: string; refreshOnOpen?: boolean; every?: number }, opts?: CmdOpts): void {
+  const { description: _d, ...q } = findQuery(wb, id), text = p.description?.trim()
+  wb.transact(opts?.label ?? 'Query properties', () => { saveQuery(wb, { ...q, name: p.name, ...(text ? { description: text } : {}) }, opts); setQueryRefresh(wb, id, p, opts) }, by(opts))
+}
+
 export interface LoadTarget { /** Absent: a new sheet. */ sheetId?: string; row?: number; col?: number }
 export interface Loaded { sheetId: string; tableId: string; range: RangeAddress; rows: number; errors: number }
+
+/** What the status bar says about a load. */
+export const loadedText = (at: Pick<Loaded, 'rows' | 'errors'>): string => `Loaded ${at.rows.toLocaleString('en-US')} ${at.rows === 1 ? 'row' : 'rows'}${at.errors ? `, ${at.errors.toLocaleString('en-US')} with errors (those cells are empty)` : ''}`
 
 const MAX_TEXT = 32_767
 /** What a cell gets: errors are left empty (and counted), as Excel loads them. */
@@ -128,6 +138,16 @@ export function loadQuery(wb: Workbook, id: string, result: QueryTable, target?:
   }, by(opts))
   return out
 }
+
+/** Keep a new or changed query and what it gave, as one step. */
+export function saveAndLoad(wb: Workbook, def: Parameters<typeof saveQuery>[1], result: QueryTable, target?: LoadTarget, opts?: CmdOpts & { at?: number }): Loaded & { id: string } {
+  let out!: Loaded & { id: string }
+  wb.transact(opts?.label ?? (target ? 'Load query' : 'Edit query'), () => { const id = saveQuery(wb, def, opts); out = { id, ...loadQuery(wb, id, result, target, opts) } }, by(opts))
+  return out
+}
+
+/** The cells a query takes from this workbook: a table, a name or a range ("Sheet1!A1:C9"). Reads only. */
+export const queryRange = (wb: Workbook, ref: string): QueryTable => ownTable(wb, ref)
 
 /** Keep only the definition: the table goes (Load To > Only Create Connection). */
 export function unloadQuery(wb: Workbook, id: string, opts?: CmdOpts): void {

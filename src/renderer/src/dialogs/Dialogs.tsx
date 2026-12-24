@@ -65,6 +65,12 @@ const whatIfDialogs = () => import('../whatif/WhatIfDialogs')
 const DataTableDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.DataTableDialog })))
 const ScenarioDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ScenarioDialog })))
 const ConsolidateDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ConsolidateDialog })))
+const queryDialogs = () => import('../data/QueryDialogs')
+const WebDialog = lazy(() => queryDialogs().then(m => ({ default: m.WebDialog })))
+const RangeDialog = lazy(() => queryDialogs().then(m => ({ default: m.RangeDialog })))
+const LoadDialog = lazy(() => queryDialogs().then(m => ({ default: m.LoadDialog })))
+const QueryPropertiesDialog = lazy(() => queryDialogs().then(m => ({ default: m.QueryPropertiesDialog })))
+const QueryTextDialog = lazy(() => queryDialogs().then(m => ({ default: m.QueryTextDialog })))
 const LinksDialog = lazy(() => import('../data/LinksDialog').then(m => ({ default: m.LinksDialog })))
 const SolverDialog = lazy(() => import('../whatif/SolverDialog').then(m => ({ default: m.SolverDialog })))
 const ForecastDialog = lazy(() => import('../whatif/ForecastDialog').then(m => ({ default: m.ForecastDialog })))
@@ -110,6 +116,11 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'forecastSheet': return <ForecastDialog />
     case 'consolidate': return <ConsolidateDialog />
     case 'editLinks': return <LinksDialog />
+    case 'queryWeb': return <WebDialog />
+    case 'queryRange': return <RangeDialog />
+    case 'loadQuery': return <LoadDialog id={d.id} />
+    case 'queryProperties': return <QueryPropertiesDialog id={d.id} />
+    case 'queryText': return <QueryTextDialog id={d.id} />
     case 'dataAnalysis': return <AnalysisDialog />
     case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} chart={d.chart} />
     case 'pivot': return <PivotDialog d={d} />

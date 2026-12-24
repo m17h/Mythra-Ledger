@@ -337,6 +337,20 @@ export function applyStep(t: QueryTable, s: Step, ctx: StepContext): QueryTable 
   }
 }
 
+/** A new step with the columns it makes from the data as it is now: they stay the same at every refresh, as in Excel. */
+export function completeStep(t: QueryTable, s: Step, ctx: StepContext): Step {
+  if (s.op === 'split' && !s.rows && !s.into) {
+    const i = at(t, s.column), n = applyStep(t, s, ctx).columns
+    return { ...s, into: n.slice(i, i + n.length - t.columns.length + 1).map((c) => c.name) }
+  }
+  if (s.op === 'join' && !s.names && s.kind !== 'leftAnti') {
+    const other = ctx.query(s.query), take = s.take ?? other.columns.map((c) => c.name)
+    const none = { columns: t.columns, rows: [] }, names = applyStep(none, { ...s, take }, { ...ctx, query: () => ({ columns: other.columns, rows: [] }) }).columns.slice(t.columns.length).map((c) => c.name)
+    return { ...s, take, names }
+  }
+  return s
+}
+
 /** Text typed into a box for a value of a column: a number where the column has numbers. */
 export function valueFor(text: string, type: QueryType, locale?: string): CellValue {
   if (text === '') return type === 'text' ? '' : null

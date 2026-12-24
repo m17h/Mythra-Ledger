@@ -87,6 +87,11 @@ export type DialogState =
   | { type: 'forecastSheet' }
   | { type: 'consolidate' }
   | { type: 'editLinks' }
+  | { type: 'queryWeb' }
+  | { type: 'queryRange' }
+  | { type: 'loadQuery'; id: string }
+  | { type: 'queryProperties'; id: string }
+  | { type: 'queryText'; id: string }
   | { type: 'dataAnalysis' }
   | { type: 'createTable'; styleName?: string }
   | { type: 'resizeTable'; tableId: string }

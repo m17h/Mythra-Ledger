@@ -74,8 +74,15 @@ export function want(wb: Workbook, sources: string[]): boolean {
   })
   return false
 }
-/** The document no longer asks for these (its links were broken, a query deleted). */
-export const unwant = (keep: (source: string) => boolean): void => useAccess.setState((s) => (s.blocked.every(keep) ? s : { blocked: s.blocked.filter(keep) }))
+const askers: ((wb: Workbook) => Iterable<string>)[] = []
+/** What a part of the app (links, queries, web functions) would read for a document. */
+export const asksFor = (fn: (wb: Workbook) => Iterable<string>): void => { askers.push(fn) }
+/** The document changed: it no longer asks for what nothing in it uses (its links were broken, a query deleted). */
+export function reviewWanted(wb: Workbook): void {
+  if (useDoc.getState().workbook !== wb || !useAccess.getState().blocked.length) return
+  const used = new Set(askers.flatMap((fn) => [...fn(wb)]))
+  useAccess.setState((s) => (s.blocked.every((b) => used.has(b)) ? s : { blocked: s.blocked.filter((b) => used.has(b)) }))
+}
 
 /** Enable Content. */
 export const enableContent = (): Promise<void> => allow(useDoc.getState().workbook, useAccess.getState().blocked)

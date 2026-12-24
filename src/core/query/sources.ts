@@ -282,7 +282,20 @@ export async function choices(raw: Raw): Promise<Choice[]> {
     return list.map((t, i): Choice => ({ label: t.title || `Table ${i + 1}`, detail: `${t.rows.length} × ${t.rows[0].length}`, content: { as: 'html', table: i }, headers: t.headers }))
   }
   if (/^(?:image|audio|video|font)\/|pdf|octet-stream/i.test(type) && !/\.(?:csv|tsv|txt)$/.test(name)) throw new QueryError('This kind of data cannot be made a table.')
-  return [{ label: raw.name || 'Text', detail: 'Text', content: { as: 'csv', csv: { delimiter: findDelimiter(decodeText(bytes)) } } }]
+  return [{ label: raw.name || 'Text', detail: 'Text', content: { as: 'csv', csv: { delimiter: findDelimiter(decodeText(bytes)), ...encodingOf(bytes) } } }]
+}
+/** What is not UTF-8 is said in the definition: Excel would not find it out. */
+function encodingOf(bytes: Uint8Array): { encoding?: string } {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return { encoding: 'utf-16le' }
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return { encoding: 'utf-16be' }
+  try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); return {} } catch { return { encoding: 'windows-1252' } }
+}
+
+/** The definition with what the data has now written into it, so that every refresh gives the same columns: the fields of JSON records. */
+export function settled(raw: Raw, content: FileContent): FileContent {
+  if (content.as !== 'json' || content.columns) return content
+  const v = follow(parseJson(raw.bytes), content.path ?? [])
+  return Array.isArray(v) && v.some(isRecord) && !v.every(Array.isArray) ? { ...content, columns: jsonColumns(v) } : content
 }
 
 const SAMPLE = 20_000
@@ -294,10 +307,10 @@ export function looksLikeHeaders(t: QueryTable, locale?: string): boolean {
   return names.every((n) => n !== '' && readNumber(n, locale) === undefined && readDate(n, locale) === undefined) && new Set(names.map((n) => n.toLowerCase())).size === names.length
 }
 
-/** The steps a new query starts with, as Excel adds them: headers and types. `t` is what the source gives. */
-export function firstSteps(t: QueryTable, headers: boolean, locale?: string): Step[] {
+/** The steps a new query starts with, as Excel adds them: headers and types. `t` is what the source gives; `first`: the first row is (or is not) made of headers, whatever it looks like. */
+export function firstSteps(t: QueryTable, headers: boolean, locale?: string, first?: boolean): Step[] {
   const steps: Step[] = []
-  const promote = !headers && looksLikeHeaders(t, locale)
+  const promote = !headers && !!t.rows.length && (first ?? looksLikeHeaders(t, locale))
   if (promote) steps.push({ op: 'headers' })
   const names = promote ? unique(t.rows[0].map((v, i) => toText(v, t.columns[i].type, locale))) : t.columns.map((c) => c.name)
   const rows = t.rows.slice(promote ? 1 : 0, SAMPLE)

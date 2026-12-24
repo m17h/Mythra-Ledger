@@ -9,7 +9,8 @@ import { docCall } from '../host/route'
 import { isDocumentLoading } from '../files/loadingState'
 import { onDocChange, useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
-import { accessReady, allow, dataApi, may, onAllowed, openAccess, rememberAccess, unwant, want } from './access'
+import { accessReady, allow, dataApi, may, asksFor, onAllowed, openAccess, rememberAccess, reviewWanted, want } from './access'
+import { openQueries } from './queries'
 import { ReadError, readBook } from './readBook'
 
 /** How the last update of a link went, by the path of its file. */
@@ -188,8 +189,11 @@ export function documentOpened(wb: Workbook, from: string | null): void {
     await placeWorkbook(wb, from)
     await ready
     await linksOnOpen(wb)
+    if (current(wb)) await openQueries(wb)
   })().catch(trouble)
 }
+
+asksFor((wb) => wb.links.flatMap((l) => { const p = isBookLink(l) ? linkPath(wb, l) : null; return p ? [linkSource(p)] : [] }))
 
 /** Install once: follows the document shown, its changes and its files. */
 export function installLinks(): () => void {
@@ -214,8 +218,7 @@ export function installLinks(): () => void {
     const own = cs.origin === 'user'
     timer = setTimeout(() => {
       if (!current(wb)) return
-      const sources = new Set(wb.links.flatMap((l) => { const p = isBookLink(l) ? linkPath(wb, l) : null; return p ? [linkSource(p)] : [] }))
-      unwant((s) => !s.startsWith('file:') || sources.has(s))
+      reviewWanted(wb)
       if (!useLinks.getState().busy) void readNew(wb, own).catch((e) => console.error('Could not read the linked workbook:', e))
     }, 0)
   })

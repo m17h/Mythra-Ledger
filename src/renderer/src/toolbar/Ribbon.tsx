@@ -25,7 +25,7 @@ import { focusGrid } from '../grid/controller'
 import { ClaudeLogo } from '../claude/ClaudeLogo'
 import { PageLayoutTab, ReviewTab } from './FeatureTabs'
 import { ContextualTabBody, ContextualTabs, InsertObjectGroups, type RibbonTabId } from '../objects/ObjectTabs'
-import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
+import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, GetDataGroup, QueriesGroup } from '../analysis/AnalysisTabs'
 import { filterButtonsOn } from '../grid/tableLook'
 import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
@@ -319,6 +319,7 @@ function DataTab(): React.JSX.Element {
   const af = useDoc((s) => filterButtonsOn(selectedSheet(s), s.selection.active))
   return (
     <>
+      <GetDataGroup />
       <QueriesGroup />
       <RGroup label="Sort & Filter" icon={Filter}>
         <RStack>
