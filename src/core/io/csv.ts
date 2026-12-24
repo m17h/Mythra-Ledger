@@ -93,6 +93,7 @@ export function importCsv(data: string | ArrayBuffer | Uint8Array, options: CsvO
 
 /** Export the used rectangle from A1, retaining leading empty rows/columns. */
 export function exportCsv(wb: Workbook, sheetOrId: Sheet | string = wb.sheets[0], options: CsvOptions = {}): string {
+  wb.endTrial()
   const sheet = typeof sheetOrId === 'string' ? wb.getSheet(sheetOrId) : sheetOrId
   if (!sheet) throw new Error('Unknown sheet')
   const delimiter = options.delimiter ?? region().list

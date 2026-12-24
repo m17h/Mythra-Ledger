@@ -250,6 +250,12 @@ src/renderer/src/    React UI
 - Files: `io/shapes/read.ts` and `write.ts`; an edited object is merged into the XML it came from. Check with
   `scripts/excel/make-shapes.ps1` and `check-shapes.ps1`.
 
+## Showing a change for a look
+`Workbook.tryOut(fn)` makes a change that is calculated, drawn and sent to the replica like any other, but is no undo
+step and leaves Undo, Redo, the saved state, AutoRecover and the recorder alone (`ChangeSet.trial`). `endTrial` takes
+it back; so does whatever changes the document next. Code that reads the document for keeps (saving, exporting,
+Claude's tools, a new window) calls `endTrial` first. Quick Analysis uses it (`quickLook`).
+
 ## Comments and notes
 - `Sheet.comments` has one `Comment` per cell: with an `id` it is a thread (replies, `done`), without one a note
   (`rich`, `box`, `visible`, `fill`). Use `comments/index.ts` to tell them apart and to copy them: ids are unique

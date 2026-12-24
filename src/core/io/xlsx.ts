@@ -861,6 +861,7 @@ const STORED_MEDIA = /.(?:png|jpe?g|gif)$/i
  * io-host: parallel native deflate), so no DEFLATE runs in the renderer.
  */
 export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptions; format?: 'xlsx' | 'xlsm' } = {}): Promise<XlsxPart[]> {
+  wb.endTrial()
   // Only the lean writer can put back what the model does not hold, and write .xlsm.
   if ((wb.preserved || opts.format === 'xlsm' || needsLean(wb) || wb.sheets.some(s => s.props.pivots?.length || s.props.chartSheet || !plainDrawing(s.props) || [...s.comments.values()].some(c => !isPlainNote(c)))) && !opts.host) return (await import('./save/prepare')).exportLeanPackage(wb, undefined, opts.format)
   const host = opts.host

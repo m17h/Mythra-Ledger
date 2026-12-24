@@ -8,6 +8,7 @@ import { assertWholeArrays } from './arrays'
 import { formatRange as styleRange, setSheetProps, type CmdOpts } from './index'
 import { absoluteRef } from './names'
 import { addSparklines } from './sparklines'
+import { createTable } from './tables'
 
 export type QuickFormat = 'dataBar' | 'colorScale' | 'iconSet' | 'greaterThan' | 'top10' | 'containsText' | 'duplicate' | 'unique' | 'clear'
 export type QuickTotal = 'sum' | 'average' | 'count' | 'percent' | 'running'
@@ -106,6 +107,36 @@ export function quickTotals(wb: Workbook, sheetId: string, range: RangeAddress, 
     }
   }, opts?.origin ?? 'user')
   return out
+}
+
+/** What Quick Analysis can show before it is chosen (charts have a picture of their own). */
+export type QuickLook =
+  | { show: 'format'; kind: QuickFormat; value?: string }
+  | { show: 'totals'; kind: QuickTotal; where: 'below' | 'right' }
+  | { show: 'sparklines'; type: SparklineType }
+  | { show: 'table' }
+/** More cells than this are not shown beforehand: pointing at something must stay quick. */
+export const QUICK_LOOK_CELLS = 100_000
+
+/** Show on the sheet what a choice would do, until endQuickLook or the next change (Workbook.tryOut). False: there is nothing to show. */
+export function quickLook(wb: Workbook, sheetId: string, range: RangeAddress, look: QuickLook): boolean {
+  wb.endTrial()
+  const q = quickInfo(wb, sheetId, range)
+  if (!q || (q.data.end.row - q.data.start.row + 1) * (q.data.end.col - q.data.start.col + 1) > QUICK_LOOK_CELLS) return false
+  try {
+    wb.tryOut(() => {
+      if (look.show === 'format') quickFormat(wb, sheetId, range, look.kind, look.value)
+      else if (look.show === 'totals') quickTotals(wb, sheetId, range, look.kind, look.where)
+      else if (look.show === 'sparklines') quickSparklines(wb, sheetId, range, look.type)
+      else createTable(wb, sheetId, range, { headers: q.header })
+    })
+    return true
+  } catch {
+    return false // what does not work here says so when it is chosen
+  }
+}
+export function endQuickLook(wb: Workbook): void {
+  wb.endTrial()
 }
 
 /** One sparkline per row, in the column to the right. */

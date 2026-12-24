@@ -69,6 +69,7 @@ export function standIn(wb: Workbook, host: Set<string>): Workbook {
 }
 
 export function beginHostSave(wb: Workbook, mirror: SaveMirror, opts: { yieldFn?: () => Promise<void>; isHost?: (sheet: Sheet) => boolean; lean?: boolean; budgetMs?: number; format?: FileFormat } = {}): HostSaveJob {
+  wb.endTrial()
   // Lean path (no ExcelJS): every sheet's cells come from blocks and the skeleton is hand-written.
   const lean = (opts.lean ?? true) && !opts.isHost && leanUnsupported(wb) === null
   const isHost = lean ? () => true : opts.isHost ?? ((sheet: Sheet) => sheet.cells.size > exportLimits.largeSheetCells)

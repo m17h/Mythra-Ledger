@@ -90,6 +90,7 @@ interface Overlay { rect: RangeAddress; rule?: number; check?: string }
 interface CellOut { col: number; own: number; value: CellValue; formula?: string; array?: RangeAddress; spilled: boolean }
 
 export async function exportOds(wb: Workbook, options: OdsOptions = {}): Promise<OdsExport> {
+  wb.endTrial()
   return new Writer(wb, options).write()
 }
 

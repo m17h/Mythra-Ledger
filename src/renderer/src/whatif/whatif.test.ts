@@ -11,7 +11,7 @@ import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { hostFor } from '../host/current'
 import { call, refText } from './parts'
-import { closeQuick, openQuickAnalysis, useQuick } from './QuickAnalysis'
+import { closeQuick, lookAt, openQuickAnalysis, stopLook, useQuick } from './QuickAnalysis'
 import { registerWhatIfActions } from './whatifActions'
 
 registerActions()
@@ -131,5 +131,22 @@ describe('through the document', () => {
     fresh([[null]])
     await openQuickAnalysis()
     expect(useUi.getState().dialog).toMatchObject({ type: 'message' })
+  })
+
+  it('shows a choice for a look: no undo step, still saved, gone when the panel closes', async () => {
+    const id = fresh([['Name', 'Units'], ['a', 1], ['b', 2]])
+    doc().setSelection({ active: A('A1'), ranges: [R('A1:B3')] })
+    await openQuickAnalysis()
+    const target = useQuick.getState().open!, before = doc().workbook.undoLabel, { lastChange, dirty } = doc()
+    lookAt(target, { show: 'totals', kind: 'sum', where: 'below' })
+    await vi.waitFor(() => expect(value('B4', id)).toBe(3))
+    expect([doc().workbook.undoLabel, doc().dirty, doc().lastChange]).toEqual([before, dirty, lastChange])
+    lookAt(target, { show: 'format', kind: 'dataBar' })
+    await vi.waitFor(() => expect(doc().workbook.getSheet(id)!.props.conditionalFormats).toHaveLength(1))
+    expect(value('B4', id)).toBeNull()
+    closeQuick()
+    await vi.waitFor(() => expect(doc().workbook.getSheet(id)!.props.conditionalFormats).toHaveLength(0))
+    stopLook()
+    expect([doc().workbook.undoLabel, doc().dirty]).toEqual([before, dirty])
   })
 })

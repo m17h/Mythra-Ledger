@@ -182,7 +182,7 @@ export interface HostReply {
 
 export type HostPush =
   | { push: 'reset'; epoch: number; revision: number; meta: MetaDelta; order: string[]; replaced?: boolean; filePath?: string | null; tiles?: Tile[] }
-  | { push: 'commit'; epoch: number; revision: number; cmdId?: number; origin: ChangeOrigin; label?: string; structural: string[]; change?: ChangeLite; meta: MetaDelta; tiles: Tile[]; stale: string[]; rolledBack?: boolean; journal?: string | null; journalGen?: number }
+  | { push: 'commit'; epoch: number; revision: number; cmdId?: number; origin: ChangeOrigin; label?: string; structural: string[]; change?: ChangeLite; meta: MetaDelta; tiles: Tile[]; stale: string[]; rolledBack?: boolean; trial?: boolean; journal?: string | null; journalGen?: number }
   | { push: 'progress'; epoch: number; loaded: number; total: number; name: string | null }
   | { push: 'tiles'; epoch: number; revision: number; tiles: Tile[] }
   | { push: 'status'; epoch: number; text: string | null }

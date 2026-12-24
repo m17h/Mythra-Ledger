@@ -282,7 +282,7 @@ export class HostCore {
     }
     this.out.post({
       push: 'commit', epoch: this.epoch, revision: this.revision, cmdId: this.currentCmd, origin: cs.origin, label: cs.label,
-      structural: [...structural], change: changeLite(cs), meta, tiles, stale, rolledBack: cs.rolledBack, journal,
+      structural: [...structural], change: changeLite(cs), meta, tiles, stale, rolledBack: cs.rolledBack, trial: cs.trial, journal,
       journalGen: journal === undefined ? undefined : this.journalGen
     }, metaTransfers(meta, tileTransfers(tiles)))
   }
@@ -420,6 +420,8 @@ export class HostCore {
     return quietly(() => this.answer(req))
   }
   private answer(req: HostRequest): HostResult | Promise<HostResult> {
+    // Nothing is decided from what is only shown for a look.
+    if (changes(req) || req.type === 'tool' || req.type === 'openView') this.wb.endTrial()
     switch (req.type) {
       case 'attach': {
         if (!this.opts.view) throw new Error('This window has a document of its own.')

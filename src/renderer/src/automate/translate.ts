@@ -65,7 +65,7 @@ const PASSWORDS = 'protection (a password never goes into an action)'
 /** Never part of an action, and nothing the user did: follow-ups, answers from outside, notes about runs. */
 const SILENT = new Set([
   'cmd.autoExpandTables', 'cmd.autoRefreshPivots', 'cmd.onlineAnswers', 'cmd.askAgain', 'cmd.noteRun', 'cmd.placeWorkbook', 'cmd.saveAction', 'cmd.deleteAction', 'cmd.goalSeek', 'cmd.revertGoalSeek',
-  'cmd.startSolver', 'cmd.stepSolver', 'cmd.stopSolver', 'cmd.cancelSolver', 'cmd.solverModel', 'op.recalc', 'op.actionNext', 'op.actionCancel'
+  'cmd.startSolver', 'cmd.stepSolver', 'cmd.stopSolver', 'cmd.cancelSolver', 'cmd.solverModel', 'cmd.quickLook', 'cmd.endQuickLook', 'op.recalc', 'op.actionNext', 'op.actionCancel'
 ])
 const WHY: Record<string, string> = {
   'cmd.protectSheet': PASSWORDS, 'cmd.unprotectSheet': PASSWORDS, 'cmd.protectWorkbook': PASSWORDS, 'cmd.unprotectWorkbook': PASSWORDS, 'cmd.setEditRanges': PASSWORDS, 'cmd.unlockEditRange': PASSWORDS, 'cmd.setFileSharing': PASSWORDS, 'cmd.setFinal': 'marking as final',

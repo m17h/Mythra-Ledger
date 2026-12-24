@@ -57,6 +57,8 @@ export interface ChangeSet {
    * forward direction).
    */
   rolledBack?: boolean
+  /** Shown for a look only, or taken back again (see Workbook.tryOut): nothing to save, record or follow. */
+  trial?: boolean
 }
 
 function emptyChangeSet(origin: ChangeOrigin, label?: string): ChangeSet {
@@ -268,6 +270,7 @@ export class Workbook {
 
   /** Called by every mutation entry point (and the engine) before anything changes. */
   beforeMutation(): void {
+    this.endTrial()
     if (this.mutationHooks.size) for (const fn of [...this.mutationHooks]) fn()
   }
 
@@ -373,6 +376,13 @@ export class Workbook {
       throw err
     }
     this.current = null
+    if (this.trying) {
+      if (!entry.ops.length) return result
+      cs.trial = true
+      this.emit(cs)
+      this.tried = entry
+      return result
+    }
     if (entry.ops.length || entry.dropped) {
       if (!this.suspendHistory) {
         for (const e of this.redoStack) this.historyBytes -= e.bytes ?? 0
@@ -427,6 +437,39 @@ export class Workbook {
     } finally {
       this.suspendHistory--
     }
+  }
+
+  private trying = false
+  private tried: HistoryEntry | null = null
+
+  /**
+   * Make a change for a look only (a preview): it is calculated and shown like any other, but it is
+   * no undo step, leaves Undo, Redo and the saved state alone, and whatever changes the document
+   * next takes it back first. Code that reads the document for keeps (saving, tools) calls endTrial.
+   */
+  tryOut(fn: () => void, origin: ChangeOrigin = 'user'): void {
+    this.endTrial()
+    if (this.current || this.group || this.suspendHistory) return
+    this.trying = true
+    try {
+      this.transact('Preview', fn, origin)
+    } finally {
+      this.trying = false
+    }
+  }
+  /** Take back what tryOut shows. */
+  endTrial(): void {
+    const entry = this.tried
+    if (!entry || this.current) return
+    this.tried = null
+    for (const fn of [...this.mutationHooks]) fn()
+    const cs = emptyChangeSet('undo', entry.label)
+    cs.trial = true
+    for (let i = entry.ops.length - 1; i >= 0; i--) {
+      entry.ops[i].undo()
+      entry.ops[i].mark(cs)
+    }
+    this.emit(cs)
   }
 
   /**

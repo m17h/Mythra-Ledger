@@ -101,6 +101,15 @@ export function chartDef(wb: Workbook, src: Sheet, range: RangeAddress, type?: C
   return docQuery<ReturnType<typeof chartFromRange>>('chartFromRange', { sheetId: src.id, range, type, opts })
 }
 
+/** The chart insertChart would make for the selected cells, for a picture of it. Null: a PivotTable's, or no data. */
+export async function chartBeforehand(opts: Pick<InsertChartOptions, 'type' | 'stacked'>): Promise<ChartDef | null> {
+  const { wb, sheet } = doc()
+  if (cellPivot()) return null
+  const range = await (hostFor(wb) ? docQuery<RangeAddress | null>('dataRegion') : dataRegion())
+  if (!range) return null
+  return { ...dressed(await chartDef(wb, sheet, range, opts.type), opts), id: 'preview', anchor: { from: { row: 0, col: 0 }, to: { row: 1, col: 1 } } }
+}
+
 /** Insert a chart from the selection (or its current region), or of the PivotTable there. Returns the chart id, or null when it cannot be made. */
 export function insertChart(opts: InsertChartOptions = {}): string | null {
   const { wb, sheetId, sheet } = doc()

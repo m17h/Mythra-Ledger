@@ -91,7 +91,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Renaming a column of a PivotTable's source and inserting columns there in one session saves the changed PivotTables
   as values (with a warning).
 - Pivots: "merge and center labels" and custom styles are not shown.
-- Quick Analysis has no preview on hover.
+- Quick Analysis shows no picture of a PivotTable beforehand, and nothing for more than 100,000 cells.
 - `.xls` and `.xlsb`: formulas to other workbooks become values when such a file is opened, and when an `.ods` is saved.
 - Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,
   no pages that build their tables with scripts, no proxy of the system. M beyond the common steps is kept, not run.

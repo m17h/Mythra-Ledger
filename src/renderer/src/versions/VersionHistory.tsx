@@ -72,7 +72,7 @@ const askName = (value: string): Promise<string | null> => new Promise((resolve)
 function Details({ v, older, path, busy, run, change, say }: { v: VersionInfo; older: VersionInfo | undefined; path: string; busy: string | null; run(what: string, fn: () => Promise<unknown>): Promise<void>; change(fn: () => Promise<unknown> | undefined): Promise<void>; say(text: string): void }): React.JSX.Element {
   const [diff, setDiff] = useState<{ with: 'now' | 'older'; d: BookDiff; sheets?: string[] } | null>(null), here = useRef(true), wb = useDoc((s) => s.workbook), [old, setOld] = useState(false)
   // Another window of the workbook, or data that was refreshed, changed it since.
-  useEffect(() => { setOld(false); return wb.on((cs) => { if (cs.origin !== 'system') setOld(true) }) }, [wb, diff])
+  useEffect(() => { setOld(false); return wb.on((cs) => { if (cs.origin !== 'system' && !cs.trial) setOld(true) }) }, [wb, diff])
   const api = versionsApi()!
   useEffect(() => { here.current = true; if (v.size <= AT_ONCE && !v.encrypted) void compare('now'); return () => { here.current = false } }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const compare = (what: 'now' | 'older') => run('Comparing…', async () => {

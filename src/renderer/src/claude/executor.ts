@@ -93,6 +93,7 @@ export function ensureClaudeExecutor(): void {
         wb: state.workbook, activeSheetId: state.activeSheetId, selection: state.selection, dirty: state.dirty,
         setActiveSheet: state.setActiveSheet, setSelection: state.setSelection, replaceWorkbook: wb => { replacingFromTool = true; try { state.setWorkbook(wb) } finally { replacingFromTool = false } }
       }
+      state.workbook.endTrial()
       // Synchronous + transactional: stop cannot interrupt half a committed workbook change.
       const result = tapped(['tool', request.tool, request.args], () => executeTool(ctx, request.tool, request.args))
       completed.set(requestId, { result })

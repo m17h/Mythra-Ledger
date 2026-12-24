@@ -47,6 +47,7 @@ export function docQuery<T>(name: string, arg?: unknown): Maybe<T> {
 
 /** Run a document op on this thread (flag off). */
 export function runOp(name: string, c: OpContext, arg: unknown): OpResult | void {
+  if (!DOC_OPS[name].readOnly) c.wb.endTrial()
   const run = () => DOC_OPS[name].run(c, arg)
   return listening() ? tapped(['op', name, arg], run) : run()
 }
@@ -66,6 +67,7 @@ export function docOp(name: string, arg?: unknown): Maybe<OpResult> {
 export function docCall<T>(wb: Workbook, mod: string, name: string, fn: (wb: Workbook, ...a: never[]) => T, args: unknown[], read = false): Maybe<T> {
   const host = hostFor(wb)
   if (!host) {
+    if (!read) wb.endTrial()
     const run = () => (fn as (wb: Workbook, ...a: unknown[]) => T)(wb, ...args)
     return !read && listening() ? tapped([mod, name, ...args], run) : run()
   }

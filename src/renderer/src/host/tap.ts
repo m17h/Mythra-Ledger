@@ -72,7 +72,7 @@ export function listen(t: Tap, wb: Workbook, local: boolean): void {
   for (const m of ['undo', 'redo'] as const) own[m] = function (this: Workbook) { if (listening()) reportUndo(m); told = true; return proto[m].apply(this) }
   // Whatever changed the workbook without being reported is said, never left out silently.
   const off = wb.on((cs) => {
-    if (quiet) return
+    if (quiet || cs.trial) return
     if (cs.origin !== 'system') touched = true
     if (!told && cs.origin === 'user' && tap) tap.calls([['wb', 'commit']], cs.label ?? '')(true)
     told = false

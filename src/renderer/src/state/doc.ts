@@ -94,6 +94,7 @@ export const useDoc = create<DocState>((set, get) => {
       // A file streaming in (progressive open) commits 'import' batches that move historyToken; they
       // are part of the loaded file, not edits. Keep a clean document clean across them.
       if (cs.origin === 'import' && !st.dirty && !unsavedBaseline) savedToken = w.historyToken
+      if (cs.trial) return set({ version: st.version + 1, layoutVersion: st.layoutVersion + 1 })
       set({
         version: st.version + 1,
         dirty: following ? st.dirty : unsavedBaseline || w.historyToken !== savedToken,

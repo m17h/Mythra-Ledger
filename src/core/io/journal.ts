@@ -41,7 +41,7 @@ export class JournalStyles {
 
 /** Records for one change set, or null when it cannot be journaled (take a snapshot instead). */
 export function journalRecords(wb: Workbook, cs: ChangeSet, styles: JournalStyles): JournalRecord[] | null {
-  if (cs.rolledBack) return []
+  if (cs.rolledBack || cs.trial) return []
   if (cs.structural.length || cs.sheetList || cs.names || cs.sheetProps.size || cs.layout.size) return null
   let touched = 0
   for (const keys of cs.cells.values()) if ((touched += keys.size) > JOURNAL_MAX_CELLS) return null

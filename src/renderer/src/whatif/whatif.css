@@ -51,14 +51,17 @@
 .qa-button { width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--accent-strong); }
 .qa-button:hover { background: var(--hover); }
 [data-theme='dark'] .qa-button { color: var(--text); }
-.qa-panel { position: fixed; z-index: 700; width: 430px; max-width: calc(100vw - 16px); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, .25); padding: 4px 8px 8px; }
+.qa-panel { position: fixed; z-index: 700; width: 486px; max-width: calc(100vw - 16px); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, .25); padding: 4px 8px 8px; }
 .qa-items { display: flex; flex-wrap: wrap; gap: 4px; min-height: 64px; padding: 4px 0; }
-.qa-item { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 5px; width: 64px; min-height: 60px; padding: 6px 2px 4px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text); font-size: 11px; line-height: 1.2; text-align: center; }
+.qa-item { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 5px; width: 74px; min-height: 60px; padding: 6px 0 4px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text); font-size: 11px; line-height: 1.2; text-align: center; }
 .qa-item:hover, .qa-item:focus-visible { background: var(--hover); border-color: var(--border-strong); }
 .qa-item svg { color: var(--accent-strong); flex: none; }
 [data-theme='dark'] .qa-item svg { color: #6cc495; }
 .qa-ask { display: flex; gap: 6px; align-items: center; padding: 8px 2px; }
 .qa-ask input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
+.qa-chart { position: absolute; left: 8px; bottom: calc(100% + 8px); padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, .25); pointer-events: none; }
+.qa-chart.under { bottom: auto; top: calc(100% + 8px); }
+.qa-chart svg { display: block; }
 .qa-hint { color: var(--text-muted); font-size: 11.5px; margin: 2px 2px 0; }
 .fc-bar-v { color: #156082; }
 .fc-bar-f { color: #c4500f; }
