@@ -3,7 +3,7 @@ import type { AppCommand } from '../shared/appCommands'
 
 export interface DirtyQuery { id: string; action: 'query' | 'save' }
 export interface DirtyResponse { dirty: boolean; saved?: boolean; revision?: number }
-export interface DocumentState { path: string | null; dirty: boolean; title?: string; revision?: number }
+export interface DocumentState { path: string | null; dirty: boolean; title?: string; revision?: number; readOnly?: boolean }
 
 function listen<T>(channel: string, cb: (value: T) => void): () => void {
   const handler = (_event: Electron.IpcRendererEvent, value: T) => cb(value)

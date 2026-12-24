@@ -9,6 +9,7 @@ import { Fragment, lazy, Suspense } from 'react'
 import { useUi, type DialogState } from '../state/ui'
 import { MOTION, usePresentValue } from '../motion/presence'
 import { DialogClosingContext, Modal } from './Modal'
+import { ArrangeWindowsDialog, CompareWindowsDialog } from '../windows/WindowDialogs'
 const FormatCellsDialog = lazy(() => import('./FormatCellsDialog').then(m => ({ default: m.FormatCellsDialog })))
 const FindDialog = lazy(() => import('./FindDialog').then(m => ({ default: m.FindDialog })))
 const ConditionalDialog = lazy(() => import('./ConditionalDialog').then(m => ({ default: m.ConditionalDialog })))
@@ -136,6 +137,8 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} showAs={d.showAs} />
     case 'createTable': return <CreateTableDialog styleName={d.styleName} />
     case 'resizeTable': return <ResizeTableDialog tableId={d.tableId} />
+    case 'arrangeWindows': return <ArrangeWindowsDialog />
+    case 'compareWindows': return <CompareWindowsDialog windows={d.windows} />
     case 'removeDuplicates': return <RemoveDuplicatesDialog />
     case 'group': return <GroupDialog ungroup={d.ungroup} />
     case 'outlineSettings': return <OutlineSettingsDialog />

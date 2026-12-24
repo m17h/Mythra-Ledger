@@ -18,6 +18,7 @@ import { docCall } from '../host/route'
 import { onDocChange, useDoc } from '../state/doc'
 import { accessReady, asksFor, dataApi, may, onAllowed, reviewWanted, want } from './access'
 import { typedAllowed } from './links'
+import { isAttached } from '../windows/attached'
 
 /** So many addresses are read at once. */
 const AT_ONCE = 6
@@ -142,7 +143,7 @@ async function seek(wb: Workbook, sources: string[]): Promise<void> {
   for (const s of list) sought.add(s)
   await fetchPictures(wb, list)
   const lost = list.filter((s) => !wb.online.pictures.has(s) && webAddress(s))
-  if (lost.length && dataApi()) await wanted(wb, lost.map((s) => onlineKey('image', s)))
+  if (lost.length && dataApi() && !isAttached()) await wanted(wb, lost.map((s) => onlineKey('image', s)))
 }
 async function fetchPictures(wb: Workbook, list: string[] | null): Promise<void> {
   if (!hostFor(wb)) return
@@ -160,7 +161,7 @@ export function installOnline(): () => void {
     shown?.online.listen(null)
     shown = wb
     // Where nothing can be read (no bridge), nobody listens: the cells keep what they have.
-    if (dataApi()) wb.online.listen((keys) => void wanted(wb, keys).catch(trouble))
+    if (dataApi() && !isAttached()) wb.online.listen((keys) => void wanted(wb, keys).catch(trouble))
   }
   const offDoc = useDoc.subscribe(follow)
   const offMissing = onMissingPictures((wb, sources) => void seek(wb, sources).catch(trouble))

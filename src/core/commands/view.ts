@@ -1,7 +1,7 @@
 /**
  * How a sheet is shown: zoom, gridlines, headings, frozen or split panes. As in Excel these are no
  * undo steps. Everything that changes them goes through setSheetView, so that a second window on the
- * workbook can keep its own (renderer: windows/viewOf.ts).
+ * workbook can keep its own (host/cmd.ts, ViewWorkbook.ownViews).
  */
 import type { SheetProps } from '../model/types'
 import type { Workbook } from '../model/workbook'
@@ -18,6 +18,9 @@ export function viewPatch(patch: Partial<SheetViewProps>): Partial<SheetViewProp
   else if (next.split) next.freeze = undefined
   return next
 }
+
+/** All of them, also those that are not set: what a window shows a sheet with. */
+export const sheetView = (p: Partial<SheetProps>): SheetViewProps => Object.fromEntries(VIEW_KEYS.map((k) => [k, p[k]])) as unknown as SheetViewProps
 
 export function setSheetView(wb: Workbook, sheetId: string, patch: Partial<SheetViewProps>): void {
   const props = wb.getSheet(sheetId)?.props

@@ -10,6 +10,7 @@ import { createEngine } from '@core/engine'
 import { docHostEnabled } from '../host/flag'
 import { adoptWorkbook, startHost } from '../host/session'
 import { ViewWorkbook } from '../host/viewWorkbook'
+import { connect, isAttached } from '../windows/attached'
 
 export interface Selection {
   /** The active cell (where typing goes). */
@@ -40,6 +41,8 @@ export interface DocState {
   markSaved(filePath: string, token?: object): void
   /** Something outside the undo history changed (the file's password): unsaved until the next save. */
   markUnsaved(): void
+  /** A second window on the document: where it is and whether it is saved is known to the first one. */
+  follow(doc: { filePath: string | null; dirty: boolean }): void
   // ----- extensions (UI agent) -----
   /** The most recent ChangeSet (null after setWorkbook). */
   lastChange: ChangeSet | null
@@ -50,6 +53,7 @@ export interface DocState {
 }
 
 function newWorkbook(): Workbook {
+  if (isAttached()) connect()
   // Experimental DocumentHost: the document lives in a worker; this is its view replica.
   if (docHostEnabled()) return startHost(() => useDoc)
   const wb = new Workbook()
@@ -77,6 +81,7 @@ export const useDoc = create<DocState>((set, get) => {
   let savedToken = wb.historyToken
   /** True until markSaved for documents with no saved baseline (recovered files). */
   let unsavedBaseline = false
+  let following = false
   const listen = (w: Workbook) => {
     unsubscribe?.()
     unsubscribe = w.on((cs) => {
@@ -88,7 +93,7 @@ export const useDoc = create<DocState>((set, get) => {
       if (cs.origin === 'import' && !st.dirty && !unsavedBaseline) savedToken = w.historyToken
       set({
         version: st.version + 1,
-        dirty: unsavedBaseline || w.historyToken !== savedToken,
+        dirty: following ? st.dirty : unsavedBaseline || w.historyToken !== savedToken,
         lastChange: cs,
         layoutVersion: layoutTouched ? st.layoutVersion + 1 : st.layoutVersion,
         activeSheetId: activeStillExists ? st.activeSheetId : (w.sheets.find((s) => !s.props.hidden) ?? w.sheets[0]).id
@@ -154,6 +159,7 @@ export const useDoc = create<DocState>((set, get) => {
       if (sheet && !isSelectable(workbook, sheet, selection.active.row, selection.active.col)) return
       set({ selection })
     },
+    follow: ({ filePath, dirty }) => { following = true; set({ filePath, dirty }) },
     markUnsaved: () => {
       unsavedBaseline = true
       set({ dirty: true, version: get().version + 1 })

@@ -6,11 +6,15 @@
  * File › Options › Advanced setting "Run document in background thread (experimental)".
  * `?dochost=0` forces it off (tests, diagnostics). In Node (vitest), CELLAR_DOCHOST=1 / 0 decides.
  */
+import { isAttached } from '../windows/attached'
+
 const SETTINGS_KEY = 'cellar.settings'
 
 let cached: boolean | null = null
 
 function readFlag(): boolean {
+  // A second window on a document always shows it through a replica (host/views.ts).
+  if (isAttached()) return true
   // Test mode: CELLAR_DOCHOST=1 in the environment runs the renderer suite against an in-process host.
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CELLAR_DOCHOST
   if (env === '1') return true

@@ -34,6 +34,10 @@ import { registerDataActions } from './data/dataActions'
 import { installLinks } from './data/links'
 import { installOnline } from './data/online'
 import { installQueries } from './data/queries'
+import { isAttached } from './windows/attached'
+import { installAttachedFiles } from './windows/attachedFiles'
+import { registerWindowActions } from './windows/windowActions'
+import { installWindows } from './windows/windows'
 import { QueriesPane } from './data/QueriesPane'
 import { GetDataWindow } from './data/GetDataWindow'
 import { installAuditTracking } from './audit/state'
@@ -66,21 +70,29 @@ registerTableActions()
 registerAuditActions()
 registerWhatIfActions()
 registerDataActions()
+registerWindowActions()
 registerProtectionActions()
 installPasswordHash()
 showRefusals()
 installAuditTracking()
-installLinks()
+// Data from outside belongs to the document: its first window reads it.
+if (!isAttached()) installLinks()
 installOnline()
-installQueries()
+if (!isAttached()) installQueries()
 installFlashTracking()
 answerStyleRequests()
+installWindows()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))
 
 /** Commit any in-progress cell / formula-bar edit (used before save/close). */
 async function commitPendingEdit(): Promise<boolean> {
   if (!useUi.getState().editing) return true
   return commitEdit(null)
+}
+
+function AttachedFileCommands(): null {
+  useEffect(() => installAttachedFiles(commitPendingEdit), [])
+  return null
 }
 
 function FileCommands(): null {
@@ -222,13 +234,13 @@ export function App(): React.JSX.Element {
 
   return (
     <div className={`app ${intro ? 'app-intro' : ''}`}>
-      <FileCommands />
+      {isAttached() ? <AttachedFileCommands /> : <FileCommands />}
       <TitleBar />
       <Ribbon />
       {showFormulaBar && <FormulaBar />}
       <FileNotice />
       <div className="main">
-        <RecoveryPane />
+        {!isAttached() && <RecoveryPane />}
         <div className="workspace">
           <GridPanes />
           <SheetTabs />

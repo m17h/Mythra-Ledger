@@ -142,6 +142,11 @@ export type HostRequest =
   | { type: 'saveDone'; epoch: number; jobId: number; commit: boolean; invalidate?: boolean }
   | { type: 'recoverySnapshot'; epoch: number; mode: 'full' }
   | { type: 'ping' }
+  /** Another window on the document: it talks to a core of its own over this port (host/views.ts). */
+  | { type: 'openView'; id: number; port: MessagePort }
+  | { type: 'closeView'; id: number }
+  /** First request of such a window: the document as it is now comes as a reset. */
+  | { type: 'attach' }
   /** In-process hosts only (tests): take ownership of an existing Workbook object. */
   | { type: 'adopt'; epoch: number; wb: Workbook }
   /** Run one hostable function and return its (serialized) result; read calls never mutate. */

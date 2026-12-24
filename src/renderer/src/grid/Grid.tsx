@@ -24,6 +24,7 @@ import { OutlineGutter } from './OutlineGutter'
 import { gridCtl, notifyViewport, paneCtls, sameViewport, type GridController } from './controller'
 import { activatePane, activePane, forgetVisited, joinPanes, keepScroll, lowestScroll, nextPane, PANE_NAMES, PaneContext, sameShape, savedScroll, scrolled, type PanePlace } from './panes'
 import { SplitBox } from './GridPanes'
+import { tellScroll } from '../windows/syncScroll'
 import { onFlash, pruneFlash } from '../state/flash'
 import { onCheckbox } from './checkbox'
 import { drawFlash } from './flashOverlay'
@@ -377,6 +378,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
     setScrollState(c)
     invalidate()
     if (placeRef.current) scrolled(placeRef.current, c.x !== was.x ? c.x : undefined, c.y !== was.y ? c.y : undefined)
+    tellScroll(placeRef.current?.id ?? 'tl', vp, was, c)
   }, [clampScroll, computeViewport, invalidate])
 
   const reveal = useCallback((addr: CellAddress) => {
@@ -405,7 +407,8 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
         if (!r) return null
         return { x: r.x + b.left, y: r.y + b.top, w: r.w, h: r.h }
       },
-      redraw: () => invalidate()
+      redraw: () => invalidate(),
+      scrollTo: setScroll
     }
     ownCtl.current = ctl
     paneCtls.set(id, ctl)
@@ -414,7 +417,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
       if (gridCtl.current === ctl) gridCtl.current = null
       if (paneCtls.get(id) === ctl) paneCtls.delete(id)
     }
-  }, [focus, reveal, computeViewport, invalidate, id, active])
+  }, [focus, reveal, computeViewport, invalidate, setScroll, id, active])
   useEffect(() => () => hostFor(stateRef.current.wb)?.dropPane(id), [id])
   const paneContext = useMemo(() => ({ ctl: ownCtl, active }), [active])
 
@@ -947,7 +950,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (useUi.getState().editing) return
-    if (e.key === 'F6') {
+    if (e.key === 'F6' && !e.ctrlKey) {
       e.preventDefault()
       if (nextPane(e.shiftKey)) return
       document.querySelector<HTMLElement>(e.shiftKey ? '.fx-bar-input' : '.ribbon-tab.active')?.focus()

@@ -29,7 +29,11 @@ import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, Pivot
 import { filterButtonsOn } from '../grid/tableLook'
 import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
-import { Combine, Globe, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
+import { useRef } from 'react'
+import { switchMenu } from '../windows/windowActions'
+import { useViews } from '../windows/state'
+import { viewsApi } from '../windows/windows'
+import { AppWindow, ArrowUpDown, Columns2, Combine, Globe, Layers, LayoutGrid, RotateCcw, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 
@@ -351,6 +355,22 @@ function DataTab(): React.JSX.Element {
   )
 }
 
+function WindowButtons(): React.JSX.Element {
+  const pair = useViews((s) => s.pair), at = useRef<HTMLSpanElement>(null)
+  return (
+    <>
+      <RButton icon={AppWindow} label="New Window" command="view.newWindow" title="Another window on this workbook" large />
+      <RButton icon={LayoutGrid} label="Arrange All" command="view.arrangeAll" large />
+      <RStack>
+        <RButton icon={Columns2} label="View Side by Side" command="view.sideBySide" active={!!pair} showLabel />
+        <RButton icon={ArrowUpDown} label="Synchronous Scrolling" command="view.syncScroll" active={!!pair?.sync} showLabel />
+        <RButton icon={RotateCcw} label="Reset Window Position" command="view.resetWindows" showLabel />
+      </RStack>
+      <span ref={at} style={{ display: 'contents' }}><RButton icon={Layers} label="Switch Windows" onClick={() => { const b = at.current!.querySelector('button')!, r = b.getBoundingClientRect(); void switchMenu({ x: r.left, y: r.bottom + 2 }, b) }} disabled={!viewsApi()} large /></span>
+    </>
+  )
+}
+
 function ViewTab(): React.JSX.Element {
   const sheet = useDoc(useShallow((s) => {
     const p = selectedSheet(s).props
@@ -385,6 +405,7 @@ function ViewTab(): React.JSX.Element {
       <RGroup label="Window" icon={Snowflake} compact>
         <RDropdown icon={Snowflake} label="Freeze Panes" large items={freezeMenu} />
         <RButton icon={Grid2x2} label="Split" command="view.split" active={split} large />
+        <WindowButtons />
         <RButton icon={ClaudeLogo} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
       </RGroup>
       <RGroup label="Workbook Views" icon={Lock} compact>

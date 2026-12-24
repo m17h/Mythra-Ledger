@@ -11,6 +11,8 @@ export interface GridController {
   /** Rect of a range in window (client) coordinates. */
   clientRect(range: RangeAddress): Rect | null
   redraw(): void
+  /** In px, as Viewport.scrollX / scrollY. */
+  scrollTo(x: number, y: number): void
 }
 
 /** The grid that has the keys: with split panes the active one. */

@@ -7,6 +7,7 @@ import type { ClipboardData, SlicerTarget } from '@core/commands'
 import type { DeepReadonly } from '@core/model/styles'
 import type { Runs } from '@core/model/richText'
 import type { FontStyle } from '@core/model/types'
+import type { WindowEntry } from '../../../shared/views'
 import { nextEdit, type EditSnapshot } from '../editing/editState'
 
 export interface PointRef {
@@ -74,6 +75,8 @@ export type DialogState =
   | { type: 'protectWorkbook' }
   | { type: 'editRanges' }
   | { type: 'saveOptions' }
+  | { type: 'arrangeWindows' }
+  | { type: 'compareWindows'; windows: WindowEntry[] }
   | { type: 'encrypt'; encrypted: boolean; submit(password: string): Promise<void> }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }
   | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'data' }

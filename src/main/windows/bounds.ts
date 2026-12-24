@@ -15,6 +15,13 @@ export function initialBounds(): { width: number; height: number; x?: number; y?
     return { width: Math.min(1400, area.width), height: Math.min(900, area.height) }
   }
 }
+/** A new window on the same workbook: as large, a little further down and to the right, on the screen. */
+export function beside(from: BrowserWindow): { width: number; height: number; x: number; y: number } {
+  const b = from.getNormalBounds(), { workArea: area } = screen.getDisplayMatching(b), step = 28
+  const width = Math.min(b.width, area.width), height = Math.min(b.height, area.height)
+  const at = (now: number, size: number, start: number, room: number) => (now + step + size <= start + room ? now + step : Math.max(start, start + room - size))
+  return { width, height, x: at(b.x, width, area.x, area.width), y: at(b.y, height, area.y, area.height) }
+}
 export function rememberBounds(win: BrowserWindow): void {
   let timer: ReturnType<typeof setTimeout> | undefined
   const persist = () => {

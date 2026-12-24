@@ -21,6 +21,10 @@ import { loadingStatus, setLoadingStatusSink, setOpenState } from '../files/load
 import { carryLock } from '../files/lock'
 import { carryAccess } from '../data/access'
 import { setOpenCanceller } from '../files/openWorkbook'
+import { connection, isAttached } from '../windows/attached'
+import { isWindowView } from '../windows/viewState'
+import { portTransport } from './views'
+import type { OwnViews } from './viewWorkbook'
 
 export { hostClient, hostFor } from './current'
 
@@ -35,9 +39,15 @@ export function startHost(getStore: Store): Workbook {
   if (running) return running.view
   storeRef = getStore
 
-  const inProcess = typeof Worker === 'undefined'
+  const attached = isAttached(), own: OwnViews | undefined = attached ? new Map() : undefined
+  const inProcess = !attached && typeof Worker === 'undefined'
   let transport: Transport
-  if (inProcess) transport = inProcessTransport((post) => new HostCore({ post: (m) => post(m) }, { fullSync: true }))
+  if (attached) transport = portTransport(connection.port.then((port) => {
+    // The sheets are shown as in the window this one was opened from, from the first time on.
+    if (isWindowView(connection.state)) for (const [id, v] of Object.entries(connection.state.sheets)) own!.set(id, v)
+    return port
+  }))
+  else if (inProcess) transport = inProcessTransport((post) => new HostCore({ post: (m) => post(m) }, { fullSync: true }))
   else transport = workerTransport(createWorker(() => new Worker(new URL('./documentHost.worker.ts', import.meta.url), { type: 'module', name: 'cellar-document-host' })))
   let lastStatus: string | null = null
   const client = new DocClient(transport, {
@@ -78,13 +88,13 @@ export function startHost(getStore: Store): Workbook {
     },
     error: (message) => { void useUi.getState().showMessage('Mythra Ledger', message) },
     // The worker failed, or stopped answering: AutoRecover keeps the document; main offers recovery.
-    fatal: (reason) => { void handleHostFailure(client, reason, false) },
-    hung: (on) => { if (on) void handleHostFailure(client, 'not responding', true) },
+    fatal: (reason) => { if (!attached) void handleHostFailure(client, reason, false) },
+    hung: (on) => { if (on && !attached) void handleHostFailure(client, 'not responding', true) },
     context: () => {
       const s = getStore().getState()
       return { sheetId: s.activeSheetId, selection: s.selection }
     }
-  }, newId('sheet'), { fullMirror: inProcess })
+  }, newId('sheet'), { fullMirror: inProcess, attach: own })
   setHostClient(client)
   // Diagnostics / perf harnesses (read-only use expected).
   ;(globalThis as { __cellarDocHost?: DocClient }).__cellarDocHost = client

@@ -23,7 +23,7 @@ export const LIMITS = {
   cancelSlots: 4096
 } as const
 
-const TYPES = new Set(['load', 'cancelLoad', 'journal', 'viewport', 'tiles', 'batch', 'op', 'undo', 'redo', 'query', 'tool', 'cancelFlags', 'save', 'ioPort', 'saveToIo', 'saveDone', 'recoverySnapshot', 'ping', 'adopt', 'call'])
+const TYPES = new Set(['load', 'cancelLoad', 'journal', 'viewport', 'tiles', 'batch', 'op', 'undo', 'redo', 'query', 'tool', 'cancelFlags', 'save', 'ioPort', 'saveToIo', 'saveDone', 'recoverySnapshot', 'ping', 'adopt', 'call', 'openView', 'closeView', 'attach'])
 
 class BadRequest extends Error {
   constructor(what: string) {
@@ -113,6 +113,11 @@ export function validateRequest(req: unknown, opts: { inProcess: boolean }): ass
       break
     case 'ioPort':
       need(r.port === null || (isObj(r.port) && typeof (r.port as { postMessage?: unknown }).postMessage === 'function'), 'port')
+      break
+    case 'openView':
+    case 'closeView':
+      need(int(r.id), 'window')
+      if (r.type === 'openView') need(isObj(r.port) && typeof (r.port as { postMessage?: unknown }).postMessage === 'function', 'port')
       break
     case 'adopt':
       // Hands over a live Workbook object: only meaningful (and allowed) in-process.

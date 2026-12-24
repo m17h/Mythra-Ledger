@@ -14,7 +14,7 @@ const viewport = (scrollX = 0, scrollY = 0): Viewport => {
   const f = activeSheet().props.freeze
   return { geom: { ...buildAxes(activeSheet(), 1, 1), zoom: 1, headerW: 36, headerH: 20, frozenRows: f?.rows ?? 0, frozenCols: f?.cols ?? 0 }, width: 900, height: 600, scrollX, scrollY }
 }
-const mount = (id: PaneId, x = 0, y = 0) => { const c = { viewport: () => viewport(x, y), focus: () => {}, reveal: () => {}, clientRect: () => null, redraw: () => {} } as GridController; paneCtls.set(id, c); return c }
+const mount = (id: PaneId, x = 0, y = 0) => { const c = { viewport: () => viewport(x, y), focus: () => {}, reveal: () => {}, clientRect: () => null, redraw: () => {}, scrollTo: () => {} } as GridController; paneCtls.set(id, c); return c }
 const split = () => activeSheet().props.split
 const place = (id: PaneId, s: SplitPanes): PanePlace => ({ id, right: id[1] === 'r', bottom: id[0] === 'b', split: s })
 const select = (row: number, col: number) => { const at = { row, col }; useDoc.getState().setSelection({ active: at, ranges: [{ start: at, end: at }] }) }

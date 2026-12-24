@@ -20,6 +20,8 @@ import { TEMPLATES } from './templates'
 import { PrintPage } from './PrintPage'
 import { clampMinutes, type Theme } from '../state/settings'
 import { ProtectCard } from './ProtectCard'
+import { isAttached } from '../windows/attached'
+import { passBackstage } from '../windows/windows'
 import './backstage.css'
 
 const fileCmd = (id: string) => window.dispatchEvent(new CustomEvent('cellar:command', { detail: id }))
@@ -284,6 +286,8 @@ export function Backstage(): React.JSX.Element | null {
               if (id === 'save') file('file.save')
               else if (id === 'saveAs') file('file.saveAs')
               else if (id === 'close') file('file.close')
+              // What is about the document as a whole is shown by the window that has it.
+              else if (isAttached() && (id === 'info' || id === 'open' || id === 'new')) { closeBackstage(); passBackstage(id) }
               else useUi.getState().set({ backstage: id })
             }}
           >

@@ -9,7 +9,7 @@ import type { ChangeSet, Workbook } from '@core/model/workbook'
 import { parseInput } from '@core/commands/input'
 import { createWorkerRpc } from '../workers/rpc'
 import { applyTile, tileKeys, tilesFor } from './tiles'
-import { QUIT_PENDING_MESSAGE, ViewSheet, ViewWorkbook, type HostLink, type RecordedBatch } from './viewWorkbook'
+import { QUIT_PENDING_MESSAGE, ViewSheet, ViewWorkbook, type HostLink, type OwnViews, type RecordedBatch } from './viewWorkbook'
 import { isQuitPending } from '../lifecycle/quitGate'
 import {
   TILE_COLS, TILE_ROWS, inRects, isHostPush, tileKey, type TileRect,
@@ -180,7 +180,7 @@ export class DocClient implements HostLink {
   /** Full mirror (in-process test mode): every tile is kept; no viewport, no eviction. */
   readonly fullMirror: boolean
 
-  constructor(private transport: Transport, private hooks: ClientHooks, initialSheetId: string, opts: { fullMirror?: boolean } = {}) {
+  constructor(private transport: Transport, private hooks: ClientHooks, initialSheetId: string, opts: { fullMirror?: boolean; attach?: OwnViews } = {}) {
     this.fullMirror = !!opts.fullMirror
     setSparkSourceResolver((wb) => (wb === this.view ? { values: (s, r, c) => this.sparkAt(s, r, c)?.v ?? null, groupRange: (s, r, c) => this.sparkAt(s, r, c)?.gr ?? null } : null))
     this.ready = new Promise((r) => (this.markReady = r))
@@ -189,10 +189,11 @@ export class DocClient implements HostLink {
     // and even record edits before the worker has started.
     const first = new ViewSheet(initialSheetId, 'Sheet1')
     this.view.sheets = [first]
+    this.view.ownViews = opts.attach ?? null
     transport.onPush((p) => { this.heard(); this.onPush(p) })
     transport.onFatal?.((reason) => this.die(reason))
     this.epoch = 1
-    void this.send({ type: 'load', epoch: 0, kind: 'new', sheetId: initialSheetId }).catch((e) => hooks.error(String(e)))
+    void this.send(opts.attach ? { type: 'attach' } : { type: 'load', epoch: 0, kind: 'new', sheetId: initialSheetId }).catch((e) => hooks.error(String(e)))
   }
 
   dispose(): void {
@@ -223,7 +224,7 @@ export class DocClient implements HostLink {
   private die(reason: string): void {
     if (this.dead) return
     this.dead = reason
-    this.view.frozen = 'The document engine stopped, so this document can’t be edited. Recover it from AutoRecover.'
+    this.view.frozen = this.view.ownViews ? 'This window no longer shows the workbook.' : 'The document engine stopped, so this document can’t be edited. Recover it from AutoRecover.'
     if (this.watchdog) { clearInterval(this.watchdog); this.watchdog = null }
     this.lastError = reason
     this.hooks.fatal?.(reason)
@@ -439,6 +440,10 @@ export class DocClient implements HostLink {
     const v = r.value as { jobId: number; request: unknown; token: number; journalGen: number }
     return { jobId: v.jobId, request: v.request, token: this.view.tokenFor(v.token), epoch, journalGen: v.journalGen }
   }
+
+  /** Let another window on the document in (host/views.ts), or say that it is gone. */
+  openView(id: number, port: MessagePort): Promise<unknown> { return this.send({ type: 'openView', id, port }, [port]) }
+  closeView(id: number): Promise<unknown> { return this.send({ type: 'closeView', id }) }
 
   /** Hand the io-host port to the host (transferred; null drops it). */
   attachIoPort(port: MessagePort | null): Promise<boolean> {
@@ -820,7 +825,7 @@ export class DocClient implements HostLink {
     // History tokens are per document: the replaced document's numbers mean nothing any more.
     if (!first) this.tokens.clear()
     const view = first ? this.view : new ViewWorkbook(p.epoch, this, this.tokens)
-    if (!first) this.view.link = null
+    if (!first) { view.ownViews = this.view.ownViews; this.view.link = null }
     view.applyMeta(p.meta, p.order)
     this.view = view
     for (const t of p.tiles ?? []) this.install(t)

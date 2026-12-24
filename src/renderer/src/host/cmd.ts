@@ -63,6 +63,9 @@ export function hostable<M extends object>(mod: string, m: M): M {
 }
 
 export const cmd = hostable('cmd', commands)
+const setSheetView = cmd.setSheetView
+/** In a second window on the document: that window's own (ViewWorkbook.ownViews). */
+Object.assign(cmd, { setSheetView: (wb: Parameters<typeof setSheetView>[0], sheetId: string, patch: Partial<commands.SheetViewProps>) => (wb instanceof ViewWorkbook && wb.ownViews ? wb.setOwnView(sheetId, commands.viewPatch(patch)) : setSheetView(wb, sheetId, patch)) })
 export const fillCmd = hostable('fill', fillModule)
 export const printCmd = hostable('print', printModule)
 export const findCmd = hostable('findReplace', findModule)
