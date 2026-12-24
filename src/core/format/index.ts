@@ -400,7 +400,8 @@ function compileSection(src: string): Section {
     if (minute) toks[k] = { t: 'date', s: t.s === 'm' ? 'n' : 'nn' }
   }
   const hasDate = toks.some((t) => t.t === 'date' || t.t === 'elapsed' || t.t === 'ampm')
-  const hasDigits = toks.some((t) => t.t === 'digit')
+  // a point alone shows the whole part ("x." gives x1235.)
+  const hasDigits = toks.some((t) => t.t === 'digit' || (t.t === 'point' && !hasDate))
   const hasText = toks.some((t) => t.t === 'text')
   const hasGeneral = toks.some((t) => t.t === 'general')
   const kind: Section['kind'] = hasDate ? 'date' : hasGeneral ? 'general' : hasDigits ? 'number' : hasText ? 'text' : 'literal'
@@ -671,7 +672,7 @@ function padRightPlaceholders(phs: Tok[], s: string): string {
   return out
 }
 
-function renderNumber(sec: Section, value: number, fill: { char: string; index: number } | null): string {
+function renderNumber(sec: Section, value: number, fill: { char: string; index: number; zero?: boolean }): string {
   let v = Math.abs(value)
   v *= Math.pow(100, sec.percent)
   if (sec.scale) v /= Math.pow(1000, sec.scale)
@@ -706,6 +707,7 @@ function renderNumber(sec: Section, value: number, fill: { char: string; index: 
     }
   }
   const parts = decimalParts(v, fracCount)
+  fill.zero = !/[1-9]/.test(parts.int + parts.frac)
   const intToks = toks.slice(0, intEnd)
   const intOut = renderIntegerPlaceholders(intToks, parts.int, sec.grouping)
   // fraction digits with trailing-zero handling
@@ -737,6 +739,7 @@ function renderNumber(sec: Section, value: number, fill: { char: string; index: 
     else emit(intOut[k])
   }
   if (pointAt >= 0) {
+    if (!intToks.some((t) => t.t === 'digit')) emit(parts.int)
     emit('.')
     for (let k = 0; k < fracToks.length; k++) {
       const t = fracToks[k]
@@ -937,7 +940,7 @@ export function formatNumber(value: number, fmt: string): { text: string; color?
   const pick = pickNumberSection(c, value)
   if (!pick) return { text: '#'.repeat(11) }
   const { sec, abs } = pick
-  const fill = { char: '', index: -1 }
+  const fill: { char: string; index: number; zero?: boolean } = { char: '', index: -1 }
   let text: string
   switch (sec.kind) {
     case 'general': {
@@ -967,8 +970,8 @@ export function formatNumber(value: number, fmt: string): { text: string; color?
     default: {
       text = renderNumber(sec, value, fill)
       const negative = value < 0 && !abs
-      if (negative) {
-        // Excel puts the minus sign in front of everything (e.g. -$5.00), keeping -0 for tiny negatives
+      if (negative && !fill.zero) {
+        // Excel puts the minus sign in front of everything (e.g. -$5.00); what rounds to 0 has none
         text = '-' + text
         if (fill.index >= 0) fill.index++
       }
