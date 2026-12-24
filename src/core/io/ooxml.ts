@@ -2,7 +2,9 @@
 // its public model discards; no filesystem, Node Buffer, or DOMParser required.
 import JSZip from 'jszip'
 export const escapeXml = (s: unknown): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
-export const unescapeXml = (s: string): string => s.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, code: string) => code[0] === '#' ? String.fromCodePoint(parseInt(code.slice(code[1] === 'x' ? 2 : 1), code[1] === 'x' ? 16 : 10)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[code] ?? ''))
+export const unescapeXml = (s: string): string => s.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, code: string) => code[0] === '#' ? character(/^#x/i.test(code) ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[code] ?? ''))
+/** Numbers beyond Unicode are in damaged files only. */
+const character = (n: number): string => (n <= 0x10ffff ? String.fromCodePoint(n) : '\uFFFD')
 export function attributes(text: string): Record<string, string> {
   return Object.fromEntries([...text.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(m => [m[1], unescapeXml(m[2] ?? m[3])]))
 }
