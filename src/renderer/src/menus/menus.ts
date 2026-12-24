@@ -31,6 +31,18 @@ function pasteItems(): MenuItem[] {
   ]
 }
 
+/** Page Break Preview has the commands for pages at the top. */
+function pageItems(): MenuItem[] {
+  if (activeSheet().props.view !== 'pageBreakPreview') return []
+  return [
+    { label: 'Insert Page Break', command: 'layout.insertPageBreak' },
+    ...(isEnabled('layout.removePageBreak') ? [{ label: 'Remove Page Break', command: 'layout.removePageBreak' }] : []),
+    { label: 'Reset All Page Breaks', command: 'layout.resetPageBreaks' },
+    { label: 'Print Area', submenu: [{ label: 'Set Print Area', command: 'layout.setPrintArea' }, { label: 'Add to Print Area', command: 'layout.addToPrintArea' }, { label: 'Clear Print Area', command: 'layout.clearPrintArea' }] },
+    { label: 'Page Setup…', command: 'layout.pageSetup' }, sep
+  ]
+}
+
 const several = () => { const r = useDoc.getState().selection.ranges[0]; return r.start.row !== r.end.row || r.start.col !== r.end.col }
 
 export function cellMenu(): MenuItem[] {
@@ -44,6 +56,7 @@ export function cellMenu(): MenuItem[] {
   const table = tableAt(sheet, a.row, a.col)
   const filter = filterState()
   return [
+    ...pageItems(),
     { label: 'Cut', command: 'edit.cut', shortcut: 'Mod+X' },
     { label: 'Copy', command: 'edit.copy', shortcut: 'Mod+C' },
     { label: 'Paste Options', submenu: pasteItems() },
@@ -94,6 +107,7 @@ export function cellMenu(): MenuItem[] {
 
 export function colHeaderMenu(): MenuItem[] {
   return [
+    ...pageItems(),
     { label: 'Cut', command: 'edit.cut' },
     { label: 'Copy', command: 'edit.copy' },
     { label: 'Paste Options', submenu: pasteItems() },
@@ -117,6 +131,7 @@ export function colHeaderMenu(): MenuItem[] {
 
 export function rowHeaderMenu(): MenuItem[] {
   return [
+    ...pageItems(),
     { label: 'Cut', command: 'edit.cut' },
     { label: 'Copy', command: 'edit.copy' },
     { label: 'Paste Options', submenu: pasteItems() },

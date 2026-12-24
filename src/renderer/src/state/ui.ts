@@ -191,7 +191,7 @@ export interface UiState {
   ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'automate' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'slicer' | 'timeline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
   /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
   hideOutline: boolean
-  /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */
+  /** Thin page-break lines in Normal view, once a break was inserted there (session only, like Excel's option). */
   showPageBreaks: boolean
   ribbonCollapsed: boolean
   /** Format painter: style snapshot to apply on next selection. */

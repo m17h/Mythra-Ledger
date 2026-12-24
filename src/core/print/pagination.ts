@@ -216,6 +216,14 @@ export function paginate(sheet: SheetExtent, print: PrintSettings | undefined, o
   return done(pct / 100, b)
 }
 
+/** The largest whole-percent scale (at least 10%) at which these lines fit on one page. */
+export function scaleFor(sheet: SheetGeometry, print: PrintSettings | undefined, layout: PageLayout, axis: 'row' | 'col', [from, to]: Band): number {
+  const size = axis === 'row' ? (i: number) => sheet.rowHeight(i) : (i: number) => sheet.colWidth(i), titles = axis === 'row' ? layout.titleRows : layout.titleCols
+  const room = axis === 'row' ? layout.content.height : layout.content.width, heading = !print?.headings ? 0 : axis === 'row' ? layout.heading.height : layout.heading.width
+  const px = sum(from, to, size) + heading + (titles && from > titles[1] ? sum(titles[0], titles[1], size) : 0)
+  return px > 0 ? Math.max(0.1, Math.floor((room / px) * 100 + 1e-9) / 100) : 4
+}
+
 /** The page at 0-based `index` of the layout (null when out of range). */
 export function pageAt(layout: PageLayout, index: number): PageDef | null {
   if (!Number.isInteger(index) || index < 0 || index >= layout.pageCount) return null

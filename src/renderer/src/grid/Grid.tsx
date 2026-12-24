@@ -4,13 +4,13 @@
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { MAX_COLS, MAX_ROWS, normalizeRange, type CellAddress, type RangeAddress } from '@core/model/address'
-import { cmd } from '../host/cmd'
-import { fillCmd } from '../host/cmd'
+import { cmd, fillCmd, printCmd } from '../host/cmd'
 const { autoFill } = fillCmd
 import { useDoc } from '../state/doc'
 import { useUi, modKey } from '../state/ui'
 import { useSettings } from '../state/settings'
-import { pageBreaksFor } from '../print/pageBreaks'
+import { pageBreaksFor, pagePreviewOf } from '../print/pageBreaks'
+import { draggedArea, lineAt, linePx, previewCursor, previewHit, type PreviewHit } from './pagePreview'
 import { buildAxes, cellRect, frozenSize, hitTest, keepFirst, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, visibleRangeBounds, onRangeBorder, type Viewport, type Hit } from './layout'
 import { drawGrid, drawHeaders, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
@@ -65,6 +65,7 @@ type Drag =
   | { kind: 'fill'; source: RangeAddress; target: RangeAddress }
   | { kind: 'move'; source: RangeAddress; grab: CellAddress; target: RangeAddress; copy: boolean }
   | { kind: 'point'; anchor: CellAddress }
+  | { kind: 'page'; hit: PreviewHit; area: RangeAddress; to: number }
 
 type Tip = { x: number; y: number; text: string }
 /** Pointer-frequency tooltip state never re-renders the grid, objects or DOM overlays. */
@@ -169,7 +170,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   const stateRef = useRef({ wb, sheet, selection, editing, clip, showFormulas, showGridlines })
   stateRef.current = { wb, sheet, selection, editing, clip, showFormulas, showGridlines }
   const cfRef = useRef<{ key: string; ev: CfEvaluator } | null>(null)
-  const previewRef = useRef<{ fill: RangeAddress | null; move: RangeAddress | null; guide: { x?: number; y?: number } | null }>({ fill: null, move: null, guide: null })
+  const previewRef = useRef<{ fill: RangeAddress | null; move: RangeAddress | null; guide: { x?: number; y?: number; w?: number } | null }>({ fill: null, move: null, guide: null })
 
   // A frame can be waiting while React renders a newer layout: it must paint with the newest one,
   // or cells keep the old row positions under new headers.
@@ -209,6 +210,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
         editingCell: st.editing && st.editing.sheetId === st.sheet.id ? { row: st.editing.row, col: st.editing.col } : null,
         cf: cfRef.current.ev,
         pageBreaks: pageBreaksFor(st.sheet, useDoc.getState().version),
+        preview: st.sheet.props.view === 'pageBreakPreview' ? pagePreviewOf(st.sheet, useDoc.getState().version) : null,
         now,
         filterButtons: sheetFilterButtons(st.sheet)
       })
@@ -269,8 +271,9 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
       const guide = previewRef.current.guide
       if (guide) {
         ctx.fillStyle = theme.accent
-        if (guide.x !== undefined) ctx.fillRect(Math.round(guide.x), 0, 1, vp.height)
-        if (guide.y !== undefined) ctx.fillRect(0, Math.round(guide.y), vp.width, 1)
+        const w = guide.w ?? 1, off = Math.floor(w / 2)
+        if (guide.x !== undefined) ctx.fillRect(Math.round(guide.x) - off, 0, w, vp.height)
+        if (guide.y !== undefined) ctx.fillRect(0, Math.round(guide.y) - off, vp.width, w)
       }
     }
   }, [computeViewport, frame])
@@ -291,7 +294,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
     if (!host) return
     const mo = new MutationObserver(() => { themeRef.current = readTheme(host); invalidate() })
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-    // View › Page Break Preview toggles the dashed page-break lines.
+    // The lines of page breaks in Normal view.
     const off = useUi.subscribe((s, prev) => { if (s.showPageBreaks !== prev.showPageBreaks) invalidate() })
     // Tracer arrows and error triangles.
     const offAudit = useAudit.subscribe((s, prev) => { if (s.arrows !== prev.arrows || s.marks !== prev.marks) invalidate(false) })
@@ -474,6 +477,9 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
 
   const doc = () => useDoc.getState()
 
+  /** Page Break Preview: a break or an edge of the print area under the pointer. */
+  const pageHit = (vp: Viewport, x: number, y: number) => (sheet.props.view === 'pageBreakPreview' && !useUi.getState().editing ? previewHit(vp, pagePreviewOf(sheet, doc().version), x, y) : null)
+
   const topVisibleRow = () => {
     const vp = vpRef.current ?? computeViewport()
     return vp.geom.frozenRows > 0 ? 0 : visibleSpan(vp).rows.first
@@ -553,6 +559,19 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
       case 'point':
         pointAt({ row: hit.row, col: hit.col }, true, sheet.id, d.anchor)
         break
+      case 'page': {
+        const preview = pagePreviewOf(sheet, doc().version), h = d.hit
+        if (h.kind === 'break') {
+          d.to = lineAt(vp, h.axis, h.axis === 'row' ? y : x)
+          previewRef.current.guide = { [h.axis === 'row' ? 'y' : 'x']: linePx(vp, h.axis, d.to), w: 3 }
+        } else {
+          d.area = draggedArea(vp, preview.layout.areas[h.area] ?? d.area, h.sides, x, y)
+          const { top, bottom, left, right } = h.sides
+          previewRef.current.guide = { ...(top || bottom ? { y: linePx(vp, 'row', top ? d.area.start.row : d.area.end.row + 1) } : {}), ...(left || right ? { x: linePx(vp, 'col', left ? d.area.start.col : d.area.end.col + 1) } : {}), w: 3 }
+        }
+        invalidate(false)
+        break
+      }
     }
   }, [sheet, invalidate])
 
@@ -657,6 +676,12 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
       applyDrag(x, y, ctrl)
       return
     }
+    const page = pageHit(vp, x, y)
+    if (page) {
+      e.preventDefault()
+      drag.current = { kind: 'page', hit: page, area: pagePreviewOf(sheet, doc().version).layout.areas[page.area], to: page.kind === 'break' ? page.from : 0 }
+      return
+    }
     // PivotTable buttons
     if (pivotPointerDown(sheet, vp, hit.row, hit.col, x, y, overRef.current!.getBoundingClientRect())) {
       e.preventDefault()
@@ -733,8 +758,9 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
     else if (hit.zone === 'corner') c = 'default'
     else {
       const sel = doc().selection
-      const fh = fillHandleRect(vp, sel)
-      if (!useUi.getState().editing && fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) c = 'crosshair'
+      const fh = fillHandleRect(vp, sel), page = pageHit(vp, x, y)
+      if (page) c = previewCursor(page)
+      else if (!useUi.getState().editing && fh && x >= fh.x - 3 && x <= fh.x + fh.w + 3 && y >= fh.y - 3 && y <= fh.y + fh.h + 3) c = 'crosshair'
       else if (!useUi.getState().editing && sel.ranges.length === 1 && onSelectionBorder(vp, sel.ranges[0], x, y)) c = 'move'
       else if (ctrl && sheet.hyperlinks.has(hit.row * MAX_COLS + hit.col)) c = 'pointer'
       else if (useAudit.getState().arrows.length && arrowAt(layoutArrows(vp, sheet.id, useAudit.getState().arrows), x, y)) c = 'pointer'
@@ -828,6 +854,12 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
           const off = { row: st.selection.active.row - d.source.start.row, col: st.selection.active.col - d.source.start.col }
           st.setSelection({ active: { row: d.target.start.row + off.row, col: d.target.start.col + off.col }, ranges: [d.target] })
         })()
+        break
+      }
+      case 'page': {
+        const h = d.hit, was = pagePreviewOf(sheet, st.version).layout.areas[h.area]
+        if (h.kind === 'break') { if (d.to !== h.from) printCmd.movePageBreak(wb, sheet.id, { axis: h.axis, area: h.area, from: h.from, to: d.to }) }
+        else if (JSON.stringify(d.area) !== JSON.stringify(was)) printCmd.resizePrintArea(wb, sheet.id, h.area, d.area)
         break
       }
       case 'select':

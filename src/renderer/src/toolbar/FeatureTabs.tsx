@@ -25,9 +25,8 @@ const pagesLabel = (n: number | undefined) => (!n ? 'Automatic' : n === 1 ? '1 p
 export function PageLayoutTab(): React.JSX.Element {
   const props = useDoc(useShallow((s) => {
     const p = selectedSheet(s).props
-    return { print: p.print, showGridlines: p.showGridlines, showHeaders: p.showHeaders }
+    return { print: p.print, showGridlines: p.showGridlines, showHeaders: p.showHeaders, view: p.view }
   }))
-  const showPageBreaks = useUi((s) => s.showPageBreaks)
   const p = props.print
   const preset = marginPresetOf(p)
   const fit = isFitToPage(p)
@@ -46,7 +45,7 @@ export function PageLayoutTab(): React.JSX.Element {
     m('More Paper Sizes…', 'layout.pageSetup', 'page')
   ]
   const areaMenu = (): MenuItem[] => [m('Set Print Area', 'layout.setPrintArea'), m('Add to Print Area', 'layout.addToPrintArea'), m('Clear Print Area', 'layout.clearPrintArea')]
-  const breaksMenu = (): MenuItem[] => [m('Insert Page Break', 'layout.insertPageBreak'), m('Remove Page Break', 'layout.removePageBreak'), m('Reset All Page Breaks', 'layout.resetPageBreaks'), { separator: true }, m('Page Break Preview', 'view.pageBreaks', undefined, { checked: showPageBreaks })]
+  const breaksMenu = (): MenuItem[] => [m('Insert Page Break', 'layout.insertPageBreak'), m('Remove Page Break', 'layout.removePageBreak'), m('Reset All Page Breaks', 'layout.resetPageBreaks'), { separator: true }, m('Page Break Preview', 'view.pageBreaks', undefined, { checked: props.view === 'pageBreakPreview' })]
   const pagesMenu = (command: string, current: number | undefined): MenuItem[] => PAGES.map((label, i) => m(label, command, i === 0 ? 'auto' : i, { checked: fit ? (current || 0) === i : i === 0 })).concat([{ separator: true }, m('More Pages…', 'layout.pageSetup', 'page')])
   const scale = fit ? '' : `${p?.scale ?? 100}%`
   return (

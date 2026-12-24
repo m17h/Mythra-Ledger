@@ -20,6 +20,8 @@ import { overTable, tableLook, type TableLook } from './tableLook'
 import { drawFold, foldAt, foldRect, foldWidth, hasPivotMarks, pivotButtonAt } from './pivotMarks'
 import { drawPaint, isDark, mainColor, paintOf, type Paint } from './fills'
 import { boxIn, drawCheckbox } from './checkbox'
+import type { BreakLines } from '../print/pageBreaks'
+import { drawPreview, type PagePreview } from './pagePreview'
 import { showsCheckbox } from '@core/commands/checkboxes'
 import { layoutRuns, type RichBlock } from './richLayout'
 import { runsOf, type Runs } from '@core/model/richText'
@@ -91,8 +93,10 @@ export interface RenderParams {
   now: number
   /** One entry per filter on the sheet (its own and each table's). */
   filterButtons: FilterButtons | FilterButtons[] | null
-  /** View › Page Break Preview: first row/column of each new printed page (dashed lines). */
-  pageBreaks?: { rows: number[]; cols: number[]; manualRows?: number[]; manualCols?: number[] } | null
+  /** Normal view after a page break was inserted: first row/column of each new printed page. */
+  pageBreaks?: BreakLines | null
+  /** View › Page Break Preview. */
+  preview?: PagePreview | null
 }
 
 // ---------------------------------------------------------------------------
@@ -387,6 +391,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, p: RenderParams): { anim
   if (g.frozenRows > 0) ctx.fillRect(g.headerW, g.headerH + f.h - 1, vp.width - g.headerW, 1)
   if (g.frozenCols > 0) ctx.fillRect(g.headerW + f.w - 1, g.headerH, 1, vp.height - g.headerH)
   if (p.pageBreaks) drawPageBreaks(ctx, p)
+  if (p.preview) drawPreview(ctx, vp, p.preview, isDark(theme.bg))
   if (p.headers !== false && (g.headerH > 0 || g.headerW > 0)) drawHeaders(ctx, p)
   return { animating: false }
 }
@@ -407,8 +412,8 @@ function drawPageBreaks(ctx: CanvasRenderingContext2D, p: RenderParams): void {
     if (horizontal) { ctx.moveTo(g.headerW, v); ctx.lineTo(vp.width, v) } else { ctx.moveTo(v, g.headerH); ctx.lineTo(v, vp.height) }
     ctx.stroke()
   }
-  for (const r of b.rows) line(true, rowY(vp, r), !!b.manualRows?.includes(r))
-  for (const c of b.cols) line(false, colX(vp, c), !!b.manualCols?.includes(c))
+  for (const r of b.rows) line(true, rowY(vp, r), b.manualRows.has(r))
+  for (const c of b.cols) line(false, colX(vp, c), b.manualCols.has(c))
   ctx.restore()
 }
 

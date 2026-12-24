@@ -5,6 +5,7 @@
 import type { CellAddress, RangeAddress } from '../model/address'
 import type { PrintSettings } from '../model/types'
 import type { ChangeOrigin, Workbook } from '../model/workbook'
+import { isFitToPage, paginate, scaleFor } from '../print/pagination'
 
 interface Opts { origin?: ChangeOrigin; label?: string }
 
@@ -80,6 +81,35 @@ export function removePageBreak(wb: Workbook, sheetId: string, at: Partial<CellA
 
 export function resetPageBreaks(wb: Workbook, sheetId: string, opts?: Opts): void {
   write(wb, sheetId, { ...current(wb, sheetId), rowBreaks: undefined, colBreaks: undefined }, 'Reset All Page Breaks', opts)
+}
+
+/**
+ * A page break of print area `area`, dragged in Page Break Preview from line `from` to line `to` (first
+ * row or column of the page after it). As in Excel it becomes a manual one; the breaks it passes and one
+ * dropped on an edge of the area are gone, and the scale shrinks when the page before it no longer fits.
+ */
+export function movePageBreak(wb: Workbook, sheetId: string, move: { axis: 'row' | 'col'; area: number; from: number; to: number }, opts?: Opts): void {
+  const sheet = wb.getSheet(sheetId)!, p = current(wb, sheetId), { axis, from, to } = move
+  const layout = paginate(sheet, p), a = layout.areas[move.area], bands = layout.bands[move.area]?.[axis === 'row' ? 'rows' : 'cols']
+  const at = bands?.findIndex((b) => b[0] === from) ?? -1
+  if (at < 1 || to === from) return
+  const first = a.start[axis], end = a.end[axis] + 1, key = axis === 'row' ? 'rowBreaks' : 'colBreaks', fit = isFitToPage(p)
+  // While the sheet is fitted to pages its manual breaks are off: from now on it has the scale that gave.
+  const next: PrintSettings = fit ? { ...p, fitToWidth: undefined, fitToHeight: undefined, scale: pct(layout.scale), rowBreaks: undefined, colBreaks: undefined } : { ...p }
+  const kept = (next[key] ?? []).filter((b) => b < Math.min(from, to) || b > Math.max(from, to))
+  next[key] = sorted(to > first && to < end ? [...kept, to] : kept)
+  if (to > from) {
+    const start = Math.max(first, bands.findLast((b) => b[0] < from)![0]), scale = Math.min(layout.scale, scaleFor(sheet, next, layout, axis, [start, Math.min(to, end) - 1]))
+    if (scale < layout.scale) next.scale = pct(scale)
+  }
+  write(wb, sheetId, next, 'Move Page Break', opts)
+}
+const pct = (scale: number) => (Math.round(scale * 100) === 100 ? undefined : Math.round(scale * 100))
+
+/** An edge of a print area was dragged; without a print area the whole sheet's becomes one. */
+export function resizePrintArea(wb: Workbook, sheetId: string, area: number, range: RangeAddress, opts?: Opts): void {
+  const p = current(wb, sheetId), all = p.printArea ? [p.printArea, ...(p.extraPrintAreas ?? [])] : []
+  setPrintArea(wb, sheetId, all.length ? all.map((r, i) => (i === area ? range : r)) : range, opts)
 }
 
 /** Whether a manual break sits exactly at the active row/column (enables Remove Page Break). */

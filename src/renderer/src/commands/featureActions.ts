@@ -2,9 +2,10 @@
  * Commands for Page Layout, Review, printing, page breaks and app options. Registered next to
  * the core UI commands (actions.ts) so the ribbon, QAT, keyboard and native menus share them.
  */
-import { printCmd as printCmd } from '../host/cmd'
+import { cmd, printCmd } from '../host/cmd'
+import { viewModePatch } from '@core/commands/view'
 import { MARGIN_PRESETS } from '@core/print/paper'
-import type { PrintSettings } from '@core/model/types'
+import type { PrintSettings, SheetViewMode } from '@core/model/types'
 import { isThread } from '@core/comments'
 import { hereNow } from '../comments/state'
 import { register, run } from './registry'
@@ -24,6 +25,14 @@ export function setPrint(patch: Partial<PrintSettings>): void {
   const { wb, sheet } = ctx()
   printCmd.setPrintSettings(wb, sheet.id, patch)
 }
+
+/** View > Workbook Views. */
+export function showSheetView(view: SheetViewMode | undefined): void {
+  const { wb, sheet } = ctx(), patch = viewModePatch(sheet.props, view)
+  useUi.getState().set({ showPageBreaks: false })
+  if (Object.keys(patch).length) cmd.setSheetView(wb, sheet.id, patch)
+}
+const cells = () => notEditing() && !ctx().sheet.props.chartSheet
 
 /** Where Insert/Remove Page Break act: above whole rows, left of whole columns, else both. */
 function breakAt(): { row?: number; col?: number } {
@@ -56,7 +65,7 @@ export function registerFeatureActions(): void {
       printCmd.addToPrintArea(wb, sheet.id, [...sel.ranges])
     }, undefined, () => notEditing() && !!ctx().sheet.props.print?.printArea),
     D('layout.clearPrintArea', 'Clear Print Area', () => { const { wb, sheet } = ctx(); printCmd.setPrintArea(wb, sheet.id, undefined) }, undefined, () => notEditing() && !!ctx().sheet.props.print?.printArea),
-    D('layout.insertPageBreak', 'Insert Page Break', () => { const { wb, sheet } = ctx(); printCmd.insertPageBreak(wb, sheet.id, breakAt()); useUi.getState().set({ showPageBreaks: true }) }, undefined, notEditing),
+    D('layout.insertPageBreak', 'Insert Page Break', () => { const { wb, sheet } = ctx(); printCmd.insertPageBreak(wb, sheet.id, breakAt()); if (!sheet.props.view) useUi.getState().set({ showPageBreaks: true }) }, undefined, notEditing),
     D('layout.removePageBreak', 'Remove Page Break', () => { const { wb, sheet } = ctx(); printCmd.removePageBreak(wb, sheet.id, breakAt()) }, undefined, () => notEditing() && printCmd.hasPageBreakAt(ctx().sheet.props.print, ctx().sel.active)),
     D('layout.resetPageBreaks', 'Reset All Page Breaks', () => { const { wb, sheet } = ctx(); printCmd.resetPageBreaks(wb, sheet.id) }, undefined, () => notEditing() && !!(ctx().sheet.props.print?.rowBreaks?.length || ctx().sheet.props.print?.colBreaks?.length)),
     D('layout.scaleWidth', 'Width', (arg) => { const n = Number(arg); setPrint(n > 0 || n === 0 ? { fitToWidth: n, fitToHeight: ctx().sheet.props.print?.fitToHeight ?? 0, scale: undefined } : { fitToWidth: undefined, fitToHeight: ctx().sheet.props.print?.fitToHeight || undefined }) }),
@@ -64,7 +73,8 @@ export function registerFeatureActions(): void {
     D('layout.scale', 'Scale', (arg) => { const n = Math.round(Number(arg)); if (n >= 10 && n <= 400) setPrint({ scale: n === 100 ? undefined : n, fitToWidth: undefined, fitToHeight: undefined }) }),
     D('layout.printGridlines', 'Print Gridlines', () => setPrint({ gridlines: !ctx().sheet.props.print?.gridlines || undefined })),
     D('layout.printHeadings', 'Print Headings', () => setPrint({ headings: !ctx().sheet.props.print?.headings || undefined })),
-    D('view.pageBreaks', 'Page Break Preview', () => useUi.getState().set({ showPageBreaks: !useUi.getState().showPageBreaks })),
+    D('view.normal', 'Normal', () => showSheetView(undefined), undefined, cells),
+    D('view.pageBreaks', 'Page Break Preview', () => showSheetView(ctx().sheet.props.view === 'pageBreakPreview' ? undefined : 'pageBreakPreview'), undefined, cells),
     D('review.spelling', 'Spelling…', () => startSpelling(), 'F7', notEditing),
     D('review.newComment', 'New Comment', () => { run('comments.new') }, undefined, notEditing),
     D('review.newNote', 'New Note', () => { run('notes.edit') }, undefined, notEditing),

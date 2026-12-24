@@ -645,6 +645,9 @@ export interface RowColGroup {
   collapsed?: boolean
 }
 
+/** View > Workbook Views, besides Normal. */
+export type SheetViewMode = 'pageBreakPreview' | 'pageLayout'
+
 /** All per-sheet settings that are NOT cell contents. Every field is undoable via setSheetProp. */
 export interface SheetProps {
   name: string
@@ -652,7 +655,12 @@ export interface SheetProps {
   hidden?: boolean
   showGridlines: boolean
   showHeaders: boolean
+  /** Of the view shown now. */
   zoom: number
+  /** Absent: Normal view. */
+  view?: SheetViewMode
+  /** Zoom of the views not shown now. */
+  viewZooms?: Partial<Record<SheetViewMode | 'normal', number>>
   rightToLeft?: boolean
   freeze?: FreezePanes
   split?: SplitPanes
@@ -753,6 +761,7 @@ export interface WorkbookProps {
 /** How a custom view shows one sheet. Absent parts are as on a new sheet. */
 export interface CustomSheetView {
   zoom: number
+  view?: SheetViewMode
   showGridlines?: boolean
   showHeaders?: boolean
   showFormulas?: boolean

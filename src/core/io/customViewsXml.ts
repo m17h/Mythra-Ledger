@@ -10,6 +10,7 @@ import { elements, escapeXml, unescapeXml } from './ooxml'
 import { pageXml, parseAreaRef, printFromSheet, spliceBreaks, spliceHeaderFooterFlags, splitRefs } from './printXml'
 import { autoFilterFrom, autoFilterXml, type AddDxf, type DxfColors } from './tableXml'
 import { sliceKids } from './preserve/xml'
+import { viewModeFrom } from './viewXml'
 
 const NAME = /^Z_([0-9A-F]{8}(?:_[0-9A-F]{4}){3}_[0-9A-F]{12})_\.wvu\.(FilterData|PrintArea|PrintTitles|Rows|Cols)$/i
 const on = (v: string | undefined) => v === '1' || v === 'true'
@@ -43,7 +44,7 @@ export function customSheetViewsFrom(all: CustomViewsInFile, sheetId: string, sh
     const active = parseAddress(elements(e.body, 'selection').at(-1)?.attrs.activeCell ?? ''), topLeft = parseAddress(a.topLeftCell ?? ''), to = parseAddress(pane?.topLeftCell ?? '')
     const print = view.print ? printFromSheet({ fitToPage: on(a.fitToPage), margins }, {}, e.body) ?? {} : undefined
     view.sheets[sheetId] = {
-      zoom: (num(a.scale) ?? 100) / 100,
+      zoom: (num(a.scale) ?? 100) / 100, ...(viewModeFrom(a.view) ? { view: viewModeFrom(a.view) } : {}),
       ...(off(a.showGridLines) ? { showGridlines: false } : {}), ...(off(a.showRowCol) ? { showHeaders: false } : {}), ...(on(a.showFormulas) ? { showFormulas: true } : {}),
       ...(a.state && a.state !== 'visible' ? { hidden: true } : {}),
       ...(topLeft ? { topLeft: { row: topLeft.row, col: topLeft.col } } : {}), ...(active ? { active: { row: active.row, col: active.col } } : {}),
@@ -110,7 +111,7 @@ export function customSheetViewXml(v: CustomView, x: CustomSheetView, dxf: AddDx
   const page = q ? sliceKids(spliceBreaks(spliceHeaderFooterFlags(`<worksheet>${pageXml(q)}</worksheet>`, q), q)).kids.filter((k) => PAGE_ORDER.includes(k.tag)).sort((a, b) => PAGE_ORDER.indexOf(a.tag) - PAGE_ORDER.indexOf(b.tag)).map((k) => k.xml).join('') : ''
   const attrs = (x.zoom !== 1 ? ` scale="${Math.round(x.zoom * 100)}"` : '') + (x.showGridlines === false ? ' showGridLines="0"' : '') + (x.showHeaders === false ? ' showRowCol="0"' : '') + (x.showFormulas ? ' showFormulas="1"' : '') +
     (q && (q.fitToWidth !== undefined || q.fitToHeight !== undefined) ? ' fitToPage="1"' : '') + (q?.printArea ? ' printArea="1"' : '') + (f && Object.keys(f.columns).length ? ' filter="1"' : '') + (f ? ' showAutoFilter="1"' : '') +
-    (x.hiddenRows ? ' hiddenRows="1"' : '') + (x.hiddenCols ? ' hiddenColumns="1"' : '') + (x.hidden ? ' state="hidden"' : '') + (x.topLeft && !x.freeze ? ` topLeftCell="${formatAddress(x.topLeft)}"` : '')
+    (x.view ? ` view="${x.view}"` : '') + (x.hiddenRows ? ' hiddenRows="1"' : '') + (x.hiddenCols ? ' hiddenColumns="1"' : '') + (x.hidden ? ' state="hidden"' : '') + (x.topLeft && !x.freeze ? ` topLeftCell="${formatAddress(x.topLeft)}"` : '')
   const cell = x.active ? formatAddress(x.active) : undefined
   return `<customSheetView guid="{${v.id}}"${attrs}>` +
     (rows || cols ? `<pane${cols ? ` xSplit="${cols}"` : ''}${rows ? ` ySplit="${rows}"` : ''} topLeftCell="${formatAddress(first)}" activePane="${pane}"${x.freeze ? ' state="frozen"' : ''}/>` : '') +

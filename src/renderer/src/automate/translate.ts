@@ -602,7 +602,7 @@ def<[]>('cmd.applyLinks', () => [step('data_source', { action: 'update_links' })
 
 def<[string, Partial<SheetViewProps>]>('cmd.setSheetView', (f, [s, given]) => {
   const p = sheetOf(f, s).props, patch = viewPatch(given), here = on(f, s), now = { ...p, ...patch }, out: Draft[] = []
-  const view = defined({ gridlines: 'showGridlines' in patch && patch.showGridlines !== p.showGridlines ? patch.showGridlines : undefined, headings: 'showHeaders' in patch && patch.showHeaders !== p.showHeaders ? patch.showHeaders : undefined, zoom: patch.zoom !== undefined && patch.zoom !== p.zoom ? Math.max(10, Math.min(400, Math.round(patch.zoom * 100))) : undefined })
+  const view = defined({ layout: 'view' in patch && patch.view !== p.view ? patch.view ?? 'normal' : undefined, gridlines: 'showGridlines' in patch && patch.showGridlines !== p.showGridlines ? patch.showGridlines : undefined, headings: 'showHeaders' in patch && patch.showHeaders !== p.showHeaders ? patch.showHeaders : undefined, zoom: patch.zoom !== undefined && patch.zoom !== p.zoom ? Math.max(10, Math.min(400, Math.round(patch.zoom * 100))) : undefined })
   if (Object.keys(view).length) out.push(step('sheet_operation', { ...here, action: 'view', ...view }))
   if (patch.split && !eq(patch.split, p.split)) { const n = paneLines(sheetOf(f, s), patch.split, now, f.first?.(s)); out.push(step('freeze_panes', { ...here, rows: n.rows, cols: n.cols, split: true })) }
   else if (patch.freeze && !eq(patch.freeze, p.freeze)) out.push(step('freeze_panes', { ...here, rows: patch.freeze.rows, cols: patch.freeze.cols }))

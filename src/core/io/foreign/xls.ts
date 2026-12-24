@@ -453,7 +453,7 @@ class XlsSheet {
       // ---- view
       case 0x23e: {
         const f = r.u16()
-        this.view = { showFormulas: !!(f & 1), showGridLines: f & 2 ? undefined : '0', showRowColHeaders: f & 4 ? undefined : '0', showZeros: f & 0x10 ? undefined : '0', rightToLeft: !!(f & 0x40), showOutlineSymbols: f & 0x80 ? undefined : '0' }
+        this.view = { showFormulas: !!(f & 1), showGridLines: f & 2 ? undefined : '0', showRowColHeaders: f & 4 ? undefined : '0', showZeros: f & 0x10 ? undefined : '0', rightToLeft: !!(f & 0x40), showOutlineSymbols: f & 0x80 ? undefined : '0', view: f & 0x800 ? 'pageBreakPreview' : undefined }
         this.frozen = !!(f & 8)
         break
       }

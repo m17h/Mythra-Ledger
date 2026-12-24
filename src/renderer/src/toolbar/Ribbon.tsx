@@ -379,11 +379,10 @@ function WindowButtons(): React.JSX.Element {
 function ViewTab(): React.JSX.Element {
   const sheet = useDoc(useShallow((s) => {
     const p = selectedSheet(s).props
-    return { showGridlines: p.showGridlines, showHeaders: p.showHeaders }
+    return { showGridlines: p.showGridlines, showHeaders: p.showHeaders, view: p.view }
   }))
   const showFormulaBar = useUi((s) => s.showFormulaBar)
   const showClaude = useUi((s) => s.showClaude)
-  const showPageBreaks = useUi((s) => s.showPageBreaks)
   const blocked = useDoc((s) => customViewsBlocked(s.workbook))
   const split = useDoc((s) => !!s.workbook.getSheet(s.activeSheetId)?.props.split)
   const check = (label: string, on: boolean, command: string) => (
@@ -415,8 +414,8 @@ function ViewTab(): React.JSX.Element {
         <RButton icon={ClaudeLogo} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
       </RGroup>
       <RGroup label="Workbook Views" icon={Lock} compact>
-        <RButton icon={Rows3} label="Normal" active={!showPageBreaks} onClick={() => useUi.getState().set({ showPageBreaks: false })} large />
-        <RButton icon={SeparatorHorizontal} label="Page Break Preview" command="view.pageBreaks" active={showPageBreaks} large />
+        <RButton icon={Rows3} label="Normal" command="view.normal" active={!sheet.view} large />
+        <RButton icon={SeparatorHorizontal} label="Page Break Preview" command="view.pageBreaks" active={sheet.view === 'pageBreakPreview'} large />
         <RButton icon={Bookmark} label="Custom Views" command="view.customViews" title={blocked ?? 'Keep and show ways of showing the workbook'} large />
       </RGroup>
     </>

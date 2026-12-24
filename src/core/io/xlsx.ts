@@ -36,7 +36,7 @@ import { argb } from './colorXml'
 import { charsToPixels, digitPixels, oldCharsToPixels, pixelsToChars, standardPixels } from './colWidths'
 import { defaultFontXml, fullFont, type FontBase } from './save/styleXml'
 import { isOldDefault, sameTheme, themeFromXml, themeToXml } from './themeXml'
-import { splitForFile, splitFromFile } from './viewXml'
+import { splitForFile, splitFromFile, spliceView, viewFromFile } from './viewXml'
 import { customSheetViewsFrom, customViewNames, customViewsFrom } from './customViewsXml'
 import { DEFAULT_THEME, THEME_SLOTS, parseThemeRef } from '../model/theme'
 import { richInline, richSharedStrings } from './preserve/richSst'
@@ -631,6 +631,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       p.defaultRowHeight = (ws.properties.defaultRowHeight ?? 15) * 4 / 3
       p.zoom = (view.zoomScale ?? 100) / 100
       p.showGridlines = view.showGridLines !== false; p.showHeaders = view.showRowColHeaders !== false; p.rightToLeft = view.rightToLeft
+      Object.assign(p, viewFromFile(elements(rawXml, 'sheetView')[0]?.attrs ?? {}))
       if (view.state === 'frozen') p.freeze = { rows: view.ySplit ?? 0, cols: view.xSplit ?? 0 }
       else if (view.state === 'split' && (view.xSplit || view.ySplit)) p.split = splitFromFile(view.xSplit, view.ySplit, view.topLeftCell)
       // Columns with formatting the library does not know get theirs below.
@@ -1100,6 +1101,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       return cf?.stopIfTrue ? block.replace(/<cfRule\b/g, '<cfRule stopIfTrue="1"') : block
     })
     if (sheet.props.advancedFilter) xml = withFilterMode(xml)
+    xml = spliceView(xml, sheet.props)
     xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print), sortState, watchesXml(sheet.props) + ignoredErrorsXml(sheet.props), scenariosXml(sheet.props))
     if (sheet.props.charts.length) {
       // Real DrawingML charts so Excel shows them; the sidecar keeps the full Cellar definition.

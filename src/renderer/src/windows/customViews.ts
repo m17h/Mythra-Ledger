@@ -17,6 +17,7 @@ function sheetNow(s: Sheet, view: WindowView): CustomSheetView {
   const p = s.props, axes = axesOf(s), { rows, cols } = axes, at = view.scroll[s.id] ?? { x: 0, y: 0 }, frozen = p.freeze ?? { rows: 0, cols: 0 }
   const first = { row: rows.indexAt(rows.offset(frozen.rows) + at.y), col: cols.indexAt(cols.offset(frozen.cols) + at.x) }, active = view.selections[s.id]?.active
   const out: CustomSheetView = { zoom: p.zoom }
+  if (p.view) out.view = p.view
   if (!p.showGridlines) out.showGridlines = false
   if (!p.showHeaders) out.showHeaders = false
   if (view.ui.showFormulas) out.showFormulas = true

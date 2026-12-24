@@ -6,10 +6,10 @@
 import { MAX_COLS, MAX_ROWS, type CellAddress } from '../model/address'
 import { Axis } from '../model/axis'
 import type { Sheet } from '../model/sheet'
-import type { SheetProps, SplitPanes } from '../model/types'
+import type { SheetProps, SheetViewMode, SplitPanes } from '../model/types'
 import type { Workbook } from '../model/workbook'
 
-export const VIEW_KEYS = ['zoom', 'showGridlines', 'showHeaders', 'freeze', 'split'] as const
+export const VIEW_KEYS = ['view', 'zoom', 'viewZooms', 'showGridlines', 'showHeaders', 'freeze', 'split'] as const
 export type SheetViewProps = Pick<SheetProps, (typeof VIEW_KEYS)[number]>
 
 /** Frozen and split panes exclude each other: setting one takes the other away. */
@@ -20,6 +20,15 @@ export function viewPatch(patch: Partial<SheetViewProps>): Partial<SheetViewProp
   if (next.freeze) next.split = undefined
   else if (next.split) next.freeze = undefined
   return next
+}
+
+/** Zoom a view starts with when a sheet is shown in it for the first time, as in Excel. */
+export const FIRST_ZOOM: Record<SheetViewMode | 'normal', number> = { normal: 1, pageBreakPreview: 0.6, pageLayout: 1 }
+/** Show the sheet in another view. Each view has its own zoom. Page Layout view knows no frozen or split panes. */
+export function viewModePatch(p: Pick<SheetProps, 'view' | 'zoom' | 'viewZooms'>, view: SheetViewMode | undefined): Partial<SheetViewProps> {
+  if (view === p.view) return {}
+  const { [view ?? 'normal']: zoom, ...rest } = p.viewZooms ?? {}
+  return { view, zoom: zoom ?? FIRST_ZOOM[view ?? 'normal'], viewZooms: { ...rest, [p.view ?? 'normal']: p.zoom }, ...(view === 'pageLayout' ? { freeze: undefined, split: undefined } : {}) }
 }
 
 /** All of them, also those that are not set: what a window shows a sheet with. */

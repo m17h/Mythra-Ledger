@@ -3,21 +3,24 @@
  */
 import { useShallow } from 'zustand/react/shallow'
 import { selectedSheet } from '../state/selectors'
-import { Minus, Plus } from 'lucide-react'
+import { Minus, Plus, Rows3, SeparatorHorizontal } from 'lucide-react'
 import { formatCellValue } from '@core/format'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { run } from '../commands/registry'
+import { focusGrid } from '../grid/controller'
 import { setZoom } from '../commands/actions'
 import { canPoint } from '../editing/session'
 import { cellRefText, useAudit } from '../audit/state'
 import '../audit/audit.css'
 import { useSelectionStats } from './selectionStats'
 
+const VIEWS = [[undefined, 'Normal', 'view.normal', Rows3], ['pageBreakPreview', 'Page Break Preview', 'view.pageBreaks', SeparatorHorizontal]] as const
+
 export function StatusBar(): React.JSX.Element {
-  const { zoom, protectedSheet, manual, fmt } = useDoc(useShallow((s) => {
+  const { zoom, view, chart, protectedSheet, manual, fmt } = useDoc(useShallow((s) => {
     const sheet = selectedSheet(s), a = s.selection.active
-    return { zoom: sheet.props.zoom, protectedSheet: !!sheet.props.protection?.enabled,
+    return { zoom: sheet.props.zoom, view: sheet.props.view, chart: !!sheet.props.chartSheet, protectedSheet: !!sheet.props.protection?.enabled,
       manual: s.workbook.props.calcMode === 'manual', fmt: s.workbook.styles.get(sheet.styleIdAt(a.row, a.col)).numberFormat }
   }))
   const multiple = useDoc((s) => s.selection.ranges.length > 1 || s.selection.ranges.some(r => r.start.row !== r.end.row || r.start.col !== r.end.col))
@@ -40,6 +43,11 @@ export function StatusBar(): React.JSX.Element {
       {manual && <span className="status-hint">Manual calculation</span>}
       <span className="status-spacer" />
       {multiple && <SelectionSummary fmt={fmt} />}
+      {!chart && <div className="status-views" role="group" aria-label="Workbook views">
+        {VIEWS.map(([id, label, command, Icon]) => (
+          <button key={command} className="icon-btn" aria-label={label} title={label} aria-pressed={view === id} disabled={editing} onClick={() => { if (view !== id) run(command); focusGrid() }}><Icon size={13} /></button>
+        ))}
+      </div>}
       <div className="zoom-control">
         <button className="icon-btn" aria-label="Zoom out" onClick={() => run('view.zoomOut')}>
           <Minus size={12} />

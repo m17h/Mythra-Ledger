@@ -279,6 +279,10 @@ button { cursor: default; }
 .status-mode { min-width: 60px; }
 .status-hint { opacity: 0.85; }
 .status-spacer { flex: 1; }
+.status-views { display: flex; gap: 2px; }
+.status-views .icon-btn { color: #fff; width: 22px; height: 18px; }
+.status-views .icon-btn:hover { background: rgba(255, 255, 255, 0.18); }
+.status-views .icon-btn[aria-pressed='true'] { background: rgba(255, 255, 255, 0.28); }
 .zoom-control { display: flex; align-items: center; gap: 4px; }
 .zoom-control .icon-btn { color: #fff; width: 18px; height: 18px; }
 .zoom-control .icon-btn:hover { background: rgba(255, 255, 255, 0.18); }

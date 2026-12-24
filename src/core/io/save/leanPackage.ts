@@ -40,7 +40,7 @@ import { REL_CHARTSHEET } from '../chartSheetXml'
 import { writeSparklinesXml } from '../sparklinesXml'
 import { DEFAULT_PAGE, pageXml, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
 import { themeToXml } from '../themeXml'
-import { splitForFile } from '../viewXml'
+import { splitForFile, viewAttrs } from '../viewXml'
 import { customViewNamesXml } from '../customViewsXml'
 import { colorAttrs } from '../colorXml'
 import { HEAD, MAIN, richTexts, runsXml, StyleSheetWriter } from './styleXml'
@@ -98,7 +98,7 @@ function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number)
 
 function sheetHead(sheet: Sheet, index: number, digit: number, xf: (id: number) => number = (id) => id): string {
   const p = sheet.props
-  let views = `<sheetView workbookViewId="0"${index === 0 ? ' tabSelected="1"' : ''} zoomScale="${Math.round(p.zoom * 100)}"${p.showGridlines === false ? ' showGridLines="0"' : ''}${p.showHeaders === false ? ' showRowColHeaders="0"' : ''}${p.rightToLeft ? ' rightToLeft="1"' : ''}`
+  let views = `<sheetView workbookViewId="0"${index === 0 ? ' tabSelected="1"' : ''} zoomScale="${Math.round(p.zoom * 100)}"${p.showGridlines === false ? ' showGridLines="0"' : ''}${p.showHeaders === false ? ' showRowColHeaders="0"' : ''}${p.rightToLeft ? ' rightToLeft="1"' : ''}${viewAttrs(p)}`
   if (p.freeze && (p.freeze.rows || p.freeze.cols)) {
     const { rows, cols } = p.freeze
     const pane = rows && cols ? 'bottomRight' : rows ? 'bottomLeft' : 'topRight'

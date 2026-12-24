@@ -114,7 +114,7 @@ export function applyCustomView(wb: Workbook, id: string): boolean {
 /** How a window shows a sheet in a view. */
 export function customSheetView(s: Sheet, v: CustomSheetView, axes: ViewAxes = viewAxes(s, v.zoom)): SheetViewProps {
   const first = v.topLeft ?? { row: v.freeze?.rows ?? 0, col: v.freeze?.cols ?? 0 }, showHeaders = v.showHeaders !== false
-  return { zoom: v.zoom, showGridlines: v.showGridlines !== false, showHeaders, freeze: v.freeze, split: v.split && splitAfter(s, v.split, { zoom: v.zoom, showHeaders }, first, axes) }
+  return { view: v.view, zoom: v.zoom, showGridlines: v.showGridlines !== false, showHeaders, freeze: v.freeze, split: v.split && splitAfter(s, v.split, { zoom: v.zoom, showHeaders }, first, axes) }
 }
 
 /**
@@ -123,7 +123,7 @@ export function customSheetView(s: Sheet, v: CustomSheetView, axes: ViewAxes = v
  */
 export function keepCustomView(wb: Workbook, v: Omit<NewCustomView, 'sheets'>, active: CustomSheetView['active']): void {
   addCustomView(wb, { ...v, sheets: Object.fromEntries(wb.sheets.map((s) => { const p = s.props; return [s.id, {
-    zoom: p.zoom, ...(p.showGridlines ? {} : { showGridlines: false }), ...(p.showHeaders ? {} : { showHeaders: false }), ...(p.freeze ? { freeze: p.freeze } : {}),
+    zoom: p.zoom, ...(p.view ? { view: p.view } : {}), ...(p.showGridlines ? {} : { showGridlines: false }), ...(p.showHeaders ? {} : { showHeaders: false }), ...(p.freeze ? { freeze: p.freeze } : {}),
     ...(p.split ? { split: paneLines(s, p.split, p) } : {}), ...(active && s.id === v.sheetId ? { active } : {})
   }] })) })
 }

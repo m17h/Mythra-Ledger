@@ -3,7 +3,7 @@ import { Workbook, newId } from '../model/workbook'
 import { carveValidations } from '../commands/rangeRules'
 import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import { pictureText, type CellStyle, type CellValue } from '../model/types'
+import { pictureText, type CellStyle, type CellValue, type SheetProps } from '../model/types'
 import { formatCellValue } from '../format'
 import { inInvariant, userRegion } from '../locale/region'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
@@ -253,7 +253,8 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         case 'hide': if (wb.sheets.filter(s => !s.props.hidden).length < 2 && !s.props.hidden) throw new Error('Keep at least one visible sheet.'); wb.setSheetProp(s.id, 'hidden', true); if (ctx.activeSheetId === s.id) ctx.setActiveSheet(wb.sheets.find(sh => !sh.props.hidden)!.id); break
         case 'show': wb.setSheetProp(s.id, 'hidden', false); break
         case 'view':
-          if (a.gridlines === undefined && a.headings === undefined && a.zoom === undefined) throw new Error('view needs gridlines, headings or zoom.')
+          if (a.gridlines === undefined && a.headings === undefined && a.zoom === undefined && a.layout === undefined) throw new Error('view needs gridlines, headings, zoom or layout.')
+          if (a.layout !== undefined) { if (s.props.chartSheet) throw new Error('A chart sheet has no other views.'); for (const [k, v] of Object.entries(cmd.viewModePatch(s.props, a.layout === 'normal' ? undefined : a.layout))) wb.setSheetProp(s.id, k as keyof SheetProps, v as never) }
           if (a.gridlines !== undefined) wb.setSheetProp(s.id, 'showGridlines', a.gridlines)
           if (a.headings !== undefined) wb.setSheetProp(s.id, 'showHeaders', a.headings)
           if (a.zoom !== undefined) wb.setSheetProp(s.id, 'zoom', a.zoom / 100)
