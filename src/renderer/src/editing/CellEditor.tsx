@@ -8,6 +8,7 @@ import { useUi } from '../state/ui'
 import { useDoc } from '../state/doc'
 import { gridCtl, subscribeViewport, viewportTick } from '../grid/controller'
 import { cellRect } from '../grid/layout'
+import { lineAt } from '@core/model/rowHeight'
 import { fontCss, mergeRect, shownInk } from '../grid/render'
 import { isDark, mainColor } from '../grid/fills'
 import { canFormatText } from './editState'
@@ -60,7 +61,7 @@ export function CellEditor(): React.JSX.Element | null {
   const m = sheet.mergeAt(editing.row, editing.col)
   const rc = m ? mergeRect(vp, m) : cellRect(vp, editing.row, editing.col)
   const st = wb.shownStyle(sheet.styleIdAt(editing.row, editing.col))
-  const { font } = fontCss(st.font ?? {}, wb, zoom)
+  const { font, px } = fontCss(st.font ?? {}, wb, zoom)
   const wrap = !!st.alignment?.wrapText
   const maxW = Math.max(rc.w, vp.width - rc.x - 4)
   const width = Math.min(maxW, rc.w + 1 + (wrap ? 0 : extra.w))
@@ -75,7 +76,7 @@ export function CellEditor(): React.JSX.Element | null {
     width: Math.max(width, 20),
     height: Math.max(height, 18),
     font,
-    lineHeight: 1.25,
+    lineHeight: lineAt(px, zoom) / px,
     color: ink,
     background: fill ?? 'var(--grid-bg)',
     ['--cell-ink' as string]: ink,

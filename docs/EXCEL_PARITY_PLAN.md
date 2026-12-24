@@ -63,8 +63,6 @@ After each wave the lead merges, runs typecheck, both test configs and the build
 
 ## Known gaps, to close before the end
 Reported by the agents of finished waves. Whoever closes one removes the line.
-- Automatic row heights: a font set for whole columns does not raise rows without cells; a height does not follow the
-  changed result of a formula until its row is edited. Lines are drawn a little tighter than the row allows for.
 - Saved actions: PivotTable drill-downs, pictures, protection, editing queries and moving by dragging cannot be
   recorded (the recorder says so). In Excel a button that runs an action reports a missing macro. Actions kept in the app stay on this computer.
   Outside the US the recorder refuses Text to Columns with other separators than the region's own, Replace All of a lone

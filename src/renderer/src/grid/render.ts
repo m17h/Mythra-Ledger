@@ -10,6 +10,7 @@ import { onRegionChange, region } from '@core/locale/region'
 import { pictureOf, type BorderEdge, type Cell, type CellStyle, type CellValue, type FontStyle } from '@core/model/types'
 import { drawCellPicture } from './cellPictures'
 import { isFormulaHidden } from '@core/model/protection'
+import { lineAt } from '@core/model/rowHeight'
 import type { Workbook } from '@core/model/workbook'
 import { formatCellValue, type FormattedValue } from '@core/format'
 import { mergeStyle } from '@core/model/styles'
@@ -854,15 +855,12 @@ function drawCellText(
   }
 
   const isNumber = typeof cell.value === 'number' && !(p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col))
-  const lineH = px * 1.2
+  const lineH = lineAt(px, zoom)
 
   if (wrap) {
     const lines = wrapLines(ctx, font, text, Math.max(4, availW))
     const total = lines.length * lineH
-    let y0: number
-    if (valign === 'top') y0 = rc.y + pad / 2 + px
-    else if (valign === 'middle' || valign === 'justify' || valign === 'distributed') y0 = rc.y + (rc.h - total) / 2 + px * 0.95
-    else y0 = rc.y + rc.h - total - pad / 2 + px * 0.95
+    const y0 = (valign === 'top' ? rc.y : valign === 'middle' || valign === 'justify' || valign === 'distributed' ? rc.y + (rc.h - total) / 2 : rc.y + rc.h - total) + lineH * BASE
     ctx.save()
     ctx.beginPath()
     ctx.rect(rc.x, rc.y, rc.w - 1, rc.h - 1)
@@ -964,6 +962,8 @@ interface RunsJob {
 }
 
 /** Text with formatting inside it: the same placement as plain text, piece by piece. */
+/** Where letters stand in the height of their line. */
+const BASE = 0.8
 function drawRuns(ctx: CanvasRenderingContext2D, p: RenderParams, j: RunsJob): void {
   const { rc, st, pad } = j, { wb, theme } = p, zoom = p.vp.geom.zoom
   const lay = (maxW: number | null, scale = 1): RichBlock => layoutRuns(j.text, j.runs, st.font, wb, zoom, scale, fontCss, (f, t) => measure(ctx, f, t), maxW, maxW === null)
@@ -1006,10 +1006,10 @@ function drawRuns(ctx: CanvasRenderingContext2D, p: RenderParams, j: RunsJob): v
   } else if (j.wrap) {
     ctx.rect(rc.x, rc.y, rc.w - 1, rc.h - 1)
     ctx.clip()
-    let y = j.valign === 'top' ? rc.y + pad / 2 : middle ? rc.y + (rc.h - block.h) / 2 : rc.y + rc.h - block.h - pad / 2
+    let y = j.valign === 'top' ? rc.y : middle ? rc.y + (rc.h - block.h) / 2 : rc.y + rc.h - block.h
     for (const l of block.lines) {
-      drawLine(l, j.halign === 'right' ? rc.x + rc.w - pad - l.w - j.indent : j.halign === 'center' ? rc.x + (rc.w - l.w) / 2 : rc.x + pad + j.indent + j.iconW, y + l.px * 0.97)
-      y += l.px * 1.2
+      drawLine(l, j.halign === 'right' ? rc.x + rc.w - pad - l.w - j.indent : j.halign === 'center' ? rc.x + (rc.w - l.w) / 2 : rc.x + pad + j.indent + j.iconW, y + lineAt(l.px, zoom) * BASE)
+      y += lineAt(l.px, zoom)
     }
   } else {
     const l = block.lines[0]

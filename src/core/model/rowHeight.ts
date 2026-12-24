@@ -8,6 +8,11 @@
 const MARK = 65536
 const GRAIN = 64
 
+/** Height (px at zoom 1) of a line of text in a font of `px`: Excel's for Calibri, to a pixel. Rows allow for it and texts are drawn with it. */
+export const textLine = (px: number): number => Math.round(px * 1.25 + 1.4)
+/** The same for text drawn at a zoom, `px` as drawn. */
+export const lineAt = (px: number, zoom: number): number => textLine(px / zoom) * zoom
+
 /** The stored form of an automatic height of `px`. */
 export const autoHeight = (px: number): number => (Math.round(px * (MARK / GRAIN)) * GRAIN + 1) / MARK
 export const isAutoHeight = (h: number | undefined): boolean => h === undefined || (h * MARK) % GRAIN === 1

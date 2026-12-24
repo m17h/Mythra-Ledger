@@ -371,7 +371,9 @@ in the window (`windowSchemas.ts`, `renderer/claude/windowTools.ts`): they can o
 6. Dates are Excel serial numbers (1900 system, with the 1900-02-29 bug) — see `model/dates.ts`.
 7. Sizes are CSS px at zoom 1: default col width 64px, default row height 20px. Whether a row's height is automatic is
    part of the number (`model/rowHeight.ts`): read heights with `sheet.rowHeight()`, write a height someone chose as it is
-   and any other with `autoHeight()`. `commands/autoHeight.ts` lets automatic rows follow their contents at the end of each step.
+   and any other with `autoHeight()`. `commands/autoHeight.ts` lets automatic rows follow their contents at the end of each
+   step, and changed results of formulas right after it (`settledHooks`, `transactInto`). A larger font of whole columns raises
+   `defaultRowHeight`, as in Excel. Texts are drawn with the line height the rows allow for (`textLine`, `lineAt`).
    A grid keeps its first row and column in place when sizes before them change (`grid/layout.ts keepFirst`).
 
 ## Functions

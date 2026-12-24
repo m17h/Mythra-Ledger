@@ -18,6 +18,7 @@ import { paperOf } from '@core/print/paper'
 import { mergeStyle } from '@core/model/styles'
 import { checkboxSvg } from '../grid/checkbox'
 import { showsCheckbox } from '@core/commands/checkboxes'
+import { textLine } from '@core/model/rowHeight'
 import { autoInk, fontCss as canvasFont, formatted, fontFamily } from '../grid/render'
 import { paintOf, paintSvg, type Paint } from '../grid/fills'
 import { runsOf, segments } from '@core/model/richText'
@@ -446,6 +447,8 @@ function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: numbe
     const need = parts.reduce<number | null>((n, s) => { const k = n === null ? null : widthOf(canvasFont(s.font ?? st.font ?? {}, ctx.wb, 1).font, s.text); return k === null ? null : n! + k }, 0)
     if (need && need > w - 6 - indent) scale = Math.max(0.3, (w - 6 - indent) / need)
   }
+  // Lines as high as the rows allow for.
+  const size = (st.font?.size ?? ctx.wb.props.defaultFont.size) * 4 / 3
   let inner: string
   if (runs) {
     const ink = ctx.print.blackAndWhite ? '#000000' : autoInk(st, ctx.wb, { text: '#000000' })
@@ -458,7 +461,7 @@ function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: numbe
   const rot = al.textRotation
   const rotate = rot && rot !== 0 ? rot === 255 ? 'writing-mode:vertical-rl;text-orientation:upright;' : '' : ''
   const transform = rot && rot !== 255 ? `transform:rotate(${rot <= 90 ? -rot : rot - 90}deg);` : ''
-  return `<div class="pp-cell${wrap ? ' wrap' : ''}" style="left:${px(merged ? x0 : left)};top:${px(y0)};width:${px(merged ? w : right - left)};height:${px(h)};justify-content:${ta === 'left' ? 'flex-start' : ta === 'right' ? 'flex-end' : ta === 'justify' ? 'stretch' : 'center'};align-items:${va};text-align:${ta === 'justify' ? 'justify' : ta};${pad}color:${esc(color)};${runs ? fontCss({ ...st.font, underline: undefined, strike: undefined }, ctx.wb, scale) : fontCss(st.font ?? {}, ctx.wb, scale)}${rotate}${transform}">${inner}</div>`
+  return `<div class="pp-cell${wrap ? ' wrap' : ''}" style="left:${px(merged ? x0 : left)};top:${px(y0)};width:${px(merged ? w : right - left)};height:${px(h)};justify-content:${ta === 'left' ? 'flex-start' : ta === 'right' ? 'flex-end' : ta === 'justify' ? 'stretch' : 'center'};align-items:${va};text-align:${ta === 'justify' ? 'justify' : ta};${pad}color:${esc(color)};${wrap ? `padding-bottom:0;line-height:${Math.round((textLine(size) / size) * 1e4) / 1e4};` : ''}${runs ? fontCss({ ...st.font, underline: undefined, strike: undefined }, ctx.wb, scale) : fontCss(st.font ?? {}, ctx.wb, scale)}${rotate}${transform}">${inner}</div>`
 }
 
 function headingsBlock(kind: 'cols' | 'rows', sheet: Sheet, segs: [number, number][], x: number, y: number, size: number): string {

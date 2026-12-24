@@ -40,7 +40,7 @@ export interface ChangeSet {
   /** Sheets whose row/col sizes, hidden state, row/col styles changed. */
   layout: Set<string>
   /** Of those: columns whose width and rows whose style was set (what rows follow by themselves, commands/autoHeight.ts). */
-  lines?: Map<string, { cols: Set<number>; rows: Set<number> }>
+  lines?: Map<string, { cols: Set<number>; rows: Set<number>; /** Columns whose style was set, with the one they had. */ fonts?: Map<number, number | undefined> }>
   /** Sheets whose SheetProps changed (merges, CF, freeze, name, ...). */
   sheetProps: Set<string>
   /** Sheets added/removed/reordered. */
@@ -174,6 +174,8 @@ export function newId(prefix = 'id'): string {
  * for imports, undo and redo.
  */
 export const commitHooks: ((wb: Workbook, cs: ChangeSet) => void)[] = []
+/** Run after such a step was calculated and told about; what a hook changes with `transactInto` still joins the step. */
+export const settledHooks: ((wb: Workbook, cs: ChangeSet) => void)[] = []
 
 export const CHART_SHEET_HAS_NO_CELLS = 'This sheet only holds a chart and has no cells. Choose a worksheet.'
 
@@ -403,6 +405,10 @@ export class Workbook {
         this.invalidateHistoryTokens()
       }
       this.emit(cs)
+      if (!this.suspendHistory && !this.settling && origin !== 'import' && settledHooks.length) {
+        this.settling = true
+        try { this.unguarded(() => { for (const hook of settledHooks) hook(this, cs) }) } finally { this.settling = false }
+      }
     }
     return result
   }
@@ -439,6 +445,7 @@ export class Workbook {
     }
   }
 
+  private settling = false
   private trying = false
   private tried: HistoryEntry | null = null
 
@@ -1119,10 +1126,10 @@ export class Workbook {
       mark: (cs) => {
         if (kind !== 'layout') return markCell(cs, sheetId, key)
         cs.layout.add(sheetId)
-        if ((map as unknown) === sheet.colWidths || (map as unknown) === sheet.rowStyles) {
+        if ((map as unknown) === sheet.colWidths || (map as unknown) === sheet.rowStyles || (map as unknown) === sheet.colStyles) {
           let l = (cs.lines ??= new Map()).get(sheetId)
           if (!l) cs.lines.set(sheetId, (l = { cols: new Set<number>(), rows: new Set<number>() }))
-          ;((map as unknown) === sheet.colWidths ? l.cols : l.rows).add(key)
+          if ((map as unknown) === sheet.colStyles) { if (!l.fonts?.has(key)) (l.fonts ??= new Map()).set(key, before as number | undefined) } else ((map as unknown) === sheet.colWidths ? l.cols : l.rows).add(key)
         }
       },
       bytes: () => OP_BYTES + approxBytes(before) + approxBytes(value)

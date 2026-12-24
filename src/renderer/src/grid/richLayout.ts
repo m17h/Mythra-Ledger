@@ -5,6 +5,7 @@
 import type { DeepReadonly } from '@core/model/styles'
 import type { FontStyle } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
+import { lineAt } from '@core/model/rowHeight'
 import type { Runs } from '@core/model/richText'
 
 export type FontOf = (f: DeepReadonly<FontStyle>, wb: Workbook, zoom: number, scale: number) => { font: string; px: number }
@@ -73,5 +74,5 @@ export function layoutRuns(text: string, runs: Runs, cellFont: DeepReadonly<Font
     if (nl < 0) break
     start = nl + 1
   }
-  return { lines, w: Math.max(0, ...lines.map((l) => l.w)), h: lines.reduce((n, l) => n + l.px * 1.2, 0), px: Math.max(...lines.map((l) => l.px)) }
+  return { lines, w: Math.max(0, ...lines.map((l) => l.w)), h: lines.reduce((n, l) => n + lineAt(l.px, zoom), 0), px: Math.max(...lines.map((l) => l.px)) }
 }
