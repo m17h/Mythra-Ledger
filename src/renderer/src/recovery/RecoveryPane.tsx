@@ -43,7 +43,7 @@ export function RecoveryPane(): React.JSX.Element | null {
     if (!api) return
     void api.pending().then(async (r) => {
       if (r.open) {
-        await loadRecovered(r.open)
+        if (!await loadRecovered(r.open)) void useUi.getState().showMessage('Document Recovery', 'The recovered file was not opened. It is kept, and offered again the next time Mythra Ledger starts.')
       }
       if (r.entries.length) { setEntries(r.entries); setOpen(true) }
     }).catch((e) => {
@@ -64,7 +64,7 @@ export function RecoveryPane(): React.JSX.Element | null {
     setBusy(e.id)
     try {
       if (pristine()) {
-        await loadRecovered(e.id)
+        if (!await loadRecovered(e.id)) return
       } else await api.openInNewWindow(e.id)
       remove(e.id)
     } catch (err) {

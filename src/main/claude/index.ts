@@ -7,6 +7,7 @@ import { ClaudeSession } from './session'
 import { getApiKey, getSettings, updateSettings } from './settings'
 import { findCli, openLoginTerminal, probeLogin, sessionDirectory } from './runtime'
 import { ipcOwner } from '../security'
+import { documentLocks } from '../locks'
 
 const sessions = new Map<number, ClaudeSession>()
 const linked = new Set<number>()
@@ -18,8 +19,8 @@ function watchOwner(event: IpcMainInvokeEvent): void {
   event.sender.once('destroyed', () => { sessions.get(id)?.close(); sessions.delete(id); linked.delete(id) })
   event.sender.on('did-start-navigation', (_e, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) { sessions.get(id)?.close(); sessions.delete(id) } })
 }
-function trusted(event: IpcMainInvokeEvent | IpcMainEvent): void {
-  ipcOwner(event)
+function trusted(event: IpcMainInvokeEvent | IpcMainEvent): Electron.BrowserWindow {
+  return ipcOwner(event)
 }
 async function history(): Promise<SessionSummary[]> {
   mkdirSync(sessionDirectory(), { recursive: true })
@@ -78,15 +79,19 @@ export function registerClaudeIpc(): void {
   })
   ipcMain.handle('claude:new', event => { trusted(event); sessions.get(event.sender.id)?.close(); sessions.delete(event.sender.id) })
   ipcMain.handle('claude:send', async (event, raw: unknown) => {
-    trusted(event)
+    const encrypted = documentLocks.isLocked(trusted(event).id)
     const turn = z.object({ text: z.string().trim().min(1).max(50000), context: z.record(z.string(), z.unknown()) }).parse(raw)
     if (JSON.stringify(turn.context).length > 20000) throw new Error('Live context too large.')
     const settings = getSettings()
     const id = event.sender.id
     let session = sessions.get(id)
+    // The transcript would hold what is in an encrypted workbook: such a chat is never written to disk,
+    // and one that is being kept ends here.
+    if (session && encrypted && !session.unsaved) session.close()
     if (!session || session.closed) {
       watchOwner(event)
-      session = new ClaudeSession(event.sender, settings, session?.id || undefined); sessions.set(id, session)
+      session = encrypted ? new ClaudeSession(event.sender, settings, undefined, true) : new ClaudeSession(event.sender, settings, session?.unsaved ? undefined : session?.id || undefined)
+      sessions.set(id, session)
     }
     session.send(turn)
   })

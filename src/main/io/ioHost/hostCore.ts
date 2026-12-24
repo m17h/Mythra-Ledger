@@ -10,6 +10,7 @@ import { isRef } from '../../../core/io/save/assemble'
 import { BlockCache, buildZip, MissingChunkError, type PackagePart } from '../zipWriter'
 import { atomicWrite } from '../atomicFile'
 import { createHash } from 'node:crypto'
+import { encryptPackage } from '../../crypto/office'
 import { streamSheet, MissingBlocksError } from '../../../core/io/save/assemble'
 import { streamZip, type ZipPart } from '../streamZip'
 import { preflightZipMetadata } from '../zipWriter'
@@ -25,6 +26,8 @@ export interface HostSaveRequest {
   hostSheets: HostSheet[]
   blocks: Record<string, BlockRef[]>
   level?: number
+  /** Encrypt the file with this password (set by main only, never taken from a renderer's request). */
+  encrypt?: string
 }
 
 export interface HostSaveResult { bytes: number; ms: number; blocks: number; reusedBlocks: number; cacheHits: number; cacheMisses: number; sha256?: string; notice?: string; xmlWorkers?: number; xmlWorkerJobs?: number; xmlFallback?: string }
@@ -86,7 +89,8 @@ export async function runHostSave(req: HostSaveRequest, state: HostState): Promi
       }
     }
     async function* output(): AsyncGenerator<Uint8Array> {
-      for await (const chunk of streamZip(parts(), { level: req.level ?? 6, cache: state.zipCache })) {
+      const zip = streamZip(parts(), { level: req.level ?? 6, cache: state.zipCache })
+      for await (const chunk of req.encrypt === undefined ? zip : encryptPackage(zip, req.encrypt)) {
         bytes += chunk.length; hash.update(chunk); yield chunk
       }
     }

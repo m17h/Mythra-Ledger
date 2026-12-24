@@ -16,7 +16,7 @@ export type MainToHost =
   /** A direct renderer port (transferred with the message) for window `windowId`. */
   | { type: 'port'; windowId: number }
   /** Main approved one save of `windowId` to `path`; the renderer presents `token`. */
-  | { type: 'approve'; token: string; path: string; windowId: number }
+  | { type: 'approve'; token: string; path: string; windowId: number; encrypt?: string }
 export type HostToMain =
   | { type: 'ready' }
   | { type: 'saved'; id: number; result: HostSaveResult }

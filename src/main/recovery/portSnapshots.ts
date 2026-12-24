@@ -21,7 +21,7 @@ export type SnapshotOutcome = { savedAt: number } | { error: { code: string; mes
 export interface PortSnapshotDeps {
   store: RecoveryStore
   /** Approve one port write of `windowId` to `path`; `done` settles when the io-host reports it. */
-  approve(windowId: number, path: string): Promise<{ token: string; done: Promise<string> } | null>
+  approve(windowId: number, path: string, encrypt?: string): Promise<{ token: string; done: Promise<string> } | null>
   now?: () => number
 }
 
@@ -30,11 +30,11 @@ export class PortSnapshots {
   constructor(private deps: PortSnapshotDeps) {}
 
   /** null: no io-host available (use recovery:save-host). */
-  async approve(windowId: number, info: SnapshotInfo): Promise<{ token: string } | null> {
+  async approve(windowId: number, info: SnapshotInfo, encrypt?: string): Promise<{ token: string } | null> {
     const { store } = this.deps
     const staging = await store.reserveSnapshot(info.id)
     let approval: Awaited<ReturnType<PortSnapshotDeps['approve']>>
-    try { approval = await this.deps.approve(windowId, staging) } catch (e) { await store.discardSnapshot(staging); throw e }
+    try { approval = await this.deps.approve(windowId, staging, encrypt) } catch (e) { await store.discardSnapshot(staging); throw e }
     if (!approval) { await store.discardSnapshot(staging); return null }
     const now = this.deps.now ?? Date.now
     const outcome: Promise<SnapshotOutcome> = approval.done.then(

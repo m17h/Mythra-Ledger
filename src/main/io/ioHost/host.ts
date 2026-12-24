@@ -24,7 +24,7 @@ port.on('message', ({ data, ports }) => {
   const msg = data as MainToHost
   if (!msg || typeof msg !== 'object') return
   if (msg.type === 'drop' && typeof msg.docId === 'string') { state.cache.drop(msg.docId); state.zipCache.dropPrefix(msg.docId + ':'); return }
-  if (msg.type === 'approve') { sessions.approve(msg.token, msg.path, msg.windowId); return }
+  if (msg.type === 'approve') { sessions.approve(msg.token, msg.path, msg.windowId, msg.encrypt); return }
   if (msg.type === 'port' && Number.isInteger(msg.windowId) && ports?.[0]) {
     // A renderer's direct channel: encoded blocks arrive here without passing through main.
     const rp = ports[0], windowId = msg.windowId

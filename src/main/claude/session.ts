@@ -35,7 +35,8 @@ export class ClaudeSession {
   private stopTimer?: ReturnType<typeof setTimeout>
   private stopping?: Promise<void>
   private stopped?: () => void
-  constructor(owner: WebContents, settings: ClaudeSettings, resume?: string) {
+  /** `unsaved`: nothing of the conversation is kept on disk (the workbook is encrypted). */
+  constructor(owner: WebContents, settings: ClaudeSettings, resume?: string, readonly unsaved = false) {
     this.owner = owner
     const cwd = sessionDirectory(); mkdirSync(cwd, { recursive: true })
     const cli = resolveCli(settings.cliPath)
@@ -49,7 +50,7 @@ export class ClaudeSession {
     })) })
     const builtins = [...(settings.allowLocalTools ? localTools : []), ...(settings.allowWeb ? ['WebSearch', 'WebFetch'] : [])]
     this.query = query({ prompt: this.input, options: {
-      ...cliOptions(cli, getApiKey()), cwd, resume, settingSources: [], skills: [], plugins: [],
+      ...cliOptions(cli, getApiKey()), cwd, ...(unsaved ? { persistSession: false } : { resume }), settingSources: [], skills: [], plugins: [],
       model: settings.model, effort: settings.effort, systemPrompt: PROMPT, includePartialMessages: true,
       permissionMode: 'default', tools: builtins, allowedTools: [],
       disallowedTools: [...alwaysDenied, ...(!settings.allowLocalTools ? localTools : []), ...(!settings.allowWeb ? ['WebSearch', 'WebFetch'] : [])],

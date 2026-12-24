@@ -15,6 +15,8 @@ import { ipcOwner as owner } from '../security'
 import { markApprovedClose } from '../recovery'
 import { registerImageIpc } from './images'
 import { isQuitPending } from '../quitState'
+import { documentLocks } from '../locks'
+import { encryptPackage } from '../crypto/office'
 import { isOpenable, OPENABLE, WORKBOOK } from '../../shared/fileTypes'
 
 interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
@@ -141,6 +143,14 @@ export async function validateDiscardApproval(win: BrowserWindow): Promise<boole
 }
 export function bypassAllClose(): void { for (const [id, state] of sessions) { state.bypassClose = true; markApprovedClose(id) } }
 
+/** The chunks of a file, encrypted when the document has a password. */
+async function sealed(chunks: Uint8Array[], password: string | undefined): Promise<Uint8Array[]> {
+  if (password === undefined) return chunks
+  const out: Uint8Array[] = []
+  for await (const chunk of encryptPackage(chunks, password)) out.push(chunk)
+  return out
+}
+
 export function registerFileIpc(createWindow: () => BrowserWindow): void {
   // send() has no rejection channel: silently reject untrusted frames rather
   // than throwing an uncaught exception in the main-process event loop.
@@ -192,42 +202,44 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     return extname(result.filePath) ? result.filePath : result.filePath + (csv ? '.csv' : macros ? '.xlsm' : '.xlsx')
   }
   ipcMain.handle('files:save-as-dialog', (event, suggested?: string) => saveDialog(owner(event), suggested))
-  ipcMain.handle('files:save', async (event, bytes: Uint8Array, path?: string) => {
-    const win = owner(event)
+  ipcMain.handle('files:save', async (event, bytes: Uint8Array, path?: string, lock?: unknown) => {
+    const win = owner(event), encrypt = documentLocks.password(win.id, lock)
     if (!(bytes instanceof Uint8Array)) throw new Error('Expected workbook bytes')
     const target = path ?? await saveDialog(win)
     if (!target) return null
     const valid = checkedPath(target, true)
     const notice = await noticeForBytes(bytes)
-    await atomicWrite(valid, bytes); openedFiles.record(win.id, valid, contentHash(bytes))
+    const chunks = await sealed([bytes], encrypt)
+    await atomicWrite(valid, chunks); openedFiles.record(win.id, valid, contentHash(chunks))
     if (notice) win.webContents.send('io:save-notice', notice)
     await addRecent(valid); return valid
   })
   // Uncompressed package parts from the renderer: zipped here with parallel native deflate
   // (JSZip's in-renderer DEFLATE took ~5 s for a 200k-row sheet).
-  ipcMain.handle('files:save-package', async (event, parts: unknown, path?: unknown) => {
-    const win = owner(event)
+  ipcMain.handle('files:save-package', async (event, parts: unknown, path?: unknown, lock?: unknown) => {
+    const win = owner(event), encrypt = documentLocks.password(win.id, lock)
     const valid = validPackage(parts)
     const target = typeof path === 'string' ? path : await saveDialog(win)
     if (!target) return null
     const file = checkedPath(target, true)
     const zip = await buildZip(valid)
     const notice = await noticeForParts(valid)
-    await atomicWrite(file, zip.chunks); openedFiles.record(win.id, file, contentHash(zip.chunks))
+    const chunks = await sealed(zip.chunks, encrypt)
+    await atomicWrite(file, chunks); openedFiles.record(win.id, file, contentHash(chunks))
     if (notice) win.webContents.send('io:save-notice', notice)
     await addRecent(file); return file
   })
   // Background save: the renderer sends a snapshot (skeleton parts + encoded cell blocks); the
   // io-host utility process writes it. Main validates everything and approves the destination.
   registerIoHostLifecycle()
-  ipcMain.handle('files:save-host', async (event, request: unknown, path?: unknown) => {
-    const win = owner(event)
+  ipcMain.handle('files:save-host', async (event, request: unknown, path?: unknown, lock?: unknown) => {
+    const win = owner(event), encrypt = documentLocks.password(win.id, lock)
     const valid = validRendererSave(request)
     const target = typeof path === 'string' ? path : await saveDialog(win)
     if (!target) return null
     const file = checkedPath(target, true)
     try {
-      const result = await hostSave({ ...valid, path: file, namespace: `window:${win.id}` })
+      const result = await hostSave({ ...valid, path: file, namespace: `window:${win.id}`, encrypt })
       if (result.sha256) openedFiles.record(win.id, file, result.sha256)
       else openedFiles.forget(win.id) // older io-host: use a snapshot, never a guessed file base
       if (result.notice) win.webContents.send('io:save-notice', result.notice)
@@ -251,12 +263,12 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     void addRecent(path)
   })
   ipcMain.handle('files:io-port', async event => connectWindowPort(owner(event)))
-  ipcMain.handle('files:approve-host-save', async (event, path?: unknown) => {
-    const win = owner(event)
+  ipcMain.handle('files:approve-host-save', async (event, path?: unknown, lock?: unknown) => {
+    const win = owner(event), encrypt = documentLocks.password(win.id, lock)
     const target = typeof path === 'string' ? path : await saveDialog(win)
     if (!target) return null
     const file = checkedPath(target, true)
-    const token = await approvePortSave(win.id, file)
+    const token = await approvePortSave(win.id, file, encrypt)
     return token ? { token, path: file } : null
   })
   ipcMain.handle('files:drop-save-cache', (event, docId: unknown) => { const win = owner(event); if (typeof docId === 'string' && /^[A-Za-z0-9]{1,64}$/.test(docId)) dropDocument(`window:${win.id}:${docId}`) })

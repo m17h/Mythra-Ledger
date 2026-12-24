@@ -36,27 +36,29 @@ import { openInHost } from '../host/session'
 import { saveViaHostPort, type PortBridge } from '../host/ioRoute'
 import { ViewSheet } from '../host/viewWorkbook'
 import { isDocumentLoading } from '../files/loadingState'
+import { lockArg, setLock, unlock } from '../files/lock'
 
 type Meta = { path: string | null; title: string }
 export interface RecoveryBridge {
-  save(bytes: Uint8Array, meta: Meta): Promise<{ savedAt: number }>
+  /** `lock` (here and below) for encrypted documents: files/lock.ts. */
+  save(bytes: Uint8Array, meta: Meta, lock?: string): Promise<{ savedAt: number }>
   clear(): Promise<void>
   read(id: string): Promise<{ info: Meta; bytes: Uint8Array; journal?: string }>
   adopt(id: string): Promise<void>
   /** Incremental snapshot through the io-host. */
-  saveHost?(request: unknown, meta: Meta): Promise<{ savedAt?: number; error?: { code: string; message: string } | null }>
+  saveHost?(request: unknown, meta: Meta, lock?: string): Promise<{ savedAt?: number; error?: { code: string; message: string } | null }>
   /**
    * Token for an AutoRecover snapshot over the io-host port (destination: this window's entry);
    * main's store finalises the snapshot and drops the journal when the io-host reports it done.
    */
-  approveSnapshot?(meta: Meta): Promise<{ token: string } | null>
+  approveSnapshot?(meta: Meta, lock?: string): Promise<{ token: string } | null>
   /**
    * The io-host reported the port snapshot saved: main finalises it and deletes the old journal.
    * Journal batches must wait for this (changes after the capture stay buffered until then).
    */
   snapshotDone?(token: string): Promise<{ savedAt: number } | { error: { code: string; message: string } }>
   /** Journal batch; `fileBase` starts a journal on the saved file at that path. */
-  journal?(text: string, meta: Meta, fileBase?: string): Promise<{ savedAt: number }>
+  journal?(text: string, meta: Meta, fileBase?: string, lock?: string): Promise<{ savedAt: number }>
 }
 let bridgeOverride: RecoveryBridge | null = null
 /** Tests only. */
@@ -174,7 +176,7 @@ async function hostSnapshot(api: RecoveryBridge, wb: Workbook, version: number):
       if (j) { j.buffer = ''; j.needSnapshot = false; j.snapshotting = true; j.bytes = 0; j.based = false; j.fileBase = null; j.held = [] }
       try {
         // null approval: no io-host for this window -> the saveHost path below.
-        const r = await saveViaHostPort(docHost, files, () => api.approveSnapshot!(metaFor(wb)), { journalReset: true, nullApprovalFallsBack: true })
+        const r = await saveViaHostPort(docHost, files, () => api.approveSnapshot!(metaFor(wb), ...lockArg(wb)), { journalReset: true, nullApprovalFallsBack: true })
         if (r.kind !== 'saved') {
           if (j) { releaseHeld(j, null); j.snapshotting = false; j.needSnapshot = true }
           return r.kind === 'cancelled' ? false : null
@@ -209,7 +211,7 @@ async function hostSnapshot(api: RecoveryBridge, wb: Workbook, version: number):
         snap = await docHost.saveSnapshot({ journalReset: true })
         if (j) releaseHeld(j, snap.journalGen)
         ;(globalThis as { __cellarLastArRoute?: string }).__cellarLastArRoute = 'ipc'
-        const res = await api.saveHost!(snap.request, metaFor(wb))
+        const res = await api.saveHost!(snap.request, metaFor(wb), ...lockArg(wb))
         if (res.savedAt !== undefined) {
           await docHost.saveDone(snap.jobId, true, { epoch: snap.epoch })
           if (j) { j.based = true; j.snapshotting = false }
@@ -239,7 +241,7 @@ async function hostSnapshot(api: RecoveryBridge, wb: Workbook, version: number):
       const j = journal?.wb === wb ? journal : null
       if (j) { j.buffer = ''; j.styles = new JournalStyles(); j.acknowledgedStyles = new Set([0]); j.needSnapshot = false; j.snapshotting = true; j.bytes = 0; j.based = false; j.fileBase = null }
       try {
-        const res = await api.saveHost!(await job.request(), metaFor(wb))
+        const res = await api.saveHost!(await job.request(), metaFor(wb), ...lockArg(wb))
         if (res.savedAt !== undefined) {
           job.commit()
           performance.mark('cellar-ar-snapshot-done')
@@ -290,7 +292,7 @@ export function saveRecoveryNow(force = false): Promise<boolean> {
       lastDurationMs = performance.now() - t0
       // Saved (or replaced) while exporting: don't create a copy for a clean document.
       if (!useDoc.getState().dirty || useDoc.getState().workbook !== wb) return false
-      await api.save(bytes, metaFor(wb))
+      await api.save(bytes, metaFor(wb), ...lockArg(wb))
       hasCopy = true
       lastSaved = { wb, version }
       lastSavedAt = Date.now()
@@ -373,7 +375,7 @@ export function flushJournal(): Promise<void> {
     j.buffer = ''
     performance.mark('cellar-ar-journal-start')
     try {
-      await api.journal(text, metaFor(j.wb), j.based ? undefined : j.fileBase!)
+      await api.journal(text, metaFor(j.wb), j.based ? undefined : j.fileBase!, ...lockArg(j.wb))
     } catch (error) {
       // An append can have written only a prefix (including half a JSON line). Never append
       // after that prefix or assume its style definitions arrived. A fresh snapshot includes
@@ -406,6 +408,14 @@ export function clearRecoveryCopy(): Promise<void> {
     hasCopy = false
     await bridge()?.clear().catch(() => {})
   })
+}
+
+/** The document's password was set, changed or taken away: replace what was written before. */
+export async function renewRecoveryCopy(wb: Workbook): Promise<void> {
+  await clearRecoveryCopy()
+  if (!bridge() || !useSettings.getState().autoRecover || useDoc.getState().workbook !== wb) return
+  journalFor(wb).needSnapshot = true
+  await saveRecoveryNow(true)
 }
 
 /** Test hook: wait for queued recovery work. */
@@ -471,28 +481,37 @@ export function startAutoRecover(): void {
   setInterval(tick, 2000)
 }
 
-/** Load a recovered copy into this window: unsaved, no file path, owning the recovery entry. */
-export async function loadRecovered(id: string): Promise<void> {
+/**
+ * Load a recovered copy into this window: unsaved, no file path, owning the recovery entry. False
+ * when it is encrypted and the user did not give the password (it stays recoverable).
+ */
+export async function loadRecovered(id: string): Promise<boolean> {
   const api = bridge()
-  if (!api) return
-  const { info, bytes, journal: text } = await api.read(id)
+  if (!api) return false
+  const { info, ...raw } = await api.read(id), open = await unlock(raw.bytes, info.title || 'Book1', raw.journal)
+  if (!open) return false
+  const { bytes, journal: text, lock } = open
   if (hostClient()) {
     // DocumentHost: import and replay the journal there; adopt the entry only once it opened.
+    let done = false
     await serial(async () => {
       const opened = await openInHost('xlsx', bytes, { name: info.title || 'Book1', filePath: '', journal: text || undefined })
       if (!opened) return
       await api.adopt(id)
       hasCopy = true
+      done = true
       const view = useDoc.getState().workbook
+      setLock(view, lock)
       recovered.set(view, { title: info.title || 'Book1', path: info.path })
       useDoc.getState().setWorkbook(view, null, { unsaved: true })
       lastSaved = { wb: view, version: useDoc.getState().version }
       lastSavedAt = Date.now()
       if (api.journal) journalFor(view).needSnapshot = true
     })
-    return
+    return done
   }
   const wb = await importXlsx(bytes)
+  setLock(wb, lock)
   if (text) applyJournal(wb, decodeJournal(text))
   // Replayed edits leave dependents' caches stale: trust the file's values only without a journal.
   else if (cachedValuesTrusted(wb)) setLoadHint(wb, { trustCachedValues: true })
@@ -507,4 +526,5 @@ export async function loadRecovered(id: string): Promise<void> {
     // New journal records need a base of their own: the next tick snapshots the adopted entry.
     if (api.journal) journalFor(wb).needSnapshot = true
   })
+  return true
 }

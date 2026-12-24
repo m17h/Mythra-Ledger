@@ -8,18 +8,18 @@ import { MissingBlocksError } from '../../../core/io/save/assemble'
 import { runHostSave, type HostState } from './hostCore'
 import { validRendererSave, type PortReply, type PortSaveEvent, type PortSaveMessage } from './protocol'
 
-interface Approval { path: string; windowId: number; at: number }
+interface Approval { path: string; windowId: number; at: number; encrypt?: string }
 
 export class PortSessions {
   private approvals = new Map<string, Approval>()
   private waiters = new Map<string, () => void>()
   constructor(private state: HostState, private notify: (m: Omit<PortSaveEvent, 'type'>) => void, private now = () => Date.now(), private ttlMs = 120_000) {}
 
-  approve(token: string, path: string, windowId: number): void {
+  approve(token: string, path: string, windowId: number, encrypt?: string): void {
     if (typeof token !== 'string' || token.length > 100 || typeof path !== 'string' || !isAbsolute(path) || !Number.isInteger(windowId)) return
     for (const [key, approval] of this.approvals) if (this.now() - approval.at > this.ttlMs) this.approvals.delete(key)
     if (this.approvals.size >= 4096) this.approvals.delete(this.approvals.keys().next().value!)
-    this.approvals.set(token, { path, windowId, at: this.now() })
+    this.approvals.set(token, { path, windowId, at: this.now(), encrypt })
     this.waiters.get(token)?.()
   }
 
@@ -56,7 +56,7 @@ export class PortSessions {
     let notice: string | undefined
     let message: string | undefined
     try {
-      const result = await runHostSave({ ...request, path: approval.path, namespace: `window:${windowId}` }, this.state)
+      const result = await runHostSave({ ...request, path: approval.path, namespace: `window:${windowId}`, ...(approval.encrypt === undefined ? {} : { encrypt: approval.encrypt }) }, this.state)
       sha256 = result.sha256
       notice = result.notice
       ok = true

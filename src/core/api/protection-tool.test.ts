@@ -5,6 +5,7 @@ import * as cmd from '../commands'
 import { createEngine } from '../engine'
 import { parseRange } from '../model/address'
 import { NEEDS_PASSWORD, PROTECTED_CELL, PROTECTED_WORKBOOK } from '../model/protection'
+import type { PasswordCheck } from '../model/types'
 import { Workbook } from '../model/workbook'
 import { executeTool, type ToolContext } from './index'
 import { toolRegistry } from './schemas'
@@ -58,7 +59,7 @@ describe('Claude and protection', () => {
   })
 
   it('never sees a hidden formula, nor anything of a password', async () => {
-    const check = await newPasswordCheck('test-pass')
+    const check = await newPasswordCheck('test-pass') as { hash: string; salt: string } & PasswordCheck
     cmd.setEditRanges(wb, id, [{ name: 'Inputs', ranges: [R('A2:A3')], password: check }])
     cmd.protectSheet(wb, id, cmd.DEFAULT_PERMISSIONS, check)
     const read = JSON.stringify([

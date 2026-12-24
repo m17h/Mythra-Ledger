@@ -38,6 +38,8 @@ export interface DocState {
    * when the save's snapshot was taken; edits made while a background save was writing stay dirty.
    */
   markSaved(filePath: string, token?: object): void
+  /** Something outside the undo history changed (the file's password): unsaved until the next save. */
+  markUnsaved(): void
   // ----- extensions (UI agent) -----
   /** The most recent ChangeSet (null after setWorkbook). */
   lastChange: ChangeSet | null
@@ -151,6 +153,10 @@ export const useDoc = create<DocState>((set, get) => {
       const { workbook, activeSheetId } = get(), sheet = workbook.getSheet(activeSheetId)
       if (sheet && !isSelectable(workbook, sheet, selection.active.row, selection.active.col)) return
       set({ selection })
+    },
+    markUnsaved: () => {
+      unsavedBaseline = true
+      set({ dirty: true, version: get().version + 1 })
     },
     markSaved: (filePath, token) => {
       savedToken = token ?? get().workbook.historyToken

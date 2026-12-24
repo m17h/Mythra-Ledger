@@ -14,6 +14,9 @@ import { approvePortWrite, hostSave, IoHostError } from '../io/ioHost/client'
 import { PortSnapshots } from './portSnapshots'
 import { openedFiles } from '../io/openedFiles'
 import { validRendererSave } from '../io/ioHost/protocol'
+import { documentLocks } from '../locks'
+import { encryptPackage } from '../crypto/office'
+import { sealJournal } from '../crypto/journal'
 
 const sessionId = randomUUID()
 let store: RecoveryStore | null = null
@@ -48,6 +51,7 @@ async function recoverable(): Promise<RecoveryInfo[]> {
 export function trackRecoveryWindow(win: BrowserWindow): void {
   const id = win.id
   win.webContents.on('render-process-gone', (_event, details) => {
+    documentLocks.forget(id)
     if (details.reason === 'clean-exit') return
     crashed.add(id)
     // Keep the copy for recovery; the reloaded page autosaves under a new entry.
@@ -61,6 +65,7 @@ export function trackRecoveryWindow(win: BrowserWindow): void {
   })
   win.on('closed', () => {
     openedFiles.forget(id)
+    documentLocks.forget(id)
     const entry = entries.get(id)
     entries.delete(id)
     openOnLoad.delete(id)
@@ -73,6 +78,12 @@ export function trackRecoveryWindow(win: BrowserWindow): void {
   })
 }
 
+async function encrypted(bytes: Uint8Array, password: string): Promise<Uint8Array> {
+  const parts: Uint8Array[] = []
+  for await (const part of encryptPackage([bytes], password)) parts.push(part)
+  return Buffer.concat(parts)
+}
+
 export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
   // A save that was in flight when its window closed deletes what it wrote; let it finish first.
   let draining = false
@@ -82,13 +93,13 @@ export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
     draining = true
     void store.drain().finally(() => app.quit())
   })
-  ipcMain.handle('recovery:save', async (event, bytes: unknown, meta: unknown) => {
-    const win = owner(event)
+  ipcMain.handle('recovery:save', async (event, bytes: unknown, meta: unknown, lock: unknown) => {
+    const win = owner(event), password = documentLocks.password(win.id, lock)
     if (!(bytes instanceof Uint8Array)) throw new Error('Expected workbook bytes')
     const m = (meta && typeof meta === 'object' ? meta : {}) as { path?: unknown; title?: unknown }
     const path = typeof m.path === 'string' && m.path.length < 4096 ? m.path : null
     const title = typeof m.title === 'string' && m.title ? m.title.slice(0, 260) : 'Book1'
-    const info = await getStore().save({ id: entryFor(win), sessionId, path, title, savedAt: Date.now() }, bytes)
+    const info = await getStore().save({ id: entryFor(win), sessionId, path, title, savedAt: Date.now() }, password === undefined ? bytes : await encrypted(bytes, password))
     return { savedAt: info.savedAt }
   })
   const metaOf = (meta: unknown) => {
@@ -97,13 +108,13 @@ export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
   }
   // Incremental snapshot through the io-host (same request as a normal background save); main
   // decides the destination (the entry's file in the AutoRecover folder).
-  ipcMain.handle('recovery:save-host', async (event, request: unknown, meta: unknown) => {
-    const win = owner(event)
+  ipcMain.handle('recovery:save-host', async (event, request: unknown, meta: unknown, lock: unknown) => {
+    const win = owner(event), encrypt = documentLocks.password(win.id, lock)
     const valid = validRendererSave(request)
     const m = metaOf(meta)
     let failure: { code: string; message: string } | null = null
     const info = await getStore().saveSnapshot({ id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() }, async path => {
-      try { await hostSave({ ...valid, path, namespace: `window:${win.id}` }) } catch (error) {
+      try { await hostSave({ ...valid, path, namespace: `window:${win.id}`, encrypt }) } catch (error) {
         if (error instanceof IoHostError && error.code !== 'failed') failure = { code: error.code, message: error.message }
         throw error
       }
@@ -114,24 +125,24 @@ export function registerRecoveryIpc(createWindow: () => BrowserWindow): void {
   // approves one window-bound, expiring write to a staging file of this window's entry, and
   // commits it when the io-host reports it done. recovery:snapshot-done awaits that commit.
   let portSnapshots: PortSnapshots | null = null
-  const snapshots = () => (portSnapshots ??= new PortSnapshots({ store: getStore(), approve: (windowId, path) => approvePortWrite(windowId, path, 'snapshot') }))
-  ipcMain.handle('recovery:approve-snapshot', async (event, meta: unknown) => {
-    const win = owner(event)
+  const snapshots = () => (portSnapshots ??= new PortSnapshots({ store: getStore(), approve: (windowId, path, encrypt) => approvePortWrite(windowId, path, 'snapshot', encrypt) }))
+  ipcMain.handle('recovery:approve-snapshot', async (event, meta: unknown, lock: unknown) => {
+    const win = owner(event), encrypt = documentLocks.password(win.id, lock)
     const m = metaOf(meta)
-    return snapshots().approve(win.id, { id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() })
+    return snapshots().approve(win.id, { id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() }, encrypt)
   })
   ipcMain.handle('recovery:snapshot-done', async (event, token: unknown) => snapshots().done(owner(event).id, token))
   // Journal batch (fsynced). `fileBase`: the journal starts from the user's saved file (main
   // validates it is the window's document path and hashes it).
-  ipcMain.handle('recovery:journal', async (event, text: unknown, meta: unknown, fileBase: unknown) => {
-    const win = owner(event)
+  ipcMain.handle('recovery:journal', async (event, text: unknown, meta: unknown, fileBase: unknown, lock: unknown) => {
+    const win = owner(event), key = await documentLocks.journalKey(win.id, lock)
     if (typeof text !== 'string') throw new Error('Expected journal text')
     const m = metaOf(meta)
     const base = typeof fileBase === 'string' ? fileBase : null
     if (base !== null && (!isAbsolute(base) || !WORKBOOK.test(base) || base !== m.path)) throw new Error('Invalid journal base')
     const expectedHash = base ? openedFiles.digest(win.id, base) : undefined
     if (base && !expectedHash) throw new Error('No matching opened file identity; AutoRecover needs a snapshot')
-    await getStore().appendJournal({ id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() }, text, base ? { fileBase: base, expectedHash } : undefined)
+    await getStore().appendJournal({ id: entryFor(win), sessionId, path: m.path, title: m.title, savedAt: Date.now() }, key ? sealJournal(text, key) : text, base ? { fileBase: base, expectedHash } : undefined)
     return { savedAt: Date.now() }
   })
   ipcMain.handle('recovery:clear', async event => {

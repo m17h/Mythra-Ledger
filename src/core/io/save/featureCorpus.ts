@@ -70,7 +70,6 @@ export function featureWorkbook(seed: number, opts: { charts?: boolean; pivots?:
     ])
     wb.setSheetProp(s.id, 'tables', [{ id: 't1', name: 'Sales', range: R('A1:E25'), columns: ['Region', 'Q1', 'Q2', 'Q3', 'Label'].map(name => ({ name, ...(name === 'Q1' ? { totalsFunction: 'sum' } : {}) })), headerRow: true, totalsRow: seed % 3 === 0, styleName: pick(['TableStyleMedium2', 'TableStyleLight9']), showBandedRows: true, showBandedColumns: seed % 2 === 1, showFirstColumn: false, showLastColumn: seed % 2 === 0 }])
     wb.setSheetProp(o.id, 'autoFilter', { range: R('A1:C2'), columns: { 0: { values: ['1'] }, 1: { custom: [{ operator: 'greaterThan', value: '0' }] }, 2: { top10: { top: true, percent: false, value: 5 } } }, sort: [{ col: 1, descending: true }] })
-    wb.setSheetProp(o.id, 'protection', { enabled: true, allowSort: true, allowFormatCells: seed % 2 === 0, allowSelectLockedCells: false, allowInsertRows: true })
     wb.setSheetProp(s.id, 'print', { orientation: 'landscape', paperSize: '9', printArea: R('A1:E25'), extraPrintAreas: seed % 2 ? [R('G1:H4')] : undefined, printTitlesRows: [0, 0], printTitlesCols: seed % 2 ? [0, 1] : undefined, header: '&CReport &D', footer: '&RPage &P of &N', fitToWidth: 1, fitToHeight: 0, gridlines: true, headings: seed % 2 === 0, centerHorizontally: true, margins: { top: 1, bottom: 1, left: 0.5, right: 0.5, header: 0.4, footer: 0.4 }, rowBreaks: [10], colBreaks: seed % 2 ? [3] : undefined, firstPageNumber: 3, blackAndWhite: seed % 2 === 0, hfAlignWithMargins: false, differentFirst: seed % 2 === 1, firstHeader: '&LFirst' })
     wb.setSheetProp(o.id, 'print', { orientation: 'portrait', scale: 80, pageOrder: 'overThenDown' })
     wb.setSheetProp(s.id, 'rowGroups', [{ start: 2, end: 5, level: 1, collapsed: false }, { start: 3, end: 4, level: 2, collapsed: seed % 2 === 1 }])
@@ -82,6 +81,8 @@ export function featureWorkbook(seed: number, opts: { charts?: boolean; pivots?:
   if (seed % 2) addImage(wb, o.id, { src: PNG2, anchor: { from: { row: 5, col: 0 }, to: { row: 8, col: 2 } } })
   if (opts.charts !== false) addChart(wb, s.id, { ...chartFromRange(wb, s, R('A1:C6'), pick(['line', 'column', 'bar', 'pie'] as const)), title: 'Trend', anchor: { from: { row: 30, col: 5 }, to: { row: 44, col: 11 } } })
   if (opts.pivots !== false) createPivot(wb, { source: { sheetId: s.id, range: R('A1:E25') }, sheetId: o.id, location: { row: 10, col: 0 }, rows: [{ field: 'Region' }], values: [{ field: 'Q1', agg: 'sum' }], force: true } as never)
+  // Last: from here on the sheet takes no changes.
+  wb.setSheetProp(o.id, 'protection', { enabled: true, allowSort: true, allowFormatCells: seed % 2 === 0, allowSelectLockedCells: false, allowInsertRows: true })
   wb.engine!.recalculate(true)
   return wb
 }

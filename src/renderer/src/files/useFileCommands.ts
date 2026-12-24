@@ -7,9 +7,10 @@ import { backgroundSave, releaseMirror, type HostBridge } from './backgroundSave
 import { importCsv, exportCsv } from '@core/io/csv'
 import { useDoc } from '@renderer/state/doc'
 import { useUi } from '@renderer/state/ui'
-import { recoverySuggestedPath, untitledName } from '@renderer/recovery/autorecover'
+import { recoverySuggestedPath, renewRecoveryCopy, untitledName } from '@renderer/recovery/autorecover'
 import { confirmSave, copyPath, documentFacts, macroPath, nameFromTemplate, noteOpened, samePath, templateName } from './fidelity'
 import { isOpenable, stripExtension, TEMPLATE, TEXT_TABLE, workbookFormat, WORKBOOK } from '../../../shared/fileTypes'
+import { confirmPlain, encryptWith, isEncrypted, lockArg, setLock, unlock } from './lock'
 import { askReadOnly, clearReadOnly, isReadOnly } from './readOnly'
 import { exportPdf } from '@renderer/print/printJob'
 import type { AppCommand } from '../../../shared/appCommands'
@@ -92,7 +93,9 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
           path = next
         }
         if (useDoc.getState().workbook !== wb) return false
-        const format = workbookFormat(path)
+        const format = workbookFormat(path), lock = lockArg(wb)
+        // The password was changed while this save was writing: the file still has the old one.
+        const relocked = () => { if (lockArg(wb)[0] !== lock[0]) useDoc.getState().markUnsaved() }
         const docEpoch = hostFor(wb)?.epoch
         // Background save through the io-host: the saved revision (snapshot token), not the
         // current one, becomes clean, so edits made while it writes stay dirty.
@@ -106,6 +109,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
               if (current.workbook !== wb) { status(null); return false }
               clearReadOnly(wb)
               current.markSaved(outcome.path, outcome.token)
+              relocked()
               syncTitle()
               status('Saved')
               performance.mark('cellar-save-done')
@@ -121,10 +125,10 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         const docHost = hostFor(wb)
         if (isStaleReplica(wb) || (docHost && docHost.epoch !== docEpoch)) { status(null); return false }
         const savedPath = docHost
-          ? await api.files.save(await docHost.query<Uint8Array>('exportXlsx', { format }, undefined, docEpoch), path)
+          ? await api.files.save(await docHost.query<Uint8Array>('exportXlsx', { format }, undefined, docEpoch), path, ...lock)
           : api.files.savePackage
-            ? await api.files.savePackage(await exportLeanPackage(wb, undefined, format), path)
-            : await api.files.save(await exportXlsx(wb, { format }), path)
+            ? await api.files.savePackage(await exportLeanPackage(wb, undefined, format), path, ...lock)
+            : await api.files.save(await exportXlsx(wb, { format }), path, ...lock)
         status(null)
         if (!savedPath) return false
         const current = useDoc.getState()
@@ -134,6 +138,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         if (current.version === version) current.markSaved(savedPath)
         else if (hasHost()) current.markSaved(savedPath, token)
         else useDoc.setState({ filePath: savedPath, dirty: true })
+        relocked()
         syncTitle()
         return !useDoc.getState().dirty
       })().finally(() => { saving = null })
@@ -153,7 +158,9 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       performance.mark('cellar-open-start')
       path ??= await api.files.openDialog() ?? undefined
       if (!path) return
-      const bytes = await api.files.read(path)
+      const file = await unlock(await api.files.read(path), filename(path))
+      if (!file || disposed) return
+      const { bytes, lock } = file
       const docHost = hostFor(useDoc.getState().workbook)
       if (docHost) {
         // DocumentHost: import and calculate in the document worker; the UI gets the first screen.
@@ -162,6 +169,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         const sheetName = filename(path).replace(/\.[^.]+$/, '').replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet1'
         const opened = await openInHost(csv ? 'csv' : 'xlsx', bytes, { name: filename(path), filePath: path, sheetName, delimiter: /\.tsv$/i.test(path) ? '\t' : undefined })
         if (!opened || disposed) { syncTitle(); return }
+        setLock(useDoc.getState().workbook, lock)
         if (TEMPLATE.test(path)) startFromTemplate(useDoc.getState().workbook, path)
         else useDoc.getState().markSaved(path)
         syncTitle()
@@ -183,13 +191,14 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       const previous = { wb: before.workbook, path: before.filePath, dirty: before.dirty }
       const bump = () => useDoc.setState(st => ({ version: st.version + 1, layoutVersion: st.layoutVersion + 1 }))
       const wb = await openXlsxProgressive(bytes, filename(target), {
-        show: w => { if (template) startFromTemplate(w, target); else useDoc.getState().setWorkbook(w, target); syncTitle(); performance.mark('cellar-open-first-screen') },
+        show: w => { setLock(w, lock); if (template) startFromTemplate(w, target); else useDoc.getState().setWorkbook(w, target); syncTitle(); performance.mark('cellar-open-first-screen') },
         refresh: bump,
         complete: w => { if (useDoc.getState().workbook === w) { if (!template) useDoc.getState().markSaved(target); bump(); syncTitle() }; performance.mark('cellar-open-loaded') },
         restore: () => { useDoc.getState().setWorkbook(previous.wb, previous.path, { unsaved: previous.dirty }); syncTitle() },
         status: text => useUi.getState().set({ status: text })
       })
       if (!wb || disposed) return
+      setLock(wb, lock)
       if (useDoc.getState().workbook !== wb) { if (template) startFromTemplate(wb, target); else useDoc.getState().setWorkbook(wb, target); syncTitle() }
       afterOpen(wb, path)
     }
@@ -202,6 +211,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         case 'file.exportCsv': {
           if (await beforeAction.current?.() === false) break
           const state = useDoc.getState()
+          if (!await confirmPlain(state.workbook, 'A CSV file')) break
           const docHost = hostFor(state.workbook)
           const text = docHost
             ? await docHost.query<string>('exportCsv', { bom: true })
@@ -213,6 +223,11 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         // Ctrl+P opens File › Print (settings + preview), like Excel; printing happens from there.
         case 'file.print': if (await beforeAction.current?.() !== false) useUi.getState().set({ backstage: 'print', menu: null }); break
         case 'file.exportPdf': if (await beforeAction.current?.() !== false) await exportPdf({ what: 'active' }); break
+        case 'file.encrypt': {
+          const wb = useDoc.getState().workbook
+          useUi.getState().openDialog({ type: 'encrypt', encrypted: isEncrypted(wb), submit: async (password) => { await encryptWith(wb, password); void renewRecoveryCopy(wb).catch(report) } })
+          break
+        }
       }
     }
     const enqueue = (work: () => Promise<unknown>) => { queue = queue.then(async () => { if (!disposed) await work() }).catch(report) }
