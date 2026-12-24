@@ -1187,7 +1187,8 @@ export class Workbook {
    */
   setWindows(windows: BookWindow[] | undefined): void {
     const { windows: _, ...rest } = this.props
-    this.props = windows ? { ...rest, windows } : rest
+    // Not through the setter: styles have nothing to do with it (and may not be read to their end yet).
+    this.ownProps = windows ? { ...rest, windows } : rest
   }
 
   // ----- structural primitives ---------------------------------------------

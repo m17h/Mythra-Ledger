@@ -631,7 +631,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       nativeExtras.set(sheet, { state: ws.state, dynamic: dynamicCells.map(c => c.address), dynamicRanges: Object.fromEntries(dynamicCells.map(c => [c.address, c.ref])), ...(extra?.native ?? {}), protection: undefined, protectionAttributes: undefined })
       if (!cells.sheet) wb.insertSheet(sheet)
       if (customViews) customSheetViewsFrom(customViews, sheet.id, cells.rawXml, dxfs)
-      const view = ws.views?.[0] ?? {}, p = sheet.props, viewsXml = elements(rawXml, 'sheetViews')[0]?.source
+      const view = ws.views?.[0] ?? {}, viewsXml = elements(rawXml, 'sheetViews')[0]?.source
+      let p = sheet.props
       if (viewsXml) sheetViews.set(sheet.id, viewsXml)
       p.hidden = ws.state !== 'visible'; p.tabColor = modelColor(ws.properties.tabColor)
       p.defaultColWidth = ws.properties.defaultColWidth ? toPixels(ws.properties.defaultColWidth) : meta ? 64 : standardPixels(digit)
@@ -660,6 +661,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       }
       cells.loadCells(sheet)
       readOutline(sheet, rawXml, cells.markedRows)
+      // Rows hidden to the end of the sheet are a property, and setting one makes a new object of them.
+      p = sheet.props
       let axes: Axes | undefined
       for (const n of cells.notes ?? []) wb.setComment(sheet.id, n.row, n.col, settleNote(n, base, () => (axes ??= sheetAxes(sheet))))
       // Excel caches dynamic-array spill results as plain values. Mark them as
