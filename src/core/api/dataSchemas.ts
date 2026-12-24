@@ -11,7 +11,7 @@ export const pageSettings = z.strictObject({
   margins: z.strictObject({ top: z.number().min(0).max(50), bottom: z.number().min(0).max(50), left: z.number().min(0).max(50), right: z.number().min(0).max(50), header: z.number().min(0).max(50), footer: z.number().min(0).max(50) }).partial(),
   printArea: z.string().max(8000), titleRows: z.string().max(40), titleColumns: z.string().max(40), rowBreaks: z.array(z.number().int().min(2).max(1048576)).max(1026), columnBreaks: z.array(z.string().max(3)).max(1026),
   header: z.string().max(1000), footer: z.string().max(1000), firstHeader: z.string().max(1000), firstFooter: z.string().max(1000), evenHeader: z.string().max(1000), evenFooter: z.string().max(1000), differentFirst: z.boolean(), differentOddEven: z.boolean(),
-  gridlines: z.boolean(), headings: z.boolean(), centerHorizontally: z.boolean(), centerVertically: z.boolean(), firstPageNumber: z.number().int().min(0).max(32767), pageOrder: z.enum(['downThenOver', 'overThenDown']), blackAndWhite: z.boolean(), alignWithMargins: z.boolean(), scaleWithDocument: z.boolean()
+  gridlines: z.boolean(), headings: z.boolean(), centerHorizontally: z.boolean(), centerVertically: z.boolean(), firstPageNumber: z.number().int().min(0).max(32767), pageOrder: z.enum(['downThenOver', 'overThenDown']), blackAndWhite: z.boolean(), comments: z.enum(['atEnd', 'asDisplayed']), alignWithMargins: z.boolean(), scaleWithDocument: z.boolean()
 })
 /** Look of a sparkline group; null takes a colour away. */
 export const sparklineLook = z.strictObject({
@@ -31,7 +31,7 @@ export const dataRegistry = {
     schema: z.object({ sheet, action: z.enum(['add', 'update', 'clear', 'list']), range: range.optional().describe('Cells that show the sparklines'), data: z.string().optional(), type: z.enum(['line', 'column', 'winLoss']).optional(), look: record.optional() })
   },
   page_setup: {
-    description: 'How a sheet prints. get, or set data (what is not named stays, null removes): orientation, paper (A4, Letter, ...), scale (percent) or fitToWidth/fitToHeight (pages, 0 = any), margins {top,bottom,left,right,header,footer} in inches, printArea ("A1:F40", several with commas), titleRows ("1:2"), titleColumns ("A:A"), rowBreaks (one-based rows that start a page), columnBreaks (letters), header/footer and firstHeader, evenHeader, ... (Excel codes &L &C &R &P &N &D &F &A), differentFirst, differentOddEven, gridlines, headings, centerHorizontally, centerVertically, firstPageNumber, pageOrder, blackAndWhite.',
+    description: 'How a sheet prints. get, or set data (what is not named stays, null removes): orientation, paper (A4, Letter, ...), scale (percent) or fitToWidth/fitToHeight (pages, 0 = any), margins {top,bottom,left,right,header,footer} in inches, printArea ("A1:F40", several with commas), titleRows ("1:2"), titleColumns ("A:A"), rowBreaks (one-based rows that start a page), columnBreaks (letters), header/footer and firstHeader, evenHeader, ... (Excel codes &L &C &R &P &N &D &F &A), differentFirst, differentOddEven, gridlines, headings, centerHorizontally, centerVertically, firstPageNumber, pageOrder, blackAndWhite, comments (atEnd of the sheet, or asDisplayed: notes in view).',
     schema: z.object({ sheet, action: z.enum(['get', 'set']).default('set'), data: record.optional() })
   }
 }

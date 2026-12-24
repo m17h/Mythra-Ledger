@@ -235,6 +235,7 @@ export function PageSetupDialog({ tab: initialTab }: { tab?: Tab }): React.JSX.E
               <label><input type="checkbox" checked={!!d.blackAndWhite} onChange={(e) => patch({ blackAndWhite: e.target.checked || undefined })} /> Black and white</label>
               <label><input type="checkbox" checked={!!d.headings} onChange={(e) => patch({ headings: e.target.checked || undefined })} /> Row and column headings</label>
             </div>
+            <div className="ps-row"><label>Comments and notes: <select value={d.comments ?? ''} onChange={(e) => patch({ comments: (e.target.value || undefined) as PrintSettings['comments'] })}><option value="">(None)</option><option value="atEnd">At end of sheet</option><option value="asDisplayed">As displayed on sheet (notes only)</option></select></label></div>
           </fieldset>
           <fieldset className="ps-section"><legend>Page order</legend>
             <div className="ps-row">

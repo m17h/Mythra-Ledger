@@ -15,6 +15,7 @@ import { filterByCell, sortKeyFromCell } from '@core/commands/filterCriteria'
 import { inputOptions, paneLines, pivotSlicers, slicerConnections, viewPatch, type SheetViewProps } from '@core/commands'
 import type { InsertSlicersInput, SlicerPick, SlicerSettings } from '@core/commands/slicers'
 import type { NewCustomView } from '@core/commands/customViews'
+import type { NoteLook } from '@core/comments'
 import { serialToIso } from '@core/io/pivot/xml'
 import { regionTag, invariantSearch, invariantTyped } from '@core/locale/typedText'
 import { region as typedIn, US } from '@core/locale/region'
@@ -454,6 +455,10 @@ def<[string, RangeAddress[]]>('cmd.toggleCheckboxes', (f, [s, ranges]) => {
   return each(f, s, ranges, (range) => step('checkbox', { ...on(f, s), action: 'set', range, checked: unticked }))
 })
 def<[string, CellAddress, string]>('cmd.setNote', (f, [s, c, text]) => [step('comment', { ...on(f, s), action: 'note', range: cell(f, s, c), text })])
+def<[string, CellAddress, NoteLook]>('cmd.setNoteLook', (f, [s, c, { font, fill }]) => {
+  const { name, underline, size, bold, italic, color } = font ?? {}
+  return [step('comment', { ...on(f, s), action: 'format_note', range: cell(f, s, c), style: defined({ font: name, size, bold, italic, underline: font && 'underline' in font ? !!underline : undefined, color, fill }) })]
+})
 def<[string, CellAddress, { text: string }]>('cmd.addComment', (f, [s, c, p]) => [step('comment', { ...on(f, s), action: 'add', range: cell(f, s, c), text: p.text })])
 def<[string, CellAddress, { text: string }]>('cmd.replyToComment', (f, [s, c, p]) => [step('comment', { ...on(f, s), action: 'reply', range: cell(f, s, c), text: p.text })])
 def<[string, CellAddress, string | undefined]>('cmd.deleteComment', (f, [s, c, id]) => (id ? 'deleting a reply' : [step('comment', { ...on(f, s), action: 'delete', range: cell(f, s, c) })]))

@@ -523,7 +523,7 @@ class XlsSheet {
         const paper = r.u16(), scale = r.u16(), start = r.i16(), w = r.u16(), h = r.u16(), f = r.u16()
         r.skip(4)
         this.margins.header = r.f64(); this.margins.footer = r.f64()
-        this.setup = { ...(f & 4 ? {} : { paperSize: paper || undefined, scale: scale >= 10 && scale <= 400 && scale !== 100 ? scale : undefined, orientation: f & 0x40 ? undefined : f & 2 ? 'portrait' : 'landscape' }), firstPageNumber: f & 0x80 ? start : undefined, useFirstPageNumber: f & 0x80 ? 1 : undefined, fitToWidth: w === 1 ? undefined : w, fitToHeight: h === 1 ? undefined : h, pageOrder: f & 1 ? 'overThenDown' : undefined, blackAndWhite: f & 8 ? 1 : undefined, draft: f & 16 ? 1 : undefined }
+        this.setup = { ...(f & 4 ? {} : { paperSize: paper || undefined, scale: scale >= 10 && scale <= 400 && scale !== 100 ? scale : undefined, orientation: f & 0x40 ? undefined : f & 2 ? 'portrait' : 'landscape' }), firstPageNumber: f & 0x80 ? start : undefined, useFirstPageNumber: f & 0x80 ? 1 : undefined, fitToWidth: w === 1 ? undefined : w, fitToHeight: h === 1 ? undefined : h, pageOrder: f & 1 ? 'overThenDown' : undefined, blackAndWhite: f & 8 ? 1 : undefined, cellComments: f & 0x20 ? (f & 0x200 ? 'atEnd' : 'asDisplayed') : undefined, draft: f & 16 ? 1 : undefined }
         break
       }
       case 0x89c: {

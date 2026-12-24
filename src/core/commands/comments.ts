@@ -3,7 +3,8 @@
  * caller, so that the same command does the same on both sides of the document host. Copies, moves,
  * sorting and clearing are in the commands for cells (index.ts, sort.ts, pasteSpecial.ts).
  */
-import { guidOf, isThread, withNoteText } from '../comments'
+import { guidOf, isThread, withNoteLook, withNoteText, type NoteLook } from '../comments'
+import { findMentions, mentionsXml, peopleOf, personId } from '../comments/mentions'
 import { cellKey, formatAddress, keyToAddress, type CellAddress } from '../model/address'
 import type { Comment, CommentPost, NoteBox } from '../model/types'
 import type { Workbook } from '../model/workbook'
@@ -35,21 +36,32 @@ const MAX = 32_767
 const fits = (text: string): string => { if (text.length > MAX) throw new Error(`A comment can hold ${MAX.toLocaleString('en-US')} characters.`); return text }
 
 export interface NewPost { id: string; author?: string; text: string; date: string }
-const post = (p: NewPost): CommentPost & { id: string } => ({ ...(p.author?.trim() ? { author: p.author.trim() } : {}), text: fits(said(p.text)), date: p.date, id: p.id })
+/** "@Name" of someone the workbook knows is a mention, as Excel writes it. */
+function mentioned(wb: Workbook, text: string, seed: string, author?: string): { extra?: string } {
+  if (!text.includes('@')) return {}
+  const people = peopleOf(wb)
+  if (author && !people.has(author)) people.set(author, personId(author))
+  const extra = mentionsXml(findMentions(text, people), seed)
+  return extra ? { extra } : {}
+}
+function post(wb: Workbook, p: NewPost): CommentPost & { id: string } {
+  const author = p.author?.trim(), text = fits(said(p.text))
+  return { ...(author ? { author } : {}), text, date: p.date, id: p.id, ...mentioned(wb, text, p.id, author) }
+}
 
 /** Start a thread on a cell without one. */
 export function addComment(wb: Workbook, sheetId: string, at: CellAddress, p: NewPost, opts?: CmdOpts): void {
   const old = on(wb, sheetId, at)
   if (wb.getSheet(sheetId)!.props.chartSheet) throw new Error('A chart sheet has no cells to comment on.')
   if (old) throw new Error(isThread(old) ? `${formatAddress(at)} has a comment already: reply to it.` : `${formatAddress(at)} has a note. Convert it to a comment first.`)
-  const made = post(p)
+  const made = post(wb, p)
   wb.transact(opts?.label ?? 'New comment', () => wb.setComment(sheetId, at.row, at.col, made), origin(opts))
 }
 
 export function replyToComment(wb: Workbook, sheetId: string, at: CellAddress, p: NewPost, opts?: CmdOpts): void {
   const c = threadOn(wb, sheetId, at)
   if (c.done) throw new Error('This comment is resolved. Reopen it to reply.')
-  const made = post(p), last = Date.parse(c.replies?.at(-1)?.date ?? c.date ?? '')
+  const made = post(wb, p), last = Date.parse(c.replies?.at(-1)?.date ?? c.date ?? '')
   // Excel sorts replies by time, in hundredths of a second: two of the same moment could change places.
   if (Date.parse(p.date) < last + 10) made.date = new Date(last + 10).toISOString()
   wb.transact(opts?.label ?? 'Reply', () => wb.setComment(sheetId, at.row, at.col, { ...c, replies: [...(c.replies ?? []), made] }), origin(opts))
@@ -58,8 +70,8 @@ export function replyToComment(wb: Workbook, sheetId: string, at: CellAddress, p
 /** Change what a comment or one of its replies (`id`) says. */
 export function editComment(wb: Workbook, sheetId: string, at: CellAddress, id: string, text: string, opts?: CmdOpts): void {
   const c = threadOn(wb, sheetId, at), next = fits(said(text))
-  // Who was mentioned is said by positions in the old text.
-  const edit = <T extends CommentPost>({ extra: _e, ...p }: T) => ({ ...p, text: next })
+  // Who is mentioned is said by positions in the text: found anew.
+  const edit = <T extends CommentPost>({ extra: _e, ...p }: T) => ({ ...p, text: next, ...mentioned(wb, next, id) })
   if (c.id !== id && !c.replies?.some((r) => r.id === id)) throw new Error('This comment is not there any more.')
   if ((c.id === id ? c : c.replies!.find((r) => r.id === id)!).text === next) return
   wb.transact(opts?.label ?? 'Edit comment', () => wb.setComment(sheetId, at.row, at.col, (c.id === id ? edit(c) : { ...c, replies: c.replies!.map((r) => (r.id === id ? edit(r) : r)) }) as Comment), origin(opts))
@@ -94,6 +106,15 @@ export function setNote(wb: Workbook, sheetId: string, at: CellAddress, text: st
   const next = !t.trim() ? undefined : old ? withNoteText(old, t) : { ...(author?.trim() ? { author: author.trim() } : {}), text: t }
   if (old && next?.text === old.text) return
   wb.transact(opts?.label ?? (!next ? 'Delete note' : old ? 'Edit note' : 'New note'), () => wb.setComment(sheetId, at.row, at.col, next), origin(opts))
+}
+
+/** Colour of a note and font of its text. */
+export function setNoteLook(wb: Workbook, sheetId: string, at: CellAddress, look: NoteLook, opts?: CmdOpts): void {
+  const c = noteOn(wb, sheetId, at), { size } = look.font ?? {}
+  if (size !== undefined && !(size >= 1 && size <= 409)) throw new Error('A font size is between 1 and 409.')
+  const next = withNoteLook(c, look)
+  if (JSON.stringify([c.fill, c.rich]) === JSON.stringify([next.fill, next.rich])) return
+  wb.transact(opts?.label ?? 'Format note', () => wb.setComment(sheetId, at.row, at.col, next), origin(opts))
 }
 
 /** Move or resize a note's box (px at zoom 1, from the top right corner of its cell). */

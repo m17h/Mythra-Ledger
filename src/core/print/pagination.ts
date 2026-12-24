@@ -15,7 +15,9 @@
  * Use pageAt / pageRange to get individual pages.
  */
 import { MAX_COLS, MAX_ROWS, type RangeAddress } from '../model/address'
-import type { PrintSettings } from '../model/types'
+import { isThread, noteBox } from '../comments'
+import { keyToAddress } from '../model/address'
+import type { Comment, PrintSettings } from '../model/types'
 import { marginsOf, pageSizeInches, type Margins } from './paper'
 
 export const PX_PER_INCH = 96
@@ -30,6 +32,7 @@ interface Anchored { anchor: { from: Corner; to: Corner; ext?: { w: number; h: n
 /** What the sheet contains, for the default print area. */
 export interface SheetExtent extends SheetGeometry {
   usedRange(): RangeAddress | null
+  comments?: ReadonlyMap<number, Comment>
   props: { merges: RangeAddress[]; images?: Anchored[]; charts?: Anchored[]; shapes?: Anchored[] }
 }
 
@@ -76,10 +79,12 @@ export interface PaginateOptions {
   ignorePrintArea?: boolean
   /** Paper code to assume when the sheet has none (defaults to the locale's). */
   paperFallback?: number
+  /** Notes print as displayed: all of them are in view, not only those that stay so by themselves. */
+  allNotes?: boolean
 }
 
 /** The default print area: used cells plus merged ranges and drawing objects (whole anchor rects). */
-export function usedPrintRange(sheet: SheetExtent): RangeAddress | null {
+export function usedPrintRange(sheet: SheetExtent, notes?: 'visible' | 'all'): RangeAddress | null {
   const used = sheet.usedRange()
   let r = used ? { start: { ...used.start }, end: { ...used.end } } : null
   const grow = (a: RangeAddress) => {
@@ -96,6 +101,12 @@ export function usedPrintRange(sheet: SheetExtent): RangeAddress | null {
     const start = at ? { row: reach(0, 0, at.y, rh), col: reach(0, 0, at.x, cw) } : from
     const a = ext ? { from: start, to: at ? { row: reach(0, 0, at.y + ext.h, rh), col: reach(0, 0, at.x + ext.w, cw) } : { row: reach(from.row, from.dy ?? 0, ext.h, rh), col: reach(from.col, from.dx ?? 0, ext.w, cw) } } : o.anchor
     grow({ start: { row: Math.min(a.from.row, a.to.row), col: Math.min(a.from.col, a.to.col) }, end: { row: Math.max(a.from.row, a.to.row), col: Math.max(a.from.col, a.to.col) } })
+  }
+  // Notes that print where they are displayed.
+  if (notes) for (const [key, c] of sheet.comments ?? []) {
+    if (isThread(c) || (notes === 'visible' && !c.visible)) continue
+    const at = keyToAddress(key), b = noteBox(c), rh = (i: number) => sheet.rowHeight(i), cw = (i: number) => sheet.colWidth(i)
+    grow({ start: at, end: { row: Math.max(at.row, reach(at.row, b.dy, b.h, rh)), col: Math.max(at.col, reach(at.col, cw(at.col) + b.dx, b.w, cw)) } })
   }
   return r
 }
@@ -124,7 +135,7 @@ export function printAreas(sheet: SheetExtent, print: PrintSettings | undefined,
   }
   if (!opts.ignorePrintArea && print?.printArea) return allPrintAreas(print)
   // Without a print area Excel prints from A1, empty lines before the first cell used included.
-  const used = usedPrintRange(sheet)
+  const used = usedPrintRange(sheet, print?.comments === 'asDisplayed' ? (opts.allNotes ? 'all' : 'visible') : undefined)
   return used ? [{ start: { row: 0, col: 0 }, end: used.end }] : []
 }
 

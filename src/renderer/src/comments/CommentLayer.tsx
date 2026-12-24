@@ -3,10 +3,13 @@
  * objects (in every pane, scrolled with it); what shows under the mouse stands beside its cell.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { boxAt, isThread, noteBox, noteRect } from '@core/comments'
+import { createPortal } from 'react-dom'
+import { Baseline, Bold, Italic, PaintBucket, Underline } from 'lucide-react'
+import { boxAt, isThread, noteBox, NOTE_FILL, NOTE_FONT, noteRect, type NoteLook } from '@core/comments'
 import { cellKey, formatAddress, keyToAddress } from '@core/model/address'
 import { segments } from '@core/model/richText'
-import type { Comment, NoteBox } from '@core/model/types'
+import { resolveColor } from '@core/model/theme'
+import type { Comment, FontStyle, NoteBox } from '@core/model/types'
 import type { Sheet } from '@core/model/sheet'
 import { cmd } from '../host/cmd'
 import { hostFor } from '../host/current'
@@ -17,6 +20,8 @@ import { paneShift } from '../objects/placement'
 import { axesAt1 } from '../objects/scene'
 import { attempt } from '../objects/objectEdit'
 import { useDoc } from '../state/doc'
+import { RButton, RColor, RCombo } from '../toolbar/controls'
+import { familyOf, FONT_SIZES, FONTS } from '../toolbar/fonts'
 import { useUi, type MenuItem } from '../state/ui'
 import { editNote, saveNote } from './actions'
 import { samePlace, useComments, type CommentPlace } from './state'
@@ -130,7 +135,8 @@ function NotePane({ vp, pane, sheet, shown, used }: { vp: Viewport; pane: Pane; 
 
 const GRIPS = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const
 function NoteOnSheet({ vp, pane, sheet, place, note, used, edit, ox, oy }: { vp: Viewport; pane: Pane; sheet: Sheet; place: CommentPlace; note: Comment | undefined; used: boolean; edit: boolean; ox: number; oy: number }): React.JSX.Element | null {
-  const g = vp.geom, zoom = g.zoom, [drag, setDrag] = useState<{ box: NoteBox; of: Comment | undefined } | null>(null)
+  const g = vp.geom, zoom = g.zoom, [drag, setDrag] = useState<{ box: NoteBox; of: Comment | undefined } | null>(null), [fill, setFill] = useState<string | null | undefined>(undefined)
+  useEffect(() => { if (!edit) setFill(undefined) }, [edit])
   if (g.cols.size(place.col) <= 0 || g.rows.size(place.row) <= 0) return null
   const now = drag && drag.of === note ? { box: drag.box } : note ?? {}, b = noteBox(now)
   const right = g.cols.offset(place.col) + g.cols.size(place.col), top = g.rows.offset(place.row)
@@ -187,17 +193,30 @@ function NoteOnSheet({ vp, pane, sheet, place, note, used, edit, ox, oy }: { vp:
   return (
     <>
       <svg className="cm-line" style={{ left: l, top: t, width: r - l, height: d - t }}><line x1={cx - l} y1={cy - t} x2={tx - l} y2={tyy - t} /></svg>
-      <div className={`cm-note on-sheet${used ? ' used' : ''}`} style={{ left: x, top: y, width: w, height: h, ...lookOf(note, zoom) }} role="note" aria-label={`Note on ${formatAddress(place)}`} data-note={formatAddress(place)} onPointerDown={(e) => start(e, 'move')} onContextMenu={menu} onDoubleClick={(e) => { e.stopPropagation(); editNote(place) }}>
-        {edit ? <NoteEditor place={place} note={note} zoom={zoom} /> : <div className="cm-note-words" onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); editNote(place) }}>{note && <Words note={note} zoom={zoom} />}</div>}
+      <div className={`cm-note on-sheet${used ? ' used' : ''}`} style={{ left: x, top: y, width: w, height: h, ...lookOf(edit && fill !== undefined ? { text: '', ...note, fill: fill ?? undefined } : note, zoom) }} role="note" aria-label={`Note on ${formatAddress(place)}`} data-note={formatAddress(place)} onPointerDown={(e) => start(e, 'move')} onContextMenu={menu} onDoubleClick={(e) => { e.stopPropagation(); editNote(place) }}>
+        {edit ? <NoteEditor place={place} note={note} zoom={zoom} onFill={setFill} /> : <div className="cm-note-words" onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); editNote(place) }}>{note && <Words note={note} zoom={zoom} />}</div>}
         {used && note && GRIPS.map((k) => <i key={k} className={`cm-grip ${k}`} onPointerDown={(e) => start(e, k)} />)}
       </div>
     </>
   )
 }
 
-/** The text is taken over when the note is left. */
-function NoteEditor({ place, note, zoom }: { place: CommentPlace; note: Comment | undefined; zoom: number }): React.JSX.Element {
-  const box = useRef<HTMLTextAreaElement>(null), text = useRef(note?.text ?? '')
+/** Text, font and colour are taken over when the note is left. */
+function NoteEditor({ place, note, zoom, onFill }: { place: CommentPlace; note: Comment | undefined; zoom: number; onFill: (fill: string | null) => void }): React.JSX.Element {
+  const box = useRef<HTMLTextAreaElement>(null), text = useRef(note?.text ?? ''), root = useRef<HTMLDivElement>(null), tools = useRef<HTMLDivElement>(null)
+  const [look, setLook] = useState<NoteLook>({}), kept = useRef(look)
+  kept.current = look
+  const font: FontStyle = { ...NOTE_FONT, ...note?.rich?.runs[0]?.font, ...look.font }, paint = look.fill === undefined ? note?.fill : look.fill ?? undefined
+  const change = (patch: Partial<FontStyle>) => { setLook((l) => ({ ...l, font: { ...l.font, ...patch } })); box.current?.focus({ preventScroll: true }) }
+  // Notes know no theme colours.
+  const plain = (c: string | undefined) => c && resolveColor(c, useDoc.getState().workbook.theme.colors)
+  // Above the note, or below it where there is no room; always inside the window.
+  useLayoutEffect(() => {
+    const t = tools.current, at = root.current?.parentElement?.getBoundingClientRect(), grid = root.current?.closest('.grid-host')?.getBoundingClientRect()
+    if (!t || !at || !grid) return
+    t.style.left = `${Math.max(4, Math.min(window.innerWidth - t.offsetWidth - 4, at.left))}px`
+    t.style.top = `${at.top - t.offsetHeight - 8 >= grid.top ? at.top - t.offsetHeight - 8 : Math.min(window.innerHeight - t.offsetHeight - 4, at.bottom + 8)}px`
+  })
   useEffect(() => {
     const el = box.current!, was = text.current
     // The grid would take the focus back when a cell is selected by the way here.
@@ -207,16 +226,32 @@ function NoteEditor({ place, note, zoom }: { place: CommentPlace; note: Comment 
     el.setSelectionRange(el.value.length, el.value.length)
     return () => {
       if (focusKeeper.current === keep) focusKeeper.current = null
-      if (text.current !== was) saveNote(place, text.current)
+      const { font: f, fill } = kept.current, done = f || fill !== undefined ? kept.current : undefined
+      if (text.current !== was || (done && was)) saveNote(place, text.current, done)
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const first = note?.rich?.runs[0]?.font
   const leave = () => { if (focusKeeper.current) focusKeeper.current = null; useComments.setState((s) => (samePlace(s.note, place) ? { note: null } : {})) }
   return (
-    <textarea ref={box} className="cm-note-words" aria-label={`Note on ${formatAddress(place)}`} defaultValue={text.current} maxLength={32767} spellCheck={false} style={{ fontFamily: first?.name, fontSize: first?.size && (first.size * 4 * zoom) / 3 }}
+    <div ref={root} className="cm-note-edit" onPointerDown={(e) => e.stopPropagation()}
+      onBlur={(e) => { const to = e.relatedTarget as Element | null; if (document.hasFocus() && !root.current?.contains(to) && !tools.current?.contains(to) && !to?.closest('.floating-layer')) leave() }}>
+    {createPortal(<div ref={tools} className="mini-toolbar cm-note-tools" role="toolbar" aria-label="Format note">
+      <RCombo label="Font" width={112} value={font.name ?? ''} options={FONTS} family={familyOf} onCommit={(v) => change({ name: v })} />
+      <RCombo label="Font Size" width={48} value={String(font.size ?? '')} options={FONT_SIZES} onCommit={(v) => { const n = Number(v.replace(',', '.')); if (n >= 1 && n <= 409) change({ size: n }) }} />
+      <RButton icon={Bold} label="Bold" onClick={() => change({ bold: !font.bold })} active={!!font.bold} />
+      <RButton icon={Italic} label="Italic" onClick={() => change({ italic: !font.italic })} active={!!font.italic} />
+      <RButton icon={Underline} label="Underline" onClick={() => change({ underline: font.underline ? undefined : 'single' })} active={!!font.underline} />
+      <RColor icon={Baseline} label="Font Color" onPick={(c) => change({ color: plain(c) })} initial="#FF0000" noneLabel="Automatic" value={font.color} />
+      <RColor icon={PaintBucket} label="Note Color" onPick={(c) => { const fill = plain(c) ?? null; setLook((l) => ({ ...l, fill })); onFill(fill) }} initial="#C8E6FF" noneLabel="Automatic" value={paint ?? NOTE_FILL} />
+    </div>, document.body)}
+    <textarea ref={box} className="cm-note-words" aria-label={`Note on ${formatAddress(place)}`} defaultValue={text.current} maxLength={32767} spellCheck={false} style={{ fontFamily: font.name, fontSize: ((font.size ?? NOTE_FONT.size) * 4 * zoom) / 3, fontWeight: font.bold ? 700 : undefined, fontStyle: font.italic ? 'italic' : undefined, textDecoration: font.underline ? 'underline' : undefined, color: font.color && font.color !== '#000000' ? font.color : undefined }}
       onChange={(e) => { text.current = e.target.value }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}
-      onBlur={() => { if (document.hasFocus()) leave() }}
-      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); leave(); focusGrid() } }} />
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        const c = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey ? e.key.toLowerCase() : ''
+        if (e.key === 'Escape') { e.preventDefault(); leave(); focusGrid() }
+        else if (c === 'b' || c === 'i' || c === 'u') { e.preventDefault(); change(c === 'b' ? { bold: !font.bold } : c === 'i' ? { italic: !font.italic } : { underline: font.underline ? undefined : 'single' }) }
+      }} />
+    </div>
   )
 }

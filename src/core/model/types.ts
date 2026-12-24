@@ -623,6 +623,8 @@ export interface PrintSettings {
   firstPageNumber?: number
   pageOrder?: 'downThenOver' | 'overThenDown'
   blackAndWhite?: boolean
+  /** Where comments and notes print; absent: nowhere. As displayed: only notes in view. */
+  comments?: 'atEnd' | 'asDisplayed'
   /** Manual page breaks: 0-based index of the first row / column of each new page. */
   rowBreaks?: number[]
   colBreaks?: number[]

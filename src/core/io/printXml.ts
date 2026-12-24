@@ -126,6 +126,7 @@ export function printFromSheet(page: Xml, hf: Xml, rawXml: string, book?: { xml:
     firstPageNumber: firstPage,
     pageOrder: setup.pageOrder === 'overThenDown' ? 'overThenDown' : undefined,
     blackAndWhite: truthy(setup.blackAndWhite) || undefined,
+    comments: setup.cellComments === 'atEnd' || setup.cellComments === 'asDisplayed' ? setup.cellComments : undefined,
     rowBreaks: breaksFrom(rawXml, 'rowBreaks'),
     colBreaks: breaksFrom(rawXml, 'colBreaks')
   })
@@ -164,6 +165,14 @@ export function excelHeaderFooter(q: PrintSettings): Xml {
     evenHeader: q.evenHeader, evenFooter: q.evenFooter,
     firstHeader: q.firstHeader, firstFooter: q.firstFooter
   }
+}
+
+/** Where comments print, on the sheet's <pageSetup> (ExcelJS does not know "asDisplayed"). */
+export function spliceCellComments(xml: string, q: PrintSettings | undefined): string {
+  if (!q?.comments) return xml
+  if (/<pageSetup\b/.test(xml)) return xml.replace(/<pageSetup\b([^>]*?)(\/?)>/, (_m, a: string, close: string) => `<pageSetup${a.replace(/\s+cellComments="[^"]*"/g, '')} cellComments="${q.comments}"${close}>`)
+  const at = /<pageMargins\b[^>]*?\/>/.exec(xml)
+  return at ? `${xml.slice(0, at.index + at[0].length)}<pageSetup cellComments="${q.comments}"/>${xml.slice(at.index + at[0].length)}` : xml
 }
 
 /** Add alignWithMargins/scaleWithDoc="0" to the sheet's <headerFooter> (ExcelJS never writes them). */
@@ -208,6 +217,7 @@ export function pageXml(q: PrintSettings | undefined): string {
   if (q.pageOrder === 'overThenDown') setup += ' pageOrder="overThenDown"'
   if (q.orientation) setup += ` orientation="${q.orientation}"`
   if (q.blackAndWhite) setup += ' blackAndWhite="1"'
+  if (q.comments) setup += ` cellComments="${q.comments}"`
   if (q.firstPageNumber !== undefined) setup += ' useFirstPageNumber="1"'
   setup += ' horizontalDpi="4294967295" verticalDpi="4294967295"'
   const hf = ([['oddHeader', q.header], ['oddFooter', q.footer], ['evenHeader', q.evenHeader], ['evenFooter', q.evenFooter], ['firstHeader', q.firstHeader], ['firstFooter', q.firstFooter]] as const).filter(([, v]) => v).map(([t, v]) => `<${t}>${escapeXml(v)}</${t}>`).join('')

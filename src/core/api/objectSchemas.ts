@@ -14,6 +14,7 @@ const fill = chartFill.extend({
   pattern: z.strictObject({ name: z.string().max(30), back: color }).optional()
 })
 const line = z.strictObject({ ...chartLine.shape, start: arrow.nullable().optional(), end: arrow.nullable().optional() })
+const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
 const shadow = z.strictObject({ color, transparency: share.optional(), blur: z.number().min(0).max(100).optional(), distance: z.number().min(0).max(200).optional(), angle: z.number().min(0).max(360).optional(), inner: z.boolean().optional() })
 const look = { font: z.string().min(1).max(100), size: z.number().min(1).max(400), color, bold: z.boolean(), italic: z.boolean(), underline: z.enum(['single', 'double']), strike: z.boolean(), raise: z.enum(['super', 'sub']) }
 const optional = <T extends z.ZodRawShape>(shape: T) => z.strictObject(shape).partial().shape
@@ -74,9 +75,10 @@ order: front|back|forward|backward. align: left|center|right|top|middle|bottom|d
     schema: z.strictObject({ sheet, action: z.enum(['insert', 'set', 'remove', 'list']), range: z.string().optional().describe('A1 reference; required except for list'), checked: z.boolean().optional(), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(2000).default(500) })
   },
   comment: {
-    description: `Comments (threads with replies) and notes (yellow boxes) on cells; a cell holds one or the other. Actions: list (sheet, or range; kind comment|note; paginated); add (new comment on range top-left); reply; edit (text; id of a reply, default the first comment); delete (whole comment, or the reply id; asks the user); resolve; reopen; note (write the note of a cell; no text removes it, which asks the user; the default action); show_note / hide_note (keep in view; without range all of the sheet); convert_note (to a comment; formatting is lost, asks the user). What you write is signed Claude.`,
+    description: `Comments (threads with replies) and notes (yellow boxes) on cells; a cell holds one or the other. Actions: list (sheet, or range; kind comment|note; paginated); add (new comment on range top-left); reply; edit (text; id of a reply, default the first comment); delete (whole comment, or the reply id; asks the user); resolve; reopen; note (write the note of a cell; no text removes it, which asks the user; the default action); show_note / hide_note (keep in view; without range all of the sheet); format_note (style: font of all its text, fill #RRGGBB or null); convert_note (to a comment; formatting is lost, asks the user). "@Name" of someone who writes in the workbook mentions them. What you write is signed Claude.`,
     schema: z.strictObject({
-      sheet, action: z.enum(['list', 'add', 'reply', 'edit', 'delete', 'resolve', 'reopen', 'note', 'show_note', 'hide_note', 'convert_note']).default('note'), range: z.string().optional().describe('Cell of the comment; required except for list, show_note and hide_note'), id: z.string().optional(), text: text.optional(),
+      sheet, action: z.enum(['list', 'add', 'reply', 'edit', 'delete', 'resolve', 'reopen', 'note', 'format_note', 'show_note', 'hide_note', 'convert_note']).default('note'), range: z.string().optional().describe('Cell of the comment; required except for list, show_note and hide_note'), id: z.string().optional(), text: text.optional(),
+      style: z.strictObject({ font: z.string().max(100), size: z.number().min(1).max(409), bold: z.boolean(), italic: z.boolean(), underline: z.boolean(), color: hex, fill: hex.nullable() }).partial().optional(),
       author: z.string().max(100).optional().describe('Only for a new note; default Claude'), kind: z.enum(['comment', 'note']).optional(), offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(500).default(100)
     })
   }

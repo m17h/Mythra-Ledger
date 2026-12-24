@@ -1,11 +1,13 @@
 /** A thread of comments: what was said, and writing, changing, resolving and deleting it. */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, MoreHorizontal, RotateCcw, Trash2, X } from 'lucide-react'
 import { postsOf } from '@core/comments'
+import { mentionsOf, peopleOf, suggestPeople } from '@core/comments/mentions'
 import { formatAddress } from '@core/model/address'
 import type { Comment, CommentPost } from '@core/model/types'
 import { focusKeeper } from '../grid/controller'
 import { openMenu } from '../menus/menus'
+import { useDoc } from '../state/doc'
 import { useSettings } from '../state/settings'
 import { modKey } from '../state/ui'
 import { authorName, editPost, postComment, removePost, resolve } from './actions'
@@ -24,7 +26,25 @@ export function Avatar({ name }: { name: string }): React.JSX.Element {
   return <span className="cm-avatar" style={{ background: TINTS[h % TINTS.length] }} aria-hidden="true">{initials(name)}</span>
 }
 
-/** A box that grows with its text. Ctrl+Enter takes it, Escape leaves it. */
+/** The name being typed after an "@" right before the cursor. */
+const TYPED = /(?:^|[^\p{L}\p{N}])@([^@\n]{0,40})$/u
+/** Names known in the workbook that go on what was typed after an "@". */
+function suggestions(text: string, caret: number): { from: number; names: string[] } | null {
+  const m = TYPED.exec(text.slice(0, caret))
+  if (!m || /\s$/.test(m[1])) return null
+  const people = peopleOf(useDoc.getState().workbook)
+  if (!people.has(authorName())) people.set(authorName(), '')
+  const names = suggestPeople(people.keys(), m[1]).filter((n) => n !== m[1])
+  return names.length ? { from: caret - m[1].length, names } : null
+}
+const Said = ({ post }: { post: CommentPost }): React.JSX.Element => {
+  const out: React.ReactNode[] = []
+  let at = 0
+  for (const m of mentionsOf(post)) { if (m.at < at) continue; out.push(post.text.slice(at, m.at), <span key={m.at} className="cm-mention">{post.text.slice(m.at, m.at + m.length)}</span>); at = m.at + m.length }
+  return <p>{out}{post.text.slice(at)}</p>
+}
+
+/** A box that grows with its text. Ctrl+Enter takes it, Escape leaves it; "@" offers the people of the workbook. */
 function Writer(p: { value: string; onChange: (v: string) => void; onPost: () => void; onCancel: () => void; label: string; focus?: boolean; placeholder?: string; action: string }): React.JSX.Element {
   const box = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => { const el = box.current!; el.style.height = 'auto'; el.style.height = `${Math.min(200, el.scrollHeight + 2)}px` }, [p.value])
@@ -38,13 +58,31 @@ function Writer(p: { value: string; onChange: (v: string) => void; onPost: () =>
     const drop = () => { if (focusKeeper.current === take) focusKeeper.current = null }, timer = window.setTimeout(drop, 150)
     return () => { window.clearTimeout(timer); drop() }
   }, [p.focus])
-  const [on, setOn] = useState(!!p.focus)
+  const [on, setOn] = useState(!!p.focus), [offer, setOffer] = useState<{ from: number; names: string[]; at: number } | null>(null), list = useId()
+  const look = () => { const el = box.current!, s = el.selectionStart === el.selectionEnd ? suggestions(el.value, el.selectionStart) : null; setOffer((o) => s && { ...s, at: o && o.names[o.at] === s.names[o.at] ? o.at : 0 }) }
+  const take = (name: string) => {
+    const el = box.current!, end = el.selectionStart, from = offer!.from, tail = p.value.slice(end), next = `${name}${/^\s/.test(tail) ? '' : ' '}`
+    p.onChange(p.value.slice(0, from) + next + tail)
+    setOffer(null)
+    requestAnimationFrame(() => { el.focus({ preventScroll: true }); el.setSelectionRange(from + next.length, from + next.length) })
+  }
   return (
     <div className="cm-writer">
-      <textarea ref={box} rows={1} value={p.value} aria-label={p.label} placeholder={p.placeholder} maxLength={32767} onFocus={() => setOn(true)} onChange={(e) => p.onChange(e.target.value)}
+      <textarea ref={box} rows={1} value={p.value} aria-label={p.label} placeholder={p.placeholder} maxLength={32767} role="combobox" aria-autocomplete="list" aria-expanded={!!offer} aria-controls={offer ? list : undefined} aria-activedescendant={offer ? `${list}-${offer.at}` : undefined}
+        onFocus={() => setOn(true)} onBlur={() => setOffer(null)} onChange={(e) => { p.onChange(e.target.value); look() }} onClick={look} onKeyUp={(e) => { if (/^(Arrow(Left|Right)|Home|End)$/.test(e.key)) look() }}
         onKeyDown={(e) => {
+          if (offer && !modKey(e)) {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = offer.names.length; setOffer({ ...offer, at: (offer.at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n }); return }
+            if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); take(offer.names[offer.at]); return }
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOffer(null); return }
+          }
           if (e.key === 'Enter' && modKey(e)) { e.preventDefault(); p.onPost() } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); p.onCancel() }
         }} />
+      {offer && (
+        <ul id={list} className="cm-people" role="listbox" aria-label="People">
+          {offer.names.map((n, i) => <li key={n} id={`${list}-${i}`} role="option" aria-selected={i === offer.at} onMouseDown={(e) => { e.preventDefault(); take(n) }} onMouseEnter={() => setOffer({ ...offer, at: i })}><Avatar name={n} />{n}</li>)}
+        </ul>
+      )}
       {(on || !!p.value) && (
         <div className="cm-actions">
           <button className="btn" onClick={() => { setOn(false); p.onCancel() }}>Cancel</button>
@@ -68,7 +106,7 @@ function Post({ place, post, first, locked }: { place: CommentPlace; post: Comme
             <button className="icon-btn cm-more" aria-label={`More for the ${first ? 'comment' : 'reply'} of ${name}`} aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.left, r.bottom + 2, [{ label: first ? 'Edit Comment' : 'Edit Reply', action: () => setDraftText(post.text) }, { label: first ? 'Delete Thread' : 'Delete Reply', action: () => removePost(place, first ? undefined : post.id) }]) }}><MoreHorizontal size={14} /></button>
           )}
         </div>
-        {draft === null ? <p>{post.text}</p> : <Writer value={draft} onChange={setDraftText} label="Edit" focus action="Save" onCancel={() => setDraftText(null)} onPost={() => { if (!draft.trim() || !post.id) return; editPost(place, post.id, draft); setDraftText(null) }} />}
+        {draft === null ? <Said post={post} /> : <Writer value={draft} onChange={setDraftText} label="Edit" focus action="Save" onCancel={() => setDraftText(null)} onPost={() => { if (!draft.trim() || !post.id) return; editPost(place, post.id, draft); setDraftText(null) }} />}
       </div>
     </div>
   )
@@ -92,7 +130,7 @@ export function ThreadView({ place, comment, write, active, onClose, onGo }: { p
       </div>
       <div className="cm-posts">{comment && postsOf(comment).map((p, i) => <Post key={p.id ?? i} place={place} post={p} first={i === 0} locked={!!comment.done} />)}</div>
       {!comment && <div className="cm-me"><Avatar name={me} /><b>{me}</b></div>}
-      {!comment?.done && <Writer value={draft} onChange={(v) => setDraft(place, v)} label={comment ? 'Reply' : 'Comment'} placeholder={comment ? 'Reply' : 'Start a comment'} focus={write || (!comment && !onGo)} action={comment ? 'Reply' : 'Post'} onCancel={cancel} onPost={() => postComment(place, draft)} />}
+      {!comment?.done && <Writer value={draft} onChange={(v) => setDraft(place, v)} label={comment ? 'Reply' : 'Comment'} placeholder={comment ? 'Reply, or @ to mention someone' : 'Start a comment, or @ to mention someone'} focus={write || (!comment && !onGo)} action={comment ? 'Reply' : 'Post'} onCancel={cancel} onPost={() => postComment(place, draft)} />}
     </div>
   )
 }

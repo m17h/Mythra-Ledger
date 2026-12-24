@@ -257,7 +257,11 @@ src/renderer/src/    React UI
 - `commands/comments.ts` gets ids and times from its caller, so that both sides of the document host agree. The
   author is the setting "User name" (File > Options), else "Author"; never an email address.
 - Files: `io/commentsXml.ts`. A thread is written to `threadedComments` and `persons`, and as the note Excel puts
-  in `comments` for older programs. Mentions stay as XML in `extra` until their text is edited.
+  in `comments` for older programs. Mentions are the `<mentions>` of the file in `extra`
+  (`comments/mentions.ts`): the command that writes a text finds "@Name" of everyone known in the workbook in it, so
+  no caller passes them. Persons without an account get an id made from their name.
+- Printing: `PrintSettings.comments`. "At end" adds pages behind a sheet's own (`JobSheet.notes`), "as displayed" draws
+  the notes that are kept in view and lets the printed area grow around them. Threads print only at the end, as in Excel.
 
 ## Links, queries and the web
 **What a document may read outside itself.** Opening a file reads nothing. A source (`shared/dataSources.ts`:

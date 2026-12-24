@@ -102,8 +102,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Map charts are kept in files but not shown. Chart gradients show as their first colour.
 - Shapes: bevels, glow, 3-D and WordArt warps are kept but not drawn; no smart guides; form controls cannot be
   grouped here. Objects do not go with cut cells or sorted rows. ActiveX controls are only a frame.
-- Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no
-  print option for comments (the attribute of the file is kept).
+- Notes: font and colour are set for the whole note, not for a part of its text.
 - Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
   with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas; save files of ours with slicers in Excel
   and open them here (opening, filtering and refreshing there were checked).

@@ -64,3 +64,13 @@ button.cm-cell:hover { background: var(--hover); color: var(--text); text-decora
 .cm-none { margin: 10px 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
 .cm-note-text { display: flex; gap: 8px; width: 100%; padding: 4px 0 0; text-align: left; background: none; border: 0; color: inherit; font: inherit; }
 .cm-note-text span:last-child { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: hidden; }
+
+/* Mentions */
+.cm-mention { color: var(--accent-strong); background: var(--accent-soft); border-radius: 3px; padding: 0 2px; }
+.cm-people { list-style: none; margin: 0; padding: 3px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); box-shadow: var(--shadow); }
+.cm-people li { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 4px; cursor: default; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-people li[aria-selected='true'] { background: var(--hover); }
+
+/* A note being edited */
+.cm-note-edit { width: 100%; height: 100%; }
+.cm-note-tools { position: fixed; pointer-events: auto; cursor: default; color: var(--text); font: 12px 'Segoe UI', system-ui, sans-serif; white-space: normal; }

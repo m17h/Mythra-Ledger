@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Workbook } from '@core/model/workbook'
-import { setRangeInputs, formatRange, mergeCells, addSheet, insertCheckboxes } from '@core/commands'
+import { setRangeInputs, formatRange, mergeCells, addSheet, insertCheckboxes, addComment, setNote, showNotes } from '@core/commands'
 import { addShape } from '@core/commands/objects'
 import { newShape } from '@core/shapes/make'
 import { setPrintSettings } from '@core/commands/print'
@@ -48,6 +48,25 @@ describe('print rendering', () => {
     expect(second).toContain('>Name<')
     expect(second).toContain('Page 2 of 3')
     expect(first.match(/>Name</g)?.length).toBe(1)
+  })
+  it('prints comments and notes on pages at the end, or the shown notes where they are', () => {
+    const { wb, s } = book()
+    addComment(wb, s.id, { row: 1, col: 0 }, { id: '{00000000-0000-4000-8000-000000000001}', author: 'Ann', text: 'Is <this> right?', date: '2026-01-01T10:00:00Z' })
+    setNote(wb, s.id, { row: 4, col: 6 }, 'Outside the cells', 'Bo')
+    const html = () => { const job = buildJob(wb, s.id, [], { what: 'active' }); return all(job).map((p) => renderPage(p, { wb, fileName: 'Book1', filePath: null, total: job.total })) }
+    const plain = html()
+    expect(plain.join('')).not.toContain('right?')
+    setPrintSettings(wb, s.id, { comments: 'atEnd', footer: '&CPage &P of &N' })
+    const end = html()
+    expect(end).toHaveLength(plain.length + 1)
+    expect(end[end.length - 1]).toContain('Is &lt;this&gt; right?')
+    expect(end[end.length - 1]).toContain(`Page ${end.length} of ${end.length}`)
+    setPrintSettings(wb, s.id, { comments: 'asDisplayed' })
+    expect(html().join('')).not.toContain('Outside the cells')
+    showNotes(wb, s.id, [{ row: 4, col: 6 }], true)
+    const shown = html().join('')
+    expect(shown).toContain('Outside the cells')
+    expect(shown).not.toContain('right?')
   })
   it('escapes cell text and renders merged cells once', () => {
     const wb = new Workbook(), s = wb.sheets[0]

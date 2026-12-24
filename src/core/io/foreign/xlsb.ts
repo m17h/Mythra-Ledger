@@ -514,7 +514,7 @@ class XlsbSheet {
           const paper = r.u32(), scale = r.u32()
           r.skip(12)
           const start = r.i32(), w = r.u32(), h = r.u32(), f = r.u16()
-          parts.pageSetup = `<pageSetup${attrs({ paperSize: paper || undefined, scale: scale >= 10 && scale <= 400 && scale !== 100 ? scale : undefined, orientation: f & 64 ? undefined : f & 2 ? 'landscape' : 'portrait', firstPageNumber: f & 128 ? start : undefined, useFirstPageNumber: !!(f & 128), fitToWidth: w === 1 ? undefined : String(w), fitToHeight: h === 1 ? undefined : String(h), pageOrder: f & 1 ? 'overThenDown' : undefined, blackAndWhite: !!(f & 8), draft: !!(f & 16) })}/>`
+          parts.pageSetup = `<pageSetup${attrs({ paperSize: paper || undefined, scale: scale >= 10 && scale <= 400 && scale !== 100 ? scale : undefined, orientation: f & 64 ? undefined : f & 2 ? 'landscape' : 'portrait', firstPageNumber: f & 128 ? start : undefined, useFirstPageNumber: !!(f & 128), fitToWidth: w === 1 ? undefined : String(w), fitToHeight: h === 1 ? undefined : String(h), pageOrder: f & 1 ? 'overThenDown' : undefined, blackAndWhite: !!(f & 8), cellComments: f & 32 ? (f & 256 ? 'atEnd' : 'asDisplayed') : undefined, draft: !!(f & 16) })}/>`
           break
         }
         case 479: {

@@ -18,13 +18,13 @@ import { materializeDefaultXf, materializeDefaultReferences } from './defaultXf'
 import { readCentralDirectory } from './fast/zipReader'
 import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './shapes/read'
-import { isPlainNote } from '../comments'
+import { isPlainNote, NOTE_FONT } from '../comments'
 import { importLinks } from './linksXml'
 import { importActionsPart } from './actionsXml'
 import { importQueries, savedQueries } from './queriesXml'
 import { importRichValues, richCells, type RichCell } from './richValuesXml'
 import { sheetAxes, type Axes } from '../shapes/place'
-import { NOTE_FONT, readComments, settleNote, sidecarNotes, type FileNote } from './commentsXml'
+import { readComments, settleNote, sidecarNotes, type FileNote } from './commentsXml'
 import { plainDrawing } from './shapes/plain'
 import { mapNativeNames, mergeCharts, readChartSheets, readSheetCharts, writeSheetCharts, type NativeChart } from './chartsXml'
 import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFrom, outlineRowSignature, snapshotCells, writeSheetData, type CellSnapshot, type NativeRow } from './sheetWriter'
@@ -53,7 +53,7 @@ import { sanitizePivotDef } from '../pivot/validate'
 import { linkPivotCharts } from '../charts/pivotChart'
 import { findTable } from '../model/tables'
 import { scenariosFrom, scenariosXml } from './scenariosXml'
-import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceHeaderFooterFlags } from './printXml'
+import { PRINT_XML_TAGS, excelHeaderFooter, excelPageSetup, printAreaNames, printFromSheet, spliceBreaks, spliceCellComments, spliceHeaderFooterFlags } from './printXml'
 
 // ExcelJS's public declarations omit loaded XML models (CF, images, protection,
 // tables). Keep the unavoidable untyped adapter boundary confined to this file.
@@ -1102,7 +1102,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     })
     if (sheet.props.advancedFilter) xml = withFilterMode(xml)
     xml = spliceView(xml, sheet.props)
-    xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(xml, sheet.props.print), sheet.props.print), sortState, watchesXml(sheet.props) + ignoredErrorsXml(sheet.props), scenariosXml(sheet.props))
+    xml = spliceSheetState(spliceBreaks(spliceHeaderFooterFlags(spliceCellComments(xml, sheet.props.print), sheet.props.print), sheet.props.print), sortState, watchesXml(sheet.props) + ignoredErrorsXml(sheet.props), scenariosXml(sheet.props))
     if (sheet.props.charts.length) {
       // Real DrawingML charts so Excel shows them; the sidecar keeps the full Cellar definition.
       const res = await writeSheetCharts(output.zip, entry.path, xml, wb, sheet.id, sheet.props.charts, imageZOf.get(sheet) ?? [], chartCounter)

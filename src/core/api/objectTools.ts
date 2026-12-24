@@ -328,6 +328,11 @@ export function commentTool(ctx: ToolContext, a: Args<'comment'>): ToolResult {
       if (!n) throw new Error('There is no note in that range.')
       return { ...done, message: `convert_note: ${n} converted` }
     }
+    case 'format_note': {
+      const { fill, font, underline, ...rest } = need(a.style, 'style')
+      cmd.setNoteLook(wb, s.id, at, { ...(fill === undefined ? {} : { fill }), ...(font !== undefined || underline !== undefined || Object.keys(rest).length ? { font: { ...rest, ...(font === undefined ? {} : { name: font }), ...(underline === undefined ? {} : { underline: underline ? 'single' : undefined }) } } : {}) }, opts)
+      return done
+    }
     case 'note': cmd.setNote(wb, s.id, at, a.text ?? '', a.author ?? ctx.by?.author ?? 'Claude', opts); return { ...done, message: a.text === undefined ? 'Removed note' : 'Updated note' }
   }
 }

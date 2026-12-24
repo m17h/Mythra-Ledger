@@ -5,7 +5,7 @@
 import { keyToAddress } from '../model/address'
 import { spliceRuns, textChange, textPrint } from '../model/richText'
 import type { Sheet } from '../model/sheet'
-import type { Comment, CommentPost, NoteBox } from '../model/types'
+import type { Comment, CommentPost, FontStyle, NoteBox } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import type { Axes } from '../shapes/place'
 import type { Box } from '../shapes/types'
@@ -13,6 +13,10 @@ import type { Box } from '../shapes/types'
 export const isThread = (c: Pick<Comment, 'id'> | undefined): boolean => !!c?.id
 /** A note that is nothing but its text and author. */
 export const isPlainNote = (c: Comment): boolean => !c.id && !c.rich && !c.box && !c.visible && !c.fill
+
+/** The font new notes have, which goes without saying. */
+export const NOTE_FONT = { name: 'Tahoma', size: 9 }
+export const isNoteFont = (f: FontStyle | undefined): boolean => !!f && f.name === NOTE_FONT.name && f.size === NOTE_FONT.size && !f.bold && !f.italic && !f.underline && !f.strike && !f.vertAlign && (!f.color || f.color === '#000000')
 
 /** Size of a new note (Excel's 108 × 59.25 pt), and where it is without a box of its own. */
 export const NOTE_SIZE = { w: 144, h: 79 }
@@ -88,6 +92,15 @@ export function withNoteText(c: Comment, text: string): Comment {
   const at = textChange(c.text, text, 0)
   const runs = text ? spliceRuns(rich.runs, c.text.length, at.start, at.end, at.inserted) : []
   return { ...rest, text, ...(runs.length ? { rich: { of: textPrint(text), runs } } : {}) }
+}
+
+/** Font (all of the text) and colour of a note. */
+export interface NoteLook { font?: Partial<FontStyle>; /** Null: the usual colour. */ fill?: string | null }
+export function withNoteLook(c: Comment, { font, fill }: NoteLook): Comment {
+  const { rich, fill: old, ...rest } = c, set = (f: FontStyle | undefined) => Object.fromEntries(Object.entries({ ...NOTE_FONT, ...f, ...font }).filter(([, v]) => v !== undefined && v !== false)) as FontStyle
+  const runs = font && c.text ? (rich?.runs.length ? rich.runs : [{ at: 0 }]).map((r) => ({ ...r, font: set((r as { font?: FontStyle }).font) })) : rich?.runs
+  const color = fill === undefined ? old : fill === null || fill.toLowerCase() === NOTE_FILL ? undefined : fill
+  return { ...rest, ...(color ? { fill: color } : {}), ...(runs?.length && !runs.every((r) => isNoteFont(r.font)) ? { rich: { of: textPrint(c.text), runs } } : {}) }
 }
 
 /** Everything said on a cell, first to last. */

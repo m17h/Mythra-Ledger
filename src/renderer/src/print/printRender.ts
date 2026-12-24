@@ -7,7 +7,8 @@
  * plus optional headings. Each block clips its own cells so merges and overflowing text stop at the
  * block edge, like Excel. Colours are always "light": automatic text is black on white paper.
  */
-import { colToLetters, type RangeAddress } from '@core/model/address'
+import { commentsOf, isThread, NOTE_FILL, NOTE_FONT, noteRect, postsOf } from '@core/comments'
+import { colToLetters, formatAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
 import type { Workbook } from '@core/model/workbook'
 import { pictureOf, type BorderEdge, type Cell, type CellPicture, type CellStyle, type ChartDef, type FontStyle, type ImageDef, type PrintSettings } from '@core/model/types'
@@ -42,6 +43,8 @@ export interface PrintJobOptions {
   to?: number
   /** Print Selection with a chart selected: that chart, on a page of its own. */
   chartId?: string
+  /** Notes > Show All Notes is on: "As displayed" prints all of them. */
+  allNotes?: boolean
 }
 
 /** Page setup of a sheet. A chart sheet is landscape unless it says otherwise, as in Excel. */
@@ -52,6 +55,8 @@ export interface JobPage {
   sheet: Sheet
   /** The page is this chart, filling the margins. */
   chart?: ChartDef
+  /** A page of comments after the sheet. */
+  notes?: readonly NoteLine[]
   layout: PageLayout
   page: PageDef
   /** Number printed by &P. */
@@ -63,6 +68,8 @@ export interface JobPage {
 export interface JobSheet {
   sheet: Sheet
   chart?: ChartDef
+  /** Comments at the end of the sheet, by pages. */
+  notes: NoteLine[][]
   layout: PageLayout
   /** 0-based index of this sheet's first page within the job. */
   start: number
@@ -92,13 +99,14 @@ export function buildJob(wb: Workbook, activeSheetId: string, selection: RangeAd
   let total = 0, next = 1
   for (const sheet of list) {
     const chart = sheet.props.chartSheet ? sheet.props.charts[0] : opts.what === 'selection' && opts.chartId ? sheet.props.charts.find((c) => c.id === opts.chartId) : undefined
-    const po: PaginateOptions = { ignorePrintArea: opts.ignorePrintArea }
+    const po: PaginateOptions = { ignorePrintArea: opts.ignorePrintArea, allNotes: opts.allNotes }
     if (opts.what === 'selection') po.areas = selection
     const layout = chart ? chartLayout(sheet) : paginate(sheet, sheet.props.print, po)
     const firstNumber = sheet.props.print?.firstPageNumber ?? next
-    sheets.push({ sheet, layout, start: total, firstNumber, ...(chart ? { chart } : {}) })
-    total += layout.pageCount
-    next = firstNumber + layout.pageCount
+    const notes = !chart && printOf(sheet).comments === 'atEnd' && layout.pageCount ? notePages(sheet, layout) : []
+    sheets.push({ sheet, layout, notes, start: total, firstNumber, ...(chart ? { chart } : {}) })
+    total += layout.pageCount + notes.length
+    next = firstNumber + layout.pageCount + notes.length
   }
   return { sheets, total }
 }
@@ -108,11 +116,50 @@ export function jobPage(job: PrintJob, index: number): JobPage | null {
   if (!Number.isInteger(index) || index < 0 || index >= job.total) return null
   for (const js of job.sheets) {
     const local = index - js.start
-    if (local < 0 || local >= js.layout.pageCount) continue
+    if (local < 0 || local >= js.layout.pageCount + js.notes.length) continue
+    if (local >= js.layout.pageCount) return { sheet: js.sheet, layout: js.layout, page: { index: local, area: 0, rows: [0, 0], cols: [0, 0], titleRows: null, titleCols: null }, number: js.firstNumber + local, firstOfSheet: false, notes: js.notes[local - js.layout.pageCount] }
     const page = pageAt(js.layout, local)
     return page ? { sheet: js.sheet, layout: js.layout, page, number: js.firstNumber + local, firstOfSheet: local === 0, ...(js.chart ? { chart: js.chart } : {}) } : null
   }
   return null
+}
+
+// ----- comments at the end of a sheet
+
+export interface NoteLine { text: string; /** Its first words, in bold. */ label?: string }
+const NOTE_LINE = 17, NOTE_TEXT = '13.33px Arial, Helvetica, sans-serif'
+/** The comments and notes on what prints, one after the other, cut into lines and pages. */
+function notePages(sheet: Sheet, layout: PageLayout): NoteLine[][] {
+  const lines: NoteLine[] = [], { width, height } = layout.content
+  const add = (label: string, text: string) => {
+    let first = true
+    for (const part of text.split('\n')) for (const line of wrapped(`${first ? label : ''}${part}`, width)) { lines.push(first ? { text: line, label } : { text: line }); first = false }
+  }
+  for (const { row, col, comment } of commentsOf(sheet)) {
+    if (!layout.areas.some((a) => row >= a.start.row && row <= a.end.row && col >= a.start.col && col <= a.end.col)) continue
+    if (lines.length) lines.push({ text: '' })
+    add('Cell: ', formatAddress({ row, col }))
+    if (!isThread(comment)) add('Note: ', comment.text)
+    else postsOf(comment).forEach((p, i) => add(i ? 'Reply: ' : 'Comment: ', `${p.author ? `${p.author}: ` : ''}${p.text}`))
+  }
+  const per = Math.max(1, Math.floor(height / NOTE_LINE)), out: NoteLine[][] = []
+  for (let i = 0; i < lines.length; ) {
+    while (lines[i]?.text === '') i++ // no page begins with the space between two
+    if (i < lines.length) out.push(lines.slice(i, i + per))
+    i += per
+  }
+  return out
+}
+function wrapped(text: string, width: number): string[] {
+  const size = (t: string) => widthOf(NOTE_TEXT, t) ?? t.length * 6.8, out: string[] = []
+  let line = ''
+  for (const word of text.split(/(?<= )/)) {
+    if (line && size((line + word).trimEnd()) > width) { out.push(line.trimEnd()); line = '' }
+    let rest = word
+    while (rest.length > 1 && size(rest.trimEnd()) > width) { let n = Math.max(1, Math.floor((rest.length * width) / size(rest))); while (n > 1 && size(rest.slice(0, n)) > width) n--; out.push(rest.slice(0, n)); rest = rest.slice(n) }
+    line += rest
+  }
+  return [...out, line.trimEnd()]
 }
 
 /** Number of pages in a 1-based inclusive page range (no pages are built). */
@@ -199,6 +246,7 @@ const isEmpty = (c: Cell | undefined) => !c || (c.formula === undefined && (c.va
 interface BlockCtx {
   wb: Workbook; sheet: Sheet; print: PrintSettings; cf: CfEvaluator | null; version: number | undefined
   charts?: ChartDataMap
+  allNotes?: boolean
   /** What the shapes of a sheet show of cells, read beforehand where those live on the DocumentHost. */
   live?: ReadonlyMap<string, LiveData>
   /** HTML of the cells linked pictures show, by reference; without it they show their last picture. */
@@ -319,6 +367,17 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
       }
     }
   }
+  // 6. notes, as displayed
+  if (print.comments === 'asDisplayed' && sheet.comments.size) {
+    const { axes } = placedOn(wb, sheet, ctx.version), x0 = axes.cols.offset(cols[0]), y0 = axes.rows.offset(rows[0])
+    for (const { row, col, comment: c } of commentsOf(sheet, 'note')) {
+      if (!c.visible && !ctx.allNotes) continue
+      const b = noteRect(c, row, col, axes), left = b.x - x0, top = b.y - y0, cx = axes.cols.offset(col) + axes.cols.size(col) - x0, cy = axes.rows.offset(row) - y0
+      if (Math.min(left, cx) > ca.size || Math.min(top, cy) > ra.size || Math.max(left + b.w, cx) < 0 || Math.max(top + b.h, cy) < 0) continue
+      const words = segments(c.text, c.rich?.runs ?? [])
+      parts.push(`<svg class="pp-note-line" style="left:0;top:0;width:${px(ca.size)};height:${px(ra.size)}"><line x1="${cx}" y1="${cy}" x2="${cx < left + b.w / 2 ? left : left + b.w}" y2="${cy < top + b.h / 2 ? top : top + b.h}" stroke="#000"/></svg><div class="pp-note" style="left:${px(left)};top:${px(top)};width:${px(b.w)};height:${px(b.h)};background:${esc(print.blackAndWhite ? '#ffffff' : c.fill ?? NOTE_FILL)}">${words.map((s) => `<span style="${s.font ? fontCss({ ...NOTE_FONT, ...s.font }, wb) : ''}${s.font?.color ? `color:${esc(s.font.color)}` : ''}">${esc(s.text)}</span>`).join('')}</div>`)
+    }
+  }
   return { html: `<div class="pp-block" style="left:${px(x)};top:${px(y)};width:${px(ca.size)};height:${px(ra.size)}">${parts.join('')}</div>`, w: ca.size, h: ra.size }
 }
 
@@ -334,6 +393,7 @@ function chartPicture(ctx: Pick<BlockCtx, 'wb' | 'sheet' | 'charts'>, chart: Cha
 /** Charts a page shows. */
 export function pageCharts(jp: JobPage): ChartDef[] {
   if (jp.chart) return [jp.chart]
+  if (jp.notes) return []
   const { titleRows, titleCols, rows, cols } = jp.page
   return jp.sheet.props.charts.filter((c) => !c.hidden && !c.noPrint && (!!c.anchor.ext || [rows, titleRows].some((r) => r && [cols, titleCols].some((k) => k && touches(c.anchor, r, k)))))
 }
@@ -435,6 +495,8 @@ export interface RenderContext {
   filePath: string | null
   total: number
   now?: Date
+  /** Notes > Show All Notes is on. */
+  allNotes?: boolean
   charts?: ChartDataMap
   live?: ReadonlyMap<string, LiveData>
   cells?: ReadonlyMap<string, CellsPicture>
@@ -458,7 +520,7 @@ function cfFor(wb: Workbook, sheet: Sheet, version: number | undefined): CfEvalu
 /** The cell blocks a printed page reads (body plus repeated title rows / columns). */
 export function pageRanges(jp: JobPage): RangeAddress[] {
   const { page } = jp
-  if (jp.chart) return []
+  if (jp.chart || jp.notes) return []
   const colSegs: [number, number][] = [...(page.titleCols ? [page.titleCols] : []), page.cols]
   const rowSegs: [number, number][] = [...(page.titleRows ? [page.titleRows] : []), page.rows]
   const out: RangeAddress[] = []
@@ -475,15 +537,16 @@ export function renderPage(jp: JobPage, rc: RenderContext): string {
   const print = printOf(sheet)
   const wb = rc.wb
   const m = layout.margins, P = 96
-  const ctx: BlockCtx = { wb, sheet, print, cf: cfFor(wb, sheet, rc.version), version: rc.version, charts: rc.charts, live: rc.live, cells: rc.cells }
-  const s = layout.scale, headings = print.headings && !jp.chart
+  const ctx: BlockCtx = { wb, sheet, print, allNotes: rc.allNotes, cf: cfFor(wb, sheet, rc.version), version: rc.version, charts: rc.charts, live: rc.live, cells: rc.cells }
+  const s = jp.notes ? 1 : layout.scale, headings = print.headings && !jp.chart && !jp.notes
   const headW = headings ? layout.heading.width : 0, headH = headings ? layout.heading.height : 0
   const colSegs: [number, number][] = [...(page.titleCols ? [page.titleCols] : []), page.cols]
   const rowSegs: [number, number][] = [...(page.titleRows ? [page.titleRows] : []), page.rows]
   const blocks: string[] = []
   let bodyW = 0, bodyH = 0
   let y = headH
-  if (jp.chart) blocks.push(`<div class="pp-chart" style="left:0;top:0">${chartPicture(ctx, jp.chart, layout.content.width, layout.content.height)}</div>`)
+  if (jp.notes) blocks.push(`<div class="pp-notes" style="width:${px(layout.content.width)};font:${NOTE_TEXT};line-height:${NOTE_LINE}px">${jp.notes.map((l) => `<div>${l.label ? `<b>${esc(l.label)}</b>${esc(l.text.slice(l.label.length))}` : esc(l.text) || '&nbsp;'}</div>`).join('')}</div>`)
+  else if (jp.chart) blocks.push(`<div class="pp-chart" style="left:0;top:0">${chartPicture(ctx, jp.chart, layout.content.width, layout.content.height)}</div>`)
   else for (const rs of rowSegs) {
     let x = headW, h = 0
     for (const cs of colSegs) {
@@ -500,7 +563,7 @@ export function renderPage(jp: JobPage, rc: RenderContext): string {
     blocks.push(`<div class="pp-head" style="left:0;top:0;width:${px(headW)};height:${px(headH)}"></div>`)
   }
   const cw = layout.content.width, ch = layout.content.height
-  if (jp.chart) { bodyW = cw; bodyH = ch }
+  if (jp.chart || jp.notes) { bodyW = cw; bodyH = ch }
   const ox = print.centerHorizontally ? Math.max(0, (cw - bodyW * s) / 2) : 0
   const oy = print.centerVertically ? Math.max(0, (ch - bodyH * s) / 2) : 0
   const pick = (base?: string, first?: string, even?: string) => (print.differentFirst && jp.firstOfSheet ? first : print.differentOddEven && jp.number % 2 === 0 ? even : base)
@@ -511,7 +574,7 @@ export function renderPage(jp: JobPage, rc: RenderContext): string {
   const align = print.hfAlignWithMargins !== false
   const sideStyle = `left:${px((align ? m.left : HF_FIXED_INSET) * P)};right:${px((align ? m.right : HF_FIXED_INSET) * P)};`
   // Scale with document (default): header text scales with the print scale.
-  const k = print.hfScaleWithDoc !== false ? s : 1
+  const k = print.hfScaleWithDoc !== false ? layout.scale : 1
   const paper = paperOf(print)
   return `<div class="pp-page${print.blackAndWhite ? ' bw' : ''}" data-paper="${paper.code}-${print.orientation ?? 'portrait'}" style="width:${px(layout.paper.width)};height:${px(layout.paper.height)}">`
     + hfHtml(header, 'pp-header', `${sideStyle}top:${px(m.header * P)};`, k)

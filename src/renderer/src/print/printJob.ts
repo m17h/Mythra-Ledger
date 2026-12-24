@@ -8,6 +8,7 @@
  * yield to the UI (with progress in the status bar), so Escape/Cancel can stop a long build.
  */
 import { useDoc } from '../state/doc'
+import { useComments } from '../comments/state'
 import { useUi } from '../state/ui'
 import type { ChartData } from '@core/charts/data'
 import { cellPictures } from '@core/commands'
@@ -38,13 +39,13 @@ export function fileNameOf(path: string | null): string {
   return path ? path.split(/[\\/]/).at(-1) ?? path : 'Book1'
 }
 
-export function renderContext(total: number): { wb: ReturnType<typeof useDoc.getState>['workbook']; fileName: string; filePath: string | null; total: number; version: number } {
+export function renderContext(total: number): { wb: ReturnType<typeof useDoc.getState>['workbook']; fileName: string; filePath: string | null; total: number; version: number; allNotes: boolean } {
   const st = useDoc.getState()
-  return { wb: st.workbook, fileName: st.filePath ? fileNameOf(st.filePath) : (untitledName(st.workbook) ?? 'Book1'), filePath: st.filePath, total, version: st.version }
+  return { wb: st.workbook, fileName: st.filePath ? fileNameOf(st.filePath) : (untitledName(st.workbook) ?? 'Book1'), filePath: st.filePath, total, version: st.version, allNotes: useComments.getState().allNotes }
 }
 
-export function currentJob(opts: PrintJobOptions): PrintJob {
-  const st = useDoc.getState()
+export function currentJob(o: PrintJobOptions): PrintJob {
+  const st = useDoc.getState(), opts = { ...o, allNotes: useComments.getState().allNotes }
   const chart = opts.what === 'selection' ? selectedObject() : null
   return buildJob(st.workbook, st.activeSheetId, st.selection.ranges, chart?.kind === 'chart' ? { ...opts, chartId: chart.id } : opts)
 }
@@ -64,7 +65,7 @@ export function objectsOf(p: JobPage, known: PageData = pageData()): Maybe<PageD
     for (const chart of pageCharts(p)) if (!charts.has(chart.id)) work.push(() => after(docQuery<ChartData>('chartData', { sheetId: sheet.id, chart }), (d) => charts.set(chart.id, d)))
     if (hasLive(sheet) && !live.has(sheet.id)) work.push(() => after(docQuery<LiveData>('objectData', { sheetId: sheet.id }), (d) => live.set(sheet.id, d)))
   }
-  if (!p.chart) for (const im of sheet.props.images) if (im.source && !known.cells.has(im.source)) work.push(() => after(cellsPicture(wb, sheet, im.source!, version), (c) => { if (c) known.cells.set(im.source!, c) }))
+  if (!p.chart && !p.notes) for (const im of sheet.props.images) if (im.source && !known.cells.has(im.source)) work.push(() => after(cellsPicture(wb, sheet, im.source!, version), (c) => { if (c) known.cells.set(im.source!, c) }))
   if (hostFor(wb) && !known.pictures) work.push(() => after(docCall(wb, 'cmd', 'cellPictures', cellPictures, [null, [...wb.online.pictures.keys()]], true), (list) => { for (const [src, data] of list) wb.online.pictures.set(src, data); known.pictures = true }))
   let done: Maybe<unknown> = undefined
   for (const w of work) done = after(done, w)

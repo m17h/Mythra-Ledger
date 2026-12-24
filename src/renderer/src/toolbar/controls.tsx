@@ -209,16 +209,16 @@ export function RCombo(props: { value: string; options: string[]; width: number;
 // ---------------------------------------------------------------------------
 
 /** Split colour button: click applies the last colour; arrow shows the palette. */
-export function RColor(props: { icon: Icon; label: string; command: string; initial: string; noneLabel: string; /** The colour the selection has now, marked in the palette. */ value?: string }): React.JSX.Element {
+export function RColor(props: { icon: Icon; label: string; command?: string; /** In place of a command. */ onPick?: (color: string | undefined) => void; initial: string; noneLabel: string; /** The colour the selection has now, marked in the palette. */ value?: string }): React.JSX.Element {
   const theme = useDoc((s) => s.workbook.theme.colors)
   const [color, setColor] = useState<string | undefined>(props.initial)
   const [open, setOpen] = useState(false)
   const presence = usePresence(open)
   const ref = useRef<HTMLDivElement>(null)
-  const I = props.icon
+  const I = props.icon, pick = (c: string | undefined) => { if (props.onPick) props.onPick(c); else run(props.command!, c); focusGrid() }
   return (
     <div className="rb-split rb-color" ref={ref}>
-      <button className="rb-split-main" aria-label={props.label} title={props.label} onMouseDown={(e) => e.preventDefault()} onClick={() => { run(props.command, color); focusGrid() }}>
+      <button className="rb-split-main" aria-label={props.label} title={props.label} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(color)}>
         <span className="rb-icon-wrap">
           <I size={16} strokeWidth={1.75} />
           <span className="rb-color-bar" style={{ background: resolveColor(color, theme) ?? 'transparent', border: color ? 'none' : '1px solid #bbb' }} />
@@ -235,8 +235,7 @@ export function RColor(props: { icon: Icon; label: string; command: string; init
             onPick={(c) => {
               setColor(c)
               setOpen(false)
-              run(props.command, c)
-              focusGrid()
+              pick(c)
             }}
           />
         </FloatingLayer>

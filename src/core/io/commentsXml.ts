@@ -4,12 +4,13 @@
  * persons; for older programs it also has a note that spells it out, which Excel expects to be there.
  */
 import type JSZip from 'jszip'
-import { boxAt, guidOf, isThread, noteRect, NOTE_SIZE, postsOf } from '../comments'
+import { boxAt, guidOf, isNoteFont, isThread, noteRect, NOTE_SIZE, postsOf } from '../comments'
+import { mentionsOf } from '../comments/mentions'
 import { anchorRect, rectToAnchor } from '../charts/anchor'
 import { formatAddress, keyToAddress, parseRange } from '../model/address'
 import { textPrint } from '../model/richText'
 import type { Sheet } from '../model/sheet'
-import type { Comment, CommentPost, FontStyle, NoteBox } from '../model/types'
+import type { Comment, CommentPost, NoteBox } from '../model/types'
 import type { Axes } from '../shapes/place'
 import { relationships } from './fast/scanPackage'
 import { findClose, findTag, runText } from './fast/xmlText'
@@ -153,9 +154,6 @@ export function personsIn(xml: string): Person[] {
   return elementsOf(parseEl(xml)).filter((p) => local(p.name) === 'person').map((p) => ({ id: attr(p, 'id') ?? '', name: attr(p, 'displayName') ?? '', xml: serialize(p) }))
 }
 
-/** The font new notes have, which goes without saying. */
-export const NOTE_FONT = { name: 'Tahoma', size: 9 }
-const isNoteFont = (f: FontStyle | undefined): boolean => !!f && f.name === NOTE_FONT.name && f.size === NOTE_FONT.size && !f.bold && !f.italic && !f.underline && !f.strike && !f.vertAlign && (!f.color || f.color === '#000000')
 export const NOTE_RPR = '<rPr><sz val="9"/><color indexed="81"/><rFont val="Tahoma"/><family val="2"/></rPr>'
 
 /** Do all runs of a <comment> say they have the usual font (and the model nothing more about them)? */
@@ -214,6 +212,10 @@ export class Persons {
     this.list.push({ id, name, xml: `<person displayName="${escapeXml(name)}" id="${escapeXml(id)}" userId="${escapeXml(name)}" providerId="None"/>` })
     return id
   }
+  /** Someone mentioned has to be among them too. */
+  mentioned(id: string, name: string): void {
+    if (!this.list.some((x) => x.id === id)) this.id({ author: name, person: id, text: '' })
+  }
   get size(): number { return this.list.length }
   xml(): string { return `${HEAD}<personList xmlns="${NS}" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${this.list.map((p) => p.xml).join('')}</personList>` }
 }
@@ -226,6 +228,7 @@ export function threadsXml(sheet: Sheet, persons: Persons): string | undefined {
     const ref = formatAddress(keyToAddress(key))
     postsOf(c).forEach((p, i) => {
       const id = p.id ?? guidOf(`${c.id}|${i}`)
+      for (const m of mentionsOf(p)) persons.mentioned(m.person, p.text.slice(m.at + 1, m.at + m.length))
       out += `<threadedComment ref="${ref}"${p.date ? ` dT="${escapeXml(dateToFile(p.date))}"` : ''} personId="${escapeXml(persons.id(p))}" id="${escapeXml(id)}"${i ? ` parentId="${escapeXml(c.id!)}"` : c.done ? ' done="1"' : ''}><text>${escapeXml(encodeXString(p.text))}</text>${p.extra ?? ''}</threadedComment>`
     })
   }

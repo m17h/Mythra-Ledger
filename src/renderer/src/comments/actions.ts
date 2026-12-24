@@ -1,5 +1,5 @@
 /** Commands for comments and notes: the ribbon, menus, keys, cards and the pane all use these. */
-import { commentsOf, isThread, newGuid } from '@core/comments'
+import { commentsOf, isThread, newGuid, type NoteLook } from '@core/comments'
 import { cellKey, formatAddress, MAX_COLS, MAX_ROWS, type CellAddress } from '@core/model/address'
 import type { Workbook } from '@core/model/workbook'
 import { cmd } from '../host/cmd'
@@ -64,7 +64,15 @@ export function editNote(p: CommentPlace = hereNow()): void {
   revealCell(at)
   useComments.setState({ note: { ...at, edit: true }, card: null })
 }
-export const saveNote = (p: CommentPlace, text: string): void => attempt(() => cmd.setNote(book(), p.sheetId, p, text, authorName()))
+/** Text and look of a note after it was edited, as one step. */
+export function saveNote(p: CommentPlace, text: string, look?: NoteLook): void {
+  const wb = book(), old = wb.getSheet(p.sheetId)?.comments.get(cellKey(p.row, p.col))
+  attempt(() => {
+    if (!look || !text.trim()) cmd.setNote(wb, p.sheetId, p, text, authorName())
+    else if (old?.text === text) cmd.setNoteLook(wb, p.sheetId, p, look)
+    else wb.transact(old ? 'Edit note' : 'New note', () => { cmd.setNote(wb, p.sheetId, p, text, authorName()); cmd.setNoteLook(wb, p.sheetId, p, look) })
+  })
+}
 export function toggleNote(p: CommentPlace = hereNow()): void {
   const c = book().getSheet(p.sheetId)?.comments.get(cellKey(p.row, p.col))
   if (c && !isThread(c)) attempt(() => cmd.showNotes(book(), p.sheetId, [{ row: p.row, col: p.col }], !c.visible))
