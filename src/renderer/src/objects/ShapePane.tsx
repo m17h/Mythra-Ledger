@@ -44,7 +44,7 @@ function FormatBody({ refs }: { refs: ObjectRef[] }): React.JSX.Element {
     body.current?.querySelector<HTMLElement>(`[data-section="${section}"] textarea`)?.focus()
     useObjects.setState({ section: undefined })
   }, [section])
-  const title = refs.length > 1 ? `Format ${refs.length} Objects` : lead.kind === 'image' ? 'Format Picture' : lead.kind === 'chart' ? 'Format Chart Object' : lead.obj.kind === 'group' ? 'Format Group' : lead.obj.kind === 'control' ? 'Format Control' : lead.obj.kind === 'other' ? 'Format Object' : 'Format Shape'
+  const title = refs.length > 1 ? `Format ${refs.length} Objects` : lead.kind === 'image' ? 'Format Picture' : lead.kind === 'chart' ? 'Format Chart Object' : lead.obj.kind === 'group' ? 'Format Group' : lead.obj.kind === 'control' ? 'Format Control' : lead.obj.slicer ? (lead.obj.slicer.level ? 'Format Timeline' : 'Format Slicer') : lead.obj.kind === 'other' ? 'Format Object' : 'Format Shape'
   return (
     <>
       <div className="pv-pane-head"><span>{title}</span><button className="icon-btn" aria-label="Close" title="Close" onClick={() => { useObjects.setState({ pane: null }); focusGrid() }}><X size={15} /></button></div>

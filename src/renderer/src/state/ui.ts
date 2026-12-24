@@ -3,7 +3,7 @@
  */
 import { create } from 'zustand'
 import type { CellAddress, RangeAddress } from '@core/model/address'
-import type { ClipboardData } from '@core/commands'
+import type { ClipboardData, SlicerTarget } from '@core/commands'
 import type { DeepReadonly } from '@core/model/styles'
 import type { Runs } from '@core/model/richText'
 import type { FontStyle } from '@core/model/types'
@@ -61,6 +61,9 @@ export type DialogState =
   | { type: 'hyperlink' }
   | { type: 'objectLink' }
   | { type: 'control'; sheetId: string; id: string }
+  | { type: 'insertSlicers'; target: SlicerTarget & { sheetId: string }; timeline: boolean; field?: string }
+  | { type: 'slicerSettings' | 'slicerConnections'; sheetId: string; id: string }
+  | { type: 'pivotConnections'; sheetId: string; pivotId: string }
   | { type: 'renameSheet'; sheetId: string }
   | { type: 'tabColor'; sheetId: string }
   | { type: 'unhideSheet' }
@@ -172,7 +175,7 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'slicer' | 'timeline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
   /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
   hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */

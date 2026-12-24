@@ -8,6 +8,8 @@ import type { StructuralChange } from '../model/types'
 import { newId, type Workbook } from '../model/workbook'
 import { Sheet } from '../model/sheet'
 import { computePivot, defaultAggregation, isModern, PivotError, type PivotResult, type PivotSource } from '../pivot/compute'
+import { areaOf, carryFilters, fieldFilter, fieldLabels, sameFilter, withFieldFilter, type FieldFilter } from '../pivot/fieldFilter'
+import { sameName } from '../pivot/fields'
 import { pivotAreas } from '../pivot/getPivotData'
 import { readPivotSource, resolvePivotSource } from '../pivot/source'
 import type { PivotDef } from '../pivot/types'
@@ -15,6 +17,7 @@ import type { CmdOpts } from './index'
 import { conflictArea, renderPivot as render, settlePivot } from './pivotRender'
 import { releasePivotCharts } from './charts'
 import { assertPermitted, permits, protectionOf } from '../model/protection'
+import { connectedPivots, slicedFields, slicerCaches } from '../slicers/state'
 
 export { PivotError } from '../pivot/compute'
 export { PivotConflictError } from './pivotRender'
@@ -152,7 +155,13 @@ export function updatePivot(wb: Workbook, sheetId: string, id: string, patch: Pa
   const cur = sheet?.props.pivots?.find((p) => p.id === id)
   if (!cur) throw new PivotError('PivotTable not found.')
   return wb.transact(opts?.label ?? 'Change PivotTable', () => {
-    const next = write(wb, sheetId, { ...cur, ...patch, id: cur.id, output: cur.output }, opts?.force ?? false)
+    const sliced = slicedFields(wb, id)
+    let def: PivotDef = { ...cur, ...patch, id: cur.id, output: cur.output }
+    // A field that changes places keeps its filter while a slicer shows it. "Clear All" clears it.
+    const placed = 'rows' in patch || 'cols' in patch || 'filters' in patch
+    if (placed && (sliced.length || cur.offReport?.length) && def.rows.length + def.cols.length + def.values.length + def.filters.length) def = carryFilters(cur, def, sliced, (f) => labelsOf(wb, def, f))
+    const next = write(wb, sheetId, def, opts?.force ?? false)
+    for (const field of new Set(sliced)) spreadFilter(wb, cur, next, field, opts?.force ?? false)
     // PivotTables on one cache have the same data, groups and calculated fields.
     const shared = SHARED.filter((k) => k in patch)
     if (cur.cache !== undefined && (shared.length || !Object.keys(patch).length)) {
@@ -163,6 +172,39 @@ export function updatePivot(wb: Workbook, sheetId: string, id: string, patch: Pa
     }
     return next
   }, o(opts))
+}
+
+/** Labels of a field; none when it is not in the data any more. */
+function labelsOf(wb: Workbook, def: PivotDef, field: string): string[] {
+  try { return fieldLabels(def, readPivotSource(wb, def.source), field) } catch (e) { if (e instanceof PivotError) return []; throw e }
+}
+/** One slicer, one filter: the other PivotTables its slicers are connected to follow a filter that changed in this one. */
+function spreadFilter(wb: Workbook, was: PivotDef, now: PivotDef, field: string, force: boolean): void {
+  let names: string[] | undefined
+  const labels = () => (names ??= labelsOf(wb, now, field)), filter = fieldFilter(now, field, labels)
+  if (sameFilter(fieldFilter(was, field, labels), filter)) return
+  const done = new Set([now.id]), queue = [now.id]
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    for (const c of slicerCaches(wb)) {
+      if (!c.pivots?.includes(id) || !sameName(c.field ?? '', field)) continue
+      for (const { sheet, pivot } of connectedPivots(wb, c)) {
+        if (done.has(pivot.id)) continue
+        done.add(pivot.id)
+        queue.push(pivot.id)
+        if (pivot.readOnly || sameFilter(fieldFilter(pivot, field, labels), filter)) continue
+        // A text filter has no place among report filters.
+        const mine = areaOf(pivot, field) === 'filters' && filter.label && !filter.label.date ? { ...filter, label: undefined } : filter
+        write(wb, sheet.id, withFieldFilter(pivot, field, mine, labels), force)
+      }
+    }
+  }
+}
+/** Filter one field of a PivotTable, wherever it is (slicers, timelines). */
+export function writePivotFilter(wb: Workbook, sheetId: string, id: string, field: string, filter: FieldFilter, force = false): PivotDef {
+  const cur = wb.getSheet(sheetId)?.props.pivots?.find((p) => p.id === id)
+  if (!cur) throw new PivotError('PivotTable not found.')
+  const { rows, cols, filters, offReport } = withFieldFilter(cur, field, filter, () => labelsOf(wb, cur, field))
+  return updatePivot(wb, sheetId, id, { rows, cols, filters, offReport }, { label: 'Filter', force })
 }
 
 /**

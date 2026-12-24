@@ -1,11 +1,12 @@
 /**
  * Drawing objects of a sheet beside charts and pictures: shapes, text boxes, lines, groups, form
- * controls, and objects of a file that can only be shown (SmartArt, slicers …). Kept in
+ * controls, slicers and timelines, and objects of a file that can only be shown (SmartArt …). Kept in
  * SheetProps.shapes. Colours are chart colours ("#RRGGBB", "accent1 lumMod:75000"), see
  * charts/colors.ts; the app's "theme:accent1:-0.25" is understood too.
  */
 import type { CellAddress } from '../model/address'
 import type { ChartColor, FillFormat, LineFormat } from '../charts/types'
+import type { SlicerView } from '../slicers/types'
 
 /**
  * Corners of an object: cells plus px at zoom 1 inside them. What the object does when the cells
@@ -155,7 +156,7 @@ export interface ShapeDef extends ObjectProps, Turned {
   /** Object of the file it was copied from on this sheet: what of that is not modelled is saved with it. */
   copyOf?: string
   anchor: ObjectAnchor
-  kind: 'shape' | 'line' | 'group' | 'control' | 'other'
+  kind: 'shape' | 'line' | 'group' | 'control' | 'slicer' | 'other'
   /** Not for groups and controls. */
   geom?: ShapeGeom
   /** Absent = none. */
@@ -172,6 +173,7 @@ export interface ShapeDef extends ObjectProps, Turned {
   /** Size of the coordinates its members' boxes are in. */
   space?: { w: number; h: number }
   control?: ControlDef
+  slicer?: SlicerView
   /** An object that is only shown: what it is, and what there is of it to draw. */
   other?: { what: string; parts?: ShapeDef[]; space?: { w: number; h: number } }
 }

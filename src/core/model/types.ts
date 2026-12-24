@@ -4,6 +4,7 @@ import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
 import type { ChartOptions, SeriesOptions } from '../charts/types'
 import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeGeom, ShapeLine, ShapeShadow, Turned } from '../shapes/types'
+import type { SlicerCache, SlicerStyle } from '../slicers/types'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -410,7 +411,7 @@ export interface TableDef {
    * `totalsFunction`: OOXML name (sum, average, count, countNums, max, min, stdDev, var, custom, none);
    * `totalsFormula`: the formula of a 'custom' one; `totalsLabel`: text in the totals cell instead.
    */
-  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string; /** The column of the query that fills it; absent for the user's own. */ query?: string }[]
+  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string; /** The column of the query that fills it; absent for the user's own. */ query?: string; /** Set once a slicer filters the column: it stays with it when the column is renamed or moved. */ id?: string }[]
   headerRow: boolean
   totalsRow: boolean
   styleName?: string
@@ -726,6 +727,10 @@ export interface WorkbookProps {
   updateLinks?: 'never' | 'always'
   /** Get Data: where tables come from and how they are cleaned up (core/query). */
   queries?: QueryDef[]
+  /** What slicers and timelines filter (core/slicers). */
+  slicers?: SlicerCache[]
+  /** Custom slicer and timeline styles of the opened file. */
+  slicerStyles?: SlicerStyle[]
 }
 
 /** Kinds of formatting a cell style can include, as in Excel's Style dialog. */

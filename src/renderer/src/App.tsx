@@ -21,6 +21,7 @@ import { useUi } from './state/ui'
 import { registerActions } from './commands/actions'
 import { registerCommentActions } from './comments/actions'
 import { CommentsPane } from './comments/CommentsPane'
+import { registerSlicerActions } from './slicers/slicerActions'
 import { registerObjectActions } from './objects/objectActions'
 import { installObjectSelectionTracking } from './objects/state'
 import { registerFeatureActions } from './commands/featureActions'
@@ -56,6 +57,7 @@ const ClaudePanel = lazy(() => import('./claude/ClaudePanel').then(m => ({ defau
 
 registerActions()
 registerObjectActions()
+registerSlicerActions()
 registerCommentActions()
 installObjectSelectionTracking()
 registerFeatureActions()

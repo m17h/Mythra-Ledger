@@ -39,6 +39,7 @@ import { serialToParts } from '../model/dates'
 import { mapSheetRefs } from '../shapes/refs'
 import { shiftAnchor } from '../shapes/place'
 import { shiftObjects } from './objects'
+import { duplicateSlicers } from './slicers'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
 import { adjustSheetState, moveProtectedRanges, moveWatches } from './sheetState'
@@ -82,6 +83,7 @@ export * from './protection'
 export * from './links'
 export * from './online'
 export * from './queries'
+export * from './slicers'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -1065,6 +1067,7 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
     wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
     wb.noteCopy(sheetId, copy.id)
     retargetTables(wb, copy, tableNames)
+    duplicateSlicers(wb, copy, new Map([...pivotIds, ...src.props.tables.flatMap((t, i) => (tables[i] ? [[t.id, tables[i].id] as const] : []))]))
     // Charts, linked pictures, texts and controls of the sheet's own cells show the copy's.
     if (wb.engine) {
       const engine = wb.engine, to: StructuralChange = { kind: 'renameSheet', sheetId: copy.id, oldName: src.name, newName: copy.name }

@@ -103,7 +103,7 @@ export function selectMade(sheetId: string, ids: readonly string[], kind: Object
 let made: { ids: Set<string>; until: number } | null = null
 export const isComing = (id: string | undefined): boolean => !!id && !!made?.ids.has(id) && Date.now() <= made.until
 
-const TABS = new Set(['chartDesign', 'chartFormat', 'pictureFormat', 'shapeFormat'])
+const TABS = new Set(['chartDesign', 'chartFormat', 'pictureFormat', 'shapeFormat', 'slicer', 'timeline'])
 let installed = false
 /** Clear the object selection when the cell selection, sheet or document changes. */
 export function installObjectSelectionTracking(): void {

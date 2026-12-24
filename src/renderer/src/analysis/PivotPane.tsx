@@ -15,6 +15,7 @@ import { valueFieldName } from '@core/pivot/compute'
 import { DATE_UNIT_LABELS } from '@core/pivot/groups'
 import type { PivotAxisField, PivotDateUnit, PivotDef, PivotFilterField, PivotValueField } from '@core/pivot/types'
 import { useDoc } from '../state/doc'
+import { addSlicer } from '../slicers/slicerActions'
 import { useUi, type MenuItem } from '../state/ui'
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
 import { useCharts } from '../charts/state'
@@ -145,9 +146,18 @@ function PaneBody({ sheetId, pivot: shown }: { sheetId: string; pivot: PivotDef 
       items.push({ label: area === 'filters' ? 'Select Items…' : 'Sort and Filter…', action: () => usePivotMenu.setState({ open: { sheetId, pivotId: pivot.id, area, fields: [index], x: r.left - 180, y: r.bottom + 2 } }) })
       if (info(field)?.type !== 'text') items.push({ label: 'Group Field…', action: dialog('group') })
       if (grouped) items.push({ label: 'Ungroup', action: () => void editPivot([{ op: 'ungroup', field }], 'Ungroup', { sheetId, pivot }) })
+      items.push({ label: 'Add as Slicer', action: () => void addSlicer({ pivot: pivot.id, sheetId }, [field], false) }, ...(info(field)?.type === 'date' && !grouped ? [{ label: 'Add as Timeline', action: () => void addSlicer({ pivot: pivot.id, sheetId }, [field], true) }] : []))
       items.push({ label: 'Field Settings…', action: dialog('field') })
     }
     openMenu(e, items)
+  }
+  const fieldMenu = (field: string, calc: boolean, date: boolean, e: React.MouseEvent) => {
+    e.preventDefault()
+    const to = (label: string, a: Area): MenuItem => ({ label, action: () => move(field, a, size(a), null, 0) }), target = { pivot: pivot.id, sheetId }
+    const items: MenuItem[] = [...(calc ? [] : [to('Add to Report Filter', 'filters'), to('Add to Row Labels', 'rows'), to('Add to Column Labels', 'cols')]), to('Add to Values', 'values'),
+      ...(calc ? [] : [{ separator: true }, { label: 'Add as Slicer', action: () => void addSlicer(target, [field], false) }, { label: 'Add as Timeline', disabled: !date, action: () => void addSlicer(target, [field], true) }])]
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    useUi.getState().set({ menu: { x: e.clientX || r.left + 20, y: e.clientY || r.bottom, items } })
   }
   const isFiltered = (h: string) => pivot.filters.some((f) => same(f.field, h) && f.selected) || [...pivot.rows, ...pivot.cols, ...(pivot.offReport ?? [])].some((f) => same(f.field, h) && (f.hidden?.length || f.labelFilter || f.valueFilter))
   const visible = (fields ?? []).filter((h) => !q || h.name.toLowerCase().includes(q.toLowerCase()))
@@ -182,8 +192,8 @@ function PaneBody({ sheetId, pivot: shown }: { sheetId: string; pivot: PivotDef 
         </div>
         <div className="pv-fields" role="list">
           {!fields && <div className="error-text small">The source data can’t be read. Use Change Data Source.</div>}
-          {visible.map(({ name: h, kind, by, base, formula }) => (
-            <div key={h} className="pv-field" role="listitem" draggable title={kind === 'calc' ? `${h} = ${formula}` : kind === 'group' ? `${base} by ${by === 'items' ? 'groups' : DATE_UNIT_LABELS[by as PivotDateUnit]?.toLowerCase() ?? by}` : h} onDragStart={(e) => startDrag(e, { field: h, from: null, index: -1 })}>
+          {visible.map(({ name: h, kind, type, by, base, formula }) => (
+            <div key={h} className="pv-field" role="listitem" draggable onContextMenu={(e) => fieldMenu(h, kind === 'calc', type === 'date', e)} title={kind === 'calc' ? `${h} = ${formula}` : kind === 'group' ? `${base} by ${by === 'items' ? 'groups' : DATE_UNIT_LABELS[by as PivotDateUnit]?.toLowerCase() ?? by}` : h} onDragStart={(e) => startDrag(e, { field: h, from: null, index: -1 })}>
               <label className="check">
                 <input type="checkbox" checked={used(h)} onChange={() => void toggle(h)} /> <span>{h}</span>
               </label>
