@@ -42,7 +42,7 @@ function WatchPane({ closing }: { closing: boolean }): React.JSX.Element {
         <button className="btn" onClick={() => run('formulas.addWatch')} title="Watch the selected cells"><Eye size={13} /> Add Watch</button>
         <button className="btn" disabled={!chosen.length} onClick={remove}><Trash2 size={13} /> Delete Watch</button>
         <span className="flex" />
-        <button className="icon-btn" aria-label="Close Watch Window" onClick={() => useAudit.getState().set({ watchOpen: false })}><X size={14} /></button>
+        <button className="icon-btn" aria-label="Close Watch Window" title="Close Watch Window" onClick={() => useAudit.getState().set({ watchOpen: false })}><X size={14} /></button>
       </header>
       <div className="watch-list" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Delete') { e.preventDefault(); remove() } }}>
         <table className="dlg-table selectable">

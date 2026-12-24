@@ -109,7 +109,7 @@ export function EvaluateDialog(): React.JSX.Element {
   const finished = state.frames.length === 1 && !top.next
   return (
     <Modal title="Evaluate Formula" width={620} footer={<>
-      <button className="btn primary" disabled={!finished && !top.next} onClick={() => (finished ? step('evalStart', at) : step('evalNext', state))}>{finished ? 'Restart' : 'Evaluate'}</button>
+      <button className="btn primary" autoFocus disabled={!finished && !top.next} onClick={() => (finished ? step('evalStart', at) : step('evalNext', state))}>{finished ? 'Restart' : 'Evaluate'}</button>
       <button className="btn" disabled={!top.next?.stepInto} onClick={() => step('evalStepIn', state)}>Step In</button>
       <button className="btn" disabled={state.frames.length < 2} onClick={() => step('evalStepOut', state)}>Step Out</button>
     </>}>

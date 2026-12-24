@@ -255,7 +255,7 @@ export function chartWithRange(wb: ReturnType<typeof doc>['wb'], hostSheetId: st
   const p = parseSheetRange(rangeText.replace(/^=/, '').trim())
   if (!p) return 'The reference is not valid.'
   const src = p.sheet ? wb.getSheetByName(p.sheet) : wb.getSheet(hostSheetId)
-  if (!src) return `Sheet "${p.sheet}" does not exist.`
+  if (!src) return `Sheet “${p.sheet}” does not exist.`
   return after(chartDef(wb, src, p.range, chart.type, byColumns === undefined ? {} : { byColumns }), (def) => withSeries(chart, def))
 }
 

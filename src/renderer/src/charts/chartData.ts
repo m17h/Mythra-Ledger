@@ -46,7 +46,7 @@ export function badRef(wb: Workbook, text: string, what: string): string | null 
   const t = text.trim().replace(/^=/, '')
   if (!t) return `Type the ${what}.`
   const p = parseSheetRange(t)
-  if (p) return p.sheet && !wb.getSheetByName(p.sheet) ? `Sheet "${p.sheet}" does not exist.` : null
+  if (p) return p.sheet && !wb.getSheetByName(p.sheet) ? `Sheet “${p.sheet}” does not exist.` : null
   if (/^\{.*\}$/s.test(t) || /^\(.*\)$/s.test(t)) return null
   if (wb.names.some((n) => n.name.toUpperCase() === t.split('!').pop()!.toUpperCase())) return null
   if (/^[A-Za-z_.][\w.]*\(.*\)$/s.test(t)) return null

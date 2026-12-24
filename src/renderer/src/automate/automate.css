@@ -13,7 +13,7 @@
 .au-cannot svg { vertical-align: -1px; }
 .au-missing { margin: 0; padding: 0 12px 5px 33px; }
 .au-grow { flex: 1; }
-.au-none { margin: 0; padding: 10px; max-width: 260px; white-space: normal; }
+.au-none { margin: 0; padding: 10px; white-space: normal; }
 .au-row { display: flex; align-items: center; gap: 8px; min-width: 240px; max-width: 360px; }
 
 .au-note { display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--danger); border-radius: 4px; line-height: 1.4; }

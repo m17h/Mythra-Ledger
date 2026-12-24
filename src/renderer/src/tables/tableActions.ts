@@ -80,7 +80,7 @@ export function registerTableActions(): void {
       const t = activeTable()
       if (!t) return dialog({ type: 'createTable', styleName: typeof style === 'string' ? style : undefined })
       if (typeof style === 'string') cmd.setTableOptions(ctx().wb, t.id, { styleName: style }, { label: 'Table style' })
-      else void useUi.getState().showMessage('Mythra Ledger', `These cells already belong to the table "${t.name}".`)
+      else void useUi.getState().showMessage('Mythra Ledger', `These cells already belong to the table “${t.name}”.`)
     }, 'Mod+T', notEditing),
     D('table.rename', 'Table Name', (name) => withTable((t) => { if (String(name).trim() !== t.name) attempt(() => cmd.renameTable(ctx().wb, t.id, String(name).trim())) })(), undefined, inTable),
     D('table.resize', 'Resize Table…', withTable((t) => dialog({ type: 'resizeTable', tableId: t.id })), undefined, inTable),

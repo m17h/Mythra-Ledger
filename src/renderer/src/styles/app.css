@@ -40,6 +40,8 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; }
 body { font: 12px/1.4 var(--ui-font); color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; user-select: none; }
 input, select, textarea, button { font: inherit; color: inherit; }
 input, textarea, select { user-select: text; }
+/* Boxes without a style of their own look like the others. */
+:where(input:not([type='checkbox'], [type='radio'], [type='color'], [type='range'], [type='file']), select, textarea) { border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); padding: 3px 6px; }
 button { cursor: default; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
@@ -83,6 +85,7 @@ button { cursor: default; }
 .rb-stack > .rb-btn, .rb-stack > .rb-split { height: 22px; }
 .rb-stack { display: flex; flex-direction: column; gap: 2px; justify-content: flex-start; }
 .rb-row { display: flex; gap: 1px; align-items: center; }
+.rb-stack > .rb-row, .rb-stack > .rb-row > .rb-btn { height: 22px; }
 .rb-btn { display: inline-flex; align-items: center; gap: 4px; height: 26px; min-width: 26px; padding: 0 5px; border: 1px solid transparent; border-radius: 4px; background: transparent; white-space: nowrap; }
 .rb-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--border); }
 .rb-btn.active, .rb-btn[aria-pressed='true'] { background: var(--pressed); border-color: #b6d2c1; }
@@ -331,6 +334,7 @@ button { cursor: default; }
 .modal-title { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 13px; cursor: move; }
 .modal-body { padding: 12px 14px; overflow: auto; display: flex; flex-direction: column; gap: 8px; user-select: text; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.modal-body > :where(p) { margin: 0; }
 .message-body { white-space: pre-wrap; font-size: 13px; padding: 16px; }
 .btn { min-width: 76px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); }
 .btn:hover:not(:disabled) { background: var(--hover); }
@@ -380,7 +384,7 @@ button { cursor: default; }
 .line-sample { display: block; width: 100%; height: 0; margin: 6px 0; }
 .list-item.active .line-sample { border-top-color: #fff !important; }
 .border-preview { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.border-box { position: relative; width: 180px; height: 110px; margin: 0 8px; display: flex; align-items: center; justify-content: center; background: #fff; color: var(--text-muted); }
+.border-box { position: relative; width: 180px; height: 110px; margin: 0 8px; display: flex; align-items: center; justify-content: center; background: #fff; color: #5f6670; }
 .border-inside-h { position: absolute; left: 0; right: 0; top: 50%; }
 .border-inside-v { position: absolute; top: 0; bottom: 0; left: 50%; }
 .edge-btn { border: 1px solid var(--border-strong); background: var(--surface); border-radius: 4px; padding: 2px 8px; font-size: 11.5px; }
@@ -408,7 +412,7 @@ button { cursor: default; }
    Chrome, dialogs, menus and the grid swap to dark variables. Like Excel, explicitly coloured cell
    fills and fonts keep their colours; "automatic" text, borders and the sheet background go dark. */
 [data-theme='dark'] {
-  --accent: #2e8b57;
+  --accent: #2b8552;
   --accent-strong: #7fd1a3;
   --accent-soft: #1f3a2c;
   --bg: #1f1f1f;
@@ -440,7 +444,7 @@ button { cursor: default; }
   color-scheme: dark;
 }
 [data-theme='dark'] .titlebar, [data-theme='dark'] .status-bar, [data-theme='dark'] .statusbar { background: #1a4a30; }
-[data-theme='dark'] .ribbon-file:hover { background: #38a86b; }
+[data-theme='dark'] .ribbon-file:hover, [data-theme='dark'] .btn.primary:hover:not(:disabled) { background: #238048; }
 [data-theme='dark'] .rb-btn.active, [data-theme='dark'] .rb-btn[aria-pressed='true'] { border-color: #3f6b53; }
 [data-theme='dark'] .ribbon-claude-btn { background: #333; color: #f2e7dd; border-color: rgba(255, 255, 255, 0.2); }
 [data-theme='dark'] .ribbon-claude-btn:hover { background: #3d3d3d; }

@@ -241,7 +241,7 @@ function PaneBody({ sheetId, pivot: shown }: { sheetId: string; pivot: PivotDef 
                     >
                       <GripVertical size={12} className="pv-grip" />
                       <span className="pv-chip-name">{text}</span>
-                      <button className="icon-btn pv-chip-menu" aria-label={`${text} options`} onClick={(e) => chipMenu(area, at, i, e)}>
+                      <button className="icon-btn pv-chip-menu" aria-label={`${text} options`} title={`${text} options`} onClick={(e) => chipMenu(area, at, i, e)}>
                         <ChevronDown size={12} />
                       </button>
                     </div>

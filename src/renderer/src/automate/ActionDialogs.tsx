@@ -103,7 +103,7 @@ export function ActionList(): React.JSX.Element {
   return (
     <Modal title="Actions" width={640} footer={<><button className="btn" onClick={openFile}>Import…</button><button className="btn" onClick={() => useUi.getState().openDialog({ type: 'actionEditor', place: 'app', draft: { name: freeName('Action 1', 'app'), steps: [] } })}>New…</button></>}>
       <div className="au-manage">
-        <div className="list-box" role="listbox" aria-label="Actions" tabIndex={0} onKeyDown={(e) => { const i = all.indexOf(now), to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1; if (all[to]) { e.preventDefault(); setId(`${all[to].place}:${all[to].action.id}`) } }}>
+        <div className="list-box" role="listbox" aria-label="Actions" tabIndex={0} data-autofocus onKeyDown={(e) => { const i = all.indexOf(now), to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1; if (all[to]) { e.preventDefault(); setId(`${all[to].place}:${all[to].action.id}`) } }}>
           {all.map((k) => (
             <div key={`${k.place}:${k.action.id}`} role="option" aria-selected={k === now} className={`list-item ${k === now ? 'active' : ''}`} onClick={() => setId(`${k.place}:${k.action.id}`)} onDoubleClick={() => { useUi.getState().closeDialog(); void runKept(k) }}>
               {k.place === 'app' ? <AppWindow size={14} /> : <BookOpen size={14} />}<span className="gd-cut au-grow">{k.action.name}</span>{k.action.shortcut && <span className="small">{shortcutLabel(k.action.shortcut)}</span>}

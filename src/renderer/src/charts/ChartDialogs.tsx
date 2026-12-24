@@ -55,7 +55,7 @@ export function ChartTemplateDialog({ sheetId, chartId }: { sheetId: string; cha
       return undefined
     }}>
       <p>The type and formatting of this chart are kept on this computer, without its data. Use the template from Insert Chart or Change Chart Type, under Templates.</p>
-      <Field label="Name"><input autoFocus value={name} maxLength={60} onChange={(e) => { setName(e.target.value); setError('') }} /></Field>
+      <Field label="Name:"><input autoFocus value={name} maxLength={60} onChange={(e) => { setName(e.target.value); setError('') }} /></Field>
       {taken && <p className="cf-note">A template with this name exists. Saving replaces it.</p>}
       {error && <div className="error-text" role="alert">{error}</div>}
       {list.length > 0 && (

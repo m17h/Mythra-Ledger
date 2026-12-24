@@ -143,7 +143,7 @@ function CreateNamesBody({ range, guess }: { range: ReturnType<typeof lastRange>
     try {
       const { existing } = await docQuery<{ existing: string[] }>('namesFromSelection', { range, from })
       if (existing.length) {
-        const list = existing.slice(0, 5).map((n) => `"${n}"`).join(', ') + (existing.length > 5 ? ', …' : '')
+        const list = existing.slice(0, 5).map((n) => `“${n}”`).join(', ') + (existing.length > 5 ? ', …' : '')
         const b = await useUi.getState().showMessage('Mythra Ledger', `Replace the existing definition of ${list}?`, ['Yes', 'Cancel'])
         if (b !== 'Yes') return
       }
@@ -173,7 +173,7 @@ export function PasteNameDialog(): React.JSX.Element {
   const insert = (name: string) => { closeDialog(); if (name) insertIntoFormula(name) }
   return (
     <Modal title="Paste Name" width={320} onOk={() => { insert(sel); return false }}>
-      <div className="list-box" style={{ height: 180 }} role="listbox" aria-label="Paste name" tabIndex={0} autoFocus
+      <div className="list-box" style={{ height: 180 }} role="listbox" aria-label="Paste name" tabIndex={0} data-autofocus
         onKeyDown={(e) => {
           const i = list.findIndex((n) => n.name === sel) + (e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0)
           if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list[i]) { e.preventDefault(); setSel(list[i].name) }
@@ -181,6 +181,7 @@ export function PasteNameDialog(): React.JSX.Element {
         {list.map((n) => (
           <div key={n.name + (n.scopeSheetId ?? '')} role="option" aria-selected={sel === n.name} className={`list-item ${sel === n.name ? 'active' : ''}`} onClick={() => setSel(n.name)} onDoubleClick={() => insert(n.name)}>{n.name}</div>
         ))}
+        {!list.length && <div className="list-item muted">No defined names</div>}
       </div>
     </Modal>
   )

@@ -131,7 +131,7 @@ function Parameters({ home, start, saved, problem, solve }: { home: string; star
     const foreign = c.rhs && foreignSigns(edit.c.rhs!.trim())
     if (foreign) { task.setError(foreign); return null }
     const wb = useDoc.getState().workbook
-    if (!core.parsePlaces(wb, home, c.lhs)) { task.setError(c.lhs ? `"${c.lhs}" is not a valid cell reference.` : 'Type the cells of the constraint.'); return null }
+    if (!core.parsePlaces(wb, home, c.lhs)) { task.setError(c.lhs ? `“${c.lhs}” is not a valid cell reference.` : 'Type the cells of the constraint.'); return null }
     if (c.kind < 4 && !c.rhs) { task.setError('Type what the cells are compared with: a number, cells or a formula.'); return null }
     return edit.i === null ? [...m.constraints, c] : m.constraints.map((x, i) => (i === edit.i ? c : x))
   }

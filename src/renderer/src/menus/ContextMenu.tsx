@@ -34,7 +34,8 @@ function MenuList({ items, x, y, flipX, onDone, onBack, depth, closing = false }
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || closing) return
-    const r = el.getBoundingClientRect()
+    // Its size without the opening animation, which starts smaller.
+    const r = { width: el.offsetWidth, height: el.offsetHeight }
     let nx = x
     let ny = y
     let side: 'left' | 'right' | undefined = depth ? 'right' : undefined

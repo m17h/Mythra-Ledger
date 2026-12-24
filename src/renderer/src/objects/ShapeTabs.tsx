@@ -2,7 +2,7 @@
 import { boxNumber } from '@core/commands/boxText'
 import { useEffect, useState } from 'react'
 import {
-  Accessibility, AlignHorizontalJustifyCenter, BringToFront, CaseUpper, Group, Layers, Link, PaintBucket, PanelRight, PenLine, RotateCcw, RotateCw, Ruler, SendToBack, Shapes, Square, Sparkles, TextCursorInput, Trash2, Type, Waves
+  Accessibility, AlignHorizontalJustifyCenter, Blend, BringToFront, CaseUpper, Group, Layers, Link, PaintBucket, PanelRight, PenLine, RotateCcw, RotateCw, Ruler, SendToBack, Shapes, Square, Sparkles, TextCursorInput, Trash2, Type, Waves
 } from 'lucide-react'
 import { chartColor } from '@core/charts/colors'
 import type { ImageDef } from '@core/model/types'
@@ -122,7 +122,7 @@ function Look({ fill }: { fill: boolean }): React.JSX.Element {
         <RPopup icon={PenLine} label={fill ? 'Shape Outline' : 'Picture Border'} showLabel bar={bar(l?.none ? undefined : l?.color)}>{(close) => <ChartPalette none noneLabel="No Outline" onPick={(c) => { close(); changeLine('Outline', c ? { color: c } : null); focusGrid() }} />}</RPopup>
         <RDropdown label="Outline weight, dashes and arrows" items={() => outlineItems(l, line)} />
       </div>
-      <RDropdown icon={Square} label={fill ? 'Shape Effects' : 'Picture Effects'} title="Shadow, reflection, glow and soft edges" showLabel items={() => effectItems(lead)} />
+      <RDropdown icon={Blend} label={fill ? 'Shape Effects' : 'Picture Effects'} title="Shadow, reflection, glow and soft edges" showLabel items={() => effectItems(lead)} />
     </RStack>
   )
 }

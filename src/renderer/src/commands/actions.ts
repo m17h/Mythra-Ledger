@@ -323,7 +323,7 @@ export function followHyperlink(target: string): void {
     if (parsed) {
       const s = wb.getSheetByName(parsed.sheet)
       if (!s) {
-        void useUi.getState().showMessage('Mythra Ledger', `Reference isn't valid: sheet "${parsed.sheet}" doesn't exist.`)
+        void useUi.getState().showMessage('Mythra Ledger', `Reference isn't valid: sheet “${parsed.sheet}” doesn't exist.`)
         return
       }
       doc.setActiveSheet(s.id)
@@ -554,7 +554,7 @@ export function registerActions(): void {
       const sheet = wb.getSheet(id)
       if (!sheet) return
       if (sheetCellCount(sheet)) {
-        const b = await useUi.getState().showMessage('Delete Sheet', `Delete "${sheet.name}"? This sheet contains data. You can undo this.`, ['Delete', 'Cancel'])
+        const b = await useUi.getState().showMessage('Delete Sheet', `Delete “${sheet.name}”? This sheet contains data. You can undo this.`, ['Delete', 'Cancel'])
         if (b !== 'Delete') return
       }
       tryCmd(() => cmd.deleteSheet(wb, id))

@@ -28,11 +28,9 @@ export function CompareWindowsDialog({ windows }: { windows: WindowEntry[] }): R
   const compare = () => { if (id !== undefined) void viewsApi()?.compare(id) }
   return (
     <Modal title="Compare Side by Side" width={360} onOk={compare}>
-      <label className="field"><span>Compare side by side with:</span>
-        <select size={Math.min(8, Math.max(3, windows.length))} aria-label="Compare side by side with" value={id} onChange={(e) => setId(Number(e.target.value))} onDoubleClick={() => { compare(); closeDialog() }}>
-          {windows.map((w) => <option key={w.id} value={w.id}>{w.title}</option>)}
-        </select>
-      </label>
+      <div className="field"><span className="field-label">Compare side by side with:</span>
+        <Choices autoFocus label="Compare side by side with" items={windows.map((w) => w.title)} at={windows.findIndex((w) => w.id === id)} onPick={(i) => setId(windows[i].id)} onOpen={() => { compare(); closeDialog() }} />
+      </div>
     </Modal>
   )
 }

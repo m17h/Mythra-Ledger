@@ -50,17 +50,17 @@ export function SparklineDialog({ sparkType }: { sparkType: SparklineType }): Re
       }}
     >
       <div className="spark-dialog">
-        <Field label="Type">
+        <Field label="Type:">
           <select value={type} onChange={(e) => setType(e.target.value as SparklineType)}>
             {(Object.keys(SPARK_LABELS) as SparklineType[]).map((t) => (
               <option key={t} value={t}>{SPARK_LABELS[t]}</option>
             ))}
           </select>
         </Field>
-        <Field label="Data Range">
+        <Field label="Data range:">
           <input autoFocus value={data} onChange={(e) => setData(e.target.value)} placeholder="A2:L5" />
         </Field>
-        <Field label="Location Range">
+        <Field label="Location range:">
           <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="M2:M5" />
         </Field>
         {error && <div className="chart-error">{error}</div>}

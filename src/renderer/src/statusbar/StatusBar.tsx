@@ -58,7 +58,7 @@ export function StatusBar(): React.JSX.Element {
         ))}
       </div>}
       <div className="zoom-control">
-        <button className="icon-btn" aria-label="Zoom out" onClick={() => run('view.zoomOut')}>
+        <button className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => run('view.zoomOut')}>
           <Minus size={12} />
         </button>
         <input
@@ -70,7 +70,7 @@ export function StatusBar(): React.JSX.Element {
           value={Math.round(zoom * 100)}
           onChange={(e) => setZoom(Number(e.target.value) / 100)}
         />
-        <button className="icon-btn" aria-label="Zoom in" onClick={() => run('view.zoomIn')}>
+        <button className="icon-btn" aria-label="Zoom in" title="Zoom in" onClick={() => run('view.zoomIn')}>
           <Plus size={12} />
         </button>
         <button className="zoom-pct" aria-label="Reset zoom" onClick={() => run('view.zoomReset')}>

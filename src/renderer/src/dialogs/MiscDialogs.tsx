@@ -222,9 +222,14 @@ export function UnhideSheetDialog(): React.JSX.Element {
       }}
     >
       <div>Unhide sheet:</div>
-      <div className="list-box" style={{ height: 140 }}>
+      <div className="list-box" style={{ height: 140 }} role="listbox" aria-label="Unhide sheet" tabIndex={0} data-autofocus
+        onKeyDown={(e) => {
+          const to = hidden[hidden.findIndex((s) => s.id === sel) + (e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : NaN)]
+          if (to) { e.preventDefault(); setSel(to.id) }
+        }}>
+        {!hidden.length && <div className="list-item muted">No hidden sheets</div>}
         {hidden.map((s) => (
-          <div key={s.id} className={`list-item ${sel === s.id ? 'active' : ''}`} onClick={() => setSel(s.id)}>
+          <div key={s.id} role="option" aria-selected={sel === s.id} className={`list-item ${sel === s.id ? 'active' : ''}`} onClick={() => setSel(s.id)}>
             {s.name}
           </div>
         ))}

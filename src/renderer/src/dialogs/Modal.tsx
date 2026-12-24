@@ -33,6 +33,7 @@ export function Modal(props: {
   children: React.ReactNode
   onOk?: () => void | boolean
   okLabel?: string
+  okDisabled?: boolean
   /** Return false to keep the dialog open. */
   onCancel?: () => void | boolean
   cancelLabel?: string
@@ -49,6 +50,7 @@ export function Modal(props: {
   }
   const ok = () => {
     if (!props.onOk) return closeDialog()
+    if (props.okDisabled) return
     const r = props.onOk()
     if (r !== false) closeDialog()
   }
@@ -57,7 +59,10 @@ export function Modal(props: {
     if (el?.contains(document.activeElement)) return // a control with autoFocus has it already
     // A disabled control cannot take the focus, and without it Esc would not reach the dialog.
     const on = (s: string) => el?.querySelector<HTMLElement>(s.split(', ').map((x) => `${x}:not(:disabled)`).join(', '))
-    ;(on('[autofocus], input, select, textarea, button.primary') ?? on('.modal-body button, .modal-footer button'))?.focus()
+    const first = on('[data-autofocus]') ?? on('input, select, textarea, button.primary') ?? on('.modal-body button, .modal-footer button')
+    // Tab stops at the chosen button of a group, so that one takes the focus.
+    const chosen = first instanceof HTMLInputElement && first.type === 'radio' && first.name ? [...el!.querySelectorAll<HTMLInputElement>('input[type=radio]:checked:not(:disabled)')].find((x) => x.name === first.name) : undefined
+    ;(chosen ?? first)?.focus()
   }, [])
   return (
     <div className={`modal-backdrop ${props.modeless ? 'modeless' : ''}`} data-motion="fade" data-state={motionState(closing)} inert={closing} onMouseDown={(e) => e.target === e.currentTarget && !props.modeless && !closing && cancel()}>
@@ -99,7 +104,7 @@ export function Modal(props: {
           onPointerUp={() => (drag.current = null)}
         >
           <span>{props.title}</span>
-          <button className="icon-btn" aria-label="Close" onClick={cancel} onPointerDown={(e) => e.stopPropagation()}>
+          <button className="icon-btn" aria-label="Close" title="Close" onClick={cancel} onPointerDown={(e) => e.stopPropagation()}>
             <X size={14} />
           </button>
         </div>
@@ -107,7 +112,7 @@ export function Modal(props: {
         <div className="modal-footer">
           {props.footer}
           {props.onOk !== undefined && (
-            <button className="btn primary" onClick={ok}>
+            <button className="btn primary" disabled={props.okDisabled} onClick={ok}>
               {props.okLabel ?? 'OK'}
             </button>
           )}

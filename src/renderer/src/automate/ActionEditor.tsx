@@ -53,16 +53,16 @@ export function ActionEditor({ d }: { d: Extract<DialogState, { type: 'actionEdi
         <div className="au-note" role="alert"><TriangleAlert size={15} /><div><strong>Not part of this action:</strong> it cannot be recorded.<ul>{d.cannot.slice(0, 20).map((c) => <li key={c}>{c}</li>)}</ul></div></div>
       )}
       <div className="au-top">
-        <Field label="Name"><input value={a.name} maxLength={ACTION_LIMITS.name} autoFocus onChange={(e) => set({ name: e.target.value })} /></Field>
-        <Field label="Keep in">
+        <Field label="Name:"><input value={a.name} maxLength={ACTION_LIMITS.name} autoFocus onChange={(e) => set({ name: e.target.value })} /></Field>
+        <Field label="Keep in:">
           <select value={place} onChange={(e) => setPlace(e.target.value as Place)}><option value="app">Mythra Ledger (all workbooks)</option><option value="workbook">This workbook</option></select>
         </Field>
-        <label className="field"><span className="field-label">Shortcut</span>
+        <label className="field"><span className="field-label">Shortcut:</span>
           <span className="row gap au-key"><span className="muted">{shortcutLabel('Mod+Shift+').replace(/\+$/, ' +')}</span>
             <input value={key} maxLength={2} aria-label="Letter or digit" onChange={(e) => { const k = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-1); set({ shortcut: k ? `Mod+Shift+${k}` : undefined }) }} /></span>
         </label>
       </div>
-      <Field label="Description"><input value={a.description ?? ''} maxLength={ACTION_LIMITS.text} onChange={(e) => set({ description: e.target.value })} /></Field>
+      <Field label="Description:"><input value={a.description ?? ''} maxLength={ACTION_LIMITS.text} onChange={(e) => set({ description: e.target.value })} /></Field>
       <Check label={`References move with the active cell${relative ? ` (they are written for ${a.anchor})` : ''}`} checked={relative} onChange={(on) => { const { anchor: _a, ...rest } = a; setA(on ? { ...rest, anchor: formatAddress(useDoc.getState().selection.active) } : rest) }} title="As with relative references in Excel: the action works from the cell that is active when it runs." />
       <details className="au-inputs" open={inputs.length > 0}>
         <summary>Inputs ({inputs.length}): what the action asks for before it runs</summary>
@@ -121,7 +121,7 @@ function StepForm({ step, relative, onChange, onBad }: { step: ActionStep; relat
         {more.length > 0 && <select aria-label="Add a setting" value="" onChange={(e) => { const f = more.find((x) => x.key === e.target.value); if (f) put(f.key, f.kind === 'choice' ? f.options![0] : f.kind === 'flag' ? true : f.kind === 'number' ? 1 : f.kind === 'data' ? {} : '') }}><option value="">Add a setting…</option>{more.map((f) => <option key={f.key} value={f.key}>{words(f.key)}</option>)}</select>}
       </div>
       {relative && <Check label="Stays at the same place" checked={!!step.fixed} onChange={(on) => onChange({ fixed: on ? true : undefined })} />}
-      {step.as !== undefined && <Field label="Later steps call it"><input value={step.as} onChange={(e) => onChange({ as: e.target.value })} /></Field>}
+      {step.as !== undefined && <Field label="Later steps call it:"><input value={step.as} onChange={(e) => onChange({ as: e.target.value })} /></Field>}
     </div>
   )
 }

@@ -1,9 +1,9 @@
 /* File tab (backstage). Same layout as Quill's, in Cellar's green. */
 .backstage { position: fixed; inset: 0; z-index: 700; display: flex; background: var(--surface); }
 .bs-nav { width: 200px; flex: none; background: var(--accent); color: #fff; display: flex; flex-direction: column; padding: 8px 0; }
-.bs-nav button { display: flex; align-items: center; gap: 10px; border: 0; background: transparent; color: #fff; text-align: left; padding: 9px 22px; font-size: 13.5px; transition: background var(--motion-fast) ease; }
-.bs-nav button:hover { background: rgba(255, 255, 255, 0.15); }
-.bs-nav button.active { background: rgba(255, 255, 255, 0.25); font-weight: 600; }
+.bs-nav button { white-space: nowrap; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; color: #fff; text-align: left; padding: 9px 22px; font-size: 13.5px; transition: background var(--motion-fast) ease; }
+.bs-nav button:hover { background: rgba(255, 255, 255, 0.1); }
+.bs-nav button.active { background: rgba(255, 255, 255, 0.12); box-shadow: inset 3px 0 #fff; font-weight: 600; }
 .bs-nav button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .bs-nav .bs-back { padding: 10px 22px 16px; }
 .bs-nav .flex { flex: 1; }

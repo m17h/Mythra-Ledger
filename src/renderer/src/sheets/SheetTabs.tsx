@@ -73,10 +73,10 @@ export function SheetTabs(): React.JSX.Element {
 
   return (
     <div className="sheet-tabs">
-      <button className="icon-btn" aria-label="Scroll tabs left" onClick={() => scroll(-1)}>
+      <button className="icon-btn" aria-label="Scroll tabs left" title="Scroll tabs left" onClick={() => scroll(-1)}>
         <ChevronLeft size={14} />
       </button>
-      <button className="icon-btn" aria-label="Scroll tabs right" onClick={() => scroll(1)}>
+      <button className="icon-btn" aria-label="Scroll tabs right" title="Scroll tabs right" onClick={() => scroll(1)}>
         <ChevronRight size={14} />
       </button>
       <div className="sheet-strip" ref={strip} role="tablist" aria-label="Sheets">

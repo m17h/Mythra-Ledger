@@ -19,9 +19,9 @@ export function Section({ title, children }: { title: string; children: React.Re
     </section>
   )
 }
-export function Row({ label, children }: { label: string; children: (id: string) => React.ReactNode }): React.JSX.Element {
+export function Row({ label, long, children }: { label: string; /** The box takes a line of its own. */ long?: boolean; children: (id: string) => React.ReactNode }): React.JSX.Element {
   const id = useId()
-  return <div className="cf-row"><label htmlFor={id}>{label}</label>{children(id)}</div>
+  return <div className={long ? 'cf-row long' : 'cf-row'}><label htmlFor={id}>{label}</label>{children(id)}</div>
 }
 
 /** Text or number that is taken over with Enter or on leaving the field; Escape puts the old one back. */
@@ -57,7 +57,7 @@ export function NumberField(p: { label: string; value: number | undefined; onCom
   )
 }
 export function Choice<T extends string>(p: { label: string; value: T; options: readonly (readonly [T, string])[]; onPick: (v: T) => void; disabled?: boolean }): React.JSX.Element {
-  return <Row label={p.label}>{(id) => <select id={id} value={p.value} disabled={p.disabled} onChange={(e) => p.onPick(e.target.value as T)}>{p.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}</Row>
+  return <Row label={p.label} long={p.options.some(([, l]) => l.length > 18)}>{(id) => <select id={id} value={p.value} disabled={p.disabled} onChange={(e) => p.onPick(e.target.value as T)}>{p.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}</Row>
 }
 export function Check(p: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }): React.JSX.Element {
   return <label className="cf-check"><input type="checkbox" checked={p.checked} disabled={p.disabled} onChange={(e) => p.onChange(e.target.checked)} /> {p.label}</label>

@@ -45,7 +45,7 @@ export function AutomateTab(): React.JSX.Element {
                   ))}
                 </div>
               ))}
-              {!all.length && <p className="muted au-none">No actions yet. Record what you do, or ask Claude to write one.</p>}
+              {!all.length && <p className="muted au-none" style={{ maxWidth: 260 }}>No actions yet. Record what you do, or ask Claude to write one.</p>}
               <button data-choice className="gl-row gl-more" onClick={() => pick(() => run('automate.manage'))}>Manage Actions…</button>
             </>
           )}

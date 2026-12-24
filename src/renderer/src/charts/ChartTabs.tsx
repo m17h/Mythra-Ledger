@@ -1,18 +1,16 @@
 /** Chart Design and Format: the ribbon tabs of the selected chart. */
 import { useRef, useState } from 'react'
 import { BarChart3, ChevronDown, ClipboardCopy, Database, FileChartColumn, LayoutGrid, LayoutTemplate, Move, PaintBucket, Palette, PanelRight, PenLine, RectangleEllipsis, Repeat2, Rows3, Save, SquareMousePointer, Undo2 } from 'lucide-react'
-import { anchorRect, rectToAnchor } from '@core/charts/anchor'
 import { chartColor, chartTheme } from '@core/charts/colors'
 import { elementName, fillOf, lineOf, listElements } from '@core/charts/edit'
 import { PALETTES } from '@core/charts/palette'
 import { CHART_STYLES, chartLayouts, styleOf } from '@core/charts/presets'
 import type { DashStyle } from '@core/charts/types'
-import type { ChartDef } from '@core/model/types'
 import { run } from '../commands/registry'
-import { focusGrid, gridCtl } from '../grid/controller'
-import { objectsCmd } from '../host/cmd'
+import { focusGrid } from '../grid/controller'
 import { usePresence } from '../motion/presence'
 import { useDoc } from '../state/doc'
+import { SizeGroup } from '../objects/ShapeTabs'
 import type { MenuItem } from '../state/ui'
 import { AdaptiveGroup as RGroup } from '../toolbar/AdaptiveRibbon'
 import { FloatingLayer, RButton, RDropdown, RStack } from '../toolbar/controls'
@@ -77,6 +75,7 @@ const DASHES: [DashStyle, string][] = [['solid', 'Solid'], ['sysDot', 'Round Dot
 export function ChartFormatTab(): React.JSX.Element {
   const cur = useCurrentChart(), pane = useCharts((s) => s.pane), c = cur?.chart, el = cur?.element ?? 'area', shown = c && shownChart(c.id)
   const list = c ? listElements(c, shown?.scene) : [], theme = chartTheme(useDoc((s) => s.workbook))
+  const onOwnSheet = useDoc((s) => cur && s.workbook.getSheet(cur.sheetId)?.props.chartSheet)
   const fill = c && fillOf(c, el), line = c && lineOf(c, el)
   return (
     <>
@@ -96,7 +95,7 @@ export function ChartFormatTab(): React.JSX.Element {
           <RDropdown label="Weight and Dashes" showLabel items={() => [...WEIGHTS.map((w) => ({ label: `${w} pt`, command: 'chart.outlineWidth', arg: w, checked: line?.width === w })), { separator: true }, ...DASHES.map(([d, label]) => ({ label, command: 'chart.outlineDash', arg: d, checked: (line?.dash ?? 'solid') === d }))]} />
         </RStack>
       </RGroup>
-      <Size chart={c} sheetId={cur?.sheetId} />
+      {!onOwnSheet && <SizeGroup />}
       <RGroup label="Picture" icon={FileChartColumn} compact>
         <RStack>
           <RButton icon={ClipboardCopy} label="Copy as Picture" command="chart.copyPicture" showLabel />
@@ -118,19 +117,4 @@ function Colors({ icon: I, label, command, value, disabled, noneLabel }: { icon:
       {shown.mounted && <FloatingLayer anchor={ref} onClose={() => setOpen(false)} maxHeight={580} closing={shown.closing}><ChartPalette auto none noneLabel={noneLabel} onPick={(c) => { setOpen(false); run(command, c); focusGrid() }} /></FloatingLayer>}
     </>
   )
-}
-
-/** Height and width in pixels at 100 % zoom, as the picture is drawn. */
-function Size({ chart, sheetId }: { chart: ChartDef | undefined; sheetId: string | undefined }): React.JSX.Element | null {
-  const wb = useDoc((s) => s.workbook), g = gridCtl.current?.viewport()?.geom
-  if (!chart || !sheetId || !g || wb.getSheet(sheetId)?.props.chartSheet) return null
-  const r = anchorRect(chart.anchor, g.cols, g.rows, g.zoom), w = Math.round(r.w / g.zoom), h = Math.round(r.h / g.zoom)
-  const set = (nw: number, nh: number) => objectsCmd.setObjectAnchors(wb, sheetId, new Map([[chart.id, rectToAnchor({ x: r.x, y: r.y, w: nw * g.zoom, h: nh * g.zoom }, g.cols, g.rows, g.zoom)]]), { label: 'Resize object' })
-  const field = (label: string, value: number, commit: (v: number) => void) => (
-    <label className="chart-size">{label}
-      <input key={value} aria-label={`Chart ${label.toLowerCase()}`} defaultValue={value} onBlur={(e) => { const v = Math.round(Number(e.currentTarget.value)); if (Number.isFinite(v) && v >= 40 && v <= 8000 && v !== value) commit(v); else e.currentTarget.value = String(value) }}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); focusGrid() } else if (e.key === 'Escape') { e.currentTarget.value = String(value); focusGrid() } }} /> px
-    </label>
-  )
-  return <RGroup label="Size" icon={Move}><RStack>{field('Height', h, (v) => set(w, v))}{field('Width', w, (v) => set(v, h))}</RStack></RGroup>
 }

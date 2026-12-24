@@ -77,8 +77,9 @@
 .ps-tabs button[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
 .ps-pane { display: flex; flex-direction: column; gap: 10px; min-height: 300px; }
 .ps-pane[data-state='open'] { animation: m-fade-in var(--motion-fast) var(--ease-out) backwards; }
-.ps-section { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.ps-section > legend, .ps-section > .ps-title { font-weight: 600; font-size: 12px; }
+.ps-section { margin: 0; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.ps-section > legend, .ps-section > .ps-title { color: var(--text-muted); font-size: 11.5px; }
+.ps-section > legend { padding: 0 4px; }
 .ps-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ps-row label { display: inline-flex; align-items: center; gap: 5px; }
 .ps-row input[type='number'] { width: 64px; }

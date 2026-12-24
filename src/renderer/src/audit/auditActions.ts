@@ -49,7 +49,7 @@ export function goToPlace(p: { sheetId: string; range: RangeAddress }): void {
   const doc = useDoc.getState()
   const sheet = doc.workbook.getSheet(p.sheetId)
   if (!sheet) return
-  if (sheet.props.hidden) return say(`The sheet "${sheet.name}" is hidden. Unhide it to go there.`)
+  if (sheet.props.hidden) return say(`The sheet “${sheet.name}” is hidden. Unhide it to go there.`)
   doc.setActiveSheet(p.sheetId)
   useDoc.getState().setSelection({ active: p.range.start, ranges: [p.range] })
   revealCell(p.range.start)

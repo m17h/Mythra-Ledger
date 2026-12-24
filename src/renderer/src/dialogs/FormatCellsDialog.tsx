@@ -253,7 +253,7 @@ export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCan
               <span className="field-label">Color:</span>
               <ColorField label="Font color" value={f.color} noneLabel="Automatic" onChange={(c) => set({ font: { color: c } })} />
             </div>
-            <div>
+            <div className="row gap wrap">
               <label className="check"><input type="checkbox" checked={!!f.strike} onChange={(e) => set({ font: { strike: e.target.checked || undefined } })} /> Strikethrough</label>
               <label className="check"><input type="checkbox" checked={f.vertAlign === 'superscript'} onChange={(e) => set({ font: { vertAlign: e.target.checked ? 'superscript' : undefined } })} /> Superscript</label>
               <label className="check"><input type="checkbox" checked={f.vertAlign === 'subscript'} onChange={(e) => set({ font: { vertAlign: e.target.checked ? 'subscript' : undefined } })} /> Subscript</label>
@@ -274,7 +274,7 @@ export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCan
               <div className="list-box" style={{ height: 210 }}>
                 {BORDER_STYLES.map((s) => (
                   <div key={s} className={`list-item ${lineStyle === s ? 'active' : ''}`} onClick={() => setLineStyle(s)} title={s}>
-                    <span className="line-sample" style={{ borderTop: `${s === 'thick' ? 3 : s.startsWith('medium') ? 2 : s === 'double' ? 3 : 1}px ${s === 'double' ? 'double' : /dot/i.test(s) || s === 'hair' ? 'dotted' : /dash/i.test(s) ? 'dashed' : 'solid'} #000` }} />
+                    <span className="line-sample" style={{ borderTop: `${s === 'thick' ? 3 : s.startsWith('medium') ? 2 : s === 'double' ? 3 : 1}px ${s === 'double' ? 'double' : /dot/i.test(s) || s === 'hair' ? 'dotted' : /dash/i.test(s) ? 'dashed' : 'solid'} currentColor` }} />
                   </div>
                 ))}
               </div>
@@ -321,7 +321,7 @@ export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCan
           <div>
             <label className="check block"><input type="checkbox" checked={merged.protection?.locked !== false} onChange={(e) => set({ protection: { locked: e.target.checked ? undefined : false } })} /> Locked</label>
             <label className="check block"><input type="checkbox" checked={!!merged.protection?.hidden} onChange={(e) => set({ protection: { hidden: e.target.checked || undefined } })} /> Hidden</label>
-            <p className="muted small">Locking cells or hiding formulas has no effect until you protect the worksheet (View tab, Protect Sheet).</p>
+            <p className="muted small">Locking cells or hiding formulas has no effect until you protect the worksheet (Review tab, Protect Sheet).</p>
           </div>
         )}
       </div>

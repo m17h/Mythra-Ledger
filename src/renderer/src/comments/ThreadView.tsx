@@ -104,7 +104,7 @@ function Post({ place, post, first, locked }: { place: CommentPlace; post: Comme
           <b title={name}>{name}</b>
           <time dateTime={post.date} title={post.date && momentText(new Date(post.date))}>{when(post.date)}</time>
           {!locked && draft === null && (
-            <button className="icon-btn cm-more" aria-label={`More for the ${first ? 'comment' : 'reply'} of ${name}`} aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.left, r.bottom + 2, [{ label: first ? 'Edit Comment' : 'Edit Reply', action: () => setDraftText(post.text) }, { label: first ? 'Delete Thread' : 'Delete Reply', action: () => removePost(place, first ? undefined : post.id) }]) }}><MoreHorizontal size={14} /></button>
+            <button className="icon-btn cm-more" aria-label={`More for the ${first ? 'comment' : 'reply'} of ${name}`} title={`More for the ${first ? 'comment' : 'reply'} of ${name}`} aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenu(r.left, r.bottom + 2, [{ label: first ? 'Edit Comment' : 'Edit Reply', action: () => setDraftText(post.text) }, { label: first ? 'Delete Thread' : 'Delete Reply', action: () => removePost(place, first ? undefined : post.id) }]) }}><MoreHorizontal size={14} /></button>
           )}
         </div>
         {draft === null ? <Said post={post} /> : <Writer value={draft} onChange={setDraftText} label="Edit" focus action="Save" onCancel={() => setDraftText(null)} onPost={() => { if (!draft.trim() || !post.id) return; editPost(place, post.id, draft); setDraftText(null) }} />}

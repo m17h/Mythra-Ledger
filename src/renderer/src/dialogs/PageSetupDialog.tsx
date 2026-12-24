@@ -44,10 +44,10 @@ export function parseColsSpec(s: string): [number, number] | undefined | null {
   return [Math.min(a, b), Math.max(a, b)]
 }
 
-function Num(props: { label: string; value: number | undefined; onChange(v: number | undefined): void; min?: number; max?: number; step?: number; blank?: string; width?: number }): React.JSX.Element {
+function Num(props: { label: string; name?: string; value: number | undefined; onChange(v: number | undefined): void; min?: number; max?: number; step?: number; blank?: string; width?: number }): React.JSX.Element {
   return (
     <label>{props.label}
-      <input type="number" min={props.min} max={props.max} step={props.step ?? 1} value={props.value ?? ''} placeholder={props.blank} style={props.width ? { width: props.width } : undefined}
+      <input type="number" aria-label={props.name} min={props.min} max={props.max} step={props.step ?? 1} value={props.value ?? ''} placeholder={props.blank} style={props.width ? { width: props.width } : undefined}
         onChange={(e) => props.onChange(e.target.value === '' ? undefined : Number(e.target.value))} />
     </label>
   )
@@ -159,14 +159,14 @@ export function PageSetupDialog({ tab: initialTab }: { tab?: Tab }): React.JSX.E
           <fieldset className="ps-section"><legend>Scaling</legend>
             <div className="ps-row">
               <label><input type="radio" name="ps-scale" checked={!fit} onChange={() => patch({ fitToWidth: undefined, fitToHeight: undefined })} /> Adjust to:</label>
-              <Num label="" value={fit ? undefined : d.scale ?? 100} min={10} max={400} onChange={(v) => patch({ scale: v, fitToWidth: undefined, fitToHeight: undefined })} />% normal size
+              <Num label="" name="Percent of normal size" value={fit ? undefined : d.scale ?? 100} min={10} max={400} onChange={(v) => patch({ scale: v, fitToWidth: undefined, fitToHeight: undefined })} />% normal size
             </div>
             <div className="ps-row">
               <label><input type="radio" name="ps-scale" checked={fit} onChange={() => patch({ fitToWidth: 1, fitToHeight: 1, scale: undefined })} /> Fit to:</label>
-              <Num label="" value={fit ? d.fitToWidth || undefined : 1} min={1} max={32767} blank="auto" onChange={(v) => patch({ fitToWidth: v ?? 0, fitToHeight: d.fitToHeight ?? 0, scale: undefined })} />page(s) wide by
-              <Num label="" value={fit ? d.fitToHeight || undefined : 1} min={1} max={32767} blank="auto" onChange={(v) => patch({ fitToHeight: v ?? 0, fitToWidth: d.fitToWidth ?? 0, scale: undefined })} />tall
+              <Num label="" name="Pages wide" value={fit ? d.fitToWidth || undefined : 1} min={1} max={32767} blank="auto" onChange={(v) => patch({ fitToWidth: v ?? 0, fitToHeight: d.fitToHeight ?? 0, scale: undefined })} />page(s) wide by
+              <Num label="" name="Pages tall" value={fit ? d.fitToHeight || undefined : 1} min={1} max={32767} blank="auto" onChange={(v) => patch({ fitToHeight: v ?? 0, fitToWidth: d.fitToWidth ?? 0, scale: undefined })} />tall
             </div>
-            <div className="ps-hint">Leave a box blank for "automatic" (as many pages as needed).</div>
+            <div className="ps-hint">Leave a box blank for “automatic” (as many pages as needed).</div>
           </fieldset>
           <div className="ps-row">
             <label>Paper size:

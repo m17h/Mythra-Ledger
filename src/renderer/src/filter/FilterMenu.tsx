@@ -110,7 +110,7 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
   const shownKeys = allKeys(visible)
   const allChecked = shownKeys.length > 0 && shownKeys.every((k) => ticks.has(k))
   const header = headerCell[0] ?? null
-  const colName = typeof header === 'string' && header ? `"${header}"` : `Column ${colToLetters(fm.col)}`
+  const colName = typeof header === 'string' && header ? `“${header}”` : `Column ${colToLetters(fm.col)}`
   const { kind } = choices
   const kindName = kind === 'date' ? 'Date' : kind === 'number' ? 'Number' : 'Text'
 

@@ -11,7 +11,7 @@ import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
   Eye, Filter, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
-  ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, RefreshCw, Rows3, Scissors,
+  BetweenHorizontalEnd, BetweenHorizontalStart, BetweenVerticalEnd, BetweenVerticalStart, ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, RefreshCw, Rows3, Scissors,
   Search, ShieldCheck, Sigma, Snowflake, Grid2x2, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
   WrapText, ZoomIn, ZoomOut, Lock, Hash, ChevronDown, ChevronUp
 } from 'lucide-react'
@@ -277,12 +277,12 @@ function InsertTab(): React.JSX.Element {
       <InsertObjectGroups />
       <RGroup label="Cells" icon={Rows3} compact>
         <RStack>
-          <RButton icon={Rows3} label="Rows Above" command="insert.rowsAbove" showLabel />
-          <RButton icon={Rows3} label="Rows Below" command="insert.rowsBelow" showLabel />
+          <RButton icon={BetweenHorizontalStart} label="Rows Above" command="insert.rowsAbove" showLabel />
+          <RButton icon={BetweenHorizontalEnd} label="Rows Below" command="insert.rowsBelow" showLabel />
         </RStack>
         <RStack>
-          <RButton icon={Columns3} label="Columns Left" command="insert.colsLeft" showLabel />
-          <RButton icon={Columns3} label="Columns Right" command="insert.colsRight" showLabel />
+          <RButton icon={BetweenVerticalStart} label="Columns Left" command="insert.colsLeft" showLabel />
+          <RButton icon={BetweenVerticalEnd} label="Columns Right" command="insert.colsRight" showLabel />
         </RStack>
         <RButton icon={Plus} label="New Sheet" command="insert.sheet" large />
       </RGroup>

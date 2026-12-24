@@ -112,6 +112,7 @@ export function RSplit(props: { icon: Icon; label: string; command?: string; arg
       <button
         className="rb-split-arrow"
         aria-label={`${props.label} options`}
+        title={`${props.label} options`}
         aria-haspopup="menu"
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => {
@@ -186,7 +187,7 @@ export function RCombo(props: { value: string; options: string[]; width: number;
           }
         }}
       />
-      <button className="rb-combo-arrow" tabIndex={-1} aria-label={`${props.label} list`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>
+      <button className="rb-combo-arrow" tabIndex={-1} aria-label={`${props.label} list`} title={`${props.label} list`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>
         <ChevronDown size={10} />
       </button>
       {presence.mounted && (
@@ -224,7 +225,7 @@ export function RColor(props: { icon: Icon; label: string; command?: string; /**
           <span className="rb-color-bar" style={{ background: resolveColor(color, theme) ?? 'transparent', border: color ? 'none' : '1px solid #bbb' }} />
         </span>
       </button>
-      <button className="rb-split-arrow" aria-label={`${props.label} palette`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>
+      <button className="rb-split-arrow" aria-label={`${props.label} palette`} title={`${props.label} palette`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>
         <ChevronDown size={10} />
       </button>
       {presence.mounted && (

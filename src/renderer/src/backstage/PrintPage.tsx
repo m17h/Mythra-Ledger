@@ -89,7 +89,7 @@ export function PrintPage(): React.JSX.Element {
         <div className="print-settings">
           <div className="print-top">
             <button type="button" className="bs-big primary" disabled={busy || !inRange.length} onClick={() => void run(() => printJob({ ...opts }))}><Printer size={26} /><span>Print</span></button>
-            <label className="print-copies"><span>Copies:</span><input type="number" min={1} max={999} value={opts.copies} onChange={(e) => update({ copies: Math.max(1, Math.min(999, Number(e.target.value) || 1)) })} /></label>
+            <label className="print-copies"><span>Copies</span><input type="number" min={1} max={999} value={opts.copies} onChange={(e) => update({ copies: Math.max(1, Math.min(999, Number(e.target.value) || 1)) })} /></label>
           </div>
           <button type="button" className="btn" disabled={busy || !inRange.length} onClick={() => void run(() => exportPdf({ ...opts }))}><FileDown size={14} /> Save as PDF…</button>
           <h3>Printer</h3>
@@ -154,10 +154,10 @@ export function PrintPage(): React.JSX.Element {
             ) : <p className="print-empty">We didn't find anything to print.</p>}
           </div>
           <div className="print-nav">
-            <button type="button" className="icon-btn" aria-label="Previous page" disabled={index <= 0} onClick={() => go(index - 1)}><ChevronLeft size={16} /></button>
+            <button type="button" className="icon-btn" aria-label="Previous page" title="Previous page" disabled={index <= 0} onClick={() => go(index - 1)}><ChevronLeft size={16} /></button>
             <input aria-label="Current page" value={inRange.length ? index + 1 : 0} onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n) && n >= 1) go(n - 1) }} />
             <span>of {inRange.length}</span>
-            <button type="button" className="icon-btn" aria-label="Next page" disabled={index >= inRange.length - 1} onClick={() => go(index + 1)}><ChevronRight size={16} /></button>
+            <button type="button" className="icon-btn" aria-label="Next page" title="Next page" disabled={index >= inRange.length - 1} onClick={() => go(index + 1)}><ChevronRight size={16} /></button>
             <span className="flex" />
             {current && <span className="ps-hint">{current.sheet.name} · {paperOf(current.sheet.props.print).name} · {Math.round(current.layout.scale * 100)}%</span>}
             <button type="button" className={`icon-btn ${actual ? 'active' : ''}`} aria-pressed={actual} title={actual ? 'Zoom to Page' : 'Actual size'} aria-label="Zoom to Page" onClick={() => setActual((v) => !v)}>{actual ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>

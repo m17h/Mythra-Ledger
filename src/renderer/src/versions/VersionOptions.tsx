@@ -58,7 +58,7 @@ export function VersionNameDialog({ d }: { d: Extract<DialogState, { type: 'vers
   const [name, setName] = useState(d.value)
   return (
     <Modal title="Name Version" width={360} onOk={() => { d.done(name.trim()) }} onCancel={() => { d.done(null) }}>
-      <Field label="Name"><input autoFocus value={name} maxLength={MAX_VERSION_NAME} placeholder="Before the audit" onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Name:"><input autoFocus value={name} maxLength={MAX_VERSION_NAME} placeholder="Before the audit" onChange={(e) => setName(e.target.value)} /></Field>
       <p className="muted small">A version with a name is kept until you delete it.</p>
     </Modal>
   )

@@ -3,6 +3,7 @@
  * colour scales, icon sets, and the rules manager.
  */
 import { useState } from 'react'
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import { newId } from '@core/model/workbook'
 import { cmd } from '../host/cmd'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule } from '@core/model/types'
@@ -269,7 +270,7 @@ function describe(rule: ConditionalFormatRule): string {
   switch (rule.type) {
     case 'cellIs': return `Cell value ${rule.operator} ${rule.values.map((v) => shownValue(v)).join(' and ')}`
     case 'expression': return `Formula: ${localFormula('=' + rule.formula)}`
-    case 'containsText': return `Cell value ${rule.operator} "${rule.text}"`
+    case 'containsText': return `Cell value ${rule.operator} “${rule.text}”`
     case 'top10': return `${rule.bottom ? 'Bottom' : 'Top'} ${rule.rank}${rule.percent ? '%' : ''}`
     case 'aboveAverage': return rule.below ? 'Below average' : 'Above average'
     case 'duplicateValues': return rule.unique ? 'Unique values' : 'Duplicate values'
@@ -302,8 +303,8 @@ function Manager({ onNew }: { onNew: () => void }): React.JSX.Element {
       <div className="row gap">
         <button className="btn" onClick={onNew}>New Rule…</button>
         <button className="btn" disabled={!sel} onClick={() => save(list.filter((f) => f.id !== sel), 'Delete rule')}>Delete Rule</button>
-        <button className="btn" disabled={!sel} onClick={() => move(-1)}>▲</button>
-        <button className="btn" disabled={!sel} onClick={() => move(1)}>▼</button>
+        <button className="icon-btn" aria-label="Move rule up" title="Move up" disabled={!sel || list[0]?.id === sel} onClick={() => move(-1)}><ArrowUp size={14} /></button>
+        <button className="icon-btn" aria-label="Move rule down" title="Move down" disabled={!sel || list.at(-1)?.id === sel} onClick={() => move(1)}><ArrowDown size={14} /></button>
       </div>
       <table className="dlg-table selectable">
         <thead><tr><th>Rule (applied in order shown)</th><th>Applies to</th><th>Stop If True</th></tr></thead>

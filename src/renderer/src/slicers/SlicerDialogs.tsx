@@ -28,7 +28,7 @@ export function InsertSlicersDialog({ target, timeline, field }: { target: Slice
     <Modal title={title}><p role="status">{pending ? 'Loading…' : timeline ? 'None of the fields of this PivotTable holds only dates. A timeline needs a field with dates that are formatted as dates.' : 'There are no fields to filter here.'}</p></Modal>
   )
   return (
-    <Modal title={title} width={320} footer={<><button className="btn primary" disabled={!on.size} onClick={ok}>OK</button><button className="btn" onClick={closeDialog}>Cancel</button></>} onOk={ok}>
+    <Modal title={title} width={320} okDisabled={!on.size} onOk={ok}>
       <div className="slicer-fields" role="group" aria-label="Fields">
         {list.map((f, i) => <label key={f.name}><input type="checkbox" autoFocus={!i} checked={on.has(f.name)} onChange={() => { const next = new Set(on); if (!next.delete(f.name)) next.add(f.name); setOn(next) }} /> {f.name}</label>)}
       </div>

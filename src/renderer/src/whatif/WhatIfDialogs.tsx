@@ -172,7 +172,7 @@ export function ConsolidateDialog(): React.JSX.Element {
   const refBox = useRef<HTMLInputElement>(null)
   const add = () => {
     if (!ref.trim()) return
-    if (bad(ref)) return task.setError(`"${ref.trim()}" is not a valid reference.`)
+    if (bad(ref)) return task.setError(`“${ref.trim()}” is not a valid reference.`)
     task.setError('')
     if (!refs.includes(ref.trim())) { setRefs([...refs, ref.trim()]); setAt(refs.length) }
     setRef('')

@@ -255,7 +255,7 @@ function SelectData({ chart, sheetId }: { chart: ChartDef; sheetId: string }): R
         <div className="select-data-form">
           {pivot ? <p className="cf-note">This is a PivotChart: its series come from the PivotTable. Change the PivotTable&apos;s fields or filters to change them.</p> : (
             <div className="select-data-range">
-              <label htmlFor="sd-range">Chart data range</label>
+              <label htmlFor="sd-range">Chart data range:</label>
               <input id="sd-range" className="mono" value={rangeText} placeholder={applied ? '=Sheet1!$A$1:$C$5' : 'The series come from several places'} spellCheck={false} onChange={(e) => setRangeText(e.target.value)} onBlur={() => { if (rangeText !== applied && rangeText.trim()) void applyRange() }} />
               <button type="button" className="btn" disabled={!rangeText.trim()} onClick={() => void applyRange(!seriesByColumns(draft))}>Switch Row/Column</button>
             </div>
@@ -287,7 +287,7 @@ function SelectData({ chart, sheetId }: { chart: ChartDef; sheetId: string }): R
           </fieldset>
           <fieldset>
             <legend>Hidden and Empty Cells</legend>
-            <label className="sd-row">Show empty cells as
+            <label className="sd-row">Show empty cells as:
               <select value={draft.blanks ?? 'gap'} onChange={(e) => setDraft({ ...draft, blanks: e.target.value === 'gap' ? undefined : (e.target.value as 'zero' | 'span') })}><option value="gap">Gaps</option><option value="zero">Zero</option><option value="span">Connect data points with line</option></select>
             </label>
             <label className="check"><input type="checkbox" checked={!!draft.plotHidden} onChange={(e) => setDraft({ ...draft, plotHidden: e.target.checked || undefined })} /> Show data in hidden rows and columns</label>
@@ -301,5 +301,5 @@ function SelectData({ chart, sheetId }: { chart: ChartDef; sheetId: string }): R
 }
 
 function Ref({ label, value, hint, set }: { label: string; value: string; hint: string; set: (v: string) => void }): React.JSX.Element {
-  return <label className="sd-row"><span>{label}</span><input className="mono" value={value} placeholder={hint} spellCheck={false} onChange={(e) => set(e.target.value)} /></label>
+  return <label className="sd-row"><span>{label}:</span><input className="mono" value={value} placeholder={hint} spellCheck={false} onChange={(e) => set(e.target.value)} /></label>
 }

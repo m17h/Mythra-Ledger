@@ -178,7 +178,7 @@ export function SubtotalDialog(): React.JSX.Element {
   if (pending || !setup) return <Modal title="Subtotal"><p>Loading…</p></Modal>
   if (!setup.region) return (
     <Modal title="Subtotal">
-      <p>{setup.table ? `Subtotals cannot be added to the table "${setup.table}". Convert it to a range first (Table Design > Convert to Range).` : 'Select a cell in a list with a header row and at least one row of data.'}</p>
+      <p>{setup.table ? `Subtotals cannot be added to the table “${setup.table}”. Convert it to a range first (Table Design > Convert to Range).` : 'Select a cell in a list with a header row and at least one row of data.'}</p>
     </Modal>
   )
   return <SubtotalBody setup={setup} region={setup.region} />

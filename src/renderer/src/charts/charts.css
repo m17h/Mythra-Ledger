@@ -52,8 +52,6 @@
 .chart-gallery-more { align-self: stretch; padding: 0 3px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--text-muted); }
 .chart-gallery-more:hover { background: var(--hover); }
 .chart-element-box { min-width: 160px; max-width: 190px; height: 22px; font-size: 12px; }
-.chart-size { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text); }
-.chart-size input { width: 56px; height: 20px; padding: 0 4px; margin-left: auto; }
 
 /* Format pane */
 .chart-pane { width: 292px; }
@@ -65,6 +63,7 @@
 .cf-head:hover { background: var(--hover); }
 .cf-body { display: flex; flex-direction: column; gap: 7px; padding: 2px 10px 11px 22px; }
 .cf-row { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; align-items: center; }
+.cf-row.long { grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .cf-row > label { color: var(--text-muted); font-size: 12px; }
 .cf-row input:not([type='range']):not([type='checkbox']), .cf-row select { width: 100%; min-width: 0; height: 24px; }
 .cf-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

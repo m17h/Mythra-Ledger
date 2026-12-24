@@ -48,7 +48,7 @@ function NameBox(): React.JSX.Element {
       focusGrid()
       return
     }
-    void useUi.getState().showMessage('Mythra Ledger', findName(wb, t, sheetId) ? `The name "${t}" does not refer to cells.` : `The reference or name you typed is not valid.\n\n${problem}`)
+    void useUi.getState().showMessage('Mythra Ledger', findName(wb, t, sheetId) ? `The name “${t}” does not refer to cells.` : `The reference or name you typed is not valid.\n\n${problem}`)
   }
 
   return (
@@ -75,7 +75,7 @@ function NameBox(): React.JSX.Element {
           }
         }}
       />
-      <button className="namebox-drop" aria-label="Defined names" onClick={() => setOpen((o) => !o)}>
+      <button className="namebox-drop" aria-label="Defined names" title="Defined names" onClick={() => setOpen((o) => !o)}>
         <ChevronDown size={12} />
       </button>
       <Exit>{open && (
@@ -139,7 +139,7 @@ export function FormulaBar(): React.JSX.Element {
           </div>
         )}
       </div>
-      <button className="icon-btn fx-expand" aria-label={expanded ? 'Collapse formula bar' : 'Expand formula bar'} onClick={() => useUi.getState().set({ formulaBarExpanded: !expanded })}>
+      <button className="icon-btn fx-expand" aria-label={expanded ? 'Collapse formula bar' : 'Expand formula bar'} title={expanded ? 'Collapse formula bar' : 'Expand formula bar'} onClick={() => useUi.getState().set({ formulaBarExpanded: !expanded })}>
         {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
       </button>
     </div>
