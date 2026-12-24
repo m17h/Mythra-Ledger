@@ -9,6 +9,7 @@ import { pivotFieldNames, sameName } from '../pivot/fields'
 import { pivotAreas } from '../pivot/getPivotData'
 import { labelMerges } from '../pivot/mergeLabels'
 import { readPivotSource, resolvePivotSource } from '../pivot/source'
+import { rememberItems } from '../slicers/deleted'
 import type { PivotDef } from '../pivot/types'
 
 /** The report would overwrite cells that hold data; retry with `force` after the user confirms. */
@@ -260,6 +261,7 @@ export function renderPivot(wb: Workbook, sheetId: string, def: PivotDef, force:
   }
   if (!modern || def.options?.autofit !== false) fitColumns(wb, sheet, def, res)
   if (def.native) next.native = { ...def.native, edited: true }
+  rememberItems(wb, def, source)
   return next
 }
 

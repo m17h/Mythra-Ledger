@@ -7,7 +7,7 @@
  * (state.ts reads it, commands/slicers.ts changes it), so a slicer, the filter menus, undo and
  * refresh can never disagree.
  */
-import type { FontStyle } from '../model/types'
+import type { CellValue, FontStyle } from '../model/types'
 
 export interface SlicerCache {
   id: string
@@ -26,6 +26,10 @@ export interface SlicerCache {
   customLists?: false
   /** Items no row is left for: hidden, or shown like the others, or marked but left in their place. Default: marked, at the end. */
   noData?: 'hide' | 'plain' | 'inPlace'
+  /** false: items deleted from the source data are left out. */
+  showDeleted?: false
+  /** Values the field has or had (slicers/deleted.ts). */
+  seen?: CellValue[]
   /** The part of the opened file it comes from. */
   native?: { part: string }
 }

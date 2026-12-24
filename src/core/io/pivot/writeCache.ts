@@ -40,7 +40,7 @@ export interface CacheModel {
 }
 
 /** The cache fields in file order: source columns, then groups and calculated fields (old ones first). */
-export function cacheModel(def: PivotDef, source: PivotSource, raw?: CacheInfo): CacheModel {
+export function cacheModel(def: PivotDef, source: PivotSource, raw?: CacheInfo, remembered?: (field: string) => PivotItem[]): CacheModel {
   const fields = new PivotFields(def, source)
   const rawField = (name: string) => raw?.fields.find((f) => sameName(f.name, name))
   const columns: CacheColumn[] = []
@@ -62,6 +62,7 @@ export function cacheModel(def: PivotDef, source: PivotSource, raw?: CacheInfo):
       if (x.calc !== undefined || (group && !data.byLabel.has(x.label.toLowerCase()))) continue
       place.set(keyOf(x), c.items.push(x) - 1)
     }
+    if (!group && base === data) for (const x of remembered?.(name) ?? []) if (!place.has(keyOf(x)) && !data.byLabel.has(x.label.toLowerCase())) place.set(keyOf(x), c.items.push(x) - 1)
     data.items.forEach((x, i) => {
       let p = place.get(keyOf(x))
       if (p === undefined || x.calc !== undefined) place.set(keyOf(x), (p = c.items.push(x) - 1))

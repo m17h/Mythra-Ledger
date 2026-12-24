@@ -65,7 +65,7 @@ After each wave the lead merges, runs typecheck, both test configs and the build
 Reported by the agents of finished waves. Whoever closes one removes the line.
 - Rows do not grow by themselves for a larger font, wrapped text or a cell style (Excel's auto height).
 - `FORECAST.ETS*` picks another season than Excel in about 1 of 17 series; the rest agrees (see the engine README).
-- Slicers: "Show items deleted from the data source" is kept but not offered; they cannot be rotated. Without
+- Slicers cannot be rotated. Without
   a PivotTable they are placeholders. They go when their PivotTable is deleted (Excel leaves them standing, with nothing to
   filter), and one the user connects to nothing is not saved (with a warning).
 - Split panes: the file gets the first cell of the lower right pane, not where each pane is scrolled to.
@@ -77,7 +77,6 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Regional formats: no Indian digit grouping, AM/PM is always English, formats 15 to 17 keep their order, counts in
   messages and labels of number groups in PivotTables are in the US form. macOS: only language and region are read,
   not separators the user changed.
-- Pivots: "merge and center labels" and custom styles are not shown.
 - Quick Analysis has no preview on hover.
 - `.xls` and `.xlsb`: formulas to other workbooks become values when such a file is opened, and when an `.ods` is saved.
 - Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,

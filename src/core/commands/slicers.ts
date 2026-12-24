@@ -16,6 +16,7 @@ import type { PivotDef } from '../pivot/types'
 import { anchorFor, placeAll, sheetAxes } from '../shapes/place'
 import type { ShapeDef } from '../shapes/types'
 import { columnItems, connectedPivots, dayOf, isDateField, slicedColumn, slicerCache, slicerCaches, slicerData, slicerTitle } from '../slicers/state'
+import { remembered } from '../slicers/deleted'
 import type { SlicerCache, SlicerView } from '../slicers/types'
 import { applyAutoFilter } from './filter'
 import type { CmdOpts } from './index'
@@ -103,6 +104,8 @@ function pivotCache(wb: Workbook, pivotId: string, field: string, timeline: bool
   const old = slicerCaches(wb).find((c) => c.kind === kind && c.pivots?.includes(hit.pivot.id) && sameName(c.field ?? '', field))
   if (old) return old
   const cache: SlicerCache = { id: newId('slicer'), name: slicerCacheName(wb, kind, field), kind, pivots: [hit.pivot.id], field }
+  const seen = remembered(cache, hit.pivot, source)
+  if (seen.length) cache.seen = [...seen]
   put(wb, [...slicerCaches(wb), cache])
   return cache
 }
@@ -137,7 +140,7 @@ export function showTimeline(wb: Workbook, sheetId: string, id: string, patch: P
   wb.transact(opts?.label ?? 'Timeline', () => wb.unguarded(() => wb.setSheetProp(sheetId, 'shapes', wb.getSheet(sheetId)!.props.shapes!.map((x) => (x.id === id ? { ...x, slicer } : x)))), o(opts))
 }
 
-export type SlicerSettings = Partial<Pick<SlicerCache, 'name' | 'descending' | 'customLists' | 'noData'>>
+export type SlicerSettings = Partial<Pick<SlicerCache, 'name' | 'descending' | 'customLists' | 'noData' | 'showDeleted'>>
 /** Slicer Settings: what all views of the cache share, together with those of one view. */
 export function setSlicerSettings(wb: Workbook, sheetId: string, id: string, settings: SlicerSettings, view?: Partial<Omit<SlicerView, 'cache'>> & { objectName?: string }, opts?: CmdOpts): void {
   const s = viewOf(wb, sheetId, id), cur = slicerCache(wb, s.slicer.cache)

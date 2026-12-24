@@ -14,6 +14,7 @@ import { computeReport, isModern } from '../../pivot/compute'
 import { sameName, visibleItems, type PivotSource } from '../../pivot/fields'
 import { pivotAreas } from '../../pivot/getPivotData'
 import { knownSource, missingFields, sourceNames } from '../../pivot/kept'
+import { rememberedItems } from '../../slicers/deleted'
 import { readPivotSource, resolvePivotSource } from '../../pivot/source'
 import type { PivotDef } from '../../pivot/types'
 import type { SlicerCache } from '../../slicers/types'
@@ -154,7 +155,7 @@ export class PivotBook {
     const { data: source } = found
     let model: CacheModel
     try {
-      model = cacheModel(g.entries[0].def, source, raw)
+      model = cacheModel(g.entries[0].def, source, raw, rememberedItems(this.wb, g.entries.map((e) => e.def.id)))
     } catch (e) {
       console.warn('A PivotTable was saved as values only:', e)
       return
