@@ -12,6 +12,7 @@ import { isThread } from '@core/comments'
 import { hereNow } from '../comments/state'
 import { insertItems, tableItems } from '../tables/tableMenu'
 import { pivotCellMenu } from '../analysis/pivotGrid'
+import { onCellPicture } from '../objects/objectActions'
 
 const sep: MenuItem = { separator: true }
 
@@ -50,6 +51,7 @@ export function cellMenu(): MenuItem[] {
     sep,
     ...(table ? insertItems(table) : [{ label: 'Insert…', command: 'insert.cells' }, { label: 'Delete…', command: 'delete.cells' }]),
     { label: 'Clear Contents', command: 'edit.clearContents' },
+    ...(onCellPicture() ? [{ label: 'Place Picture over Cells', command: 'picture.placeOverCells' }] : []),
     ...(several() ? [{ label: 'Quick Analysis', command: 'data.quickAnalysis', shortcut: 'Ctrl+Q' }] : []),
     sep,
     {

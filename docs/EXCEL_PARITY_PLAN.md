@@ -83,8 +83,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Nothing free and without an account answers STOCKHISTORY, TRANSLATE, DETECTLANGUAGE or data types (stocks, places):
   they show #BLOCKED!, or the value of the file. Linked data types of files stay what they are (with their fields), but
   are not refreshed and have no card.
-- Pictures in cells come from IMAGE or a file; there is no Insert > Place in Cell yet. How Excel shows the ones
-  saved here could not be seen: under automation it does not show its own either.
+- How Excel shows pictures in cells saved here could not be seen: under automation it does not show its own either.
 - Map charts are kept in files but not shown. Chart gradients show as their first colour.
 - Shapes: bevels, glow, 3-D and WordArt warps are kept but not drawn; no smart guides; form controls cannot be
   grouped here. ActiveX controls are only a frame.

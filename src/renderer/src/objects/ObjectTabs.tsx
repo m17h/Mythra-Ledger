@@ -48,7 +48,7 @@ export function InsertObjectGroups(): React.JSX.Element {
   return (
     <>
       <RGroup label="Illustrations" icon={ImagePlus}>
-        <RButton icon={ImagePlus} label="Pictures" command="insert.picture" large title="Insert a picture from this device" />
+        <RDropdown icon={ImagePlus} label="Pictures" large title="Insert a picture from this device" items={() => [{ label: 'Place in Cell…', command: 'insert.pictureInCell' }, { label: 'Place over Cells…', command: 'insert.picture' }]} />
         <ShapesButton />
         <RStack>
           <RButton icon={TextCursorInput} label="Text Box" command="insert.textBox" showLabel title="Text Box: draw it on the sheet by dragging" />

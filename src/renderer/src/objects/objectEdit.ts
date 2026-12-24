@@ -3,6 +3,7 @@
  * alignment, turning, looks; the keys and the menu for it. Each is one undo step.
  */
 import { newId } from '@core/model/workbook'
+import type { ImageDef } from '@core/model/types'
 import { parseElement } from '@core/charts/edit'
 import type { AlignAction, ObjectChange, ZOrderAction } from '@core/commands/objects'
 import { placeAll, placementOf, sheetAxes, type ObjectRef, type Place } from '@core/shapes/place'
@@ -359,7 +360,7 @@ export function objectMenu(): MenuItem[] {
     ...(one && hasText(one) && !shape!.textLink ? [{ label: 'Edit Text', shortcut: 'F2', action: () => void editText(s.sheetId, shape!.id) } as MenuItem] : []),
     ...(shape?.slicer ? [...slicerItems(), { separator: true } as MenuItem] : []),
     ...arrange,
-    ...(one?.kind === 'image' ? [{ separator: true } as MenuItem, item('Reset Picture Size', 'picture.resetSize')] : []),
+    ...(one?.kind === 'image' ? [{ separator: true } as MenuItem, ...((one.obj as ImageDef).source ? [] : [item('Place in Cell', 'picture.placeInCell')]), item('Reset Picture Size', 'picture.resetSize')] : []),
     { separator: true },
     ...(shape?.kind === 'control' ? [item('Format Control…', 'control.format')] : [{ label: one?.kind === 'image' ? 'Format Picture…' : s.refs.length > 1 ? 'Format Objects…' : shape?.kind === 'other' || shape?.slicer ? 'Size and Properties…' : 'Format Shape…', shortcut: 'Mod+1', action: openObjectFormat }])
   ]
