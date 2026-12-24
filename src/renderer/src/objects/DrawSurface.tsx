@@ -100,6 +100,8 @@ export function DrawSurface({ tool, vp, axes, items, screen, onSites }: {
       d = isLine ? { shape: tool.kind === 'shape' ? tool.shape : d.shape, place: { ...d.place, x: start.at.x, y: start.at.y, w, h, rot: 0, flipH: false, flipV: false } } : { shape: d.shape, place: { ...d.place, x: start.at.x, y: start.at.y, w, h } }
     }
     from.current = null
+    // A scroll bar drawn wider than high lies flat.
+    if (d.shape.control?.type === 'scrollBar' && d.place.w > d.place.h) d = { ...d, shape: { ...d.shape, control: { ...d.shape.control, horizontal: true } } }
     const id = insertShape(d.shape, d.place, tool.label)
     stop()
     if (d.shape.textBox) editText(useDoc.getState().activeSheetId, id)

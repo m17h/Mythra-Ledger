@@ -4,8 +4,8 @@ import { placeAll, sheetAxes } from '../shapes/place'
 import type { ShapeDef } from '../shapes/types'
 import { Workbook } from '../model/workbook'
 import {
-  addChart, addImage, addShape, alignObjects, cannotGroup, copyObjects, deleteObjects, duplicateObjects, findObject, groupObjects, moveInOrder, pasteObjects, reorderObjects,
-  setObjectAnchors, sheetObjects, ungroupObjects, updateObjects
+  addChart, addImage, addShape, alignObjects, cannotGroup, copyObjects, deleteObjects, duplicateObjects, findObject, groupObjects, moveInOrder, operateControl, pasteObjects, reorderObjects,
+  setControl, setObjectAnchors, sheetObjects, ungroupObjects, updateObjects
 } from './objects'
 import { addSheet, createTable, deleteRows, duplicateSheet, insertRows, insertTableRows, renameSheet, setCellInput } from './index'
 
@@ -231,5 +231,61 @@ describe('objects and the cells under them', () => {
     setObjectAnchors(wb, id, new Map([['a', { from: { row: 1, col: 1 }, to: { row: 3, col: 2 } }]]))
     expect(at('a')).toEqual([w, h, w, 2 * h])
     expect(at('b')).toEqual([200, 150, 60, 40])
+  })
+})
+
+describe('form controls', () => {
+  const controls = () => {
+    const x = setup(), add = (oid: string, control: ShapeDef['control'], place = { x: 10, y: 10, w: 80, h: 20 }) => addShape(x.wb, x.id, { id: oid, kind: 'control', control }, place)
+    const cell = (row: number, col: number) => x.wb.sheets[0].getValue(row, col)
+    return { ...x, add, cell }
+  }
+  it('write their linked cell, and one undo takes both back', () => {
+    const { wb, id, add, cell, shape } = controls()
+    add('c', { type: 'checkBox', cell: '$C$1' })
+    operateControl(wb, id, 'c', { part: 'press' })
+    expect(cell(0, 2)).toBe(true)
+    expect(shape('c').control!.checked).toBe(true)
+    operateControl(wb, id, 'c', { part: 'press' })
+    expect(cell(0, 2)).toBe(false)
+    wb.undo(); wb.undo()
+    expect(cell(0, 2)).toBeNull()
+    expect(shape('c').control!.checked).toBeUndefined()
+  })
+  it('follow the cell when that is changed', () => {
+    const { wb, id, add, cell } = controls()
+    add('s', { type: 'spinner', cell: '$C$1', min: 0, max: 10, step: 2, value: 0 })
+    setCellInput(wb, id, 0, 2, '4')
+    operateControl(wb, id, 's', { part: 'set', value: 6 })
+    expect(cell(0, 2)).toBe(6)
+    operateControl(wb, id, 's', { part: 'set', value: 99 })
+    expect(cell(0, 2)).toBe(10)
+  })
+  it('choose one option of a group; the linked cell belongs to the whole group', () => {
+    const { wb, id, add, cell, shape } = controls()
+    add('g', { type: 'groupBox' }, { x: 300, y: 0, w: 200, h: 200 })
+    add('a', { type: 'optionButton' }); add('b', { type: 'optionButton' }, { x: 10, y: 40, w: 80, h: 20 }); add('in', { type: 'optionButton' }, { x: 320, y: 40, w: 80, h: 20 })
+    setControl(wb, id, 'b', { cell: '$C$1' })
+    expect(shape('a').control!.cell).toBe('$C$1')
+    expect(shape('in').control!.cell).toBeUndefined()
+    operateControl(wb, id, 'b', { part: 'press' })
+    expect(cell(0, 2)).toBe(2)
+    operateControl(wb, id, 'a', { part: 'press' })
+    expect(cell(0, 2)).toBe(1)
+    expect(shape('b').control!.checked).not.toBe(true)
+  })
+  it('pick entries of their list, and keep their links when rows are inserted', () => {
+    const { wb, id, add, cell, shape } = controls()
+    ;['Red', 'Green'].forEach((t, i) => setCellInput(wb, id, i + 1, 0, t))
+    add('l', { type: 'comboBox', range: '$A$2:$A$3', cell: '$C$2' })
+    operateControl(wb, id, 'l', { part: 'pick', index: 2 })
+    expect(cell(1, 2)).toBe(2)
+    insertRows(wb, id, 0, 1)
+    expect(shape('l').control).toMatchObject({ range: '$A$3:$A$4', cell: '$C$3' })
+  })
+  it('refuse a link that is no cell', () => {
+    const { wb, id, add } = controls()
+    add('c', { type: 'checkBox' })
+    expect(() => setControl(wb, id, 'c', { cell: 'nonsense!!' })).toThrow(/not a reference/)
   })
 })

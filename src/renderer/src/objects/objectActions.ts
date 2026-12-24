@@ -30,8 +30,9 @@ import {
   orderSelected, pasteObject, selectAllObjects, turnSelected, ungroupSelected
 } from './objectEdit'
 import { wrapTextCommands } from './textCommands'
-import { addPicture, pasteCellsPicture, startTool, toolFor } from './insert'
-import type { ShapeDef } from '@core/shapes/types'
+import { addPicture, controlTool, pasteCellsPicture, startTool, toolFor } from './insert'
+import type { ControlType, ShapeDef } from '@core/shapes/types'
+import { CONTROL_NAMES } from '@core/shapes/controls'
 import { deleteSelectedElement, dressed, editChart, insertPivotChart, openFormat, registerChartActions } from '../charts/chartActions'
 import { keepLooks, plainVariant, retype } from '../charts/chartData'
 import { elementGroups } from '../charts/elementMenu'
@@ -392,6 +393,7 @@ export function registerObjectActions(): void {
   const hasObject = () => !!selectedObjects() && !doc().sheet.props.chartSheet
   /** The one selected object when it can carry a link. */
   const linkable = () => { const s = selectedObject(); return s && s.kind !== 'chart' ? (s.obj as ShapeDef) : null }
+  const control = () => { const s = selectedObject(); return s?.kind === 'shape' && (s.obj as ShapeDef).control ? { sheetId: s.sheetId, id: s.id, obj: s.obj as ShapeDef } : null }
   const canPastePicture = () => { const u = useUi.getState(); return !u.editing && !!u.clip && !u.clip.cut && !doc().sheet?.props.chartSheet }
   const hasSpark = () => selectedSparklineGroups().length > 0
   const sel = () => selectedObject()
@@ -451,6 +453,8 @@ export function registerObjectActions(): void {
     { id: 'object.altText', label: 'Alt Text', enabled: hasObject, run: () => { useCharts.setState({ pane: false }); useObjects.setState({ pane: 'format', section: 'alt' }) } },
     { id: 'picture.resetSize', label: 'Reset Picture Size', enabled: () => sel()?.kind === 'image', run: () => { const s = sel(); if (s) void resetPictureSize(s.sheetId, s.id) } },
     { id: 'insert.shape', label: 'Shapes', run: (arg) => startTool(toolFor(String(arg ?? 'rect'))) },
+    { id: 'insert.control', label: 'Form Control', run: (arg) => { const type = String(arg) as ControlType; if (type in CONTROL_NAMES) startTool(controlTool(type, CONTROL_NAMES[type])) } },
+    { id: 'control.format', label: 'Format Control', enabled: () => !!control(), run: () => { const c = control(); if (!c) return; if (['groupBox', 'label', 'button'].includes(c.obj.control!.type)) openObjectFormat(); else useUi.getState().openDialog({ type: 'control', sheetId: c.sheetId, id: c.id }) } },
     { id: 'insert.textBox', label: 'Text Box', run: () => startTool(toolFor('textBox')) },
     // sparklines
     { id: 'sparkline.type', label: 'Sparkline Type', enabled: hasSpark, run: (arg) => sparkPatch({ type: arg as SparklineType }, 'Change sparkline type') },

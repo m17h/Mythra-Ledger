@@ -61,6 +61,7 @@ const NamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.NamesDialog
 const DefineNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.DefineNameDialog })))
 const CreateNamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.CreateNamesDialog })))
 const PasteNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.PasteNameDialog })))
+const ControlDialog = lazy(() => import('../objects/ControlDialog').then(m => ({ default: m.ControlDialog })))
 const whatIfDialogs = () => import('../whatif/WhatIfDialogs')
 const DataTableDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.DataTableDialog })))
 const ScenarioDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ScenarioDialog })))
@@ -84,6 +85,7 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'hyperlink': return <HyperlinkDialog />
     case 'comment': return <CommentDialog />
     case 'objectLink': return <ObjectLinkDialog />
+    case 'control': return <ControlDialog sheetId={d.sheetId} id={d.id} />
     case 'unhideSheet': return <UnhideSheetDialog />
     case 'message': return <MessageDialog d={d} />
     case 'insertCells': return <InsertCellsDialog mode={d.mode} />

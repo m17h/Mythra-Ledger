@@ -14,9 +14,9 @@ import {
 } from '../shapes/place'
 import { shapeLabel } from '../shapes/make'
 import { mapObjectRefs, qualifyRef } from '../shapes/refs'
-import type { Box, ObjectAnchor, Placement, ShapeDef } from '../shapes/types'
+import type { Box, ControlDef, ObjectAnchor, Placement, ShapeDef } from '../shapes/types'
 import { liveData } from '../shapes/live'
-import { CONTROL_NAMES, linkedCell, useControl, type ControlAct } from '../shapes/controls'
+import { CONTROL_NAMES, controlState, linkedCell, useControl, type ControlAct } from '../shapes/controls'
 import { setCellInput, type CmdOpts } from './index'
 
 export type ObjectKind = 'chart' | 'image' | 'shape'
@@ -618,6 +618,29 @@ export function duplicateObject(wb: Workbook, sheetId: string, id: string, ancho
 // Form controls
 // ---------------------------------------------------------------------------
 
+/** Change what a control does. A new cell for an option button is that of its whole group; a new value goes to the cell. */
+export function setControl(wb: Workbook, sheetId: string, id: string, patch: Partial<ControlDef>, opts?: CmdOpts): void {
+  const sheet = sheetOf(wb, sheetId), s = sheet.props.shapes?.find((x) => x.id === id)
+  if (!s?.control) return
+  const live = liveData(wb, sheet), before = controlState(s, live), group = live.options[id]?.group, { cell, ...own } = patch, linked = 'cell' in patch
+  for (const ref of [cell, patch.range]) if (ref && !parseSheetRange(ref)) throw new Error(`“${ref}” is not a reference to cells`)
+  wb.transact(opts?.label ?? 'Format control', () => {
+    const edits: Edits = new Map([[id, { ...s, control: given({ ...s.control!, ...own, ...(linked ? { cell } : {}) }) }]])
+    if (s.control!.type === 'optionButton') for (const o of sheet.props.shapes ?? []) if (o.id !== id && o.control && live.options[o.id]?.group === group) {
+      const next = given({ ...o.control, ...(linked ? { cell } : {}), ...(patch.checked === true ? { checked: undefined } : {}) })
+      if (JSON.stringify(next) !== JSON.stringify(o.control)) edits.set(o.id, { ...o, control: next })
+    }
+    put(wb, sheetId, edits)
+    const now = liveData(wb, sheetOf(wb, sheetId)), at = linkedCell({ id, control: (edits.get(id) as ShapeDef).control }, now), value = patch.checked !== undefined ? patch.checked : patch.value ?? patch.selected
+    const old = s.control!.type === 'checkBox' || s.control!.type === 'optionButton' ? before.checked : before.value ?? before.selected
+    if (at && value !== undefined && (value !== old || (linked && cell !== linkedCell(s, live)))) writeLinked(wb, sheet, at, value === 'mixed' ? '#N/A' : s.control!.type === 'optionButton' ? (value ? now.options[id]?.index ?? 1 : 0) : value)
+  }, origin(opts))
+}
+function writeLinked(wb: Workbook, sheet: ReturnType<typeof sheetOf>, cell: string, v: unknown): void {
+  const at = parseSheetRange(cell), on = at && (at.sheet ? wb.getSheetByName(at.sheet) : sheet)
+  if (at && on) setCellInput(wb, on.id, at.range.start.row, at.range.start.col, typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v))
+}
+
 /** Use a form control: write its linked cell, as Excel does, and keep what it shows. */
 export function operateControl(wb: Workbook, sheetId: string, id: string, act: ControlAct, opts?: CmdOpts): void {
   const sheet = sheetOf(wb, sheetId), s = sheet.props.shapes?.find((x) => x.id === id)
@@ -630,7 +653,7 @@ export function operateControl(wb: Workbook, sheetId: string, id: string, act: C
     const mine = live.options[id]?.group
     if (s.control!.type === 'optionButton') for (const o of sheet.props.shapes ?? []) if (o.id !== id && o.control?.checked && live.options[o.id]?.group === mine) edits.set(o.id, { ...o, control: { ...o.control, checked: false } })
     if (JSON.stringify(s.control) !== JSON.stringify((edits.get(id) as ShapeDef).control) || edits.size > 1) put(wb, sheetId, edits)
-    const cell = linkedCell(s, live), at = used.cell !== undefined && cell ? parseSheetRange(cell) : null, on = at && (at.sheet ? wb.getSheetByName(at.sheet) : sheet)
-    if (at && on) setCellInput(wb, on.id, at.range.start.row, at.range.start.col, typeof used.cell === 'boolean' ? (used.cell ? 'TRUE' : 'FALSE') : String(used.cell))
+    const cell = linkedCell(s, live)
+    if (used.cell !== undefined && cell) writeLinked(wb, sheet, cell, used.cell)
   }, origin(opts))
 }

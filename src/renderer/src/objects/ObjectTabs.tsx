@@ -5,8 +5,9 @@
 import { useEffect } from 'react'
 import {
   ChartArea, ChartColumn, ChartColumnBig, ChartColumnStacked, ChartLine, ChartNoAxesGantt, ChartPie,
-  ChartScatter, ChartSpline, FileChartColumn, ImagePlus, Layers, Palette, Sparkles, SquareDashed, TextCursorInput, Trash2, Activity, ChartNoAxesColumn
+  ChartScatter, ChartSpline, FileChartColumn, ImagePlus, Layers, Palette, Sparkles, SquareDashed, SquareCheck, TextCursorInput, ToggleRight, Trash2, Activity, ChartNoAxesColumn
 } from 'lucide-react'
+import { CONTROL_NAMES } from '@core/shapes/controls'
 import { variantById, VARIANTS, type VariantGroup } from '@core/charts/variants'
 import { ChartDesignTab, ChartFormatTab, templateItems } from '../charts/ChartTabs'
 import { useDoc } from '../state/doc'
@@ -37,7 +38,10 @@ const comboMenu = (): MenuItem[] => {
   return [...group('Combo'), sep, ...(templates.length ? [{ label: 'Templates', submenu: templates }] : []), { label: 'Create Custom Combo Chart…', command: 'insert.chart' }]
 }
 
-/** Insert tab: Illustrations, Charts, Sparklines. */
+const CONTROL_KINDS = ['button', 'comboBox', 'checkBox', 'spinner', 'listBox', 'optionButton', 'groupBox', 'label', 'scrollBar'] as const
+const controlMenu = (): MenuItem[] => CONTROL_KINDS.map((k) => ({ label: k === 'comboBox' ? 'Combo Box' : k === 'spinner' ? 'Spin Button' : CONTROL_NAMES[k], command: 'insert.control', arg: k }))
+
+/** Insert tab: Illustrations, Controls, Charts, Sparklines. */
 export function InsertObjectGroups(): React.JSX.Element {
   return (
     <>
@@ -48,6 +52,9 @@ export function InsertObjectGroups(): React.JSX.Element {
           <RButton icon={TextCursorInput} label="Text Box" command="insert.textBox" showLabel title="Text Box: draw it on the sheet by dragging" />
           <WordArtButton />
         </RStack>
+      </RGroup>
+      <RGroup label="Controls" icon={SquareCheck} compact>
+        <RDropdown icon={ToggleRight} label="Form Controls" large items={controlMenu} />
       </RGroup>
       <RGroup label="Charts" icon={ChartColumn}>
         <RButton icon={Sparkles} label="Recommended Charts" command="insert.chart" large title="Recommended Charts (Alt+F1 inserts the first one)" />
