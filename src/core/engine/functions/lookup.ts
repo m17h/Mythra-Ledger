@@ -4,9 +4,8 @@ import type { Node } from '../parser'
 import { tryParse } from '../parser'
 import type { Ctx } from '../evaluator'
 import { colLetters } from '../tokenizer'
-import { quoteSheetName } from '../../model/address'
 import { define } from './registry'
-import { makeRegex } from './text'
+import { compileRegex } from './regex'
 import { pivotAt, pivotLookup } from '../../pivot/getPivotData'
 import {
   ERR,
@@ -24,6 +23,7 @@ import {
   num,
   perCell,
   searchDesc,
+  sheetPrefix,
   str,
   toGrid,
   type Area,
@@ -117,11 +117,11 @@ function xfind(vec: Vec, target: Scalar, matchMode: number, searchMode: number, 
   if (matchMode === 0 || matchMode === 2) return findExact(vec, target, matchMode === 2, ctx, reverse)
   const n = vec.scan
   if (matchMode === 3) {
-    const re = makeRegex(str(target), '')
+    const { re } = compileRegex(str(target), false)
     for (let k = 0; k < n; k++) {
       const i = reverse ? n - 1 - k : k
       const v = vec.get(i)
-      if (v !== null && !isErr(v) && re.test(str(v))) return i
+      if (v !== null && !isErr(v) && str(v).search(re) >= 0) return i
     }
     return -1
   }
@@ -483,9 +483,8 @@ define(C, [
       }
       if (sh !== undefined) {
         const name = str(sh)
-        // An empty name leaves the "!", and a workbook in brackets needs no quotes of its own.
-        const plain = name === '' || (/^\[[\w.]+\][\w.]+$/.test(name) && quoteSheetName(name.slice(name.indexOf(']') + 1))[0] !== "'")
-        ref = `${plain ? name : quoteSheetName(name)}!${ref}`
+        // An empty name leaves the "!".
+        ref = `${name && sheetPrefix(name)}!${ref}`
       }
       return ref
     }

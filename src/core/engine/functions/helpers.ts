@@ -5,6 +5,7 @@
 import type { ErrorValue } from '../../model/types'
 import type { Ctx } from '../evaluator'
 import type { CritKey } from '../rangecache'
+import { quoteSheetName } from '../../model/address'
 import {
   ERR,
   isErr,
@@ -438,6 +439,12 @@ export function perCell(a: Area, f: (row: number, col: number) => Scalar): Scala
 /** N and T: of a range the first cell counts, of an array every element. */
 export function firstOrEach(v: Value, ctx: Ctx, f: (x: Scalar) => Scalar): Scalar | Matrix {
   return v instanceof Matrix && v.data.length > 1 ? v.map(f) : f(ctx.firstScalar(v))
+}
+
+/** "Sheet1" or "[Book1]Sheet1" as it is written before the "!" (the brackets alone need no quotes). */
+export function sheetPrefix(name: string): string {
+  const plain = /^\[[\w.]+\][\w.]+$/.test(name) && quoteSheetName(name.slice(name.indexOf(']') + 1))[0] !== "'"
+  return plain ? name : quoteSheetName(name)
 }
 
 /** Dimensions of a value as Excel sees them (references use their full size). */
