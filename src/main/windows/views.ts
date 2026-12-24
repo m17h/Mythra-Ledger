@@ -7,12 +7,12 @@
  */
 import { BrowserWindow, ipcMain, MessageChannelMain, screen, type IpcMainEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { ARRANGEMENTS, type Arrangement, type DocumentInfo, type PassedCommand, type WindowAnswer, type WindowEntry, type WindowQuestion, type WindowsInfo } from '../../shared/views'
+import { ARRANGEMENTS, type Arrangement, type DocumentInfo, type PassedCommand, type PointedCell, type Pointing, type WindowAnswer, type WindowEntry, type WindowQuestion, type WindowsInfo } from '../../shared/views'
 import { isQuitPending } from '../quitState'
 import { ipcOwner } from '../security'
 import { arrange, type Place } from './arrange'
 
-interface Group { owner: BrowserWindow; /** In the order of their numbers, the owner among them. */ order: BrowserWindow[]; doc: DocumentInfo }
+interface Group { owner: BrowserWindow; /** In the order of their numbers, the owner among them. */ order: BrowserWindow[]; doc: DocumentInfo; /** A formula written in this window takes cells of the others. */ pointing?: { by: BrowserWindow; state: Pointing } }
 const groups = new Map<number, Group>()
 /** Attached windows, and what they start with. */
 const attached = new Map<number, { group: Group; state: unknown }>()
@@ -51,6 +51,15 @@ function tell(g: Group): void {
 const pairInfo = (w: BrowserWindow): WindowsInfo['pair'] => (pair && (pair.a === w || pair.b === w) ? { sync: pair.sync } : null)
 const tellAll = (): void => { for (const g of groups.values()) tell(g) }
 
+function setPointing(g: Group, by: BrowserWindow, state: Pointing | null): void {
+  // Another window's formula goes on: only the one that points can end it.
+  if (!state && g.pointing?.by !== by) return
+  const last = g.pointing?.by
+  g.pointing = state ? { by, state } : undefined
+  for (const w of g.order) if (w !== by) send(w, 'views:pointing', state)
+  if (last && last !== by) send(by, 'views:pointing', null)
+}
+
 /** Every window is registered when it is made. */
 export function trackWindow(win: BrowserWindow, of?: { group: BrowserWindow; state: unknown }): void {
   const group = of && groups.get(documentWindow(of.group).id), id = win.id
@@ -74,6 +83,7 @@ export function trackWindow(win: BrowserWindow, of?: { group: BrowserWindow; sta
     if (!g) return
     if (g.owner === win) { closeOthers(win); groups.delete(id); return }
     g.order = g.order.filter((w) => w !== win)
+    setPointing(g, win, null)
     send(g.owner, 'views:closed', id)
     tell(g)
   })
@@ -187,6 +197,7 @@ export function registerViewsIpc(createAttached: (from: BrowserWindow, state: un
     a.group.owner.webContents.postMessage('views:serve', win.id, [port1])
     win.webContents.postMessage('views:connect', a.state, [port2])
     a.state = null
+    if (a.group.pointing) send(win, 'views:pointing', a.group.pointing.state)
     tell(a.group)
   })
   on('views:shown', (win) => { if (attached.has(win.id) && !win.isVisible()) { win.show(); win.focus() } })
@@ -206,6 +217,17 @@ export function registerViewsIpc(createAttached: (from: BrowserWindow, state: un
   })
   on('views:front', (win) => toFront(win))
   on('views:clip', (win, _event, clip: unknown) => { for (const w of groupOf(win)?.order ?? []) if (w !== win) send(w, 'views:clip', clip) })
+  on('views:pointing', (win, _event, state: Pointing | null) => {
+    const g = groupOf(win)
+    if (g && (state === null || (typeof state === 'object' && (state.at === null || typeof state.at === 'object')))) setPointing(g, win, state)
+  })
+  on('views:point', (win, _event, cell: PointedCell) => {
+    const to = groupOf(win)?.pointing?.by
+    if (!alive(to) || to === win || typeof cell?.sheetId !== 'string' || !(cell.row >= 0 && cell.col >= 0) || !Number.isInteger(cell.row) || !Number.isInteger(cell.col)) return
+    send(to, 'views:point', { sheetId: cell.sheetId, row: cell.row, col: cell.col, extend: cell.extend === true, done: cell.done === true } satisfies PointedCell)
+    // Typing goes on where the formula is.
+    if (cell.done) toFront(to)
+  })
   ipcMain.handle('views:list', (event): WindowEntry[] => {
     const win = ipcOwner(event), g = groupOf(win)
     return [...groups.values()].flatMap((x) => x.order).filter(alive).map((w) => ({ id: w.id, title: shownName(w), current: w === win, sameWorkbook: groupOf(w) === g }))

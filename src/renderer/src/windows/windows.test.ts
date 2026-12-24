@@ -24,6 +24,9 @@ import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { keepView, registerCustomViews, removeView, showView } from './customViews'
 import { toLines, toPx } from '../grid/layout'
+import { installPointing } from './pointing'
+import { useViews } from './state'
+import { beginEdit, cancelEdit, commitEdit } from '../editing/session'
 import { applyView, captureView, isWindowView } from './viewState'
 import { endViews, serve } from './windows'
 
@@ -291,6 +294,54 @@ describe('custom views', () => {
     expect(isEnabled('view.customViews')).toBe(true)
     cmd.createTable(owner(), one, parseRange('A1:B2')!)
     expect(isEnabled('view.customViews')).toBe(false)
+  })
+})
+
+describe('pointing at cells in another window while a formula is written', () => {
+  it('puts them into the formula, on this sheet and on others, and ends with the edit', async () => {
+    cmd.addSheet(owner(), 'My data')
+    const [one, other] = owner().sheets.map((s) => s.id)
+    useDoc.getState().setActiveSheet(one)
+    useDoc.setState({ selection: { active: at('F1'), ranges: [parseRange('F1')!] } })
+    const said: unknown[] = []
+    let press!: (c: never) => void
+    const stop = installPointing({ onPointing: () => () => {}, onPoint: (cb: typeof press) => { press = cb; return () => {} }, pointing: (p: unknown) => said.push(p) } as never)
+    const go = (sheetId: string, cell: string, extend = false, done = false) => { const a = at(cell); press({ sheetId, ...a, extend, done } as never) }
+    try {
+      go(one, 'A1')
+      expect(useUi.getState().editing).toBeNull()
+      beginEdit({ text: '=' })
+      expect(said).toEqual([])
+      useViews.setState({ count: 2 })
+      expect(said).toEqual([{ at: null }])
+      go(one, 'A1'); go(one, 'B2', true); go(one, 'B2', true, true)
+      expect(useUi.getState().editing!.text).toBe('=A1:B2')
+      expect(said.at(-1)).toEqual({ at: { sheetId: one, start: at('A1'), end: at('B2') } })
+      // Pressed again, the reference is replaced; after an operator another one follows.
+      go(one, 'B1')
+      const e = useUi.getState().editing!
+      useUi.getState().patchEditing({ text: e.text + '*', selStart: 4, selEnd: 4 })
+      expect(said.at(-1)).toEqual({ at: null })
+      go(other, 'A1')
+      expect(useUi.getState().editing!.text).toBe("=B1*'My data'!A1")
+      go('gone', 'C1')
+      // Where no reference can go nothing is taken.
+      useUi.getState().patchEditing({ selStart: 2, selEnd: 2 })
+      expect(said.at(-1)).toBeNull()
+      go(one, 'C1')
+      expect(useUi.getState().editing!.text).toBe("=B1*'My data'!A1")
+      const n = said.length
+      useUi.getState().patchEditing({ text: '=B1*', selStart: 4, selEnd: 4 })
+      expect(said).toHaveLength(n + 1)
+      cancelEdit()
+      expect(said.at(-1)).toBeNull()
+      go(one, 'C1')
+      beginEdit({ text: '=1+' })
+      go(one, 'B1')
+      expect(await commitEdit(null)).toBe(true)
+      expect(said.at(-1)).toBeNull()
+      await until(() => text(owner(), 'F1') === '3')
+    } finally { stop(); useViews.setState({ count: 1 }) }
   })
 })
 

@@ -1,5 +1,5 @@
 import { ipcRenderer } from 'electron'
-import type { Arrangement, PassedCommand, WindowAnswer, WindowEntry, WindowQuestion, WindowsInfo } from '../shared/views'
+import type { Arrangement, PassedCommand, PointedCell, Pointing, WindowAnswer, WindowEntry, WindowQuestion, WindowsInfo } from '../shared/views'
 
 const listen = <T>(channel: string, cb: (value: T) => void): (() => void) => {
   const handler = (_event: Electron.IpcRendererEvent, value: T) => cb(value)
@@ -35,6 +35,12 @@ export const viewsApi = {
   /** What was copied (null: no longer), for the other windows on the workbook. */
   clip: (clip: unknown): void => ipcRenderer.send('views:clip', clip),
   onClip: (cb: (clip: unknown) => void) => listen('views:clip', cb),
+  /** A formula written here can take cells of the other windows (null: no longer) ... */
+  pointing: (p: Pointing | null): void => ipcRenderer.send('views:pointing', p),
+  onPointing: (cb: (p: Pointing | null) => void) => listen('views:pointing', cb),
+  /** ... and one was pressed there. */
+  point: (cell: PointedCell): void => ipcRenderer.send('views:point', cell),
+  onPoint: (cb: (cell: PointedCell) => void) => listen('views:point', cb),
   list: (): Promise<WindowEntry[]> => ipcRenderer.invoke('views:list'),
   activate: (id: number): void => ipcRenderer.send('views:activate', id),
   next: (back: boolean): void => ipcRenderer.send('views:next', back),

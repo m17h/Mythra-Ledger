@@ -19,6 +19,7 @@ import { useDoc, type Selection } from '../state/doc'
 import { useUi, type BackstagePage, type ClipState } from '../state/ui'
 import { connection, isAttached } from './attached'
 import { useViews } from './state'
+import { installPointing } from './pointing'
 import { followScroll } from './syncScroll'
 import { applyView, captureView, isWindowView } from './viewState'
 
@@ -142,6 +143,7 @@ export function installWindows(): () => void {
     }),
     api.onQuestion((q) => { void answer(q).catch((e): WindowAnswer => { console.error('Could not answer about this window:', e); return { ok: false } }).then((a) => api.answer(q.id, a)) }),
     api.onScroll(followScroll),
+    installPointing(api),
     api.onClip((clip) => takeClip(clip as ClipState | null)),
     useUi.subscribe((s) => {
       if (s.clip === lastClip) return

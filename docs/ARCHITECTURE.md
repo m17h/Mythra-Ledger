@@ -171,6 +171,8 @@ src/renderer/src/    React UI
   from outside are passed on to the owner (`windows/windows.ts`).
 - Closing the owner while others are open closes one of those instead, and the owner takes over its place and
   view. So the save prompt comes once, with the last window.
+- While a formula waits for a reference its window says so (`windows/pointing.ts`), and a press on a cell of another
+  window goes there through main instead of selecting. On letting go the window with the formula comes to the front.
 - What keeps or replaces the whole document first finishes the typing in the other windows (`finishOthers`).
 - A covered or minimised window gets no animation frames. Drawing may wait for one; keeping the replica current
   may not (`frame` in `host/client.ts` has a timer for it).

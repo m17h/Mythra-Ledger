@@ -77,7 +77,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   a PivotTable or table are placeholders when a file has them, and are not saved (with a warning) when they lose it here.
 - Split panes: the file gets the first cell of the lower right pane, not where each pane is scrolled to.
 - Several windows: only the first window's view is saved, and a file with several opens one (the others are kept);
-  no Hide/Unhide; no pointing at cells in another window while writing a formula. Commands for files, data and Claude
+  no Hide/Unhide. Commands for files, data and Claude
   act in the first window, and so do saved actions and version history; opening another file or restoring a whole
   version there closes its other windows.
 - Page Layout view has no rulers; pictures in headers are kept, not shown.

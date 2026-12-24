@@ -24,6 +24,8 @@ import { OutlineGutter } from './OutlineGutter'
 import { gridCtl, notifyViewport, paneCtls, sameViewport, type GridController } from './controller'
 import { activatePane, activePane, forgetVisited, joinPanes, keepScroll, lowestScroll, nextPane, PANE_NAMES, PaneContext, sameShape, savedScroll, scrolled, type PanePlace } from './panes'
 import { SplitBox } from './GridPanes'
+import { pointElsewhere } from '../windows/pointing'
+import { useViews } from '../windows/state'
 import { tellScroll } from '../windows/syncScroll'
 import { onFlash, pruneFlash } from '../state/flash'
 import { onCheckbox } from './checkbox'
@@ -66,6 +68,8 @@ type Drag =
   | { kind: 'fill'; source: RangeAddress; target: RangeAddress }
   | { kind: 'move'; source: RangeAddress; grab: CellAddress; target: RangeAddress; copy: boolean }
   | { kind: 'point'; anchor: CellAddress }
+  /** For a formula written in another window; `at`: the cell it was told last. */
+  | { kind: 'pointElsewhere'; at: CellAddress }
   | { kind: 'page'; hit: PreviewHit; area: RangeAddress; to: number }
 
 type Tip = { x: number; y: number; text: string }
@@ -109,6 +113,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   const layoutVersion = useDoc((s) => s.layoutVersion)
   const editing = useUi((s) => s.editing)
   const clip = useUi((s) => s.clip)
+  const pointing = useViews((s) => s.pointing)
   const showFormulas = useUi((s) => s.showFormulas)
   const showGridlines = useSettings((s) => s.showGridlines)
   const painter = useUi((s) => s.painter)
@@ -250,6 +255,8 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
           if (onSheet && r.token.range) refs.push({ range: r.token.range, color: r.color, dashed: !!e.point && r.token.start === e.point.start })
         }
       }
+      const elsewhere = useViews.getState().pointing?.at
+      if (elsewhere?.sheetId === st.sheet.id) refs.push({ range: elsewhere, color: theme.accent, dashed: true })
       const a = st.selection.active
       const activeRange = st.sheet.mergeAt(a.row, a.col) ?? { start: a, end: a }
       const spill = spillRange(st.sheet, a)
@@ -366,6 +373,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
     }
   }), [place, invalidate])
 
+  useEffect(() => invalidate(false), [pointing, invalidate])
   useEffect(() => invalidate(), [version, layoutVersion, editing, showFormulas, showGridlines, sheet, invalidate])
   useEffect(() => invalidate(false), [selection, invalidate])
   useEffect(() => invalidate(false), [clip, invalidate])
@@ -564,6 +572,11 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
       case 'point':
         pointAt({ row: hit.row, col: hit.col }, true, sheet.id, d.anchor)
         break
+      case 'pointElsewhere':
+        if (hit.row === d.at.row && hit.col === d.at.col) break
+        d.at = { row: hit.row, col: hit.col }
+        pointElsewhere(sheet.id, d.at, true)
+        break
       case 'page': {
         const preview = pagePreviewOf(sheet, doc().version), h = d.hit
         if (h.kind === 'break') {
@@ -653,6 +666,12 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
       const ok = await commitEdit(null)
       if (!ok || serial !== pointerSerial.current) return
       if (placeRef.current) activatePane(sheet.id, placeRef.current.id)
+    } else if (hit.zone === 'cell' && useViews.getState().pointing) {
+      e.preventDefault()
+      const at = { row: hit.row, col: hit.col }
+      drag.current = { kind: 'pointElsewhere', at }
+      pointElsewhere(sheet.id, at, e.shiftKey)
+      return
     }
 
     // A margin or the space between pages.
@@ -863,6 +882,9 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
         })()
         break
       }
+      case 'pointElsewhere':
+        pointElsewhere(sheet.id, d.at, true, true)
+        break
       case 'page': {
         const h = d.hit, was = pagePreviewOf(sheet, st.version).layout.areas[h.area]
         if (h.kind === 'break') { if (d.to !== h.from) printCmd.movePageBreak(wb, sheet.id, { axis: h.axis, area: h.area, from: h.from, to: d.to }) }
@@ -952,6 +974,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   const cancelDrag = () => {
     pointerSerial.current++
     stopAutoScroll()
+    if (drag.current?.kind === 'pointElsewhere') pointElsewhere(sheet.id, drag.current.at, true, true)
     drag.current = null
     lastPointer.current = null
     previewRef.current = { fill: null, move: null, guide: null }

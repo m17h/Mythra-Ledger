@@ -185,6 +185,33 @@ describe('placing windows', () => {
     expect(a.info().pair).toBeNull()
   })
 
+  it('a formula written in one window takes cells pressed in the others of its workbook', async () => {
+    const a = book('A.xlsx'), b = await more(a), c = book('C.xlsx'), of = (w: Win, ch: string) => w.sent.filter(([x]) => x === ch).map(([, v]) => v)
+    const at = { at: { sheetId: 's', start: { row: 0, col: 0 }, end: { row: 1, col: 0 } } }, cell = { sheetId: 's', row: 2, col: 3, extend: false, done: false }
+    b.say('views:point', cell)
+    expect(of(a, 'views:point')).toEqual([])
+    a.say('views:pointing', { at: null })
+    a.say('views:pointing', at)
+    expect([of(b, 'views:pointing'), of(a, 'views:pointing'), of(c, 'views:pointing')]).toEqual([[{ at: null }, at], [], []])
+    // One opened meanwhile knows it too.
+    const d = await more(a)
+    expect(of(d, 'views:pointing')).toEqual([at])
+    b.say('views:point', cell); c.say('views:point', cell); a.say('views:point', cell)
+    for (const bad of [null, { ...cell, sheetId: 1 }, { ...cell, row: -1 }, { ...cell, col: 1.5 }, { ...cell, row: 'x' }]) b.say('views:point', bad)
+    expect(of(a, 'views:point')).toEqual([cell])
+    const front = vi.fn()
+    a.on('focus', front)
+    b.say('views:point', { ...cell, extend: true, done: true })
+    expect([of(a, 'views:point').at(-1), front.mock.calls.length]).toEqual([{ ...cell, extend: true, done: true }, 1])
+    // Another window begins one of its own; the end of the first no longer matters, that of the second does.
+    b.say('views:pointing', { at: null })
+    expect(of(a, 'views:pointing')).toEqual([{ at: null }])
+    a.say('views:pointing', null)
+    expect(of(d, 'views:pointing').at(-1)).toEqual({ at: null })
+    b.destroy()
+    expect([of(a, 'views:pointing').at(-1), of(d, 'views:pointing').at(-1)]).toEqual([null, null])
+  })
+
   it('arranges all windows or those of the workbook', async () => {
     const a = book('A.xlsx'), b = book('B.xlsx'), a2 = await more(a)
     b.bounds = { x: 1, y: 2, width: 1000, height: 700 }

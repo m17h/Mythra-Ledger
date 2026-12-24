@@ -15,6 +15,10 @@ export const ARRANGEMENTS = ['tiled', 'horizontal', 'vertical', 'cascade'] as co
 export type Arrangement = (typeof ARRANGEMENTS)[number]
 /** A command an attached window passes to the first one. `context`: where it was given. */
 export interface PassedCommand { command: string; arg?: unknown; context?: { sheetId: string; selection: unknown } }
+/** A formula written in one window waits for a reference; `at`: the cells pointed at last. */
+export interface Pointing { at: { sheetId: string; start: { row: number; col: number }; end: { row: number; col: number } } | null }
+/** A cell pressed in another window for it. `extend`: with what was pressed before; `done`: the button was let go. */
+export interface PointedCell { sheetId: string; row: number; col: number; extend: boolean; done: boolean }
 /** Questions main asks a window: finish what is being typed; and also say how the document is shown; or show it that way. */
 export type WindowQuestion = { id: string; what: 'commit' | 'state' } | { id: string; what: 'take'; state: unknown }
 export interface WindowAnswer { ok: boolean; state?: unknown }
