@@ -171,8 +171,19 @@ const FREE: ReadonlySet<keyof SheetProps> = new Set(['zoom', 'showGridlines', 's
 /** ... that belong to the workbook's structure. */
 const STRUCTURE: ReadonlySet<keyof SheetProps> = new Set(['name', 'hidden', 'tabColor'])
 const PROP_PERMISSION: Partial<Record<keyof SheetProps, Permission>> = {
-  charts: 'allowEditObjects', images: 'allowEditObjects', pivots: 'allowPivotTables', scenarios: 'allowEditScenarios',
+  charts: 'allowEditObjects', images: 'allowEditObjects', shapes: 'allowEditObjects', pivots: 'allowPivotTables', scenarios: 'allowEditScenarios',
   conditionalFormats: 'allowFormatCells', defaultRowHeight: 'allowFormatRows', defaultColWidth: 'allowFormatColumns', sortState: 'allowSort'
+}
+
+/** Only objects switched to "not locked" differ between two lists of drawing objects: anybody may change or delete those. */
+function onlyUnlocked(before: unknown, after: unknown): boolean {
+  type Item = { id: string; locked?: boolean }
+  const was = new Map(((before ?? []) as Item[]).map((o) => [o.id, o])), now = new Map(((after ?? []) as Item[]).map((o) => [o.id, o]))
+  for (const id of new Set([...was.keys(), ...now.keys()])) {
+    const a = was.get(id), b = now.get(id)
+    if (a !== b && JSON.stringify(a) !== JSON.stringify(b) && (a?.locked !== false || (b && b.locked !== false))) return false
+  }
+  return true
 }
 
 /** Refuse (throw) a change that protection does not allow. Only called for changes by the user or Claude. */
@@ -214,6 +225,7 @@ export function checkMutation(wb: Workbook, m: Mutation): void {
       if (FREE.has(m.key) || JSON.stringify(m.before) === JSON.stringify(m.after)) return
       const what = PROP_PERMISSION[m.key]
       if (!what) throw new Error(PROTECTED_CELL)
+      if (what === 'allowEditObjects' && onlyUnlocked(m.before, m.after)) return
       return need(what)
     }
     default: throw new Error(PROTECTED_CELL)

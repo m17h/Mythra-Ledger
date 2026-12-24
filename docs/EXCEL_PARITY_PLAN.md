@@ -68,13 +68,16 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   sheets change when Excel recalculates them. Compare with `scripts/excel/make-whatif.ps1`.
 - 3 Stars, 3 Triangles and 5 Boxes: sorting by icon is stored as a sort by value.
 - Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.
-- Charts and pictures do not move when rows or columns are inserted inside a table only.
 - Modifying the Normal style changes the font only. Outline symbols on/off is not stored.
-- Paste as picture / linked picture. Pictures inside groups are kept but not shown.
 - Duplicated sheets do not copy slicers. Pivots: "merge and center labels" and custom styles are not shown.
 - Quick Analysis has no preview on hover. Consolidate cannot browse to other workbooks (wave 5A).
 - Formulas to other workbooks keep their last value (wave 5A).
 - Map charts are kept in files but not shown. Chart gradients show as their first colour.
+- Shapes: bevels, glow, 3-D and WordArt warps are kept but not drawn; no smart guides; form controls cannot be
+  grouped here. Objects do not go with cut cells or sorted rows. ActiveX controls are only a frame.
+- Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no
+  print option for comments (the attribute of the file is kept).
+
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
 the identity the repo already uses, e.g.
@@ -88,6 +91,7 @@ instance and close only that one:
   a workbook with a table, PivotTable, slicer, rich text, shapes, comments, trendline, waterfall chart...
 - `... -File scripts/excel/check.ps1 a.xlsx b.xlsx` opens files and reports errors, repairs and counts.
 - `make-charts.ps1 out.xlsx` and `check-charts.ps1 file.xlsx [-Png folder]` do the same for charts, one line per chart.
+- `make-shapes.ps1 out.xlsx` and `check-shapes.ps1 file.xlsx [-Sheet name]` do it for shapes, form controls, checkboxes, comments and notes.
 Any change to file output must be checked this way: open a real Excel file, save it with our writer,
 and have Excel accept the result. Run one Excel script at a time, with a time limit (Start-Process +
 WaitForExit); if it hangs, stop only the EXCEL process the script started. Extend the fixture script

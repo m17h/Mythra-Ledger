@@ -20,6 +20,7 @@ import { formatCellValue } from '@core/format'
 import { runsToHtml, styleToCss, toHTML, toTSV, type HtmlCell } from '../clipboard/format'
 import { runsOf } from '@core/model/richText'
 import { resolveChartData } from '@core/charts/data'
+import { liveData } from '@core/shapes/live'
 import { chartFromRange, recommendType, type SeriesLayout } from '@core/charts/fromRange'
 import { measureColumnWidthsWith, offscreenMeasure } from '../grid/measure'
 import type { ChartDef, ChartType } from '@core/model/types'
@@ -489,6 +490,7 @@ export const DOC_QUERIES: Record<string, (ctx: OpContext, arg: unknown) => unkno
     const a = arg as { sheetId?: string; chart: ChartDef }
     return resolveChartData(wb, a.sheetId ?? sheetId, a.chart)
   },
+  objectData: ({ wb, sheet }, arg) => liveData(wb, wb.getSheet((arg as { sheetId: string }).sheetId) ?? sheet),
   chartFromRange: ({ wb, sheet }, arg) => {
     const a = arg as { sheetId?: string; range: RangeAddress; type?: ChartType; opts?: Partial<SeriesLayout> }
     const src = (a.sheetId && wb.getSheet(a.sheetId)) || sheet

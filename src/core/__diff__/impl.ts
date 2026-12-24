@@ -79,11 +79,34 @@ function repointCharts(wb: Parameters<typeof liveCmd.duplicateSheet>[0], from: s
   if (JSON.stringify(next) !== JSON.stringify(copy.props.charts)) wb.setSheetProp(copy.id, 'charts', next)
 }
 
+/**
+ * v1 bug, corrected in the live core: a chart corner on deleted lines went to the line before them
+ * and kept its offset, and a chart all of whose cells were deleted stayed. In Excel the corner comes to stand
+ * where the lines were, and such a chart goes with its cells. Written apart from
+ * the live code; both cores must agree exactly.
+ */
+const refDelete = (axis: 'row' | 'col'): typeof liveCmd.deleteRows => (wb, sheetId, at, count = 1, opts) => {
+  const off = axis === 'row' ? 'dy' : 'dx', next = at + count, before = wb.getSheet(sheetId)!.props.charts
+  const wrong = before.some((c) => [c.anchor.from, c.anchor.to].some((q) => q[axis] >= at && q[axis] < next) || (c.anchor.from[axis] >= at && c.anchor.to[axis] === next))
+  const run = () => (refCmd as unknown as typeof liveCmd)[axis === 'row' ? 'deleteRows' : 'deleteCols'](wb, sheetId, at, count, opts)
+  if (!wrong) return run()
+  return wb.transact(axis === 'row' ? 'Delete rows' : 'Delete columns', () => {
+    run()
+    const anchors = new Map(before.map((c) => {
+      const { from, to } = c.anchor
+      if (from[axis] >= at && (to[axis] < next || (to[axis] === next && !to[off]))) return [c.id, null]
+      const put = (q: typeof from) => (q[axis] < at ? q : q[axis] >= next ? { ...q, [axis]: q[axis] - count } : { ...q, [axis]: at, ...(q[off] === undefined ? {} : { [off]: 0 }) })
+      return [c.id, { from: put(from), to: put(to) }]
+    }))
+    wb.setSheetProp(sheetId, 'charts', wb.getSheet(sheetId)!.props.charts.flatMap((c) => { const a = anchors.get(c.id); return a ? [{ ...c, anchor: a }] : [] }))
+  }, opts?.origin ?? 'user')
+}
+
 export const REF: Impl = {
   name: 'ref',
   Workbook: refModel.Workbook,
   createEngine: refEngine.createEngine,
-  cmd: { ...refCmd, duplicateSheet: refDuplicateSheet },
+  cmd: { ...refCmd, duplicateSheet: refDuplicateSheet, deleteRows: refDelete('row'), deleteCols: refDelete('col') },
   fill: refFill,
   spark: refSpark,
   obj: refObj

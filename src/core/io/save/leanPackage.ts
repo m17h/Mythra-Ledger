@@ -30,7 +30,8 @@ import { BUILTIN_FORMATS } from '../../format'
 import { escapeXml } from '../ooxml'
 import { encodeXString, splitString } from '../strings'
 import { applyFinal, sheetProtectionXml, withBookProtection } from '../protectionXml'
-import { META_MARKER, cloneJson, fingerprint, listSourceToFile, nativeExtrasOf, pixelsToChars, ruleFormulaToFile, ruleToExcel, sidecarProps, signatures, type HostSheet, type SidecarMetadata, type XlsxPart } from '../xlsx'
+import { digitPixels, pixelsToChars } from '../colWidths'
+import { META_MARKER, cloneJson, fingerprint, listSourceToFile, nativeExtrasOf, ruleFormulaToFile, ruleToExcel, sidecarProps, signatures, type HostSheet, type SidecarMetadata, type XlsxPart } from '../xlsx'
 import { outlineRowSignature, type NativeRow } from '../sheetWriter'
 import { newChartSheet, writeSheetCharts } from '../chartsXml'
 import { REL_CHARTSHEET } from '../chartSheetXml'
@@ -38,10 +39,16 @@ import { writeSparklinesXml } from '../sparklinesXml'
 import { excelPageSetup, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
 import { themeToXml } from '../themeXml'
 import { colorAttrs } from '../colorXml'
-import { HEAD, MAIN, richTexts, StyleSheetWriter } from './styleXml'
+import { HEAD, MAIN, richTexts, runsXml, StyleSheetWriter } from './styleXml'
 import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
 import type { PreservedLoss } from '../preserve/types'
 import type { OutPart } from '../preserve/parts'
+import { plainDrawing } from '../shapes/plain'
+import { isThread } from '../../comments'
+import { sheetAxes, type Axes } from '../../shapes/place'
+import { textPrint } from '../../model/richText'
+import { noteAnchor, NOTE_RPR, Persons, REL_PERSON, REL_THREADED, sidecarNotes, threadNote, threadsXml, TYPE_PERSON, TYPE_THREADED } from '../commentsXml'
+import { BAG_PART, BAG_REL, BAG_TYPE, BAG_XML } from '../featureBag'
 import type { FileFormat, SheetKeeper } from '../preserve/save'
 import { findTable } from '../../model/tables'
 import { sliceKids } from '../preserve/xml'
@@ -83,7 +90,7 @@ function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number)
   return rows
 }
 
-function sheetHead(sheet: Sheet, index: number, xf: (id: number) => number = (id) => id): string {
+function sheetHead(sheet: Sheet, index: number, digit: number, xf: (id: number) => number = (id) => id): string {
   const p = sheet.props
   let views = `<sheetView workbookViewId="0"${index === 0 ? ' tabSelected="1"' : ''} zoomScale="${Math.round(p.zoom * 100)}"${p.showGridlines === false ? ' showGridLines="0"' : ''}${p.showHeaders === false ? ' showRowColHeaders="0"' : ''}${p.rightToLeft ? ' rightToLeft="1"' : ''}`
   if (p.freeze && (p.freeze.rows || p.freeze.cols)) {
@@ -98,11 +105,11 @@ function sheetHead(sheet: Sheet, index: number, xf: (id: number) => number = (id
     const w = sheet.colWidths.get(c)
     const style = sheet.colStyles.get(c)
     const lvl = outline.levels.get(c)
-    return `<col min="${c + 1}" max="${c + 1}"${w !== undefined ? ` width="${pixelsToChars(w)}" customWidth="1"` : ' width="9"'}${style ? ` style="${xf(style)}"` : ''}${sheet.hiddenCols.has(c) ? ' hidden="1"' : ''}${lvl ? ` outlineLevel="${lvl}"` : ''}${outline.marked.has(c) ? ' collapsed="1"' : ''}/>`
+    return `<col min="${c + 1}" max="${c + 1}"${w !== undefined ? ` width="${pixelsToChars(w, digit)}" customWidth="1"` : ` width="${pixelsToChars(p.defaultColWidth, digit)}"`}${style ? ` style="${xf(style)}"` : ''}${sheet.hiddenCols.has(c) ? ' hidden="1"' : ''}${lvl ? ` outlineLevel="${lvl}"` : ''}${outline.marked.has(c) ? ' collapsed="1"' : ''}/>`
   }).join('')
   const fit = p.print && (p.print.fitToWidth !== undefined || p.print.fitToHeight !== undefined)
   const pr = (p.tabColor ? `<tabColor ${colorAttrs(p.tabColor)}/>` : '') + outlinePrXml(p) + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')
-  return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr || p.advancedFilter ? `<sheetPr${p.advancedFilter ? ' filterMode="1"' : ''}>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
+  return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr || p.advancedFilter ? `<sheetPr${p.advancedFilter ? ' filterMode="1"' : ''}>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth, digit)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
 }
 
 /** <cfRule> for one model rule (formulas and transforms from the classic ruleToExcel). */
@@ -133,9 +140,9 @@ export function cfBlockXml(cf: ConditionalFormat, dxf: (s: CellStyle) => number)
 }
 
 /** The elements the model holds only in part (see preserve/claims.ts), as this writer makes them. */
-export function mergedElements(sheet: Sheet): Record<string, string> {
+export function mergedElements(sheet: Sheet, defaultFont: Workbook['props']['defaultFont']): Record<string, string> {
   const p = sheet.props
-  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + printXml(sheet) + '</worksheet>', p.print)
+  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1, digitPixels(defaultFont)) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + printXml(sheet) + '</worksheet>', p.print)
   return Object.fromEntries(sliceKids(xml).kids.filter((k) => MERGED_SHEET_ELEMENTS.has(k.tag)).map((k) => [k.tag, k.xml]))
 }
 
@@ -190,27 +197,35 @@ function printTitlesName(sheet: Sheet, index: number): string {
   return `<definedName name="_xlnm.Print_Titles" localSheetId="${index}">${escapeXml(parts.join(','))}</definedName>`
 }
 
-function commentsXml(sheet: Sheet, keep?: SheetKeeper): string {
+function commentsXml(wb: Workbook, sheet: Sheet, keep?: SheetKeeper): string {
   const authors: string[] = []
   const authorId = (a: string) => { let i = authors.indexOf(a); if (i < 0) { i = authors.length; authors.push(a) } return i }
+  let threads = false
   const list = [...sheet.comments].sort((a, b) => a[0] - b[0]).map(([key, note]) => {
-    const kept = keep?.commentXml(key, authorId)
-    if (kept) return kept
+    const ref = formatAddress(keyToAddress(key))
+    if (isThread(note)) {
+      threads = true
+      return `<comment ref="${ref}" authorId="${authorId(`tc=${note.id}`)}" shapeId="0" xr:uid="${escapeXml(note.id)}"><text><t xml:space="preserve">${escapeXml(encodeXString(threadNote(note)))}</t></text></comment>`
+    }
     const t = note.text
     const preserve = /^\s|\s$|\n/.test(t) ? ' xml:space="preserve"' : ''
-    return `<comment ref="${formatAddress(keyToAddress(key))}" authorId="${authorId(note.author ?? 'Mythra Ledger')}"><text><r><t${preserve}>${escapeXml(encodeXString(t))}</t></r></text></comment>`
+    const text = keep?.noteText(key) ?? (note.rich?.of === textPrint(t) ? `<text>${runsXml(wb, t, note.rich.runs)}</text>` : `<text><r>${NOTE_RPR}<t${preserve}>${escapeXml(encodeXString(t))}</t></r></text>`)
+    return `<comment ref="${ref}" authorId="${authorId(note.author ?? 'Mythra Ledger')}">${text}</comment>`
   })
-  return `${HEAD}<comments xmlns="${MAIN}"${keep?.commentRoot ?? ''}><authors>${authors.map(a => `<author>${escapeXml(encodeXString(a))}</author>`).join('')}</authors><commentList>${list.join('')}</commentList></comments>`
+  const root = threads ? ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="xr" xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision"' : ''
+  return `${HEAD}<comments xmlns="${MAIN}"${root}><authors>${authors.map(a => `<author>${escapeXml(encodeXString(a))}</author>`).join('')}</authors><commentList>${list.join('')}</commentList></comments>`
 }
 
 const VML_ROOT = '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">'
 
 function vmlXml(sheet: Sheet, idmap: number, keep?: SheetKeeper, other?: { root: string; shapes: string; idmaps: number[] }): string {
-  const shapes = [...sheet.comments.keys()].sort((a, b) => a - b).map((key, i) => {
+  let axes: Axes | undefined
+  const axesNow = () => (axes ??= sheetAxes(sheet))
+  const shapes = [...sheet.comments].sort((a, b) => a[0] - b[0]).map(([key, note], i) => {
     const { row, col } = keyToAddress(key)
-    const kept = keep?.noteShape(key, `_x0000_s${idmap * 1024 + 1 + i}`)
+    const kept = isThread(note) ? undefined : keep?.noteShape(key, `_x0000_s${idmap * 1024 + 1 + i}`, axesNow)
     if (kept) return kept
-    return `<v:shape id="_x0000_s${idmap * 1024 + 1 + i}" type="#_x0000_t202" style="position:absolute; margin-left:105.3pt;margin-top:10.5pt;width:97.8pt;height:59.1pt;z-index:${i + 1};visibility:hidden" fillcolor="infoBackground [80]" strokecolor="none [81]" o:insetmode="auto"><v:fill color2="infoBackground [80]"/><v:shadow color="none [81]" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto" inset="1.3mm,1.3mm,2.5mm,2.5mm"><div style="text-align:left"/></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${col + 1}, 6, ${Math.max(0, row - 1)}, 14, ${col + 3}, 2, ${row + 3}, 16</x:Anchor><x:Locked>True</x:Locked><x:AutoFill>False</x:AutoFill><x:LockText>True</x:LockText><x:Row>${row}</x:Row><x:Column>${col}</x:Column></x:ClientData></v:shape>`
+    return `<v:shape id="_x0000_s${idmap * 1024 + 1 + i}" type="#_x0000_t202" style="position:absolute; margin-left:105.3pt;margin-top:10.5pt;width:108pt;height:59.25pt;z-index:${i + 1};visibility:${note.visible ? 'visible' : 'hidden'}" fillcolor="${note.fill ?? 'infoBackground [80]'}" strokecolor="none [81]" o:insetmode="auto"><v:fill color2="infoBackground [80]"/><v:shadow color="none [81]" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto" inset="1.3mm,1.3mm,2.5mm,2.5mm"><div style="text-align:left"/></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${noteAnchor(note, row, col, axesNow)}</x:Anchor><x:Locked>True</x:Locked><x:AutoFill>False</x:AutoFill><x:LockText>True</x:LockText><x:Row>${row}</x:Row><x:Column>${col}</x:Column>${note.visible ? '<x:Visible/>' : ''}</x:ClientData></v:shape>`
   })
   const noteType = '<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>'
   const ids = [...(other?.idmaps ?? []), ...(shapes.length || !other ? [idmap] : [])].join(',')
@@ -226,7 +241,7 @@ function base64Bytes(b64: string): Uint8Array {
 
 export function pictureAnchor(image: SheetProps['images'][number], n: number, relId: string): string {
   const pt = (a: typeof image.anchor.from, tag: string) => `<xdr:${tag}><xdr:col>${a.col}</xdr:col><xdr:colOff>${Math.round((a.dx ?? 0) * 9525)}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${Math.round((a.dy ?? 0) * 9525)}</xdr:rowOff></xdr:${tag}>`
-  return `<xdr:twoCellAnchor editAs="oneCell">${pt(image.anchor.from, 'from')}${pt(image.anchor.to, 'to')}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${escapeXml(image.name ?? `Picture ${n}`)}"${image.alt ? ` descr="${escapeXml(image.alt)}"` : ''}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="${relId}" cstate="print"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`
+  return `<xdr:twoCellAnchor${image.anchor.ext ? ' editAs="oneCell"' : ''}>${pt(image.anchor.from, 'from')}${pt(image.anchor.to, 'to')}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${escapeXml(image.name ?? `Picture ${n}`)}"${image.alt ? ` descr="${escapeXml(image.alt)}"` : ''}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="${relId}" cstate="print"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`
 }
 
 const relsXml = (rels: { id: string; type: string; target: string; external?: boolean }[]) =>
@@ -267,15 +282,17 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   // (-1 is format 0) until the merge has re-pointed the file's.
   const ownDxf = (s: CellStyle | string) => -1 - dxf(s)
   const settleDxfs = (xml: string) => xml.replace(/\bdxfId="-(\d+)"/g, (_m, i: string) => `dxfId="${Number(i) - 1}"`)
-  // Loaded only for files that brought something along: plain workbooks never pay for it.
-  const keep = wb.preserved ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
+  // Loaded only for files that brought something along and for drawings with more than charts and
+  // pictures: plain workbooks never pay for it.
+  const keep = wb.preserved || !wb.sheets.every(s => plainDrawing(s.props)) ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
   const pivots = wb.sheets.some(s => s.props.pivots?.length) ? await (await import('../pivot/save')).PivotBook.create(wb, { format: code => styleWriter.numFmt(code), keep, losses: opts.losses }) : null
-  const meta: SidecarMetadata = { props: sidecarProps(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
+  const meta: SidecarMetadata = { widths: 1, props: sidecarProps(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   // Pictures and charts own parts in the SAME drawing namespace. A separate range for charts
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).
   const chartCounter = { chart: 0, drawing: 0 }
   const counters = { media: 0, comments: 0, table: 0 }
+  const persons = new Persons(wb.preserved?.persons)
   const tableIds = new Set<number>()
   const sheetState: { sheet: Sheet; path: string; head: string; tail: string; rows: Map<number, NativeRow>; dynamic: Set<string>; ranges: Record<string, string> }[] = []
   let hasDynamic = false
@@ -283,7 +300,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const titles = wb.sheets.map((s, i) => printTitlesName(s, i)).join('')
   const builtins = printAreaNames(titles, wb.sheets.map(s => ({ name: s.name, print: s.props.print })))
   /** Store a picture's bitmap; returns the relationship target. */
-  const writeMedia = (im: ImageDef): string => {
+  const writeMedia = (im: Pick<ImageDef, 'src'>): string => {
     const ext = IMAGE_SRC.exec(im.src)![1].replace('jpg', 'jpeg')
     const media = `image${++counters.media}.${ext}`
     zip.file(`xl/media/${media}`, base64Bytes(im.src.slice(im.src.indexOf(',') + 1)))
@@ -343,9 +360,9 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     const withNative = (byId: Map<string, { nativeName: string; nativeHash: string }>) => p.charts.map(c => ({ ...cloneJson(c), nativeName: byId.get(c.id)?.nativeName, nativeHash: byId.get(c.id)?.nativeHash }))
     if (kept) {
       // One drawing for everything, in stacking order.
-      if (kept.hasDrawing || pictures.length || p.charts.length) {
+      if (kept.hasDrawing || pictures.length || p.charts.length || p.shapes?.length) {
         const dn = ++chartCounter.drawing
-        const drawn = await kept.drawing(`xl/drawings/drawing${dn}.xml`, { writable: im => IMAGE_SRC.test(im.src), write: writeMedia, anchor: pictureAnchor }, () => ++chartCounter.chart)
+        const drawn = await kept.drawing(`xl/drawings/drawing${dn}.xml`, { writable: src => IMAGE_SRC.test(src), write: writeMedia }, () => ++chartCounter.chart)
         if (drawn) {
           chartsMeta = withNative(drawn)
           rels.push({ id: 'rIdCellarPictures', type: `${REL}/drawing`, target: `../drawings/drawing${dn}.xml` })
@@ -374,9 +391,15 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       if (other?.rels.length) zip.file(`xl/drawings/_rels/vmlDrawing${cn}.vml.rels`, relsXml(other.rels))
       defaults.add('vml')
       if (sheet.comments.size) {
-        zip.file(`xl/comments${cn}.xml`, commentsXml(sheet, kept))
+        zip.file(`xl/comments${cn}.xml`, commentsXml(wb, sheet, kept))
         types.push(`<Override PartName="/xl/comments${cn}.xml" ContentType="${CT}.comments+xml"/>`)
         rels.push({ id: 'rIdCellarComments', type: `${REL}/comments`, target: `../comments${cn}.xml` })
+        const threads = threadsXml(sheet, persons)
+        if (threads) {
+          zip.file(`xl/threadedComments/threadedComment${cn}.xml`, threads)
+          types.push(`<Override PartName="/xl/threadedComments/threadedComment${cn}.xml" ContentType="${TYPE_THREADED}"/>`)
+          rels.push({ id: 'rIdCellarThreads', type: REL_THREADED, target: `../threadedComments/threadedComment${cn}.xml` })
+        }
       }
       rels.push({ id: 'rIdCellarNotes', type: `${REL}/vmlDrawing`, target: `../drawings/vmlDrawing${cn}.vml` })
       tail += '<legacyDrawing r:id="rIdCellarNotes"/>'
@@ -401,7 +424,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     }
     rels.push(...(pivots?.sheetRels(sheet.id) ?? []))
     tail += '</worksheet>'
-    const head = sheetHead(sheet, i, xfOf)
+    const head = sheetHead(sheet, i, digitPixels(wb.props.defaultFont), xfOf)
     const relsPath = `xl/worksheets/_rels/sheet${i + 1}.xml.rels`
     if (rels.length && !kept) zip.file(relsPath, relsXml(rels))
     // Shared builders on the whole sheet (cell data stands in as <sheetData/>).
@@ -423,7 +446,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     const unsupported: Json = { charts: chartsMeta, rowGroups: p.rowGroups, colGroups: p.colGroups, dataValidations: p.dataValidations, tables: p.tables, conditionalFormats: p.conditionalFormats, print: p.print }
     if (p.autoFilter) unsupported.autoFilter = p.autoFilter
     if (p.pivots?.length) unsupported.pivots = p.pivots.map(pv => ({ ...cloneJson(pv), native: pivots?.written.get(pv.id), source: { ...cloneJson(pv.source), sheetId: wb.getSheet(pv.source.sheetId)?.name ?? '', table: pv.source.table && findTable(wb, pv.source.table)?.table.name } }))
-    ;(meta.sheets as Json)[sheet.name] = { props: unsupported, comments: [...sheet.comments], links: [...sheet.hyperlinks], native: original, ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
+    ;(meta.sheets as Json)[sheet.name] = { props: unsupported, comments: sidecarNotes(sheet), links: [...sheet.hyperlinks], native: original, ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
     sheetState.push({ sheet, path, head: xml.slice(0, at), tail: xml.slice(at + '<sheetData/>'.length), rows: nativeRows(sheet, p, xfOf), dynamic, ranges })
   }
 
@@ -438,10 +461,16 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const it = wb.props.iterativeCalc
   const calc = `<calcPr calcId="171027" calcMode="${calcModeToFile(wb.props.calcMode)}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
   const allNames = names + builtins + advancedFilterNames(wb)
+  // Checkboxes in cells: formats refer to this part. A file's own bag gets an entry for them instead.
+  const newBag = !wb.preserved?.styles?.bag && wb.styles.all().some(s => s.checkbox)
+  if (newBag) { zip.file(BAG_PART, BAG_XML); types.push(`<Override PartName="/${BAG_PART}" ContentType="${BAG_TYPE}"/>`) }
+  if (persons.size) { zip.file('xl/persons/person.xml', persons.xml()); types.push(`<Override PartName="/xl/persons/person.xml" ContentType="${TYPE_PERSON}"/>`) }
   let wbRels: { id: string; type: string; target: string; external?: boolean }[] = [
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: 'rId2', type: `${REL}/styles`, target: 'styles.xml' },
     ...(hasDynamic ? [{ id: 'rId3', type: `${REL}/sheetMetadata`, target: 'metadata.xml' }] : []),
+    ...(persons.size ? [{ id: 'rIdCellarPersons', type: REL_PERSON, target: 'persons/person.xml' }] : []),
+    ...(newBag ? [{ id: 'rIdCellarBag', type: BAG_REL, target: BAG_PART.slice(3) }] : []),
     ...tabs.map((t, i) => (chartSheets.has(t.id) ? { id: t.rid, type: REL_CHARTSHEET, target: chartSheets.get(t.id)!.slice(3) } : { id: t.rid, type: `${REL}/worksheet`, target: `worksheets/sheet${i + 1}.xml` })),
     ...(pivots?.bookRels() ?? [])
   ]

@@ -35,6 +35,8 @@ function pointPx(a: AnchorPoint, cols: AxisLike, rows: AxisLike, zoom: number): 
 
 /** Sheet-space rectangle (px at `zoom`, origin = top-left of A1, no headers) of an anchor. */
 export function anchorRect(anchor: Anchor, cols: AxisLike, rows: AxisLike, zoom: number): PxRect {
+  if (anchor.at && anchor.ext) return { x: anchor.at.x * zoom, y: anchor.at.y * zoom, w: anchor.ext.w * zoom, h: anchor.ext.h * zoom }
+  if (anchor.ext) { const p = pointPx(anchor.from, cols, rows, zoom); return { ...p, w: anchor.ext.w * zoom, h: anchor.ext.h * zoom } }
   const a = pointPx(anchor.from, cols, rows, zoom)
   const b = pointPx(anchor.to, cols, rows, zoom)
   return { x: a.x, y: a.y, w: Math.max(0, b.x - a.x), h: Math.max(0, b.y - a.y) }
@@ -54,7 +56,7 @@ function pxToPoint(x: number, y: number, cols: AxisLike, rows: AxisLike, zoom: n
   }
 }
 
-/** Anchor for a sheet-space rectangle (px at `zoom`). */
+/** Anchor for a sheet-space rectangle (px at `zoom`): it moves and sizes with the cells. */
 export function rectToAnchor(r: PxRect, cols: AxisLike, rows: AxisLike, zoom: number): Anchor {
   return { from: pxToPoint(r.x, r.y, cols, rows, zoom), to: pxToPoint(r.x + r.w, r.y + r.h, cols, rows, zoom) }
 }

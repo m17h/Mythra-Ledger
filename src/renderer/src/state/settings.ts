@@ -37,6 +37,8 @@ export interface Settings {
   errorChecking: boolean
   /** What counts as an error (Formulas > Error Checking > Options). */
   errorRules: ErrorRuleSettings
+  /** The name comments and notes are signed with (File > Options); empty: "Author". */
+  userName: string
   /** Offer paste options beside pasted cells. */
   showPasteOptions: boolean
   /** Offer Quick Analysis at the corner of a selection with data. */
@@ -51,7 +53,7 @@ export const DEFAULTS: Settings = {
   showGridlines: true, reduceMotion: false, theme: 'light', qat: DEFAULT_QAT, autoRecover: true, autoRecoverMinutes: 2,
   spellIgnoreUppercase: true, spellIgnoreNumbers: true, spellIgnoreInternet: true, docHost: false,
   tableAutoExpand: true, tableAutoFill: true, tableNamesInFormulas: true,
-  errorChecking: true, errorRules: { ...DEFAULT_ERROR_RULES }, showPasteOptions: true, showQuickAnalysis: true
+  errorChecking: true, errorRules: { ...DEFAULT_ERROR_RULES }, showPasteOptions: true, showQuickAnalysis: true, userName: ''
 }
 
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d)
@@ -87,6 +89,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = glo
       tableNamesInFormulas: bool(raw.tableNamesInFormulas, DEFAULTS.tableNamesInFormulas),
       errorChecking: bool(raw.errorChecking, DEFAULTS.errorChecking),
       errorRules: loadRules(raw.errorRules),
+      userName: typeof raw.userName === 'string' ? raw.userName.slice(0, 100) : storage?.getItem('cellar.author') ?? DEFAULTS.userName,
       showPasteOptions: bool(raw.showPasteOptions, DEFAULTS.showPasteOptions),
       showQuickAnalysis: bool(raw.showQuickAnalysis, DEFAULTS.showQuickAnalysis)
     }

@@ -19,6 +19,8 @@ import { PivotMenu } from './analysis/PivotMenu'
 import { Dialogs } from './dialogs/Dialogs'
 import { useUi } from './state/ui'
 import { registerActions } from './commands/actions'
+import { registerCommentActions } from './comments/actions'
+import { CommentsPane } from './comments/CommentsPane'
 import { registerObjectActions } from './objects/objectActions'
 import { installObjectSelectionTracking } from './objects/state'
 import { registerFeatureActions } from './commands/featureActions'
@@ -30,6 +32,7 @@ import { QuickAnalysisPanel } from './whatif/QuickAnalysis'
 import { installAuditTracking } from './audit/state'
 import { WatchWindow } from './audit/WatchWindow'
 import { ChartFormatPane } from './charts/FormatPane'
+import { ObjectPane } from './objects/ShapePane'
 import { PivotFieldsPane } from './analysis/PivotPane'
 import { RecoveryPane } from './recovery/RecoveryPane'
 import { getCommand, run, setErrorReporter } from './commands/registry'
@@ -47,6 +50,7 @@ const ClaudePanel = lazy(() => import('./claude/ClaudePanel').then(m => ({ defau
 
 registerActions()
 registerObjectActions()
+registerCommentActions()
 installObjectSelectionTracking()
 registerFeatureActions()
 registerAnalysisActions()
@@ -219,6 +223,8 @@ export function App(): React.JSX.Element {
           <WatchWindow />
         </div>
         <ChartFormatPane />
+        <ObjectPane />
+        <CommentsPane />
         <PivotFieldsPane />
         {claudeMounted && <ClaudeDock open={showClaude} />}
       </div>

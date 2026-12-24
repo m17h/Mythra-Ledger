@@ -4,7 +4,8 @@ import { Workbook } from '../model/workbook'
 import { setRangeInputs, formatRange as applyFormat, mergeCells, addSheet, setColWidths, setRowHeights, setHidden, setSheetProps } from '../commands'
 import { parseRange, cellKey, formatAddress } from '../model/address'
 import type { BorderStyle } from '../model/types'
-import { exportXlsx, importXlsx, charsToPixels, pixelsToChars } from './xlsx'
+import { exportXlsx, importXlsx } from './xlsx'
+import { charsToPixels, digitPixels, pixelsToChars, standardPixels } from './colWidths'
 import { openXml, elements } from './ooxml'
 
 const range = (s: string) => parseRange(s)!
@@ -116,8 +117,11 @@ describe('XLSX browser adapter (also runs under Node)', () => {
     expect(read.sheets[0].getCell(0, 0)?.arrayRange).toBeUndefined()
   })
   it('converts character units and pixel dimensions', () => {
-    expect(charsToPixels(8.43)).toBe(64)
-    expect(charsToPixels(pixelsToChars(110))).toBe(110)
+    // As measured in Excel: the padding is already in the number.
+    for (const [w, px] of [[1.7109375, 12], [9.140625, 64], [10.7109375, 75], [50.7109375, 355]]) { expect(charsToPixels(w)).toBe(px); expect(pixelsToChars(px)).toBe(w) }
+    const arial = digitPixels({ name: 'Arial', size: 11 })
+    expect([charsToPixels(9, arial), charsToPixels(10.625, arial), standardPixels(arial), standardPixels()]).toEqual([72, 85, 72, 64])
+    for (const digit of [5, 6, 7, 8, 11]) for (let px = 0; px < 600; px++) expect(charsToPixels(pixelsToChars(px, digit), digit)).toBe(px)
   })
   it('round-trips every border style, row/column default styles, and default font', async () => {
     const wb = new Workbook(), s = wb.sheets[0]

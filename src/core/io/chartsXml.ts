@@ -84,7 +84,7 @@ export function chartFrameXml(def: ChartDef, frameId: number, name: string, relI
 
 /** xdr:twoCellAnchor holding a chart. */
 export const chartAnchorXml = (def: ChartDef, frameId: number, name: string, relId: string): string =>
-  `<xdr:twoCellAnchor editAs="oneCell">${cornersXml(def.anchor)}${chartFrameXml(def, frameId, name, relId)}<xdr:clientData/></xdr:twoCellAnchor>`
+  `<xdr:twoCellAnchor>${cornersXml(def.anchor)}${chartFrameXml(def, frameId, name, relId)}<xdr:clientData/></xdr:twoCellAnchor>`
 
 /** The drawing of a chart sheet: one chart filling the page. */
 export const chartSheetDrawing = (def: ChartDef, name: string, relId: string): string =>
@@ -204,8 +204,7 @@ export interface NativeChart {
   def: Omit<ChartDef, 'id'>
   nativeName: string
   nativeHash: string
-  /** Where it was read: position in the drawing, relationship id there, chart part. */
-  at: number
+  /** Where it was read: relationship id in the drawing, chart part. */
   rel: string
   part: string
   /** The PivotTable it belongs to; linked once the PivotTables are read. */
@@ -238,15 +237,19 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
   } catch {
     return []
   }
-  for (const [at, outer] of root.children.entries()) {
-    // Newer charts stand in an alternate for programs that do not know them.
-    const choice = (n: XNode): XNode => (local(n.name) === 'AlternateContent' ? child(n, 'Choice') ?? n : n)
+  // Newer charts stand in an alternate for programs that do not know them.
+  const choice = (n: XNode): XNode => (local(n.name) === 'AlternateContent' ? child(n, 'Choice') ?? n : n)
+  const framesIn = (n: XNode): XNode[] => n.children.flatMap((c) => {
+    const o = local(c.name) === 'AlternateContent' ? choice(c).children[0] : c
+    return !o ? [] : local(o.name) === 'graphicFrame' ? [o] : local(o.name) === 'grpSp' ? framesIn(o) : []
+  })
+  const frames = root.children.flatMap((outer) => {
     const anchor = local(outer.name) === 'AlternateContent' ? choice(outer).children[0] ?? outer : outer
     const kind = local(anchor.name)
-    if (kind !== 'twoCellAnchor' && kind !== 'oneCellAnchor' && kind !== 'absoluteAnchor') continue
-    const alternate = child(anchor, 'AlternateContent')
-    const frame = child(anchor, 'graphicFrame') ?? (alternate && child(choice(alternate), 'graphicFrame'))
-    const chartEl = frame && findAll(frame, 'chart').find((c) => Object.keys(c.attrs).some((a) => local(a) === 'id'))
+    return kind === 'twoCellAnchor' || kind === 'oneCellAnchor' || kind === 'absoluteAnchor' ? framesIn(anchor).map((frame) => ({ anchor, kind, frame })) : []
+  })
+  for (const { anchor, kind, frame } of frames) {
+    const chartEl = findAll(frame, 'chart').find((c) => Object.keys(c.attrs).some((a) => local(a) === 'id'))
     if (!chartEl) continue
     const rid = Object.entries(chartEl.attrs).find(([a]) => local(a) === 'id')![1]
     const target = targets.get(rid)
@@ -274,7 +277,7 @@ export async function readSheetCharts(zip: JSZip, sheetPath: string): Promise<Na
       to = { row: 0, col: 0, dx: from.dx + px(ext?.attrs.cx), dy: from.dy + px(ext?.attrs.cy) }
     }
     const props = path(frame, 'nvGraphicFramePr', 'cNvPr')?.attrs ?? {}
-    out.push({ def: { ...parsed.def, ...(props.descr ? { alt: props.descr } : {}), ...(props.title ? { altTitle: props.title } : {}), anchor: { from, to } }, nativeName: props.name ?? '', nativeHash: chartFingerprint(xml), at, rel: rid, part, ...(parsed.pivot ? { pivot: parsed.pivot } : {}) })
+    out.push({ def: { ...parsed.def, ...(props.descr ? { alt: props.descr } : {}), ...(props.title ? { altTitle: props.title } : {}), anchor: { from, to } }, nativeName: props.name ?? '', nativeHash: chartFingerprint(xml), rel: rid, part, ...(parsed.pivot ? { pivot: parsed.pivot } : {}) })
   }
   return out
 }
@@ -314,10 +317,12 @@ const CELLAR_ONLY: (keyof ChartDef)[] = ['palette', 'z']
  */
 export function mergeCharts(native: NativeChart[], sidecar: (ChartDef & { nativeName?: string; nativeHash?: string })[], newId: () => string): ChartDef[] {
   const legacy = sidecar.filter((c) => !c.nativeName)
-  const byName = new Map(sidecar.filter((c) => c.nativeName).map((c) => [c.nativeName!, c]))
+  const named = sidecar.filter((c) => c.nativeName)
   const out: ChartDef[] = legacy.map(strip)
   for (const n of native) {
-    const s = byName.get(n.nativeName)
+    // Names are free to choose, so several charts may have the same one.
+    const at = Math.max(named.findIndex((c) => c.nativeName === n.nativeName && c.nativeHash === n.nativeHash), -1), i = at < 0 ? named.findIndex((c) => c.nativeName === n.nativeName) : at
+    const s = i < 0 ? undefined : named.splice(i, 1)[0]
     if (s && s.nativeHash === n.nativeHash) out.push({ ...strip(s), anchor: n.def.anchor })
     else if (s) {
       const merged: ChartDef = { ...(n.def as ChartDef), id: s.id }

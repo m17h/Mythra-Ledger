@@ -229,8 +229,6 @@ button { cursor: default; }
 .scrollbar-horizontal .scrollbar-thumb { top: 3px; bottom: 3px; min-width: 18px; }
 .scrollbar-thumb:hover { background: #a7abb0; }
 .resize-tip, .hover-tip { position: absolute; z-index: 30; padding: 3px 7px; background: #ffffe8; border: 1px solid #c8c8a0; border-radius: 3px; font-size: 11.5px; white-space: pre-wrap; pointer-events: none; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12); max-width: 320px; }
-.hover-tip-comment { background: #fffbd6; }
-.hover-tip-author { font-weight: 600; }
 .dv-arrow { position: absolute; z-index: 15; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border-strong); background: var(--surface-2); font-size: 10px; line-height: 1; border-radius: 2px; }
 .dv-list { position: absolute; z-index: 40; margin: 0; padding: 2px 0; list-style: none; max-height: 220px; overflow: auto; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 12.5px; outline: 0; }
 .dv-list li { padding: 2px 8px; white-space: nowrap; }
@@ -425,7 +423,6 @@ button { cursor: default; }
 [data-theme='dark'] .scrollbar-thumb { background: #555a5f; }
 [data-theme='dark'] .scrollbar-thumb:hover { background: #6d7277; }
 [data-theme='dark'] .resize-tip, [data-theme='dark'] .hover-tip, [data-theme='dark'] .dv-prompt { background: #3a3926; border-color: #66633f; color: var(--text); }
-[data-theme='dark'] .hover-tip-comment { background: #403d22; }
 [data-theme='dark'] .menu-item.disabled, [data-theme='dark'] .fm-item:disabled { color: #6f747a; }
 [data-theme='dark'] .dlg-table td { border-bottom-color: #343434; }
 [data-theme='dark'] .modal-backdrop:not(.modeless) { background: rgba(0, 0, 0, 0.45); }

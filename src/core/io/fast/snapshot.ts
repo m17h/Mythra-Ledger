@@ -15,6 +15,13 @@ function namedTables(wb: Workbook, props: Json): Json {
   return props
 }
 
+/** Groups and connectors name shapes by their (new) id: compare their place in the list. */
+function placedShapes(props: Json): Json {
+  const all: Json[] = [...(props.shapes ?? []), ...(props.images ?? []), ...(props.charts ?? [])], at = (id: string) => all.findIndex((o) => o.id === id)
+  for (const o of all) { if (o.group) o.group = at(o.group); for (const e of Object.values(o.ends ?? {}) as Json[]) e.shape = at(e.id) }
+  return props
+}
+
 export function workbookSnapshot(wb: Workbook): Json {
   const style = (id: number | undefined) => JSON.stringify(wb.styles.get(id ?? 0))
   return {
@@ -22,7 +29,7 @@ export function workbookSnapshot(wb: Workbook): Json {
     names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })),
     sheets: wb.sheets.map(s => ({
       name: s.name,
-      props: stripIds(namedTables(wb, JSON.parse(JSON.stringify(s.props)))),
+      props: stripIds(placedShapes(namedTables(wb, JSON.parse(JSON.stringify(s.props))))),
       cells: Object.fromEntries([...s.cells].sort((a, b) => a[0] - b[0]).map(([k, c]) => {
         const a = keyToAddress(k)
         return [`${a.row},${a.col}`, { value: c.value, formula: c.formula, arrayRange: c.arrayRange, spillParent: c.spillParent, style: style(c.styleId) }]
@@ -31,7 +38,7 @@ export function workbookSnapshot(wb: Workbook): Json {
       hiddenRows: [...s.hiddenRows].sort((a, b) => a - b), hiddenCols: [...s.hiddenCols].sort((a, b) => a - b),
       rowStyles: [...s.rowStyles].map(([i, id]) => [i, style(id)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
       colStyles: [...s.colStyles].map(([i, id]) => [i, style(id)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
-      comments: [...s.comments].sort((a, b) => a[0] - b[0]).map(([k, c]) => [k, c.text]),
+      comments: [...s.comments].sort((a, b) => a[0] - b[0]).map(([k, c]) => [k, c]),
       hyperlinks: [...s.hyperlinks].sort((a, b) => a[0] - b[0])
     }))
   }

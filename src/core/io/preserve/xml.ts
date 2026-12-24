@@ -219,7 +219,7 @@ export function merge3(raw: El, was: El, now: El, opts: Merge3Options = {}): El 
   for (const r of rawKids) {
     const k = key(r), w = wasBy.get(k), t = nowBy.get(k)
     if (!w && !t) kids.push(clone(r)) // not modelled at all
-    else if (w && t) kids.push(equal(w, t) ? clone(r) : opts.atomic?.has(local(r.name)) ? { ...clone(t), attrs: { ...r.attrs, ...t.attrs } } : merge3(r, w, t, opts))
+    else if (w && t) kids.push(equal(w, t) ? clone(r) : opts.atomic?.has(local(r.name)) ? (r.name === t.name ? { ...clone(t), attrs: { ...r.attrs, ...t.attrs } } : clone(t)) : merge3(r, w, t, opts))
     else if (t) kids.push(clone(t)) // appeared since
     // else: removed since
   }

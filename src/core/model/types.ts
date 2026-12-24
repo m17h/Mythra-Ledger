@@ -2,6 +2,7 @@ import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
 import type { ChartOptions, SeriesOptions } from '../charts/types'
+import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeGeom, ShapeLine, ShapeShadow, Turned } from '../shapes/types'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -157,6 +158,8 @@ export interface CellStyle {
   named?: string
   /** Formatting of parts of the cell's text; see model/richText.ts. */
   rich?: RichText
+  /** TRUE and FALSE show as a checkbox that a click or the space bar turns (Insert > Checkbox). */
+  checkbox?: true
   /**
    * What the opened file says about this formatting beyond the fields above (character sets, indexed
    * colours, reading order ...). Written back for every part above that still has the value it had at
@@ -196,6 +199,8 @@ export interface NativeStyle {
   xf?: string
   /** Built-in number format we have no code for. */
   numFmtId?: number
+  /** <ext> elements of the <xf> (XML), without a checkbox's. */
+  ext?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -253,11 +258,30 @@ export interface DataValidation {
   prompt?: string
 }
 
-export interface Comment {
+export interface CommentPost {
   author?: string
   text: string
-  /** Threaded replies (modern comments). */
-  replies?: { author?: string; text: string; date?: string }[]
+  /** When it was written (ISO 8601, UTC). */
+  date?: string
+  /** GUID in braces. */
+  id?: string
+  /** Id of the author among the persons of the opened file. */
+  person?: string
+  /** What the file says beyond this, such as who is mentioned (XML); goes when the text is changed. */
+  extra?: string
+}
+/** A note's box in px at zoom 1: `dx` from the right edge of its cell, `dy` from the top. */
+export interface NoteBox { dx: number; dy: number; w: number; h: number }
+/** With an `id`: a comment people reply to and resolve. Without one: a note. See core/comments. */
+export interface Comment extends CommentPost {
+  replies?: CommentPost[]
+  /** Comments: resolved. */
+  done?: true
+  /** Notes: formatting inside the text, box (default: beside the cell), always shown, colour (#RRGGBB). */
+  rich?: RichText
+  box?: NoteBox
+  visible?: true
+  fill?: string
 }
 
 export interface Hyperlink {
@@ -403,20 +427,18 @@ export interface ChartSeries extends SeriesOptions {
   secondaryAxis?: boolean
 }
 
-export interface ChartDef extends ChartOptions {
+export interface ChartDef extends ChartOptions, ObjectProps {
   id: string
   type: ChartType
   title?: string
   series: ChartSeries[]
   /** Anchor in cell coordinates (top-left & bottom-right cell plus pixel offsets). */
-  anchor: { from: CellAddress & { dx?: number; dy?: number }; to: CellAddress & { dx?: number; dy?: number } }
+  anchor: ObjectAnchor
   stacked?: 'none' | 'stacked' | 'percent'
   legend?: 'right' | 'left' | 'top' | 'bottom' | 'none'
   xAxisTitle?: string
   yAxisTitle?: string
   style?: Record<string, unknown>
-  /** Stacking order among the sheet's charts and pictures (higher = in front). */
-  z?: number
   /** Show value labels on points/bars/slices. */
   dataLabels?: boolean
   /** Major gridlines on the value axis (default on). */
@@ -425,16 +447,20 @@ export interface ChartDef extends ChartOptions {
   palette?: string
 }
 
-export interface ImageDef {
+export interface ImageDef extends ObjectProps, Turned {
   id: string
   /** data URL */
   src: string
-  anchor: ChartDef['anchor']
-  name?: string
-  /** Stacking order among the sheet's charts and pictures (higher = in front). */
-  z?: number
-  /** Accessible description (alt text). */
-  alt?: string
+  anchor: ObjectAnchor
+  /** Parts cut off at the left, top, right and bottom, as shares of the whole picture. */
+  crop?: [number, number, number, number]
+  /** Outline the picture is cut to; absent = its rectangle. */
+  geom?: ShapeGeom
+  line?: ShapeLine
+  shadow?: ShapeShadow
+  transparency?: number
+  /** A linked picture: it shows these cells ("Sheet1!$A$1:$C$5") as they are now. */
+  source?: string
 }
 
 export type SparklineType = 'line' | 'column' | 'winLoss'
@@ -594,6 +620,8 @@ export interface SheetProps {
   /** A chart sheet: the tab shows its (only) chart and has no cells. */
   chartSheet?: boolean
   images: ImageDef[]
+  /** Shapes, text boxes, lines, groups and form controls (core/shapes/types.ts). Absent = none. */
+  shapes?: ShapeDef[]
   /** In-cell sparklines (Insert › Sparklines). Absent = none. */
   sparklines?: SparklineGroup[]
   protection?: SheetProtection

@@ -4,9 +4,10 @@
  */
 import { useMemo, useState } from 'react'
 import { colToLetters, formatRange, MAX_COLS, MAX_ROWS, quoteSheetName, type RangeAddress } from '@core/model/address'
-import { cmd } from '../host/cmd'
+import { cmd, objectsCmd } from '../host/cmd'
 import type * as cmdTypes from '@core/commands'
-import type { DefinedName, SortKey } from '@core/model/types'
+import type { DefinedName, ImageDef, SortKey } from '@core/model/types'
+import { selectedObject } from '../objects/state'
 import { listFunctions } from '@core/engine'
 import { useDoc } from '../state/doc'
 import { useUi, type DialogState } from '../state/ui'
@@ -145,6 +146,12 @@ export function InsertFunctionDialog({ initial }: { initial?: string }): React.J
   )
 }
 
+/** An address as typed: a web address, or a place in the workbook ("#…"). */
+function linkTarget(text: string): string {
+  const t = text.trim()
+  return !t || /^(https?:|mailto:|#|file:)/i.test(t) ? t : /^[^\s]+\.[a-z]{2,}/i.test(t) ? 'https://' + t : '#' + t
+}
+
 export function HyperlinkDialog(): React.JSX.Element {
   const { sheet, wb, sheetId, sel } = ctx()
   const a = sel.active
@@ -159,9 +166,8 @@ export function HyperlinkDialog(): React.JSX.Element {
       width={460}
       footer={existing && <button className="btn danger" onClick={() => { wb.setHyperlink(sheetId, a.row, a.col, undefined); closeDialog() }}>Remove Link</button>}
       onOk={() => {
-        let t = target.trim()
+        const t = linkTarget(target)
         if (!t) return false
-        if (!/^(https?:|mailto:|#|file:)/i.test(t)) t = /^[^\s]+\.[a-z]{2,}/i.test(t) ? 'https://' + t : '#' + t
         wb.transact('Hyperlink', () => {
           wb.setHyperlink(sheetId, a.row, a.col, { target: t, tooltip: tooltip || undefined })
           const display = text || t.replace(/^#/, '')
@@ -176,23 +182,25 @@ export function HyperlinkDialog(): React.JSX.Element {
   )
 }
 
-export function CommentDialog(): React.JSX.Element {
-  const { sheet, wb, sheetId, sel } = ctx()
-  const a = sel.active
-  const existing = sheet.comments.get(a.row * MAX_COLS + a.col)
-  const [text, setText] = useState(existing?.text ?? '')
-  const [author, setAuthor] = useState(existing?.author ?? (localStorage.getItem('cellar.author') || ''))
+/** The link of a shape or picture. */
+export function ObjectLinkDialog(): React.JSX.Element | null {
+  const s = selectedObject(), link = s && s.kind !== 'chart' ? (s.obj as ImageDef).link : undefined
+  const [target, setTarget] = useState(link?.target ?? ''), [tooltip, setTooltip] = useState(link?.tooltip ?? '')
+  if (!s) return null
+  const save = (to: ImageDef['link'], label: string) => objectsCmd.updateObjects(ctx().wb, s.sheetId, [{ id: s.id, set: { link: to } }], { label })
   return (
     <Modal
-      title={existing ? 'Edit Comment' : 'New Comment'}
-      footer={existing && <button className="btn danger" onClick={() => { wb.setComment(sheetId, a.row, a.col, undefined); closeDialog() }}>Delete</button>}
+      title={link ? 'Edit Hyperlink' : 'Insert Hyperlink'}
+      width={460}
+      footer={link && <button className="btn danger" onClick={() => { save(undefined, 'Remove link'); closeDialog() }}>Remove Link</button>}
       onOk={() => {
-        if (author) localStorage.setItem('cellar.author', author)
-        wb.transact(existing ? 'Edit comment' : 'New comment', () => wb.setComment(sheetId, a.row, a.col, text.trim() ? { ...(existing ?? {}), text, author: author || undefined } : undefined))
+        const t = linkTarget(target)
+        if (!t) return false
+        save({ target: t, ...(tooltip ? { tooltip } : {}) }, 'Hyperlink')
       }}
     >
-      <Field label="Author:"><input value={author} onChange={(e) => setAuthor(e.target.value)} /></Field>
-      <textarea autoFocus className="dlg-textarea" rows={6} value={text} onChange={(e) => setText(e.target.value)} />
+      <Field label="Address:"><input autoFocus value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://example.com  or  Sheet2!A1" /></Field>
+      <Field label="ScreenTip:"><input value={tooltip} onChange={(e) => setTooltip(e.target.value)} /></Field>
     </Modal>
   )
 }

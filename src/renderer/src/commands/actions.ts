@@ -5,6 +5,7 @@
 import { MAX_COLS, MAX_ROWS, formatRange as a1Range, parseRange as cmdParseRange, type CellAddress, type RangeAddress } from '@core/model/address'
 import { cmd } from '../host/cmd'
 import * as cmdTypes from '@core/commands'
+import { showsCheckbox } from '@core/commands/checkboxes'
 import { tableDataRange } from '@core/model/tables'
 import { fillCmd } from '../host/cmd'
 const { fillDown, fillRight } = fillCmd
@@ -13,7 +14,7 @@ import type { WorkbookTheme } from '@core/model/theme'
 import type { ColorSet, FontPair } from '@core/model/themes'
 import type { Sheet } from '@core/model/sheet'
 import { dateToSerial, timeToSerial } from '@core/model/dates'
-import { register } from './registry'
+import { register, run } from './registry'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
 import { beginEdit, commitEdit } from '../editing/session'
@@ -447,7 +448,13 @@ export function registerActions(): void {
     D('edit.pasteAs', 'Paste', (o) => pasteInternal(o as PasteOptions), undefined, () => { const c = useUi.getState().clip; return notEditing() && !!c && !c.cut }),
     D('edit.pasteTranspose', 'Paste Transpose', () => (useUi.getState().clip ? pasteInternal({ transpose: true }) : pasteClipboard({ transpose: true })), undefined, notEditing),
     D('edit.pasteSpecial', 'Paste Special…', () => useUi.getState().openDialog({ type: 'pasteSpecial' }), 'Mod+Alt+V', notEditing),
-    D('edit.delete', 'Clear Contents', () => clearWhat('contents', 'Clear contents'), 'Delete', notEditing),
+    D('edit.delete', 'Clear Contents', () => { const { wb, sheetId, sel } = ctx(); cmd.deleteContents(wb, sheetId, sel.ranges) }, 'Delete', notEditing),
+    D('insert.checkbox', 'Checkbox', () => { const { wb, sheetId, sel } = ctx(); cmd.insertCheckboxes(wb, sheetId, sel.ranges) }, undefined, notEditing),
+    // The space bar on a cell with a checkbox: turns those of the selection.
+    D('edit.toggleCheckbox', 'Check or Uncheck', () => { const { wb, sheetId, sel } = ctx(); cmd.toggleCheckboxes(wb, sheetId, sel.ranges) }, undefined, () => {
+      const { wb, sheet, sel: { active } } = ctx()
+      return notEditing() && showsCheckbox(wb.styles.get(sheet.styleIdAt(active.row, active.col)), sheet.getValue(active.row, active.col))
+    }),
     D('edit.clearAll', 'Clear All', () => clearWhat('all', 'Clear all')),
     D('edit.clearFormats', 'Clear Formats', () => clearWhat('formats', 'Clear formats')),
     D('edit.clearContents', 'Clear Contents', () => clearWhat('contents', 'Clear contents')),
@@ -563,14 +570,10 @@ export function registerActions(): void {
     }),
     D('sheet.next', 'Next Sheet', () => cycleSheet(1), 'Mod+PageDown'),
     D('sheet.prev', 'Previous Sheet', () => cycleSheet(-1), 'Mod+PageUp'),
-    D('insert.comment', 'Comment', () => useUi.getState().openDialog({ type: 'comment' }), 'Shift+F2'),
+    D('insert.comment', 'Comment', () => { run('comments.new') }, 'Mod+Shift+M', notEditing),
     D('insert.hyperlink', 'Link', () => useUi.getState().openDialog({ type: 'hyperlink' }), 'Mod+K'),
     D('insert.function', 'Insert Function…', () => useUi.getState().openDialog({ type: 'insertFunction' }), 'Shift+F3'),
     D('edit.openLink', 'Open Hyperlink', () => openHyperlink()),
-    D('edit.deleteComment', 'Delete Comment', () => {
-      const { wb, sheetId, sel } = ctx()
-      wb.setComment(sheetId, sel.active.row, sel.active.col, undefined)
-    }),
 
     // ----- format -----
     D('format.cells', 'Format Cells…', (tab) => {

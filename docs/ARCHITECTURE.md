@@ -26,6 +26,9 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   io/                xlsx / csv import & export (exceljs; works in browser and node)
   io/foreign/        reads .xls, .xlsb and .ods, writes .ods (see io/README.md)
   io/preserve/       keeps what a file has and the model does not, and writes it back (README there)
+  io/shapes/         drawing objects and form controls in xlsx files (DrawingML, VML, ctrlProps)
+  shapes/            geometry, places, connectors, form controls and HTML/SVG of drawing objects (pure)
+  comments/          comments (threads) and notes: boxes, ids, copies (pure)
   pivot/             PivotTable model (types.ts, stored in SheetProps.pivots) + pure report computation
   io/pivot/          PivotTables in xlsx files: read.ts, save.ts (one cache per shared source)
   flashfill/         Flash Fill program inference (pure); commands/flashFill.ts applies it
@@ -157,6 +160,34 @@ src/renderer/src/    React UI
   in the file until their type changes.
 - Check changes to the files with `scripts/excel/make-charts.ps1` (makes varied ones in Excel) and
   `check-charts.ps1` (reads back types, series, trendlines and axes; `-Png` saves Excel's own pictures).
+
+## Shapes, pictures and form controls
+- Drawing objects of a sheet are `props.shapes` (`shapes/types.ts`: shapes, text boxes, lines, groups, controls
+  and `other`, which is only shown), `props.images` and `props.charts`. All share `ObjectProps`: name, alt text,
+  `z`, hidden, `locked` (for sheet protection), link, macro (kept, never run), group.
+- Groups are flat: a member has `group` (id) and `inGroup` (its box in the group's `space`); its anchor is that of
+  the outermost group. Never compute places by hand: `shapes/place.ts` (`placeAll`, `objectTree`) does.
+- The anchor says how an object follows cells: corners only = moves and sizes, with `ext` = moves, with `at` = stays.
+- Every change goes through `commands/objects.ts`; `planChanges` is also what a drag previews, so both agree.
+  Connectors glued to a shape (`ends`) are laid anew there (`shapes/connect.ts`, Excel's way around shapes).
+- Geometry: `shapes/geometry.ts` evaluates the DrawingML preset formulas in `presets.data.ts`; freeforms are the same
+  language as text (`geom.path`). `shapes/render.ts` makes the HTML/SVG for the window, print and PDF. With
+  `onSheet` dark ink without a fill behind it follows the dark sheet; print leaves that out.
+- What objects show of cells (linked text, list entries, linked cells of controls) is `shapes/live.ts`, host query
+  `objectData`. The linked cell is the truth for a control; `useControl` says what an action does.
+- Checkboxes in cells are a cell format (`CellStyle.checkbox`): TRUE and FALSE show as a box
+  (`commands/checkboxes.ts`, `grid/checkbox.ts`); in files the feature property bag (`io/featureBag.ts`).
+- Files: `io/shapes/read.ts` and `write.ts`; an edited object is merged into the XML it came from. Check with
+  `scripts/excel/make-shapes.ps1` and `check-shapes.ps1`.
+
+## Comments and notes
+- `Sheet.comments` has one `Comment` per cell: with an `id` it is a thread (replies, `done`), without one a note
+  (`rich`, `box`, `visible`, `fill`). Use `comments/index.ts` to tell them apart and to copy them: ids are unique
+  in a workbook, so a copy needs new ones (`commentCopier`).
+- `commands/comments.ts` gets ids and times from its caller, so that both sides of the document host agree. The
+  author is the setting "User name" (File > Options), else "Author"; never an email address.
+- Files: `io/commentsXml.ts`. A thread is written to `threadedComments` and `persons`, and as the note Excel puts
+  in `comments` for older programs. Mentions stay as XML in `extra` until their text is edited.
 
 ## Core rules
 1. **The Workbook is the single source of truth, in the renderer process.** Main never holds a copy.

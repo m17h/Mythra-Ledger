@@ -1,278 +1,323 @@
 /**
- * Floating drawing objects (charts, pictures) over the grid canvas.
+ * Drawing objects (charts, pictures, shapes, controls) over the grid canvas.
  *
- * Objects live in sheet coordinates (anchored to cells). Each grid pane (frozen corner, frozen
- * rows, frozen columns, scrolling area) gets a clipped container with that pane's scroll
- * transform, so objects scroll, zoom and split across frozen panes exactly like cells do.
- * Selection frame + resize handles are drawn on a separate unclipped layer.
+ * Objects live in sheet coordinates (anchored to cells). Each grid pane (frozen corner, frozen rows,
+ * frozen columns, scrolling area) gets a clipped container that is moved as a whole when scrolling,
+ * so the objects in it are not touched, and objects split across frozen panes exactly like cells do.
+ * Frames and handles are drawn on a layer of their own. While something is dragged the sheet shows
+ * what the command will make of it (commands/objects.ts planChanges), and nothing is changed until
+ * the pointer is released.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { ChartDef, ImageDef } from '@core/model/types'
-import { anchorRect, rectToAnchor, resizeRect, type HandleId, type PxRect } from '@core/charts/anchor'
-import { objectsCmd } from '../host/cmd'
-const { sheetObjects, setObjectAnchors } = objectsCmd
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { planChanges, withEdits, type ObjectChange } from '@core/commands/objects'
+import { hasLive, NO_LIVE } from '@core/shapes/live'
+import { boundsOf, placeAll, type Placed } from '@core/shapes/place'
+import type { ShapeContext } from '@core/shapes/render'
+import type { ShapeDef, ShapeText } from '@core/shapes/types'
+import { objectsCmd as objects } from '../host/cmd'
+import { hostFor } from '../host/current'
 import { useDoc } from '../state/doc'
-import { useUi } from '../state/ui'
 import { refusal } from '../protection/guard'
-import { gridCtl, subscribeViewport, viewportTick, focusGrid } from '../grid/controller'
+import { modKey, useUi } from '../state/ui'
+import { focusGrid, gridCtl, subscribeViewport, viewportTick } from '../grid/controller'
 import { panes, type Pane, type Viewport } from '../grid/layout'
-import { placeInPanes } from './placement'
-import { ChartObject } from '../charts/ChartObject'
-import { ChartButtons } from '../charts/ChartButtons'
-import { useObjects } from './state'
-import { objectKeyDown, objectMenu } from './objectActions'
-import { openMenu } from '../menus/menus'
+import { followHyperlink } from '../commands/actions'
 import { run } from '../commands/registry'
-import { modKey } from '../state/ui'
+import { openMenu } from '../menus/menus'
+import { ChartButtons } from '../charts/ChartButtons'
+import { clickControl, ComboList, MACRO_NOTE, pressControl } from './ControlUse'
+import { dragged, type Drag, type Dragged, type Grip } from './drag'
+import { DrawSurface } from './DrawSurface'
+import { Frame, Sites } from './Frames'
+import { fitText } from './measure'
+import { selectionMenu } from './objectActions'
+import { duplicateSelected, editText, hasText, objectKeyDown } from './objectEdit'
+import { ObjectItem } from './ObjectItem'
+import { paneShift, placeInPanes } from './placement'
+import { axesAt1, makeScene, sceneOf, toSheet, touches } from './scene'
+import { useObjects } from './state'
+import { useLive, usePictures } from './useLive'
 import './objects.css'
 
-const HANDLES: HandleId[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+/** Px the coordinates of a pane start before what shows: they stay the same over long ways. */
+const TILE = 4000
+/** What is a little outside is drawn already; what shows is looked up again after this many px. */
+const STEP = 400
+const NOTHING: Placed[] = []
 
-interface DragState {
-  id: string
-  mode: 'move' | HandleId
-  startX: number
-  startY: number
-  orig: PxRect
-  rect: PxRect
-  moved: boolean
-  keepAspect: boolean
-  /** Captured pointer (released when the drag is cancelled). */
-  target: HTMLElement
-  pointerId: number
-}
-
-/** Screen offset of sheet coordinates inside a pane. */
-
-function snapToCells(vp: Viewport, r: PxRect, moving: boolean): PxRect {
-  const g = vp.geom
-  const sx = (x: number) => g.cols.offset(g.cols.indexAt(x + g.cols.size(g.cols.indexAt(x)) / 2))
-  const sy = (y: number) => g.rows.offset(g.rows.indexAt(y + g.rows.size(g.rows.indexAt(y)) / 2))
-  const x = sx(r.x)
-  const y = sy(r.y)
-  if (moving) return { ...r, x, y }
-  return { x, y, w: Math.max(8, sx(r.x + r.w) - x), h: Math.max(8, sy(r.y + r.h) - y) }
+const overs = new WeakMap<readonly Placed[], Set<string>>()
+/** Objects without a fill whose middle is over another object: that one is behind their text, not the sheet. */
+function overOf(items: readonly Placed[]): Set<string> {
+  let out = overs.get(items)
+  if (out) return out
+  overs.set(items, (out = new Set()))
+  const solid: Placed['place'][] = []
+  for (const p of items) {
+    if (p.hidden) continue
+    const s = p.ref.kind === 'shape' ? p.ref.obj : null, filled = !s || (!!s.fill && !s.fill.none), { x, y, w, h } = p.place, cx = x + w / 2, cy = y + h / 2
+    if (filled) solid.push(p.place)
+    else if (solid.some((b) => cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h)) out.add(p.ref.obj.id)
+  }
+  return out
 }
 
 export function ObjectLayer(): React.JSX.Element | null {
   useSyncExternalStore(subscribeViewport, viewportTick)
-  const wb = useDoc((s) => s.workbook)
-  const sheetId = useDoc((s) => s.activeSheetId)
-  const version = useDoc((s) => s.version)
-  const selected = useObjects((s) => s.selected)
-  const editing = useUi((s) => s.editing)
-  const [drag, setDrag] = useState<DragState | null>(null)
-  const dragRef = useRef<DragState | null>(null)
-  dragRef.current = drag
-  const layerRef = useRef<HTMLDivElement>(null)
-  const frameRef = useRef<HTMLDivElement>(null)
-  const vp = gridCtl.current?.viewport() ?? null
-  const sheet = wb.getSheet(sheetId)
+  const wb = useDoc((s) => s.workbook), sheetId = useDoc((s) => s.activeSheetId), version = useDoc((s) => s.version)
+  const selected = useObjects((s) => s.selected), ids = useObjects((s) => s.ids), tool = useObjects((s) => s.tool), editing = useObjects((s) => s.editing)
+  const cellEdit = useUi((s) => !!s.editing)
+  const [shown, setShown] = useState<{ d: Dragged; base: unknown[]; grip: Grip } | null>(null), [sites, setSites] = useState<Dragged['sites'] | null>(null), [combo, setCombo] = useState<string | null>(null)
+  const layer = useRef<HTMLDivElement>(null), focus = useRef<HTMLDivElement>(null), stopDrag = useRef<(() => void) | null>(null)
+  const sheet = wb.getSheet(sheetId), theme = wb.theme
+  const live = useLive(wb, sheet, version), pictures = usePictures(wb, sheet, version)
+  const ctx = useMemo<ShapeContext>(() => ({ theme: theme.colors, font: theme.minor, onSheet: true }), [theme.colors, theme.minor])
+  const liveCtx = useMemo<ShapeContext>(() => ({ ...ctx, linked: (ref) => live.texts[ref] }), [ctx, live])
 
   // Wheel over an object scrolls the grid (forward to the canvas' own wheel handler).
   useEffect(() => {
-    const el = layerRef.current
+    const el = layer.current
     if (!el) return
     const onWheel = (e: WheelEvent) => {
-      const canvas = el.parentElement?.querySelector<HTMLCanvasElement>('.grid-overlay')
-      if (!canvas || e.target === canvas) return
+      const list = (e.target as Element).closest?.('[data-part="list"], .obj-combo')
+      if (list && !e.ctrlKey && list.scrollHeight > list.clientHeight) return
       e.preventDefault()
-      canvas.dispatchEvent(new WheelEvent('wheel', e))
+      canvasOf(el)?.dispatchEvent(new WheelEvent('wheel', e))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
   })
 
-  /** Abandon a move/resize: nothing is committed. */
-  const cancelDrag = useCallback(() => {
-    const d = dragRef.current
-    if (!d) return
-    dragRef.current = null
-    try {
-      d.target.releasePointerCapture(d.pointerId)
-    } catch {
-      /* already released */
-    }
-    setDrag(null)
-  }, [])
-
-  // Keys go to the selected object even when focus is back on the grid (e.g. after a dialog).
+  // Keys go to the selected objects even when focus is back on the grid (e.g. after a dialog).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && dragRef.current) {
-        e.preventDefault()
-        e.stopPropagation()
-        cancelDrag()
-        return
-      }
-      if (useUi.getState().editing || useUi.getState().dialog) return
-      if (useDoc.getState().workbook.getSheet(useDoc.getState().activeSheetId)?.props.chartSheet) return // ChartSheetView
+      if (e.key === 'Escape' && stopDrag.current) { e.preventDefault(); e.stopPropagation(); stopDrag.current(); return }
+      if (useUi.getState().editing || useUi.getState().dialog || useObjects.getState().tool) return
+      const doc = useDoc.getState()
+      if (doc.workbook.getSheet(doc.activeSheetId)?.props.chartSheet) return // ChartSheetView
       const t = e.target as HTMLElement | null
-      const fromGrid = !t || t === document.body || !!t.classList?.contains('grid-focus-sink') || !!t.closest?.('.obj-focus')
-      if (!fromGrid) return
+      if (t && t !== document.body && !t.classList?.contains('grid-focus-sink') && !t.closest?.('.obj-focus')) return
       const sel = useObjects.getState().selected
-      if (!sel || sel.sheetId !== useDoc.getState().activeSheetId) {
-        // Paste a cut/copied object with nothing selected (the cell clipboard is cleared by copyObject).
-        if (useObjects.getState().clipboard && modKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') {
-          e.preventDefault()
-          e.stopPropagation()
-          run('edit.paste')
-        }
+      if (!sel || sel.sheetId !== doc.activeSheetId) {
+        // Paste cut/copied objects with nothing selected (the cell clipboard is cleared by copying them).
+        if (useObjects.getState().clipboard && modKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') { e.preventDefault(); e.stopPropagation(); run('edit.paste') }
         return
       }
-      if (objectKeyDown(e, sel.sheetId, sel.id, sel.kind)) frameRef.current?.focus({ preventScroll: true })
+      if (objectKeyDown(e, sel.sheetId)) focus.current?.focus({ preventScroll: true })
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [cancelDrag])
-
-  const isSel = (id: string) => !!selected && selected.sheetId === sheetId && selected.id === id
-
-  useEffect(() => {
-    if (selected && selected.sheetId === sheetId && !useUi.getState().editing) frameRef.current?.focus({ preventScroll: true })
-  }, [selected, sheetId])
-
-  const commitDrag = useCallback((d: DragState) => {
-    const v = gridCtl.current?.viewport()
-    if (!v || !d.moved) return
-    const g = v.geom
-    const anchor = rectToAnchor(d.rect, g.cols, g.rows, g.zoom)
-    setObjectAnchors(useDoc.getState().workbook, useDoc.getState().activeSheetId, new Map([[d.id, anchor]]), { label: d.mode === 'move' ? 'Move object' : 'Resize object' })
   }, [])
+  useEffect(() => {
+    if (selected && selected.sheetId === sheetId && !useUi.getState().editing && !useObjects.getState().editing) focus.current?.focus({ preventScroll: true })
+  }, [selected, sheetId, editing])
+  useEffect(() => () => stopDrag.current?.(), [sheetId, wb])
 
+  const onText = useCallback((s: ShapeDef, text: ShapeText) => {
+    const d = useDoc.getState(), sh = d.workbook.getSheet(sheetId), vp = gridCtl.current?.viewport()
+    if (!sh || d.workbook !== wb) return
+    // Captions of controls were edited with insets of their own.
+    const own: ShapeText = s.control ? { ...s.text, paras: text.paras } : text
+    const place = vp && placeAll(sh.props, axesAt1(sh, vp.geom)).find((p) => p.ref.obj.id === s.id)?.place
+    const fit = place && !s.control ? fitText(s, own, place, { theme: d.workbook.theme.colors, font: d.workbook.theme.minor }) : { text: own }
+    objects.updateObjects(wb, sheetId, [{ id: s.id, set: { text: fit.text }, ...(fit.size && place && (fit.size.w !== place.w || fit.size.h !== place.h) ? { place: { x: place.x - (own.wrap === false && own.paras[0]?.align === 'center' ? (fit.size.w - place.w) / 2 : 0), ...fit.size } } : {}) }], { label: 'Edit text' })
+  }, [wb, sheetId])
+
+  const vp = gridCtl.current?.viewport() ?? null
   if (!vp || !sheet || sheet.props.chartSheet) return null
-  const objs = sheetObjects(wb, sheetId)
-  if (!objs.length) return <div className="objects-layer" ref={layerRef} />
-  const g = vp.geom
-  const rectOf = (o: ChartDef | ImageDef): PxRect => (drag && drag.id === o.id ? drag.rect : anchorRect(o.anchor, g.cols, g.rows, g.zoom))
+  const g = vp.geom, zoom = g.zoom, props = sheet.props
+  const base = [props.charts, props.images, props.shapes], preview = shown && shown.base.every((b, i) => b === base[i]) ? shown : null
 
-  const onPointerDown = (e: React.PointerEvent, kind: 'chart' | 'image', o: ChartDef | ImageDef, mode: DragState['mode'] = 'move') => {
+  // What is drawn: the sheet's objects, or what the drag makes of them.
+  const scene = sceneOf(props, g)
+  let now = scene
+  if (preview && !preview.d.copy && preview.d.changes.length) try { now = makeScene(withEdits(props, planChanges(props, axesAt1(sheet, g), preview.d.changes)), g) } catch { /* gone meanwhile */ }
+  if (!scene.items.length && !tool) return <div className="objects-layer" ref={layer} />
+
+  const mine = selected && selected.sheetId === sheetId ? ids.filter((id) => now.byId.has(id)) : [], set = new Set(mine), single = mine.length === 1 ? mine[0] : null
+  const viewNow = () => gridCtl.current!.viewport()!
+  const local = (e: { clientX: number; clientY: number }) => { const r = layer.current!.getBoundingClientRect(); return toSheet(viewNow(), axesAt1(sheet, viewNow().geom), e.clientX - r.left, e.clientY - r.top) }
+  const at1 = () => new Map(placeAll(props, axesAt1(sheet, g)).map((p) => [p.ref.obj.id, p]))
+
+  /** The object a click on `id` means: the outermost group, or a member once its group is selected. */
+  const meant = (id: string): string => {
+    const chain = [...(scene.byId.get(id)?.groups ?? []), id], first = chain.findIndex((x) => set.has(x)), lead = selected && scene.byId.get(selected.id)
+    if (first >= 0) return chain[first]
+    // A sibling of a member that is selected.
+    const inside = lead?.groups.at(-1), i = inside === undefined ? -1 : chain.indexOf(inside)
+    return i >= 0 ? chain[i + 1] ?? id : chain[0]
+  }
+  const pick = (id: string, more: boolean) => {
+    const p = scene.byId.get(id)!, lead = selected && scene.byId.get(selected.id), level = p.groups.at(-1) === lead?.groups.at(-1)
+    useObjects.getState().select({ sheetId, id, kind: p.ref.kind }, more && level ? [...mine.filter((x) => x !== id), id] : [id])
+  }
+  const drop = (id: string) => { const left = mine.filter((x) => x !== id), last = left.at(-1); useObjects.getState().select(last ? { sheetId, id: last, kind: scene.byId.get(last)!.ref.kind } : null, left) }
+
+  const startDrag = (e: React.PointerEvent, grip: Grip, lead: string, moving: readonly string[], still: (u: PointerEvent) => void) => {
+    const d: Drag = { grip, lead, ids: moving, from: local(e), items: at1() }, x0 = e.clientX, y0 = e.clientY
+    let moved = false, last: { clientX: number; clientY: number; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean } = e, timer = 0
+    const result = () => dragged(d, local(last), { shift: last.shiftKey, alt: last.altKey, mod: modKey(last) }, axesAt1(sheet, viewNow().geom), viewNow().geom.zoom)
+    const draw = () => { const r = result(); setShown({ d: r, base, grip }); setSites(r.sites ?? null) }
+    const move = (m: PointerEvent) => {
+      last = m
+      if (!moved && Math.abs(m.clientX - x0) < 3 && Math.abs(m.clientY - y0) < 3) return
+      moved = true
+      draw()
+      // At the edge the sheet scrolls along.
+      const r = layer.current!.getBoundingClientRect(), v = viewNow().geom, over = (p: number, a: number, b: number) => (p < a ? p - a : p > b ? p - b : 0), dx = over(m.clientX, r.left + v.headerW, r.right - 4), dy = over(m.clientY, r.top + v.headerH, r.bottom - 4)
+      window.clearInterval(timer)
+      if (dx || dy) timer = window.setInterval(() => { canvasOf(layer.current!)?.dispatchEvent(new WheelEvent('wheel', { deltaX: Math.max(-60, Math.min(60, dx)), deltaY: Math.max(-60, Math.min(60, dy)), bubbles: false })); draw() }, 40)
+    }
+    const key = (k: KeyboardEvent) => { if (moved && ['Shift', 'Alt', 'Control', 'Meta'].includes(k.key)) { k.preventDefault(); last = { clientX: last.clientX, clientY: last.clientY, shiftKey: k.shiftKey, altKey: k.altKey, ctrlKey: k.ctrlKey, metaKey: k.metaKey }; draw() } }
+    const end = () => {
+      window.clearInterval(timer)
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel); window.removeEventListener('keydown', key); window.removeEventListener('keyup', key)
+      stopDrag.current = null
+      setSites(null)
+    }
+    const cancel = () => { end(); setShown(null) }
+    const up = (u: PointerEvent) => {
+      last = u
+      const r = moved ? result() : null
+      end()
+      if (!r) { setShown(null); still(u); return }
+      if (r.copy) { setShown(null); duplicateSelected(r.copy); return }
+      // On the DocumentHost the change comes back a little later: until then the sheet shows it as dragged.
+      if (hostFor(wb)) { const kept = { d: r, base, grip }; setShown(kept); window.setTimeout(() => setShown((s) => (s === kept ? null : s)), 1500) } else setShown(null)
+      try { objects.updateObjects(wb, sheetId, r.changes as ObjectChange[], { label: grip === 'move' ? 'Move object' : grip === 'turn' ? 'Rotate' : grip.startsWith('adjust') ? 'Change form' : grip === 'start' || grip === 'end' ? 'Move connector' : 'Resize object' }) } catch { setShown(null) }
+    }
+    stopDrag.current = cancel
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', cancel); window.addEventListener('keydown', key); window.addEventListener('keyup', key)
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 2) return
+    const t = e.target as Element, handle = t.closest('[data-grip]'), id = t.closest('[data-oid]')?.getAttribute('data-oid') ?? null
+    if (!handle && !id) return
     e.stopPropagation()
     e.preventDefault()
     useUi.getState().set({ menu: null })
     if (useUi.getState().editing) return
-    useObjects.getState().select({ sheetId, id: o.id, kind })
-    frameRef.current?.focus({ preventScroll: true })
+    setCombo(null)
+    if (handle) {
+      const of = handle.getAttribute('data-for')!
+      if (editing) useObjects.setState({ editing: null })
+      if (e.button === 0 && !refusal('object.move')) startDrag(e, handle.getAttribute('data-grip') as Grip, of, mine, () => {})
+      focus.current?.focus({ preventScroll: true })
+      return
+    }
+    const hit = scene.byId.get(id!)
+    if (!hit) return
+    const target = meant(id!), on = set.has(target), add = e.ctrlKey || e.metaKey || e.shiftKey, o = hit.ref.obj as ShapeDef
+    // Controls, links and macros are used with a plain click; Ctrl+click and right-click select them.
+    if (e.button === 0 && !add && !on) {
+      if (hit.ref.kind === 'shape' && o.kind === 'control') { pressControl(e, sheetId, o, () => live, zoom, () => setCombo(o.id)); focusGrid(); return }
+      const link = hit.ref.kind !== 'chart' && o.link, macro = hit.ref.kind !== 'chart' ? o.macro : undefined
+      if (link || macro) {
+        window.addEventListener('pointerup', (u) => { if ((u.target as Element)?.closest?.('[data-oid]')?.getAttribute('data-oid') !== id) return; if (link) followHyperlink(link.target); else void useUi.getState().showMessage('Mythra Ledger', `${o.name ?? 'This object'} runs the macro “${(macro ?? '').replace(/^\[\d+\]!/, '')}”. ${MACRO_NOTE}`) }, { once: true })
+        return
+      }
+    }
+    if (!on) pick(target, add)
+    else if (editing) useObjects.setState({ editing: null })
+    if (!on || !editing) focus.current?.focus({ preventScroll: true })
     if (e.button === 2 || refusal('object.move')) return
-    const target = e.currentTarget as HTMLElement
-    target.setPointerCapture(e.pointerId)
-    const r = anchorRect(o.anchor, g.cols, g.rows, g.zoom)
-    const d = { id: o.id, mode, startX: e.clientX, startY: e.clientY, orig: r, rect: r, moved: false, keepAspect: kind === 'image', target, pointerId: e.pointerId }
-    dragRef.current = d
-    setDrag(d)
+    const moving = on ? mine : add && scene.byId.get(target)!.groups.at(-1) === scene.byId.get(selected?.id ?? '')?.groups.at(-1) ? [...mine, target] : [target], many = mine.length > 1
+    startDrag(e, 'move', target, moving, (u) => {
+      if (!on) return
+      if (add) { drop(target); return }
+      const parts = [...hit.groups, id!], next = parts[parts.length - 1]
+      // Again on a selected group: the member under the pointer. On one of several: only that one.
+      if (next !== target) pick(next, false)
+      else if (many) pick(target, false)
+      else if (t.closest('.obj-drawn > div') && hasText(hit.ref) && o.kind === 'shape') editText(sheetId, target, { at: { x: u.clientX, y: u.clientY } })
+    })
   }
-  const onPointerMove = (e: React.PointerEvent) => {
-    const d = dragRef.current
-    if (!d) return
-    const dx = e.clientX - d.startX
-    const dy = e.clientY - d.startY
-    if (!d.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return
-    let rect: PxRect
-    if (d.mode === 'move') rect = { ...d.orig, x: Math.max(0, d.orig.x + dx), y: Math.max(0, d.orig.y + dy) }
-    else rect = resizeRect(d.orig, d.mode, dx, dy, d.keepAspect !== e.shiftKey)
-    if (e.altKey) rect = snapToCells(vp, rect, d.mode === 'move')
-    const next = { ...d, rect, moved: true }
-    dragRef.current = next
-    setDrag(next)
-  }
-  const onPointerUp = (e: React.PointerEvent) => {
-    const d = dragRef.current
-    dragRef.current = null
-    try {
-      ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
-    } catch {
-      /* not captured */
-    }
-    setDrag(null)
-    if (d) commitDrag(d)
-  }
-  // The OS took the pointer away (or capture was lost): abandon without committing.
-  const pointerHandlers = { onPointerMove, onPointerUp, onPointerCancel: cancelDrag, onLostPointerCapture: () => dragRef.current && cancelDrag() }
 
-  const paneList = panes(vp)
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const id = (e.target as Element).closest('[data-oid]')?.getAttribute('data-oid'), p = id && scene.byId.get(id)
+    if (!p) return
+    e.stopPropagation()
+    if (p.ref.kind === 'shape' && set.has(id) && !editing && hasText(p.ref)) editText(sheetId, id, { all: p.ref.obj.kind === 'control' })
+    else if (p.ref.kind === 'image' && set.has(id)) useUi.getState().set({ ribbonTab: 'pictureFormat', ribbonCollapsed: false })
+  }
+  const onContextMenu = (e: React.MouseEvent) => {
+    const id = (e.target as Element).closest('[data-oid], [data-for]'), of = id?.getAttribute('data-oid') ?? id?.getAttribute('data-for'), p = of && scene.byId.get(of)
+    if (!p) return
+    e.preventDefault()
+    e.stopPropagation()
+    const on = useObjects.getState().ids
+    openMenu(e.clientX, e.clientY, selectionMenu(sheetId, on.length === 1 && scene.byId.get(on[0])?.ref.kind === 'chart' ? on[0] : undefined))
+  }
+  const onClick = (e: React.MouseEvent) => {
+    const id = (e.target as Element).closest('[data-oid]')?.getAttribute('data-oid'), p = id && scene.byId.get(id)
+    if (p && p.ref.kind === 'shape' && p.ref.obj.control && !set.has(id)) clickControl(e, sheetId, p.ref.obj)
+  }
+
+  const over = overOf(now.items)
+  const list = panes(vp), dragging = preview ? new Set(preview.d.changes.map((c) => c.id)) : null, usesCells = hasLive(sheet)
+  const originOf = (pane: Pane) => {
+    const { tx, ty } = paneShift(vp, pane.frozenRows, pane.frozenCols), left = pane.clip.x - tx, top = pane.clip.y - ty
+    return { ox: Math.max(0, Math.floor(left / TILE - 1)) * TILE, oy: Math.max(0, Math.floor(top / TILE - 1)) * TILE, left, top }
+  }
   const renderPane = (pane: Pane, i: number) => {
-    const items: React.ReactNode[] = []
-    for (const { kind, obj } of objs) {
-      const r = rectOf(obj)
-      if (r.w < 1 || r.h < 1) continue
-      const at = placeInPanes(vp, r).find((p) => p.index === i)
-      if (!at) continue
-      const { x, y } = at
-      const common = {
-        className: `obj obj-${kind}${isSel(obj.id) ? ' selected' : ''}${drag?.id === obj.id && drag.moved ? ' dragging' : ''}`,
-        style: { left: x, top: y, width: r.w, height: r.h },
-        onPointerDown: (e: React.PointerEvent) => onPointerDown(e, kind, obj),
-        ...pointerHandlers,
-        onDoubleClick: (e: React.MouseEvent) => e.stopPropagation(),
-        onContextMenu: (e: React.MouseEvent) => {
-          e.preventDefault()
-          e.stopPropagation()
-          useObjects.getState().select({ sheetId, id: obj.id, kind })
-          openMenu(e.clientX, e.clientY, objectMenu(sheetId, obj.id, kind))
-        }
-      }
-      if (kind === 'chart') {
-        const c = obj as ChartDef
-        items.push(
-          <div key={obj.id} {...common}>
-            <ChartObject wb={wb} sheetId={sheetId} chart={c} pxWidth={r.w} pxHeight={r.h} zoom={g.zoom} version={version} selected={isSel(obj.id) && !editing} />
-          </div>
-        )
-      } else {
-        const im = obj as ImageDef
-        items.push(
-          <div key={obj.id} {...common}>
-            <img src={im.src} alt={im.alt ?? im.name ?? 'Picture'} draggable={false} />
-          </div>
-        )
-      }
-    }
+    const { ox, oy, left, top } = originOf(pane), x = Math.floor(left / STEP) * STEP, y = Math.floor(top / STEP) * STEP
+    const view = { x, y, w: pane.clip.w + STEP, h: pane.clip.h + STEP }
+    const items = now.items.filter((p) => !p.hidden && !(p.ref.kind === 'shape' && p.ref.obj.kind === 'group') && (touches(p, view) || editing?.id === p.ref.obj.id))
     return (
-      <div key={i} className="obj-pane" style={{ left: pane.clip.x, top: pane.clip.y, width: pane.clip.w, height: pane.clip.h }}>
-        {items}
-      </div>
-    )
-  }
-
-  // Selection frame + handles: drawn in every pane the object shows in, with that pane's scroll
-  // transform and clip (an object spanning a frozen split gets its frame split the same way).
-  const selObj = selected && selected.sheetId === sheetId ? objs.find((o) => o.obj.id === selected.id) : undefined
-  const showFrame = !!selObj && !editing
-  // The buttons beside a chart show once, in the pane its right edge is in.
-  const buttonsPane = selObj?.kind === 'chart' ? (() => { const r = rectOf(selObj.obj), at = placeInPanes(vp, r); return at.length ? at[at.length - 1].index : -1 })() : -1
-  const frames = (pane: Pane, i: number) => {
-    if (!selObj) return null
-    const o = selObj.obj
-    const r = rectOf(o)
-    const at = placeInPanes(vp, r, 6).find((p) => p.index === i)
-    if (!at) return null
-    const { x, y } = at
-    return (
-      <div key={'f' + i} className="obj-sel-pane" style={{ left: pane.clip.x, top: pane.clip.y, width: pane.clip.w, height: pane.clip.h }}>
-        <div className="obj-frame" data-pane={i} style={{ left: x, top: y, width: r.w, height: r.h }}>
-          {HANDLES.map((h) => (
-            <span key={h} className={`obj-handle h-${h}`} onPointerDown={(e) => onPointerDown(e, selObj.kind, o, h)} {...pointerHandlers} />
-          ))}
-          {selObj.kind === 'chart' && !drag && i === buttonsPane && <ChartButtons />}
+      <div key={`${pane.frozenRows}${pane.frozenCols}`} className="obj-pane" data-pane={i} style={{ left: pane.clip.x, top: pane.clip.y, width: pane.clip.w, height: pane.clip.h }}>
+        <div className="obj-shift" style={{ transform: `translate(${ox - left}px,${oy - top}px)` }}>
+          {items.map((p) => {
+            const o = p.ref.obj, id = o.id, uses = p.ref.kind === 'shape' && usesCells && (!!p.ref.obj.textLink || !!p.ref.obj.control)
+            return <ObjectItem key={id} wb={wb} sheetId={sheetId} item={p} zoom={zoom} ox={ox} oy={oy} version={version} open={!over.has(id)} ctx={uses ? liveCtx : ctx} live={uses ? live : NO_LIVE} cells={p.ref.kind === 'image' && p.ref.obj.source ? pictures[p.ref.obj.source] : undefined}
+              chosen={single === id && !cellEdit && !preview} selected={set.has(id)} dragging={!!dragging?.has(id)} editing={editing?.id === id && editing.sheetId === sheetId ? editing : null} onText={onText} />
+          })}
         </div>
       </div>
     )
   }
 
+  // Frames and handles: in every pane the object shows in, with that pane's clip (an object
+  // spanning a frozen split gets its frame split the same way).
+  const showFrames = mine.length > 0 && !cellEdit
+  const placed = showFrames ? mine.map((id) => now.byId.get(id)!) : NOTHING, parents = showFrames && single ? now.byId.get(single)!.groups.map((id) => now.byId.get(id)!) : NOTHING
+  // The buttons beside a chart show once, in the pane its right edge is in.
+  const buttons = single && !preview && placed[0]?.ref.kind === 'chart' ? placeInPanes(vp, placed[0].place).at(-1)?.index ?? -1 : -1
+  const copies = preview?.d.copy ? mine.map((id) => { const p = now.byId.get(id)!; return { ...p, place: { ...p.place, x: p.place.x + preview.d.copy!.x * zoom, y: p.place.y + preview.d.copy!.y * zoom } } }) : NOTHING
+  const frames = (pane: Pane, i: number) => {
+    const { left, top } = originOf(pane), sited = sites && now.byId.get(sites.id)
+    const inside = (p: Placed) => { const b = boundsOf(p.place); return b.x - 30 < left + pane.clip.w && b.y - 30 < top + pane.clip.h && b.x + b.w + 30 > left && b.y + b.h + 30 > top }
+    return (
+      <div key={'f' + i} className="obj-sel-pane" style={{ left: pane.clip.x, top: pane.clip.y, width: pane.clip.w, height: pane.clip.h }}>
+        {parents.filter(inside).map((p) => <Frame key={p.ref.obj.id} item={p} ox={left} oy={top} zoom={zoom} quiet />)}
+        {placed.filter(inside).map((p) => <Frame key={p.ref.obj.id} item={p} ox={left} oy={top} zoom={zoom}>{i === buttons && <ChartButtons />}</Frame>)}
+        {copies.filter(inside).map((p) => <Frame key={'c' + p.ref.obj.id} item={p} ox={left} oy={top} zoom={zoom} quiet />)}
+        {sited && <Sites item={sited} ox={left} oy={top} zoom={zoom} hit={sites.hit} />}
+      </div>
+    )
+  }
+  const open = combo ? now.byId.get(combo) : undefined, openAt = open && placeInPanes(vp, open.place).at(-1)
+  const screen = (p: { x: number; y: number }) => screenOf(vp, axesAt1(sheet, g), p)
+
   return (
-    <div className="objects-layer" ref={layerRef}>
-      {paneList.map(renderPane)}
-      {showFrame && paneList.map(frames)}
-      {showFrame && (
-        <div ref={frameRef} className="obj-focus" tabIndex={-1} role="group" aria-label={selObj!.kind === 'chart' ? 'Selected chart' : 'Selected picture'} />
-      )}
+    <div className="objects-layer" ref={layer} onPointerDown={onPointerDown} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} onClick={onClick} onMouseDown={(e) => { if (!(e.target as Element).closest('[contenteditable], .chart-buttons, input, textarea')) e.preventDefault() }}>
+      {list.map(renderPane)}
+      {(showFrames || sites) && list.map(frames)}
+      {open && openAt && open.ref.kind === 'shape' && <ComboList sheetId={sheetId} shape={open.ref.obj} live={live} zoom={zoom} style={{ left: openAt.pane.clip.x + openAt.x, top: openAt.pane.clip.y + openAt.y + open.place.h, width: open.place.w }} onClose={() => setCombo(null)} />}
+      {tool && !cellEdit && <DrawSurface key={tool.label} tool={tool} vp={() => gridCtl.current?.viewport() ?? null} axes={() => axesAt1(sheet, viewNow().geom)} items={() => at1().values()} screen={screen} onSites={(s) => setSites(s)} />}
+      {showFrames && <div ref={focus} className="obj-focus" tabIndex={-1} role="group" aria-label={focusLabel(placed)} />}
     </div>
   )
 }
 
-/** Escape from an object back to the cells. */
-export function leaveObject(): void {
-  useObjects.getState().select(null)
-  focusGrid()
+const canvasOf = (el: Element): HTMLCanvasElement | null | undefined => el.parentElement?.querySelector<HTMLCanvasElement>('.grid-overlay')
+function focusLabel(placed: readonly Placed[]): string {
+  const p = placed[0]
+  if (placed.length > 1) return `${placed.length} selected objects`
+  return `Selected ${p.ref.kind === 'chart' ? 'chart' : p.ref.kind === 'image' ? 'picture' : p.ref.obj.name ?? 'shape'}`
+}
+/** A place on the sheet (px at zoom 1) in the grid's box; the scrolling part counts for what is not frozen. */
+function screenOf(vp: Viewport, at1: ReturnType<typeof axesAt1>, p: { x: number; y: number }): { x: number; y: number } {
+  const g = vp.geom, col = at1.cols.indexAt(Math.max(0, p.x)), row = at1.rows.indexAt(Math.max(0, p.y))
+  const { tx, ty } = paneShift(vp, row < g.frozenRows, col < g.frozenCols)
+  return { x: g.cols.offset(col) + (p.x - at1.cols.offset(col)) * g.zoom + tx, y: g.rows.offset(row) + (p.y - at1.rows.offset(row)) * g.zoom + ty }
 }

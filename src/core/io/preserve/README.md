@@ -49,7 +49,7 @@ When the app gets a real model for something that is preserved today:
      for each one that was read. The others keep being preserved.
 
 ```ts
-import { keptParts, keptRels, keptText, claimPart, claimElement, claimExt, claimDrawingObjects } from '@core/io/preserve'
+import { keptParts, keptRels, keptText, claimPart, claimElement, claimExt } from '@core/io/preserve'
 
 for (const part of keptParts(wb, sheet.id, 'pivotTable')) {   // sheet id, or null for the workbook
   const xml = await keptText(wb, part)                        // keptRels(wb, part): what it points at
@@ -58,8 +58,13 @@ for (const part of keptParts(wb, sheet.id, 'pivotTable')) {   // sheet id, or nu
 }
 claimElement(wb, sheet.id, 'customSheetViews')                // null instead of the id: <workbook>
 claimExt(wb, sheet.id, '{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}')
-const shapes = claimDrawingObjects(wb, sheet.id, (a) => a.label === 'shape') // give the model a.z
 ```
+
+Drawing objects do neither: `../shapes/read.ts` gives every object of a drawing to the model (what it cannot
+hold as a shape of kind `other`) and keeps the XML it came from in `PreservedSheet.drawing.objects`. On save
+an untouched object is written as it was, a changed one is merged into its XML (`mergeObject`), one that is
+gone from the model is left out, and a copy (`copyOf`) starts from the XML of its original. `keptObject`
+returns that XML.
 
 PivotTables do neither: the model reads them and their raw parts stay as well, listed in
 `preserved.livePivots`. `../pivot/save.ts` writes all of them, from the raw parts while a definition
@@ -74,24 +79,23 @@ What later work replaces:
 | --- | --- | --- |
 | Slicers, timelines | parts below sheets and the workbook, `extLst`; `syncSlicer` in `save.ts` keeps them connected to live PivotTables and their items up to date | claim the parts and let `../pivot/save.ts` ask the model instead of `slicerFields` / `slicerItems` |
 | PivotTables of an outside source or the Data Model | the raw parts; `SheetProps.pivots` has a `readOnly` definition with the reason | nothing planned |
-| Shapes, text boxes | `opaque` drawing anchors | `claimDrawingObjects` |
+| SmartArt, ink, OLE objects, ActiveX controls | a shape of kind `other` with their XML and parts; shown from the fallback drawing or as a frame | nothing planned |
+| Effects, 3-D, text warps and extensions of shapes | the XML of the object, see above | extend `ShapeDef`, `../shapes/read.ts` and `write.ts` |
 | Charts: what `ChartDef` does not say (effects, gradients, 3-D rotation, shapes inside) | the chart part; an edited chart is merged into it (`../chartMerge.ts`) | extend `ChartDef`, `chartRead.ts` and `chartWrite.ts`; shorten `chartDetails` |
 | Map charts | the `chartex` part and its anchor, not shown | nothing planned |
-| Threaded comments | `threadedComment` / `person` parts + `PreservedNote.thread` | claim the parts, drop `PreservedNote` |
+| Notes: what `Comment` does not say (font tables, shape style) | `PreservedNote`: the XML of the note and of its box | nothing planned |
 | External links | `externalLink` parts, `[1]` left in formulas | claim the parts once the engine reads them |
 
 ## What is not kept
 
-Each of these produces a line in the warning before the save: what a chart part cannot keep when the type of the chart changes (3-D view, effects), a comment thread
-that was edited here (it becomes a note), PivotTables cut by an edit and slicers without their
+Each of these produces a line in the warning before the save: what a chart part cannot keep when the type of the chart changes (3-D view, effects), PivotTables cut by an edit and slicers without their
 source, digital signatures, change history of legacy shared workbooks, linked data types and
 pictures in cells, pictures no Excel file can hold, macros when saving as .xlsx, and everything in
 files in the Strict Open XML format or with damaged relationships.
 
 Known limits without a warning: formulas that refer to other workbooks keep their last value and are
 not recalculated here; a duplicated sheet has no copies of its slicers and timelines, and
-its tables have only what the model knows; pictures inside
-groups are kept but not shown; what an opened file had already lost (its signature, say) is not
+its tables have only what the model knows; what an opened file had already lost (its signature, say) is not
 remembered in a document recovered by AutoRecover.
 
 ## Things Excel does not accept

@@ -10,11 +10,13 @@
 import { colToLetters, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
 import type { Workbook } from '@core/model/workbook'
-import type { BorderEdge, Cell, CellStyle, ChartDef, FontStyle, PrintSettings } from '@core/model/types'
+import type { BorderEdge, Cell, CellStyle, ChartDef, FontStyle, ImageDef, PrintSettings } from '@core/model/types'
 import { formatHeaderFooter, type HfRun, type HfSections } from '@core/print/headerFooter'
 import { pageAt, paginate, type PageDef, type PageLayout, type PaginateOptions } from '@core/print/pagination'
 import { paperOf } from '@core/print/paper'
 import { mergeStyle } from '@core/model/styles'
+import { checkboxSvg } from '../grid/checkbox'
+import { showsCheckbox } from '@core/commands/checkboxes'
 import { autoInk, fontCss as canvasFont, formatted, fontFamily } from '../grid/render'
 import { paintOf, paintSvg, type Paint } from '../grid/fills'
 import { runsOf, segments } from '@core/model/richText'
@@ -22,7 +24,10 @@ import { fontNameOf } from '@core/model/theme'
 import type { DeepReadonly } from '@core/model/styles'
 import { CfEvaluator } from '../grid/cf'
 import { overTable, tableLook } from '../grid/tableLook'
-import { sheetObjects } from '@core/commands/objects'
+import { hasLive, liveData, NO_LIVE, type LiveData } from '@core/shapes/live'
+import { boundsOf, placeAll, sheetAxes, type Axes, type Place, type Placed } from '@core/shapes/place'
+import { imageHtml, placeCss, type CellsPicture, type ShapeContext } from '@core/shapes/render'
+import { objectHtml } from '@core/shapes/controls'
 import { resolveChartData, type ChartData } from '@core/charts/data'
 import { buildScene } from '@core/charts/scene'
 import { chartSvg } from '@core/charts/svg'
@@ -191,7 +196,32 @@ const isEmpty = (c: Cell | undefined) => !c || (c.formula === undefined && (c.va
 // blocks
 // ---------------------------------------------------------------------------
 
-interface BlockCtx { wb: Workbook; sheet: Sheet; print: PrintSettings; cf: CfEvaluator | null; charts?: ChartDataMap }
+interface BlockCtx {
+  wb: Workbook; sheet: Sheet; print: PrintSettings; cf: CfEvaluator | null; version: number | undefined
+  charts?: ChartDataMap
+  /** What the shapes of a sheet show of cells, read beforehand where those live on the DocumentHost. */
+  live?: ReadonlyMap<string, LiveData>
+  /** HTML of the cells linked pictures show, by reference; without it they show their last picture. */
+  cells?: ReadonlyMap<string, CellsPicture>
+}
+
+let lastPlaced: { wb: Workbook; sheet: Sheet; version: number | undefined; props: unknown; placed: Placed[]; axes: Axes } | null = null
+/** The objects of a sheet that print, with their places (kept for the next block). */
+function placedOn(wb: Workbook, sheet: Sheet, version: number | undefined): { placed: Placed[]; axes: Axes } {
+  if (version === undefined || lastPlaced?.wb !== wb || lastPlaced.sheet !== sheet || lastPlaced.version !== version || lastPlaced.props !== sheet.props) {
+    const axes = sheetAxes(sheet), off = new Set<string>()
+    const placed = placeAll(sheet.props, axes).filter((p) => { const no = p.hidden || !!p.ref.obj.noPrint || p.groups.some((g) => off.has(g)); if (no) off.add(p.ref.obj.id); return !no })
+    lastPlaced = { wb, sheet, version, props: sheet.props, placed, axes }
+  }
+  return lastPlaced!
+}
+const pictureHtml = (ctx: BlockCtx, im: ImageDef, p: Place): string => imageHtml(im, p.w, p.h, ctx.wb.theme.colors, p, im.source ? ctx.cells?.get(im.source) : undefined)
+
+/** A block of cells as on paper, for pictures of cells. */
+export function cellsHtml(wb: Workbook, sheet: Sheet, range: RangeAddress, version: number, gridlines = false): CellsPicture {
+  const b = renderBlock({ wb, sheet, version, print: { gridlines }, cf: cfFor(wb, sheet, version) }, [range.start.row, range.end.row], [range.start.col, range.end.col], 0, 0)
+  return { ...b, html: `<div style="font:11pt/1.2 Calibri,Carlito,'Segoe UI',Arial,sans-serif;color:#000">${b.html}</div>` }
+}
 
 function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, number], x: number, y: number): { html: string; w: number; h: number } {
   const { wb, sheet, print } = ctx
@@ -272,18 +302,22 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
       parts.push(textBox(ctx, cell, st, x0, y0, w, h, left, right, false))
     }
   }
-  // 5. charts and pictures anchored in this block, from back to front
-  for (const { kind, obj } of sheetObjects(wb, sheet.id)) {
-    const a = obj.anchor
-    if (!touches(a, rows, cols)) continue
-    const ix = offset(ca, a.from.col, cw) + (a.from.dx ?? 0), iy = offset(ra, a.from.row, rh) + (a.from.dy ?? 0)
-    const ex = offset(ca, a.to.col, cw) + (a.to.dx ?? 0), ey = offset(ra, a.to.row, rh) + (a.to.dy ?? 0)
-    if (kind === 'chart') {
-      if (ex - ix >= 4 && ey - iy >= 4) parts.push(`<div class="pp-chart" style="left:${px(ix)};top:${px(iy)};width:${px(ex - ix)};height:${px(ey - iy)}">${chartPicture(ctx, obj, ex - ix, ey - iy)}</div>`)
-      continue
+  // 5. charts, pictures and shapes on this block, from back to front
+  {
+    const { placed, axes } = placedOn(wb, sheet, ctx.version), x0 = axes.cols.offset(cols[0]), y0 = axes.rows.offset(rows[0])
+    const live = !hasLive(sheet) ? NO_LIVE : ctx.live?.get(sheet.id) ?? (hostFor(wb) ? NO_LIVE : liveData(wb, sheet))
+    const look: ShapeContext = { theme: wb.theme.colors, font: wb.theme.minor, linked: (ref) => live.texts[ref] }
+    for (const p of placed) {
+      const b = boundsOf(p.place)
+      if (b.x > x0 + ca.size || b.y > y0 + ra.size || b.x + b.w < x0 || b.y + b.h < y0) continue
+      const at = { ...p.place, x: p.place.x - x0, y: p.place.y - y0 }
+      if (p.ref.kind === 'chart') {
+        if (at.w >= 4 && at.h >= 4) parts.push(`<div class="pp-chart" style="${placeCss({ ...at, rot: 0 })}">${chartPicture(ctx, p.ref.obj, at.w, at.h)}</div>`)
+      } else {
+        const inner = p.ref.kind === 'image' ? pictureHtml(ctx, p.ref.obj, p.place) : objectHtml(p.ref.obj, p.place, look, live)
+        if (inner) parts.push(`<div class="pp-object" style="${placeCss(at)}">${inner}</div>`)
+      }
     }
-    if (!/^data:image\//.test(obj.src)) continue
-    parts.push(`<img class="pp-img" alt="" src="${esc(obj.src)}" style="left:${px(ix)};top:${px(iy)};width:${px(Math.max(1, ex - ix))};height:${px(Math.max(1, ey - iy))}">`)
   }
   return { html: `<div class="pp-block" style="left:${px(x)};top:${px(y)};width:${px(ca.size)};height:${px(ra.size)}">${parts.join('')}</div>`, w: ca.size, h: ra.size }
 }
@@ -301,7 +335,7 @@ function chartPicture(ctx: Pick<BlockCtx, 'wb' | 'sheet' | 'charts'>, chart: Cha
 export function pageCharts(jp: JobPage): ChartDef[] {
   if (jp.chart) return [jp.chart]
   const { titleRows, titleCols, rows, cols } = jp.page
-  return jp.sheet.props.charts.filter((c) => [rows, titleRows].some((r) => r && [cols, titleCols].some((k) => k && touches(c.anchor, r, k))))
+  return jp.sheet.props.charts.filter((c) => !c.hidden && !c.noPrint && (!!c.anchor.ext || [rows, titleRows].some((r) => r && [cols, titleCols].some((k) => k && touches(c.anchor, r, k)))))
 }
 
 function bordersOf(st: CellStyle, x: number, y: number, w: number, h: number): string {
@@ -331,6 +365,7 @@ function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: numbe
   const pad = `padding:0 ${px(2 + (ta === 'right' ? indent : 0))} 1px ${px(2 + (ta === 'left' ? indent : 0))};`
   let text = fv.text
   if (cell.value === true || cell.value === false) text = text.toUpperCase()
+  if (showsCheckbox(st, cell.value)) return `<div class="pp-cell" style="left:${px(x0)};top:${px(y0)};width:${px(w)};height:${px(h)};justify-content:${ta === 'left' ? 'flex-start' : ta === 'right' ? 'flex-end' : 'center'};align-items:${va};${pad}${fontCss(st.font ?? {}, ctx.wb, 1)}">${checkboxSvg(cell.value, esc(color))}</div>`
   const wrap = !!al.wrapText
   const runs = text === cell.value ? runsOf(st, text, cell.formula) : undefined
   // Shrink to fit: as on screen, measured there.
@@ -390,6 +425,8 @@ export interface RenderContext {
   total: number
   now?: Date
   charts?: ChartDataMap
+  live?: ReadonlyMap<string, LiveData>
+  cells?: ReadonlyMap<string, CellsPicture>
   /** Document version (bumps on every edit/recalc); conditional-format results are cached per version. */
   version?: number
 }
@@ -427,7 +464,7 @@ export function renderPage(jp: JobPage, rc: RenderContext): string {
   const print = printOf(sheet)
   const wb = rc.wb
   const m = layout.margins, P = 96
-  const ctx: BlockCtx = { wb, sheet, print, cf: cfFor(wb, sheet, rc.version), charts: rc.charts }
+  const ctx: BlockCtx = { wb, sheet, print, cf: cfFor(wb, sheet, rc.version), version: rc.version, charts: rc.charts, live: rc.live, cells: rc.cells }
   const s = layout.scale, headings = print.headings && !jp.chart
   const headW = headings ? layout.heading.width : 0, headH = headings ? layout.heading.height : 0
   const colSegs: [number, number][] = [...(page.titleCols ? [page.titleCols] : []), page.cols]

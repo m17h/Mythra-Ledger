@@ -15,6 +15,8 @@ import { drawSparklines } from './sparklines'
 import { overTable, tableLook, type TableLook } from './tableLook'
 import { drawFold, foldAt, foldRect, foldWidth, hasPivotMarks, pivotButtonAt } from './pivotMarks'
 import { drawPaint, isDark, mainColor, paintOf, type Paint } from './fills'
+import { boxIn, drawCheckbox } from './checkbox'
+import { showsCheckbox } from '@core/commands/checkboxes'
 import { layoutRuns, type RichBlock } from './richLayout'
 import { runsOf, type Runs } from '@core/model/richText'
 import { fontNameOf, tintColor } from '@core/model/theme'
@@ -36,6 +38,8 @@ export interface Theme {
   accent: string
   frozenLine: string
   comment: string
+  /** Mark of a comment people reply to; notes have the corner above. */
+  thread: string
   claude: string
 }
 
@@ -54,6 +58,7 @@ export const LIGHT_THEME: Theme = {
   accent: '#1e7145',
   frozenLine: '#b5b8bc',
   comment: '#d93025',
+  thread: '#7f50b8',
   claude: '#d97757'
 }
 
@@ -595,14 +600,25 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
 
   // 7. indicators: comments, filter buttons
   if (sheet.comments.size) {
-    ctx.fillStyle = theme.comment
-    for (const key of sheet.comments.keys()) {
+    for (const [key, note] of sheet.comments) {
       const r = Math.floor(key / MAX_COLS), c = key % MAX_COLS
       if (r < r0 || r > r1 || c < c0 || c > c1) continue
       const m = sheet.mergeAt(r, c)
       const rc = m ? mergeRect(vp, m, pane) : cellRect(vp, r, c)
       const s = Math.max(4, Math.round(6 * zoom))
       ctx.beginPath()
+      if (note.id) {
+        // A speech bubble in the corner; faint once the comment is resolved.
+        const w = s + 4, h = s + 1, x = rc.x + rc.w - 1 - w, y = rc.y
+        ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h + 2); ctx.lineTo(x + w - 3, y + h); ctx.lineTo(x + 1.5, y + h); ctx.lineTo(x, y + h - 1.5)
+        ctx.closePath()
+        ctx.fillStyle = theme.thread
+        ctx.globalAlpha = note.done ? 0.45 : 1
+        ctx.fill()
+        ctx.globalAlpha = 1
+        continue
+      }
+      ctx.fillStyle = theme.comment
       ctx.moveTo(rc.x + rc.w - 1 - s, rc.y)
       ctx.lineTo(rc.x + rc.w - 1, rc.y)
       ctx.lineTo(rc.x + rc.w - 1, rc.y + s)
@@ -763,6 +779,16 @@ function drawCellText(
     iconW += foldWidth(zoom)
   }
   if (!text) return
+  if (showsCheckbox(st, cell.value) && !(p.showFormulas && cell.formula !== undefined)) {
+    if (!visible) return
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(rc.x, rc.y, rc.w - 1, rc.h - 1)
+    ctx.clip()
+    drawCheckbox(ctx, boxIn(rc, st, cssFont(st, wb, zoom).px, zoom), cell.value, color)
+    ctx.restore()
+    return
+  }
 
   const availW = rc.w - pad * 2 - indent - iconW
   ctx.fillStyle = color

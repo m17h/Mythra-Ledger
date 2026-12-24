@@ -9,6 +9,7 @@ import { Workbook } from '@core/model/workbook'
 import { registerActions } from '../commands/actions'
 import { registerFeatureActions } from '../commands/featureActions'
 import { registerObjectActions } from '../objects/objectActions'
+import { registerCommentActions } from '../comments/actions'
 import { registerAnalysisActions } from '../analysis/analysisActions'
 import { registerTableActions } from '../tables/tableActions'
 import { registerAuditActions } from '../audit/auditActions'
@@ -28,7 +29,7 @@ vi.stubGlobal('document', { querySelector: () => null })
 const said: string[] = []
 beforeAll(() => {
   registerActions(); registerFeatureActions(); registerProtectionActions()
-  registerObjectActions(); registerAnalysisActions(); registerTableActions(); registerAuditActions(); registerWhatIfActions()
+  registerObjectActions(); registerCommentActions(); registerAnalysisActions(); registerTableActions(); registerAuditActions(); registerWhatIfActions()
   setErrorReporter((_id, m) => said.push(m))
   useSpinHash(spinHash)
 })

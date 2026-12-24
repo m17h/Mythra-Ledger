@@ -10,9 +10,11 @@ const text = z.string().max(32767)
 const share = z.number().min(0).max(1)
 
 const THEME = /^(tx1|tx2|bg1|bg2|accent[1-6]|hlink|folHlink)( (lumMod|lumOff|shade|tint|satMod|alpha):\d+)*$/
-const color = z.string().refine((c) => /^#[0-9a-f]{6}$/i.test(c) || THEME.test(c), 'Colors are "#RRGGBB" or theme colors such as "accent1" or "tx1 lumMod:65000 lumOff:35000".')
-const fill = z.strictObject({ none: z.boolean(), color, transparency: share }).partial()
-const line = z.strictObject({ none: z.boolean(), color, width: z.number().min(0).max(1584), dash: z.enum(['solid', 'sysDot', 'sysDash', 'dash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot']), transparency: share }).partial()
+export const chartColor = z.string().refine((c) => /^#[0-9a-f]{6}$/i.test(c) || THEME.test(c), 'Colors are "#RRGGBB" or theme colors such as "accent1" or "tx1 lumMod:65000 lumOff:35000".')
+const color = chartColor
+export const chartFill = z.strictObject({ none: z.boolean(), color, transparency: share }).partial()
+export const chartLine = z.strictObject({ none: z.boolean(), color, width: z.number().min(0).max(1584), dash: z.enum(['solid', 'sysDot', 'sysDash', 'dash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot']), transparency: share }).partial()
+const fill = chartFill, line = chartLine
 const shape = { fill: fill.optional(), line: line.optional() }
 const font = z.strictObject({ font: z.string().max(100), size: z.number().min(1).max(400), bold: z.boolean(), italic: z.boolean(), color }).partial()
 const place = z.strictObject({ x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) })

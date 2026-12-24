@@ -15,7 +15,11 @@ export interface GridController {
 
 export const gridCtl: { current: GridController | null } = { current: null }
 
+/** Something in the grid that keeps the focus while it is used (text of a shape being typed). Returns true when it took it. */
+export const focusKeeper: { current: (() => boolean) | null } = { current: null }
+
 export function focusGrid(): void {
+  if (focusKeeper.current?.()) return
   gridCtl.current?.focus()
 }
 

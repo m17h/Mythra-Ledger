@@ -190,6 +190,10 @@ function OptionsPage(): React.JSX.Element {
       <section className="bs-card bs-options">
         <h3>Personalize</h3>
         <label className="bs-option bs-option-row">
+          <span><strong>User name</strong><small>The name your comments and notes are signed with, in this app and in the files you save. Left empty, it is “Author”.</small></span>
+          <input type="text" aria-label="User name" placeholder="Author" maxLength={100} value={settings.userName} onChange={(e) => settings.update({ userName: e.target.value })} />
+        </label>
+        <label className="bs-option bs-option-row">
           <span><strong>Office Theme</strong><small>Dark mode darkens the ribbon, menus, dialogs and the sheet background. Cell colours you set are kept; automatic (black) text turns light.</small></span>
           <select aria-label="Office Theme" value={settings.theme} onChange={(e) => settings.update({ theme: e.target.value as Theme })}>
             <option value="system">Use system setting</option>

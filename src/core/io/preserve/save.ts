@@ -8,9 +8,18 @@ import { cellKey, formatAddress, keyToAddress, quoteSheetName, formatRange, pars
 import type { Sheet } from '../../model/sheet'
 import type { Workbook } from '../../model/workbook'
 import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
-import { sheetObjects } from '../../commands/objects'
 import { mapChartRefs } from '../../charts/refs'
-import { chartAnchorXml, chartFingerprint, chartParts, chartSpaceXml, newChartSheet, CT_DRAWING } from '../chartsXml'
+import { boxOf, cornersNow, flatten, objectTree, placeInGroup, sheetAxes, type Axes, type ObjectNode, type ObjectRef, type Place } from '../../shapes/place'
+import type { ObjectAnchor, ShapeDef } from '../../shapes/types'
+import { rectToAnchor } from '../../charts/anchor'
+import { CONTROL_NAMES, optionPlaces, type OptionPlace } from '../../shapes/controls'
+import { CONTROL_NS, CONTROL_SHAPETYPE, controlEntry, controlParts, type ControlNow, type RawControl } from '../shapes/controls'
+import { isThread } from '../../comments'
+import { noteAnchor, noteLookKey } from '../commentsXml'
+import { addCheckbox } from '../featureBag'
+import { chartFingerprint, chartFrameXml, chartParts, chartSpaceXml, newChartSheet, CT_DRAWING } from '../chartsXml'
+import { objectKey, objectProps } from '../shapes/read'
+import { frameXml, groupBase, mergeObject, mergeProps, objectXml, setBox, type WriteOptions } from '../shapes/write'
 import { chartDetails, mergeChartXml, relinkPivot } from '../chartMerge'
 import { readClassicChart } from '../chartRead'
 import { pivotSourceName } from '../chartWrite'
@@ -19,16 +28,16 @@ import { followPivot, pivotOfChart } from '../../charts/pivotChart'
 import { escapeXml, unescapeXml, unprefixMain } from '../ooxml'
 import { themeToXml } from '../themeXml'
 import { ruleFormulaToFile } from '../xlsx'
+import { formatCellValue } from '../../format'
 import { resolvePivotSource } from '../../pivot/source'
 import { Adjuster, History } from './changes'
 import { chartKey, idAttr } from './capture'
 import { MERGED_SHEET_ELEMENTS, REL, relKind, SHEET_ORDER, WORKBOOK_ORDER } from './claims'
 import { PartWriter, type OutRel, type PartContext, type PartHandler } from './parts'
-import type { PreservedAnchor, PreservedLoss, PreservedNote, PreservedPackage, PreservedRel, PreservedSheet } from './types'
+import { emptyPackage, type PreservedFrame, type PreservedLoss, type PreservedNote, type PreservedObject, type PreservedPackage, type PreservedRel, type PreservedSheet } from './types'
 import { attr, clone, elementsOf, isEl, kid, kidsNamed, local, merge3, parseEl, prefixesOf, serialize, setAttr, setText, sliceKids, textOf, walk, type El } from './xml'
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
-const NS_REV = 'http://schemas.microsoft.com/office/spreadsheetml/2014/revision'
 const NS_MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006'
 const X14_CF = '{78C0D931-6437-407D-A8EE-F0AAD7539E65}'
 /** Extensions listing slicers / timelines: they do not exist twice, so a copied sheet has none. */
@@ -65,7 +74,7 @@ export class Keeper {
   private idmap: number
 
   constructor(readonly wb: Workbook, readonly opts: KeeperOptions) {
-    this.kept = wb.preserved!
+    this.kept = wb.preserved ?? emptyPackage(wb)
     this.out = new PartWriter(this.kept, opts.check)
     this.history = new History(this.kept.order, wb.structuralLog)
     this.idmap = Math.max(0, ...[...this.kept.sheets.values()].flatMap((s) => s.vml?.idmaps ?? []))
@@ -188,6 +197,8 @@ export class Keeper {
   }
 
   nextIdmap(): number { return ++this.idmap }
+  private controlParts = 0
+  nextControl(): number { return ++this.controlParts }
 
   tableId(own: number | undefined, taken: Set<number>): number {
     let id = own && !taken.has(own) ? own : 1
@@ -197,7 +208,8 @@ export class Keeper {
   }
 
   private xlsx = () => this.opts.format === 'xlsx'
-  get dropsMacros(): boolean { return this.xlsx() }
+  /** Names of macros stay unless the macros themselves are left out: an .xlsx can name those of another workbook. */
+  get dropsMacros(): boolean { return this.xlsx() && this.kept.macros }
 
   /** Point a slicer or timeline at its PivotTables as they are named now, and list the items they have. */
   private syncSlicer(root: El): boolean {
@@ -232,6 +244,7 @@ export class Keeper {
   // ---- parts with references in them --------------------------------------------------------------
 
   private handlers(): Record<string, PartHandler> {
+    const bag = this.kept.styles?.bag
     const refs: PartHandler = (xml, _p, ctx) => {
       const names = this.kept.book.chartNames
       if (ctx.adj.idle && !names) return xml
@@ -266,6 +279,7 @@ export class Keeper {
     // The sheet shown first is always one of the model's; two selected tabs would open as a group.
     const tab: PartHandler = (xml) => xml.replace(/(<(?:[\w.-]+:)?sheetView\b[^>]*?)\s+tabSelected="[^"]*"/g, '$1')
     return {
+      FeaturePropertyBag: (xml) => (bag && bag.checkbox === undefined && this.wb.styles.all().some((s) => s.checkbox) ? addCheckbox(xml) : xml),
       chartsheet,
       dialogsheet: tab,
       xlMacrosheet: tab,
@@ -326,20 +340,6 @@ export class Keeper {
         if (this.dropsMacros) delete root.attrs.fmlaMacro
         return prolog(root)
       },
-      threadedComment: (xml, _p, ctx) => {
-        const root = parseEl(xml)
-        const s = this.sheet(ctx.sheetId)
-        const ids = new Map<string, string | undefined>() // thread id -> cell
-        for (const c of elementsOf(root)) if (!attr(c, 'parentId')) ids.set(attr(c, 'id') ?? '', s.threadCell(attr(c, 'id') ?? ''))
-        root.kids = elementsOf(root).filter((c) => {
-          const cell = ids.get(attr(c, 'parentId') ?? attr(c, 'id') ?? '')
-          if (!cell) return false
-          setAttr(c, 'ref', cell)
-          for (const a of ['id', 'parentId']) if (c.attrs[a]) setAttr(c, a, s.guid(attr(c, a)!))
-          return true
-        })
-        return root.kids.length ? prolog(root) : undefined
-      }
     }
   }
 
@@ -799,7 +799,15 @@ export class SheetKeeper {
       elementsOf(el).forEach((v, i) => { setAttr(v, 'tabSelected', active && i === 0 ? 1 : undefined) })
       return serialize(el)
     }
-    if (!raw) return `${HEAD}${startTag({ xmlns: MAIN, ...open.attrs })}${kids.map((k) => (k.tag === 'sheetViews' ? selected(k.xml) : k.xml)).join('')}</worksheet>`
+    rels.push(...this.controls.map((c) => c.rel))
+    const controls = this.controls.length ? this.controls.map((c) => c.entry).join('') : undefined
+    const list = (inner: string) => `<mc:AlternateContent${Object.entries(CONTROL_NS).map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')}><mc:Choice Requires="x14"><controls>${inner}</controls></mc:Choice></mc:AlternateContent>`
+    const rank = (t: string) => { const i = SHEET_ORDER.indexOf(t); return i < 0 ? SHEET_ORDER.length - 1.5 : i }
+    if (!raw) {
+      const all = kids.map((k) => ({ tag: k.tag, xml: k.tag === 'sheetViews' ? selected(k.xml) : k.xml }))
+      if (controls) { const at = all.findIndex((k) => rank(k.tag) > rank('controls')); all.splice(at < 0 ? all.length : at, 0, { tag: 'controls', xml: list(controls) }) }
+      return `${HEAD}${startTag({ xmlns: MAIN, ...open.attrs })}${all.map((k) => k.xml).join('')}</worksheet>`
+    }
     const prefixes = new Set(['r', ...Object.entries(raw.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
     const out = kids.filter((k) => !MERGED_SHEET_ELEMENTS.has(k.tag) && k.tag !== 'extLst')
     const texts = [...raw.merge.map((m) => m.raw), ...raw.opaque.map((o) => o.xml), ...raw.ext.map((x) => x.xml)].join('\n')
@@ -825,6 +833,7 @@ export class SheetKeeper {
       for (const a of Object.keys(el.attrs)) if (a.includes(':') && prefixes.has(a.split(':')[0])) { await linked(el); if (!this.ids.has(m.raw.match(/:id="([^"]*)"/)?.[1] ?? '')) delete el.attrs[a]; break }
       out.push({ tag, xml: tag === 'sheetViews' ? selected(serialize(el)) : serialize(el) })
     }
+    let listed = false
     for (const o of raw.opaque) {
       if (this.origin.copy && o.tag === 'customSheetViews') continue // views are identified by GUID
       const el = parseEl(o.xml)
@@ -834,8 +843,14 @@ export class SheetKeeper {
       if (this.origin.copy) walk(el, (e) => { if (/^(control|oleObject)$/.test(local(e.name)) && e.attrs.shapeId) setAttr(e, 'shapeId', this.legacyId(Number(e.attrs.shapeId))) })
       if (!(await linked(el))) continue
       const tag = o.tag === 'AlternateContent' ? local(elementsOf(elementsOf(el)[0])[0]?.name ?? '') : o.tag
+      if (tag === 'controls' && controls) {
+        // Controls that are only kept (ActiveX) stand in the same list as ours.
+        walk(el, (e) => { if (local(e.name) === 'controls') e.kids.push(...elementsOf(parseEl(list(controls)))[0].kids.filter(isEl).flatMap((k) => k.kids)) })
+        listed = true
+      }
       out.push({ tag, xml: serialize(el) })
     }
+    if (controls && !listed) out.push({ tag: 'controls', xml: list(controls) })
     const ext: string[] = []
     for (const x of raw.ext) {
       const uri = x.uri.toUpperCase()
@@ -848,7 +863,6 @@ export class SheetKeeper {
     const own = kids.find((k) => k.tag === 'extLst')
     if (own) ext.push(...sliceKids(own.xml).kids.map((k) => k.xml))
     if (ext.length) out.push({ tag: 'extLst', xml: `<extLst>${ext.join('')}</extLst>` })
-    const rank = (t: string) => { const i = SHEET_ORDER.indexOf(t); return i < 0 ? SHEET_ORDER.length - 1.5 : i }
     const sorted = out.map((k, i) => ({ k, i })).sort((a, b) => rank(a.k.tag) - rank(b.k.tag) || a.i - b.i)
     return `${HEAD}${startTag({ xmlns: MAIN, ...raw.root, ...open.attrs })}${sorted.map((s) => s.k.xml).join('')}</worksheet>`
   }
@@ -901,22 +915,37 @@ export class SheetKeeper {
   get hasDrawing(): boolean { return !!this.raw?.drawing }
 
   /**
-   * The sheet's drawing with everything in one stacking order: the model's charts and pictures plus
-   * the objects it does not know. `pictures.write` stores a bitmap and returns its part name.
+   * The sheet's drawing: every object of the model in stacking order, what the file said about each
+   * merged in. `pictures.write` stores a bitmap and returns its part name.
    */
-  async drawing(part: string, pictures: { writable(im: ImageDef): boolean; write(im: ImageDef): string; anchor(im: ImageDef, id: number, rel: string): string }, chartNumber: () => number): Promise<Map<string, { nativeName: string; nativeHash: string }> | null> {
-    const d = this.raw?.drawing ?? { root: {} as Record<string, string>, anchors: [] as PreservedAnchor[], rels: [] as PreservedRel[] }, { wb } = this.k
+  async drawing(part: string, pictures: { writable(src: string): boolean; write(im: { src: string }): string }, chartNumber: () => number): Promise<Map<string, { nativeName: string; nativeHash: string }> | null> {
+    const d = this.raw?.drawing ?? { root: {} as Record<string, string>, objects: [] as PreservedObject[], frames: [] as PreservedFrame[], rels: [] as PreservedRel[] }, { wb } = this.k
     const rels: OutRel[] = [], ids = new Map<string, string>(), charts = new Map<string, { nativeName: string; nativeHash: string }>()
     const prefixes = new Set(['r', ...Object.entries(d.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
-    const usedIds = new Set<number>(), usedNames = new Set<string>()
-    const texts = d.anchors.map((a) => a.xml).join('\n')
-    for (const m of texts.matchAll(/<(?:[\w.-]+:)?cNvPr\b[^>]*?\bid="(\d+)"/g)) usedIds.add(Number(m[1]))
-    for (const m of texts.matchAll(/<(?:[\w.-]+:)?cNvPr\b[^>]*?\bname="([^"]*)"/g)) usedNames.add(unescapeXml(m[1]))
+    const props = this.sheet.props, axes = sheetAxes(this.sheet), nodes = objectTree(props)
+    const rawOf = new Map(d.objects.map((o) => [o.id, o])), frames = new Map(d.frames.map((f) => [f.id, f]))
+    // Numbers of the objects: those of the file stay, for connectors and animations refer to them.
+    const fileIds = new Map<string, number>(), usedIds = new Set<number>(), usedNames = new Set<string>()
+    const rawEl = new Map<string, El>()
+    for (const o of d.objects) if (o.xml) {
+      const el = parseEl(this.legacyIds(o.xml))
+      if (this.origin.copy) walk(el, (e) => { const spid = local(e.name) === 'cNvPr' ? /\bspid="_x0000_s(\d+)"/.exec(serialize(e))?.[1] : undefined; if (spid) setAttr(e, 'id', spid) })
+      rawEl.set(o.id, el)
+      walk(el, (e) => { if (local(e.name) === 'cNvPr') { usedIds.add(Number(e.attrs.id) || 0); usedNames.add(attr(e, 'name') ?? '') } })
+      fileIds.set(o.id, Number(findName(el)?.attrs.id) || 0)
+    }
+    for (const s of props.shapes ?? []) if (s.kind === 'control') fileIds.set(s.id, this.controlNumber(rawOf.get(s.id)?.control))
     const freeId = (n: number) => { while (usedIds.has(n)) n++; usedIds.add(n); return n }
+    const all = flatten(nodes)
+    for (const { obj } of all) if (obj.name) usedNames.add(obj.name)
+    all.forEach(({ obj }, i) => { if (!fileIds.has(obj.id)) fileIds.set(obj.id, freeId(i + 2)) })
+    const freeName = (base: string, n: number) => { while (usedNames.has(`${base} ${n}`)) n++; usedNames.add(`${base} ${n}`); return `${base} ${n}` }
+
     const link = async (rid: string): Promise<string | undefined> => {
       if (ids.has(rid)) return ids.get(rid)
       const r = d.rels.find((x) => x.id === rid)
-      const o = r && await this.k.out.relate(r, `rIdKept${rels.length + 1}`, part, this.ctx)
+      // SmartArt finds its picture by an id inside another part: that one stays.
+      const o = r && await this.k.out.relate(r, relKind(r.type) === 'diagramDrawing' ? rid : `rIdKept${rels.length + 1}`, part, this.ctx)
       if (!o) return undefined
       rels.push(o)
       ids.set(rid, o.id)
@@ -924,170 +953,211 @@ export class SheetKeeper {
     }
     const linkAll = async (el: El): Promise<boolean> => {
       const text = serialize(el)
-      for (const r of d.rels) if (text.includes(`"${r.id}"`)) await link(r.id)
+      for (const r of d.rels) if (text.includes(`"${r.id}"`) || (relKind(r.type) === 'diagramDrawing' && /relIds\b/.test(text))) await link(r.id)
+      // What the model holds is settled below.
+      walk(el, (e) => { for (const v of Object.values(e.attrs)) if (/^(pic|link):/.test(v)) ids.set(v, v) })
       return this.k.linkIds(el, ids, new Set([...prefixes, ...prefixesOf(el, REL.office)]))
     }
-    const items: { z: number; own: number; make: () => Promise<string | undefined> }[] = []
-    for (const a of d.anchors) if (a.kind === 'opaque') items.push({ z: a.z, own: 0, make: async () => {
-      const el = parseEl(this.legacyIds(a.xml))
-      if (!this.keepsObject(el, a.label)) return undefined
-      if (this.origin.copy) walk(el, (e) => {
-        const spid = local(e.name) === 'cNvPr' ? /\bspid="_x0000_s(\d+)"/.exec(serialize(e))?.[1] : undefined
-        if (spid) { setAttr(e, 'id', spid); usedIds.add(Number(spid)) }
-      })
-      this.moveAnchor(el)
+    let optionsNow: Record<string, OptionPlace> | undefined
+    const options = () => (optionsNow ??= optionPlaces(props, axes))
+    const bitmaps = new Map<string, string>(), targets = new Map<string, string>()
+    const bitmap = (src: string): string => {
+      let id = bitmaps.get(src)
+      if (!id) { bitmaps.set(src, (id = `rIdPicture${bitmaps.size + 1}`)); rels.push({ id, type: REL.image, target: pictures.write({ src }) }) }
+      return id
+    }
+    /** Relationships of what the model holds: bitmaps and links stand in the XML as what they are. */
+    const fills: string[] = []
+    const picture = (src: string) => (pictures.writable(src) ? String(fills.includes(src) ? fills.indexOf(src) : fills.push(src) - 1) : undefined)
+    const settle = (el: El, own?: string): void => {
       walk(el, (e) => {
-        if (e.attrs.textlink) setAttr(e, 'textlink', this.adj.formula(attr(e, 'textlink')!))
-        if (this.k.dropsMacros && e.attrs.macro) e.attrs.macro = ''
-      })
-      if (await linkAll(el)) return serialize(el)
-      this.k.lose('object', `Drawing objects whose content is missing in the file (${a.label})`, this.sheet.name)
-      return undefined
-    } })
-    const entry = (id: string) => d.anchors.find((a): a is Extract<PreservedAnchor, { kind: 'image' | 'chart' }> => a.kind !== 'opaque' && a.id === id)
-    for (const [i, o] of sheetObjects(wb, this.sheet.id).entries()) {
-      if (o.kind === 'image' && !pictures.writable(o.obj as ImageDef)) continue
-      const e = entry(o.obj.id)
-      const z = o.obj.z ?? d.anchors.length + i
-      if (o.kind === 'image') items.push({ z, own: 1, make: async () => {
-        const im = o.obj as ImageDef, media = pictures.write(im)
-        const rid = `rIdPicture${rels.length + 1}`
-        rels.push({ id: rid, type: REL.image, target: media })
-        if (e?.kind !== 'image' || !e.xml) return pictures.anchor({ ...im, name: undefined }, freeId(i + 1), rid)
-        const el = parseEl(e.xml)
-        this.moveAnchor(el)
-        const [anchor, alt] = JSON.parse(e.was) as [ImageDef['anchor'], string | null]
-        if (JSON.stringify(this.movedAnchor(anchor)) !== JSON.stringify(im.anchor)) placeAnchor(el, im.anchor)
-        walk(el, (x) => { if (local(x.name) === 'cNvPr' && (im.alt ?? null) !== alt) setAttr(x, 'descr', im.alt) })
-        // The bitmap comes from the model; everything else keeps its relationship.
-        // Another object may show the same bitmap: that one keeps the file's relationship.
-        const shared = ids.get(e.embed)
-        ids.set(e.embed, rid)
-        const ok = await linkAll(el)
-        if (shared !== undefined) ids.set(e.embed, shared)
-        else ids.delete(e.embed)
-        return ok ? serialize(el) : pictures.anchor({ ...im, name: undefined }, freeId(i + 1), rid)
-      } })
-      else items.push({ z, own: 1, make: async () => {
-        const def = o.obj as ChartDef
-        if (e?.kind === 'chart' && e.xml) {
-          const rel = d.rels.find((r) => r.id === e.rel)
-          const xml = rel?.part && await this.k.chart(rel.part, this.ctx, e.was, def, this.sheet.name)
-          if (xml) {
-            const el = parseEl(e.xml), props = findName(el)
-            if (props) for (const [a, v] of [['descr', def.alt], ['title', def.altTitle]] as const) if ((attr(props, a) ?? '') !== (v ?? '')) setAttr(props, a, v || undefined)
-            this.moveAnchor(el)
-            if (JSON.stringify(this.movedAnchor(JSON.parse(e.anchor) as ChartDef['anchor'])) !== JSON.stringify(def.anchor)) placeAnchor(el, def.anchor)
-            if (await linkAll(el)) {
-              charts.set(def.id, { nativeName: attr(findName(el), 'name') ?? '', nativeHash: chartFingerprint(xml) })
-              return serialize(el)
-            }
+        for (const k of Object.keys(e.attrs)) {
+          if (!k.includes(':')) continue
+          const v = attr(e, k)!
+          if (v.startsWith('pic:')) e.attrs[k] = v === 'pic:' ? bitmap(own ?? '') : bitmap(fills[Number(v.slice(4))])
+          else if (v.startsWith('link:')) {
+            const target = v.slice(5)
+            if (!targets.has(target)) { const id = `rIdLink${targets.size + 1}`; targets.set(target, id); rels.push({ id, type: `${REL.office}/hyperlink`, target, external: !target.startsWith('#') }) }
+            e.attrs[k] = targets.get(target)!
           }
         }
-        const n = chartNumber(), made = chartParts(wb, this.sheet.id, def, n)
-        for (const p of made.parts) this.k.out.add(p.name, p.data, p.type)
-        const rid = `rIdCellarChart${n}`
-        rels.push({ id: rid, type: made.rel, target: made.target })
-        let name = `Chart ${n}`
-        for (let j = n + 1; usedNames.has(name); j++) name = `Chart ${j}`
-        usedNames.add(name)
-        charts.set(def.id, { nativeName: name, nativeHash: chartFingerprint(made.xml) })
-        return chartAnchorXml(def, freeId(1000 + n), name, rid)
-      } })
+      })
     }
-    items.sort((a, b) => a.z - b.z || a.own - b.own)
+
+    const make = async (n: ObjectNode, base: { x: number; y: number } | undefined, place: Place): Promise<El | undefined> => {
+      const { kind, obj } = n.ref, twin = kind === 'shape' && !rawEl.has(obj.id) ? obj.copyOf : undefined
+      const raw = rawOf.get(twin ?? obj.id), had = rawEl.get(twin ?? obj.id)
+      const opts: WriteOptions = { id: fileIds.get(obj.id)!, fileId: (id) => fileIds.get(id), base, picture, box: base ? undefined : place, linked: (obj as ShapeDef).textLink ? this.linkedText((obj as ShapeDef).textLink!) : undefined }
+      let el: El | undefined
+      if (kind === 'image' && !pictures.writable(obj.src)) return undefined
+      if (kind === 'chart') {
+        el = await this.chartObject(obj, had && raw, had, part, { number: chartNumber, name: (n) => obj.name ?? freeName('Chart', n), rels, d: d.rels, charts, opts })
+      } else if (had && raw) {
+        const was = JSON.parse(raw.was) as ShapeDef | ImageDef, now = JSON.parse(objectKey(obj)) as ShapeDef | ImageDef
+        el = clone(had)
+        if (kind === 'image') { (was as ImageDef).src = ''; (now as ImageDef).src = '' }
+        if (raw.was !== JSON.stringify(JSON.parse(objectKey(obj)))) {
+          if (kind === 'shape' && obj.kind === 'other') mergeProps(el, was, now, opts)
+          else el = alternates(el, (e) => mergeObject(e, was, now, opts))
+        }
+        if (twin && !(kind === 'shape' && obj.kind === 'control')) {
+          const own = findName(el)
+          if (own) { setAttr(own, 'id', String(opts.id)); own.kids = own.kids.filter((k) => !isEl(k) || local(k.name) !== 'extLst') }
+        }
+        if (kind === 'shape' && obj.kind === 'other') {
+          if (!this.keepsObject(el)) return undefined
+          walk(el, (e) => { if (e.attrs.textlink) setAttr(e, 'textlink', this.adj.formula(attr(e, 'textlink')!)) })
+        }
+      } else if (kind === 'image' || obj.kind !== 'other') {
+        el = parseEl(objectXml(obj, { ...opts, fresh: true }, obj.name ?? freeName(...defaultName(n.ref), kind === 'shape' && obj.kind === 'control' ? opts.id & 1023 : opts.id - 1)))
+      }
+      if (!el) return undefined
+      if (kind === 'shape' && obj.kind === 'control') {
+        const first = options()[obj.id]?.index === 1, s: ShapeDef = { ...obj, control: { ...obj.control!, first: first || undefined } }, corners = obj.group ? rectToAnchor(place, axes.cols, axes.rows, 1) : cornersNow(obj.anchor, axes)
+        this.control(raw?.control, { s: this.k.dropsMacros ? { ...s, macro: undefined } : s, n: opts.id, name: attr(findName(el), 'name') ?? '', corners, box: place, z: this.controls.length + 1, theme: wb.theme.colors })
+        walk(el, (e) => { if (local(e.name) === 'compatExt') setAttr(e, 'spid', `_x0000_s${opts.id}`); if (local(e.name) === 'cNvPr') setAttr(e, 'id', String(opts.id)) })
+        // The program that knows its number shows it, all others leave it out.
+        if (local(el.name) !== 'AlternateContent' && base) el = forA14(el)
+      }
+      if (kind !== 'chart' && had && !(await linkAll(el))) {
+        if (kind === 'shape' && (obj.kind === 'other' || obj.kind === 'group')) {
+          this.k.lose('object', `Drawing objects whose content is missing in the file (${obj.kind === 'other' ? obj.other!.what : 'group'})`, this.sheet.name)
+          return undefined
+        }
+        // Something it refers to is missing in the file: as the model has it.
+        el = parseEl(objectXml(obj as ShapeDef, { ...opts, fresh: true }, obj.name))
+      }
+      settle(el, kind === 'image' ? obj.src : undefined)
+      if (this.k.dropsMacros) walk(el, (e) => { if (e.attrs.macro) e.attrs.macro = '' })
+      if (n.kids.length || (kind === 'shape' && obj.kind === 'group')) {
+        const inner = groupBase(el), space = (obj as ShapeDef).space ?? { w: place.w, h: place.h }, members: El[] = []
+        for (const k of n.kids) { const m = await make(k, inner, placeInGroup(k.ref.obj, place, space)); if (m) members.push(m) }
+        if (!members.length) return undefined
+        const at = el.kids.findIndex((k) => isEl(k) && local(k.name) === 'extLst'), kids = el.kids.filter((k) => !isEl(k) || k.name !== 'members')
+        kids.splice(at < 0 ? kids.length : at, 0, ...members)
+        el.kids = kids
+      }
+      return el
+    }
+
     const anchors: string[] = []
-    for (const it of items) { const x = await it.make(); if (x) anchors.push(x) }
+    for (const n of nodes) {
+      const { obj } = n.ref, turn = obj as ShapeDef, f = frames.get(obj.id)
+      const place: Place = { ...boxOf(obj, axes), rot: turn.rot ?? 0, flipH: !!turn.flipH, flipV: !!turn.flipV }
+      const el = await make(n, undefined, place)
+      if (!el) continue
+      const control = turn.kind === 'control'
+      let root = parseEl(f?.xml ?? frameXml(cornersNow(obj.anchor, axes), obj))
+      if (!f && control && local(el.name) !== 'AlternateContent') root = forA14(root)
+      if (f) {
+        let holder = root
+        walk(root, (e, parent) => { if (e.name === 'object' && parent) holder = parent })
+        if (f.anchor !== JSON.stringify(obj.anchor)) { placeAnchor(holder, cornersNow(obj.anchor, axes)); if (!control) alternates(el, (e) => { setBox(e, place); return e }) }
+        const data = kid(holder, 'clientData')
+        if (data && f.locked !== (obj.locked !== false)) setAttr(data, 'fLocksWithSheet', obj.locked === false ? 0 : undefined)
+        if (data && f.print !== !obj.noPrint) setAttr(data, 'fPrintsWithSheet', obj.noPrint ? 0 : undefined)
+      } else if (!control) alternates(el, (e) => { setBox(e, place); return e })
+      walk(root, (e) => { e.kids = e.kids.map((k) => (isEl(k) && k.name === 'object' ? el : k)) })
+      anchors.push(serialize(root))
+    }
     if (!anchors.length) return null
-    const root = { 'xmlns:xdr': 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', 'xmlns:a': 'http://schemas.openxmlformats.org/drawingml/2006/main', ...d.root }
+    const root = { 'xmlns:xdr': 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', 'xmlns:a': 'http://schemas.openxmlformats.org/drawingml/2006/main', 'xmlns:r': REL.office, ...d.root }
     this.k.out.add(part, `${HEAD}<xdr:wsDr${attrText(root)}>${anchors.join('')}</xdr:wsDr>`, CT_DRAWING)
     this.k.out.addRels(part, rels)
     return charts
   }
 
-  /** Slicer shapes need their slicer; a copied sheet has none. */
-  private keepsObject(el: El, label: string): boolean {
-    if (label !== 'slicer' && label !== 'timeline') return true
-    if (this.origin.copy) return false
-    let name: string | undefined
-    walk(el, (e) => { if ((local(e.name) === 'slicer' || local(e.name) === 'timeslicer') && e.attrs.name) name = attr(e, 'name') })
-    return name === undefined || !this.k.isDeadSlicer(name)
+  /** The frame of a chart, with its part: the file's with the edits in it, or a new one. */
+  private async chartObject(def: ChartDef, raw: PreservedObject | undefined, had: El | undefined, part: string, o: { number: () => number; name: (n: number) => string; rels: OutRel[]; d: PreservedRel[]; charts: Map<string, { nativeName: string; nativeHash: string }>; opts: WriteOptions }): Promise<El | undefined> {
+    const { wb } = this.k, rel = raw && o.d.find((r) => r.id === raw.rel)
+    const xml = rel?.part && await this.k.chart(rel.part, this.ctx, raw!.chart!, def, this.sheet.name)
+    const out = xml && await this.k.out.relate(rel!, `rIdKept${o.rels.length + 1}`, part, this.ctx)
+    if (out && xml) {
+      const el = clone(had!)
+      o.rels.push(out)
+      mergeProps(el, JSON.parse(raw!.was) as ShapeDef, objectProps(def) as ShapeDef, o.opts)
+      walk(el, (e) => { if (local(e.name) === 'chart') for (const k of Object.keys(e.attrs)) if (k.includes(':') && local(k) === 'id') e.attrs[k] = out.id })
+      o.charts.set(def.id, { nativeName: attr(findName(el), 'name') ?? '', nativeHash: chartFingerprint(xml) })
+      return el
+    }
+    const n = o.number(), made = chartParts(wb, this.sheet.id, def, n), name = o.name(n), rid = `rIdCellarChart${n}`
+    for (const p of made.parts) this.k.out.add(p.name, p.data, p.type)
+    o.rels.push({ id: rid, type: made.rel, target: made.target })
+    o.charts.set(def.id, { nativeName: name, nativeHash: chartFingerprint(made.xml) })
+    const el = parseEl(chartFrameXml(def, o.opts.id, name, rid))
+    mergeProps(el, {} as ShapeDef, objectProps(def) as ShapeDef, o.opts)
+    setName(el, name)
+    return el
   }
 
-  private moveAnchor(el: El): void {
-    if (this.adj.idle) return
-    walk(el, (e, parent) => { const t = local(e.name); if ((t === 'from' || t === 'to') && parent && /Anchor$|^anchor$/.test(local(parent.name))) this.moveCorner(e, t === 'to') })
+  /** What a cell a shape is linked to shows. */
+  private linkedText(ref: string): string {
+    const { wb } = this.k, at = parseSheetRange(ref), sheet = at?.sheet ? wb.getSheetByName(at.sheet) : this.sheet
+    return at && sheet ? formatCellValue(sheet.getValue(at.range.start.row, at.range.start.col), wb.styles.get(sheet.styleIdAt(at.range.start.row, at.range.start.col)).numberFormat).text : ''
   }
-  private movedAnchor(a: ChartDef['anchor']): ChartDef['anchor'] {
-    if (this.adj.idle) return a
-    const pt = (p: ChartDef['anchor']['from'], end: boolean) => ({ ...p, row: this.adj.line('row', p.row, end), col: this.adj.line('col', p.col, end) })
-    return { from: pt(a.from, false), to: pt(a.to, true) }
+
+  /** Slicer shapes need their slicer; a copied sheet has none. */
+  private keepsObject(el: El): boolean {
+    let name: string | undefined, slicer = false
+    walk(el, (e) => { if (local(e.name) === 'slicer' || local(e.name) === 'timeslicer') { slicer = true; name = attr(e, 'name') ?? name } })
+    if (!slicer) return true
+    return !this.origin.copy && (name === undefined || !this.k.isDeadSlicer(name))
   }
 
   // ---- notes and legacy drawing -------------------------------------------------------------------------
 
   private noteMap?: Map<number, PreservedNote>
-  /** File version of the note on a cell, while it still says the same. */
+  /** What the file said about the note on a cell. */
   private note(key: number): PreservedNote | undefined {
     if (!this.noteMap) {
       this.noteMap = new Map()
+      // The same note, edited; not another one in its place.
+      const same = (c: Comment, n: PreservedNote) => c.text === n.text || c.author === n.author || noteLookKey(c) === n.look
+      const moved: PreservedNote[] = [], isNote = (k: number) => { const c = this.sheet.comments.get(k); return !!c && !isThread(c) }
       for (const n of this.raw?.notes ?? []) {
-        const matches = (k: number) => { const c = this.sheet.comments.get(k); return !!c && c.text === n.text && c.author === n.author }
         const at = this.adj.area({ start: { row: n.row, col: n.col }, end: { row: n.row, col: n.col } })
-        let cell = at ? cellKey(at.start.row, at.start.col) : -1
-        // Sorted or pasted elsewhere: a thread is recognised by its id.
-        if ((cell < 0 || !matches(cell)) && n.thread) cell = [...this.sheet.comments.keys()].find((k) => matches(k) && !this.noteMap!.has(k)) ?? -1
-        if (cell >= 0 && matches(cell)) this.noteMap.set(cell, n)
+        const cell = at ? cellKey(at.start.row, at.start.col) : -1
+        if (cell >= 0 && isNote(cell) && same(this.sheet.comments.get(cell)!, n)) this.noteMap.set(cell, n)
+        else moved.push(n)
+      }
+      // Sorted or moved elsewhere.
+      if (moved.length) {
+        const byText = new Map<string, number[]>()
+        for (const [k, c] of this.sheet.comments) if (!isThread(c) && !this.noteMap.has(k)) byText.set(c.text, [...(byText.get(c.text) ?? []), k])
+        for (const n of moved) { const k = byText.get(n.text)?.shift(); if (k !== undefined) this.noteMap.set(k, n) }
       }
     }
     return this.noteMap.get(key)
   }
 
-  /** Cell of a comment thread, while its note is there unchanged. */
-  threadCell(id: string): string | undefined {
-    for (const key of this.sheet.comments.keys()) if (this.note(key)?.thread === id) return formatAddress(keyToAddress(key))
-    const edited = this.raw?.notes.find((n) => n.thread === id)
-    if (edited && [...this.sheet.comments.values()].some((c) => c.author === edited.author)) this.k.lose('thread', 'Comment threads you changed here become plain notes', this.sheet.name)
-    return undefined
-  }
-  /** Comment ids are unique in the workbook: a copied sheet gets new ones, always the same. */
-  guid(id: string): string {
-    if (!this.origin.copy) return id
-    let h = 0
-    for (const ch of this.sheet.name) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0
-    return id.replace(/[0-9A-Fa-f]{8}/, (x) => ((parseInt(x, 16) ^ (h || 1)) >>> 0).toString(16).toUpperCase().padStart(8, '0'))
+  /** <text> of a note as in the file, while it still says the same in the same formatting. */
+  noteText(key: number): string | undefined {
+    const n = this.note(key), c = this.sheet.comments.get(key)
+    return n && c?.text === n.text && JSON.stringify(c.rich) === n.rich ? n.xml : undefined
   }
 
-  /** <comment> attributes and body for a cell's note, or undefined to write it plainly. */
-  commentXml(key: number, authorId: (author: string) => number): string | undefined {
-    const n = this.note(key)
-    if (!n) return undefined
-    const el = parseEl(n.xml), text = kid(el, 'text')
-    if (!text) return undefined
-    const uid = n.thread ? ` xr:uid="${this.guid(n.thread)}"` : ''
-    return `<comment ref="${formatAddress(keyToAddress(key))}" authorId="${authorId(this.author({ text: n.text, author: n.author }))}"${uid}>${serialize(text)}</comment>`
-  }
-  /** Author as written: a thread's note names the thread there. */
-  author(c: Comment): string {
-    const id = /^tc=(\{[^}]+\})/.exec(c.author ?? '')?.[1]
-    return id ? `tc=${this.guid(id)}` : c.author ?? 'Mythra Ledger'
-  }
-  readonly commentRoot = ` xmlns:mc="${NS_MC}" mc:Ignorable="xr" xmlns:xr="${NS_REV}"`
-
-  /** VML shape of a note as the file had it (size, colour, visibility), on its present cell. */
-  noteShape(key: number, shapeId: string): string | undefined {
-    const n = this.note(key)
-    if (!n?.shape) return undefined
+  /** VML shape of a note as the file had it, on its present cell, with the box and colour of now. */
+  noteShape(key: number, shapeId: string, axes: () => Axes): string | undefined {
+    const n = this.note(key), c = this.sheet.comments.get(key)
+    if (!n?.shape || !c) return undefined
     const { row, col } = keyToAddress(key), dr = row - n.row, dc = col - n.col
-    return n.shape
+    let shape = n.shape
       .replace(/^(<v:\w+\b[^>]*?\bid=)(?:"[^"]*"|'[^']*')/, `$1"${shapeId}"`)
       .replace(/\s+o:spid="[^"]*"/, '')
       .replace(/(<x:Row>)\s*\d+\s*/, `$1${row}`)
       .replace(/(<x:Column>)\s*\d+\s*/, `$1${col}`)
-      .replace(/(<x:Anchor>)([^<]*)/, (_m, tag: string, v: string) => {
-        const a = v.split(',').map((s) => Number(s.trim()))
-        return a.length === 8 && a.every(Number.isFinite) ? tag + [Math.max(0, a[0] + dc), a[1], Math.max(0, a[2] + dr), a[3], Math.max(0, a[4] + dc), a[5], Math.max(0, a[6] + dr), a[7]].join(', ') : tag + v
-      })
+    const was = JSON.parse(n.look) as Pick<Comment, 'box' | 'visible' | 'fill'>
+    shape = shape.replace(/(<x:Anchor>)([^<]*)/, (_m, tag: string, v: string) => {
+      if (JSON.stringify(was.box) !== JSON.stringify(c.box)) return tag + noteAnchor(c, row, col, axes)
+      const a = v.split(',').map((s) => Number(s.trim()))
+      return a.length === 8 && a.every(Number.isFinite) ? tag + [Math.max(0, a[0] + dc), a[1], Math.max(0, a[2] + dr), a[3], Math.max(0, a[4] + dc), a[5], Math.max(0, a[6] + dr), a[7]].join(', ') : tag + v
+    })
+    if (was.visible !== c.visible) {
+      shape = shape.replace(/<x:Visible\s*\/>|<x:Visible>[^<]*<\/x:Visible>/g, '').replace(/visibility\s*:\s*\w+/i, `visibility:${c.visible ? 'visible' : 'hidden'}`)
+      if (c.visible) shape = shape.replace(/<\/x:ClientData>/, '<x:Visible/></x:ClientData>')
+    }
+    if (was.fill !== c.fill) shape = shape.replace(/(\bfillcolor\s*=\s*)(?:"[^"]*"|'[^']*')/, `$1"${c.fill ?? 'infoBackground [80]'}"`)
+    return shape
   }
 
   /**
@@ -1105,10 +1175,29 @@ export class SheetKeeper {
     return this.origin.copy ? text.replace(/\b_x0000_s(\d+)\b/g, (_m, id: string) => `_x0000_s${this.legacyId(Number(id))}`) : text
   }
 
-  get hasVml(): boolean { return !!this.raw?.vml }
+  // ---- form controls ------------------------------------------------------------------------------------
+
+  /** What drawing() made of the form controls: the worksheet's part of them and their legacy shapes. */
+  private controls: { entry: string; vml: string; rel: OutRel }[] = []
+  private controlBlock = 0
+  private controlCount = 0
+  /** Number of a control: that of the file; new ones and those of a copied sheet count in a block of their own. */
+  private controlNumber(raw: RawControl | undefined): number {
+    if (raw && !this.origin.copy) return raw.n
+    if (!this.controlBlock || this.controlCount > 1000) { this.controlBlock = this.k.nextIdmap(); this.controlCount = 0; this.controlBlocks.push(this.controlBlock) }
+    return this.controlBlock * 1024 + ++this.controlCount
+  }
+  private controlBlocks: number[] = []
+  private control(raw: RawControl | undefined, now: ControlNow): void {
+    const id = `rIdCellarControl${this.controls.length + 1}`, { entry, prop, vml } = controlParts(raw, now, id), part = this.k.out.free(`xl/ctrlProps/ctrlProp${this.k.nextControl()}.xml`)
+    this.k.out.add(part, prop, 'application/vnd.ms-excel.controlproperties+xml')
+    this.controls.push({ entry: controlEntry(entry), vml, rel: { id, type: `${REL.office}/ctrlProp`, target: `../${part.slice(3)}` } })
+  }
+
+  get hasVml(): boolean { return !!this.raw?.vml?.shapes.length || !!this.controls.length }
   /** Shapes of controls and embedded objects for the sheet's VML drawing, with their relationships. */
   async vml(part: string): Promise<{ root: string; shapes: string; idmaps: number[]; rels: OutRel[] } | undefined> {
-    const v = this.raw?.vml
+    const mine = this.controls.map((c) => c.vml).join(''), v = this.raw?.vml ?? (mine ? { root: VML_ROOT, shapes: [], idmaps: [], rels: [] } : undefined)
     if (!v) return undefined
     const rels: OutRel[] = []
     for (const r of v.rels) { const o = await this.k.out.relate(r, r.id, part, this.ctx); if (o) rels.push(o) }
@@ -1124,7 +1213,7 @@ export class SheetKeeper {
           return tag + [this.adj.line('col', a[0], false), a[1], this.adj.line('row', a[2], false), a[3], this.adj.line('col', a[4], true), a[5], this.adj.line('row', a[6], true), a[7]].join(', ')
         })
     }).join('')
-    return { root: v.root, shapes, idmaps: v.idmaps.map((b) => this.legacyId(b * 1024) >> 10), rels }
+    return { root: v.root, shapes: (mine && !shapes.includes('id="_x0000_t201"') ? CONTROL_SHAPETYPE : '') + shapes + mine, idmaps: [...new Set([...v.idmaps.map((b) => this.legacyId(b * 1024) >> 10), ...this.controlBlocks])], rels }
   }
 }
 
@@ -1145,13 +1234,36 @@ function findName(el: El): El | undefined {
   return hit
 }
 
-/** Put an anchor where the user moved the object: always a two-cell anchor from then on. */
-function placeAnchor(el: El, a: ImageDef['anchor']): void {
-  const p = el.name.includes(':') ? el.name.slice(0, el.name.indexOf(':') + 1) : ''
-  const corner = (tag: string, c: ImageDef['anchor']['from']): El => ({
+function setName(el: El, name: string): void { const e = findName(el); if (e) setAttr(e, 'name', name) }
+
+/** An element of the drawing only programs that know form controls there look at. */
+const forA14 = (el: El): El => ({ name: 'mc:AlternateContent', attrs: { 'xmlns:mc': NS_MC }, kids: [{ name: 'mc:Choice', attrs: { 'xmlns:a14': 'http://schemas.microsoft.com/office/drawing/2010/main', Requires: 'a14' }, kids: [el] }, { name: 'mc:Fallback', attrs: {}, kids: [] }] })
+const VML_ROOT = '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">'
+
+/** What a new object without a name is called in the file. */
+const defaultName = (r: ObjectRef): [string] => [r.kind === 'image' ? 'Picture' : r.kind === 'chart' ? 'Chart' : r.obj.kind === 'control' ? CONTROL_NAMES[r.obj.control!.type] : r.obj.kind === 'group' ? 'Group' : r.obj.kind === 'line' ? 'Connector' : r.obj.textBox ? 'TextBox' : 'Shape']
+
+/** Every version of an object an element holds (newer programs read the choice, older ones the fallback). */
+function alternates(el: El, change: (e: El) => El): El {
+  if (local(el.name) !== 'AlternateContent') return change(el)
+  const kind = local(elementsOf(elementsOf(el)[0])[0]?.name ?? '')
+  for (const branch of elementsOf(el)) branch.kids = branch.kids.map((k) => (isEl(k) && local(k.name) === kind ? change(k) : k))
+  return el
+}
+
+/** Put an anchor where the object is now. `a` has its corners as they are. */
+function placeAnchor(el: El, a: ObjectAnchor): void {
+  const p = el.name.includes(':') ? el.name.slice(0, el.name.indexOf(':') + 1) : '', kind = local(el.name)
+  const corner = (tag: 'from' | 'to'): El => ({
     name: p + tag, attrs: {},
-    kids: ([['col', c.col], ['colOff', Math.round((c.dx ?? 0) * 9525)], ['row', c.row], ['rowOff', Math.round((c.dy ?? 0) * 9525)]] as const).map(([t, v]) => ({ name: p + t, attrs: {}, kids: [String(v)] }))
+    kids: ([['col', a[tag].col], ['colOff', Math.round((a[tag].dx ?? 0) * 9525)], ['row', a[tag].row], ['rowOff', Math.round((a[tag].dy ?? 0) * 9525)]] as const).map(([t, v]) => ({ name: p + t, attrs: {}, kids: [String(v)] }))
   })
-  if (local(el.name) !== 'twoCellAnchor') { el.name = `${p}twoCellAnchor`; el.attrs = { editAs: 'oneCell' } }
-  el.kids = [corner('from', a.from), corner('to', a.to), ...elementsOf(el).filter((k) => !['from', 'to', 'pos', 'ext'].includes(local(k.name)))]
+  const emu = (v: number) => String(Math.round(v * 9525)), rest = elementsOf(el).filter((k) => !['from', 'to', 'pos', 'ext'].includes(local(k.name)))
+  const ext = (): El => ({ name: `${p}ext`, attrs: { cx: emu(a.ext!.w), cy: emu(a.ext!.h) }, kids: [] })
+  if (kind === 'oneCellAnchor' && a.ext && !a.at) { el.kids = [corner('from'), ext(), ...rest]; return }
+  if (kind === 'absoluteAnchor' && a.ext && a.at) { el.kids = [{ name: `${p}pos`, attrs: { x: emu(a.at.x), y: emu(a.at.y) }, kids: [] }, ext(), ...rest]; return }
+  if (kind !== 'twoCellAnchor') { el.name = `${p}twoCellAnchor`; el.attrs = {} }
+  if (a.ext) el.attrs.editAs = a.at ? 'absolute' : 'oneCell'
+  else if (el.attrs.editAs !== 'twoCell') delete el.attrs.editAs
+  el.kids = [corner('from'), corner('to'), ...rest]
 }

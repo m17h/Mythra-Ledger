@@ -3,6 +3,7 @@ import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type Ra
 import { currentRegion } from '../model/region'
 import { isError, type Cell, type CellValue, type DataValidation } from '../model/types'
 import type { Sheet } from '../model/sheet'
+import { objectTree } from '../shapes/place'
 import type { Workbook } from '../model/workbook'
 import { getEngine } from '../engine'
 import { isFormulaHidden, protectionOf } from '../model/protection'
@@ -32,7 +33,7 @@ export interface GoToSpecialArg {
 
 export interface GoToResult {
   ranges: RangeAddress[]
-  /** Objects found (chart ids), for kind 'objects'. */
+  /** Ids of the drawing objects found, back to front, for kind 'objects'. */
   objects?: string[]
   /** Nothing to select: what to tell the user. */
   message?: string
@@ -117,7 +118,7 @@ export function goToSpecial(wb: Workbook, sheet: Sheet, active: CellAddress, sel
       return r ? { ranges: [r] } : { ranges: [], message: NO_CELLS }
     }
     case 'objects': {
-      const objects = sheet.props.charts.map((c) => c.id)
+      const objects = objectTree(sheet.props).filter((n) => !n.ref.obj.hidden).map((n) => n.ref.obj.id)
       return objects.length ? { ranges: [], objects } : { ranges: [], message: 'No objects were found.' }
     }
     case 'lastCell': return { ranges: [one(used ? used.end : { row: 0, col: 0 })] }
