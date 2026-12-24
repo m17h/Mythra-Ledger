@@ -49,7 +49,9 @@ export function addComment(wb: Workbook, sheetId: string, at: CellAddress, p: Ne
 export function replyToComment(wb: Workbook, sheetId: string, at: CellAddress, p: NewPost, opts?: CmdOpts): void {
   const c = threadOn(wb, sheetId, at)
   if (c.done) throw new Error('This comment is resolved. Reopen it to reply.')
-  const made = post(p)
+  const made = post(p), last = Date.parse(c.replies?.at(-1)?.date ?? c.date ?? '')
+  // Excel sorts replies by time, in hundredths of a second: two of the same moment could change places.
+  if (Date.parse(made.date) < last + 10) made.date = new Date(last + 10).toISOString()
   wb.transact(opts?.label ?? 'Reply', () => wb.setComment(sheetId, at.row, at.col, { ...c, replies: [...(c.replies ?? []), made] }), origin(opts))
 }
 

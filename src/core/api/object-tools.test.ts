@@ -150,6 +150,14 @@ describe('Claude comment tool', () => {
     comment({ action: 'delete', range: 'B2' }); expect(s.comments.size).toBe(0)
   })
 
+  it('keeps replies of one batch in order for Excel, which sorts them by time', () => {
+    const { call, s } = setup(), args = (action: string, text: string) => ({ tool: 'comment', args: { action, range: 'A1', text } })
+    call('apply_operations', { operations: [args('add', 'one'), args('reply', 'two'), args('reply', 'three')] })
+    const c = [...s.comments.values()][0], times = [c, ...c.replies!].map((p) => Date.parse(p.date!))
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(10)
+    expect(times[2] - times[1]).toBeGreaterThanOrEqual(10)
+  })
+
   it('writes, shows and converts notes', () => {
     const { call, s } = setup(), comment = (args: unknown) => call('comment', args)
     comment({ range: 'A1', text: 'One' }); comment({ action: 'note', range: 'A2', text: 'Two', author: 'Ada' })
