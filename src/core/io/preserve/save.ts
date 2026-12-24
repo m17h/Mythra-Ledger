@@ -972,7 +972,8 @@ export class SheetKeeper {
     }
 
     const make = async (n: ObjectNode, base: { x: number; y: number } | undefined, place: Place): Promise<El | undefined> => {
-      const { kind, obj } = n.ref, raw = rawOf.get(obj.id), had = rawEl.get(obj.id)
+      const { kind, obj } = n.ref, twin = kind === 'shape' && !rawEl.has(obj.id) ? obj.copyOf : undefined
+      const raw = rawOf.get(twin ?? obj.id), had = rawEl.get(twin ?? obj.id)
       const opts: WriteOptions = { id: fileIds.get(obj.id)!, fileId: (id) => fileIds.get(id), base, picture, box: base ? undefined : place, linked: (obj as ShapeDef).textLink ? this.linkedText((obj as ShapeDef).textLink!) : undefined }
       let el: El | undefined
       if (kind === 'image' && !pictures.writable(obj.src)) return undefined
@@ -985,6 +986,10 @@ export class SheetKeeper {
         if (raw.was !== JSON.stringify(JSON.parse(objectKey(obj)))) {
           if (kind === 'shape' && (obj.kind === 'other' || obj.kind === 'control')) mergeProps(el, was, now, opts)
           else el = alternates(el, (e) => mergeObject(e, was, now, opts))
+        }
+        if (twin) {
+          const own = findName(el)
+          if (own) { setAttr(own, 'id', String(opts.id)); own.kids = own.kids.filter((k) => !isEl(k) || local(k.name) !== 'extLst') }
         }
         if (kind === 'shape' && obj.kind === 'other') {
           if (!this.keepsObject(el)) return undefined

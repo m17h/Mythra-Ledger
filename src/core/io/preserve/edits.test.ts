@@ -239,8 +239,8 @@ describe('preserved content and other edits', { timeout: 60_000 }, () => {
     obj.reorderObject(wb, s.id, s.props.images[0].id, 'back')
     expect((await order())[0]).toBe('Logo')
     obj.reorderObject(wb, s.id, s.props.images[0].id, 'forward')
-    // One step forward passes the next object the grid shows (the chart), staying below the text box.
-    expect((await order()).slice(0, 4)).toEqual(['Sales Chart', 'Back Shape', 'Logo', 'Text Box 1'])
+    // One step forward passes the next object, which is a shape of the file.
+    expect((await order()).slice(0, 4)).toEqual(['Back Shape', 'Logo', 'Sales Chart', 'Text Box 1'])
     obj.addImage(wb, s.id, { src: s.props.images[0].src, anchor: s.props.images[0].anchor })
     expect((await order()).at(-1)).toMatch(/^Picture/)
   })
@@ -413,7 +413,9 @@ describe('claiming preserved content', { timeout: 60_000 }, () => {
     claimElement(wb, data, 'protectedRanges')
     claimElement(wb, null, 'workbookProtection')
     claimExt(wb, data, '{78C0D931-6437-407D-A8EE-F0AAD7539E65}')
-    expect([...wb.preserved!.parts.keys()].filter((n) => /pivot|slicer|diagram/.test(n))).toEqual([])
+    expect([...wb.preserved!.parts.keys()].filter((n) => /pivot|slicer/.test(n))).toEqual([])
+    // SmartArt is an object of the sheet: it goes when it is deleted.
+    obj.deleteObjects(wb, data, wb.getSheet(data)!.props.shapes!.filter((s) => s.other?.what === 'SmartArt').map((s) => s.id))
     const p = await saved(wb)
     expect(p.names(/pivot|slicer|diagram/)).toEqual([])
     for (const s of ['protectedRange', 'slicerList', `id="${X14_RULE}"`]) expect(p.sheet('Data')).not.toContain(s)

@@ -4,7 +4,7 @@ import { tableAt } from '../model/tables'
 import type { CellData, TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
-import { mapChartRefs } from '../charts/refs'
+import { mapSheetRefs } from '../shapes/refs'
 import { formatStructured, mapStructured, structuredToA1 } from '../engine/structured'
 import type { StructSpec } from '../engine/parser'
 
@@ -37,7 +37,7 @@ export function rewriteFormulas(wb: Workbook, maybe: (formula: string) => boolea
     for (const [key, data] of edits) wb.setCell(sheet.id, Math.floor(key / MAX_COLS), key % MAX_COLS, data)
     const p = sheet.props
     const at: At = { sheet, row: null, col: null }
-    const set = <K extends 'conditionalFormats' | 'dataValidations' | 'charts' | 'sparklines'>(key: K, next: (typeof p)[K]) => {
+    const set = <K extends 'conditionalFormats' | 'dataValidations' | 'sparklines'>(key: K, next: (typeof p)[K]) => {
       if (JSON.stringify(next) !== JSON.stringify(p[key])) wb.setSheetProp(sheet.id, key, next)
     }
     set('conditionalFormats', p.conditionalFormats.map((cf) => {
@@ -48,7 +48,8 @@ export function rewriteFormulas(wb: Workbook, maybe: (formula: string) => boolea
       const here = { ...at, row: dv.ranges[0]?.start.row ?? null, col: dv.ranges[0]?.start.col ?? null }
       return { ...dv, formulas: dv.formulas.map((f) => (dv.type === 'list' && !f.trimStart().startsWith('=') ? f : run(f, here))) }
     }))
-    set('charts', p.charts.map((ch) => mapChartRefs(ch, (f) => run(f, at))))
+    const objects = mapSheetRefs(p, (f) => run(f, at))
+    for (const key of ['charts', 'images', 'shapes'] as const) if (objects[key]) wb.setSheetProp(sheet.id, key, objects[key])
     if (p.sparklines) set('sparklines', p.sparklines.map((g) => ({ ...g, sparklines: g.sparklines.map((s) => ({ ...s, source: run(s.source, at) })) })))
     if (p.tables.some((t) => t.columns.some((c) => c.calculatedFormula !== undefined || c.totalsFormula !== undefined))) {
       const next = p.tables.map((t) => ({

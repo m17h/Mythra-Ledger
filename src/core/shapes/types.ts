@@ -152,6 +152,8 @@ export interface ControlDef {
 
 export interface ShapeDef extends ObjectProps, Turned {
   id: string
+  /** Object of the file it was copied from on this sheet: what of that is not modelled is saved with it. */
+  copyOf?: string
   anchor: ObjectAnchor
   kind: 'shape' | 'line' | 'group' | 'control' | 'other'
   /** Not for groups and controls. */

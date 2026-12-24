@@ -106,6 +106,7 @@ export function objectKey(o: ShapeDef | ImageDef): string {
   const { id: _id, anchor: _anchor, z: _z, group: _group, locked: _locked, noPrint: _print, ...rest } = o
   delete (rest as { src?: string }).src
   delete (rest as { other?: unknown }).other
+  delete (rest as { copyOf?: string }).copyOf
   return JSON.stringify(rest)
 }
 

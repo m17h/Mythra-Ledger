@@ -19,7 +19,7 @@ import {
 } from '../model/address'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
-import type { BorderEdge, Cell, CellData, CellStyle, CellValue, ChartDef, Comment, ConditionalFormat, DataValidation, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
+import type { BorderEdge, Cell, CellData, CellStyle, CellValue, Comment, ConditionalFormat, DataValidation, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, dropPivotsIn, duplicatePivots } from './pivot'
@@ -32,7 +32,9 @@ import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, partOfAr
 import { shiftBreaks } from './print'
 import { adjustSparklineSources, moveSparklineLocations, shiftSparklineLocations } from './sparklines'
 import { serialToParts } from '../model/dates'
-import { mapChartRefs } from '../charts/refs'
+import { mapSheetRefs } from '../shapes/refs'
+import { shiftAnchor } from '../shapes/place'
+import { shiftObjects } from './objects'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
 import { adjustSheetState, moveWatches } from './sheetState'
@@ -480,17 +482,8 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     wb.setSheetProp(sheet.id, 'autoFilter', next)
   }
   adjustSheetState(wb, sheet, axis, adj, (i) => shiftIndex(i, at, count, insert))
-  // Charts and pictures move with the cells they are anchored to.
-  const moveAnchor = <T extends { anchor: ChartDef['anchor'] }>(item: T): T => {
-    const pt = (q: ChartDef['anchor']['from'], end: boolean) => {
-      let i = shiftIndex(q[axis], at, count, insert)
-      if (i === null) i = end ? Math.max(0, at - 1) : at
-      return { ...q, [axis]: i }
-    }
-    return { ...item, anchor: { from: pt(item.anchor.from, false), to: pt(item.anchor.to, true) } }
-  }
-  if (p.charts.length) wb.setSheetProp(sheet.id, 'charts', p.charts.map(moveAnchor))
-  if (p.images.length) wb.setSheetProp(sheet.id, 'images', p.images.map(moveAnchor))
+  // Charts, pictures and shapes move with the cells they are anchored to.
+  shiftObjects(wb, sheet.id, (x) => shiftAnchor(x.anchor, axis, at, count, insert))
   // Sparklines live in cells: they shift with their rows/columns (and go when deleted).
   if (p.sparklines?.length) wb.setSheetProp(sheet.id, 'sparklines', shiftSparklineLocations(p.sparklines, axis, at, count, insert))
 
@@ -653,7 +646,13 @@ function moveCandidates(wb: Workbook, change: StructuralChange): Map<string, Set
   return out
 }
 
-/** Rewrite every formula in the workbook (cells, names, CF, validation, charts) for a structural change. */
+/** Put `fn` on every reference of the charts, pictures and shapes of a sheet. */
+function setObjectRefs(wb: Workbook, sheet: Sheet, fn: (ref: string) => string): void {
+  const next = mapSheetRefs(sheet.props, fn)
+  for (const key of ['charts', 'images', 'shapes'] as const) if (next[key]) wb.setSheetProp(sheet.id, key, next[key])
+}
+
+/** Rewrite every formula in the workbook (cells, names, CF, validation, charts, shapes) for a structural change. */
 export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void {
   const engine = wb.engine
   if (!engine) return
@@ -698,10 +697,7 @@ export function adjustAllFormulas(wb: Workbook, change: StructuralChange): void 
       formulas: dv.formulas.map((f) => (dv.type === 'list' && !f.trimStart().startsWith('=') ? f : engine.adjustFormula(f, sheet.id, change)))
     }))
     if (JSON.stringify(dvs) !== JSON.stringify(p.dataValidations)) wb.setSheetProp(sheet.id, 'dataValidations', dvs)
-    if (p.charts.length) {
-      const charts = p.charts.map((ch) => mapChartRefs(ch, (f) => engine.adjustFormula(f, sheet.id, change)))
-      if (charts.some((ch, i) => ch !== p.charts[i])) wb.setSheetProp(sheet.id, 'charts', charts)
-    }
+    setObjectRefs(wb, sheet, (f) => engine.adjustFormula(f, sheet.id, change))
     const tables = p.tables.map((t) => (!t.columns.some((c) => c.calculatedFormula !== undefined || c.totalsFormula !== undefined) ? t : { ...t, columns: t.columns.map((c) => ({
       ...c,
       ...(c.calculatedFormula !== undefined ? { calculatedFormula: engine.adjustFormula(c.calculatedFormula, sheet.id, change) } : {}),
@@ -1047,11 +1043,10 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
     wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
     wb.noteCopy(sheetId, copy.id)
     retargetTables(wb, copy, tableNames)
-    // Charts of the sheet's own data show the copy's.
-    if (wb.engine && copy.props.charts.length) {
+    // Charts, linked pictures, texts and controls of the sheet's own cells show the copy's.
+    if (wb.engine) {
       const engine = wb.engine, to: StructuralChange = { kind: 'renameSheet', sheetId: copy.id, oldName: src.name, newName: copy.name }
-      const charts = copy.props.charts.map((c) => mapChartRefs(c, (f) => engine.adjustFormula(f, copy.id, to)))
-      if (charts.some((c, i) => c !== copy.props.charts[i])) wb.setSheetProp(copy.id, 'charts', charts)
+      setObjectRefs(wb, copy, (f) => engine.adjustFormula(f, copy.id, to))
     }
     // Like Excel, sheet-scoped names are copied to the new sheet, re-pointed at the copy.
     const local = wb.names.filter((n) => n.scopeSheetId === sheetId)
