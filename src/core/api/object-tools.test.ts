@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import * as cmd from '../commands'
 import { Workbook } from '../model/workbook'
 import type { ShapeDef } from '../shapes/types'
 import { createEngine } from '../engine'
@@ -24,6 +25,20 @@ describe('Claude shape tool', () => {
     expect(items()).toMatchObject([{ id, name: 'Total', range: 'B2:D6', text: 'Sum\nof all', link: 'https://example.com' }])
     call('undo'); expect(s.props.shapes ?? []).toHaveLength(0)
     call('redo'); expect(items()).toHaveLength(1)
+  })
+
+  it('says what slicers filter and what is chosen', () => {
+    const { wb, call, items, s } = setup()
+    call('write_range', { range: 'A1', values: [['Region', 'Qty'], ['East', 1], ['West', 2]] })
+    cmd.createTable(wb, s.id, { start: { row: 0, col: 0 }, end: { row: 2, col: 1 } }); const t = s.props.tables[0]
+    const [id] = cmd.insertSlicers(wb, s.id, { target: { table: t.id }, fields: ['Region'] })
+    expect(items()[0]).toMatchObject({ kind: 'slicer', slicer: { field: 'Region', table: t.name, filtered: false, items: 2 } })
+    cmd.pickSlicer(wb, s.id, id, { items: ['West'] })
+    expect(items()[0]).toMatchObject({ slicer: { filtered: true, chosen: ['West'] } })
+    expect(() => call('shape', { action: 'update', id, data: { fill: { color: '#ff0000' } } })).toThrow('does not apply')
+    call('shape', { action: 'update', id, at: 'E5', width: 120 })
+    expect(items()[0]).toMatchObject({ range: expect.stringMatching(/^E5:/), width: 120 })
+    call('undo'); expect(items()[0]).not.toMatchObject({ width: 120 })
   })
 
   it('makes every preset of its own help', () => {
