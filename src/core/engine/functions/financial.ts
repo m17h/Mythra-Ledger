@@ -983,6 +983,7 @@ define(C, [
       const par = numOr(p, 1000)
       const freq = freqArg(f)
       const basis = basisArg(b)
+      if (typeof m === 'string') throw ERR.VALUE
       const all = m === undefined || m === null || num(m) !== 0
       if (rate <= 0 || par <= 0 || a < 1 || first < 1) throw ERR.NUM
       return ((par * rate) / freq) * accrued(a, first, c, freq, basis, all)

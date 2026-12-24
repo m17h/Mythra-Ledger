@@ -373,7 +373,10 @@ define(C, [
     sig: 'NETWORKDAYS.INTL(start_date, end_date, [weekend], [holidays])',
     desc: 'Returns the number of whole workdays between two dates with custom weekend parameters.',
     kinds: 'xxoz',
-    fn: ([s, e, w, h], ctx) => networkDays(dayArg(s), dayArg(e), weekendMask(w), holidaySet(h, ctx))
+    fn: ([s, e, w, h], ctx) => {
+      if (isErr(w)) throw ERR.VALUE
+      return networkDays(dayArg(s), dayArg(e), weekendMask(w), holidaySet(h, ctx))
+    }
   },
   {
     name: 'WORKDAY',
@@ -387,7 +390,10 @@ define(C, [
     sig: 'WORKDAY.INTL(start_date, days, [weekend], [holidays])',
     desc: 'Returns the serial number of the date before or after a specified number of workdays with custom weekend parameters.',
     kinds: 'xxoz',
-    fn: ([s, d, w, h], ctx) => workday(dayArg(s), num(d), weekendMask(w), holidaySet(h, ctx))
+    fn: ([s, d, w, h], ctx) => {
+      if (isErr(w)) throw ERR.NUM
+      return workday(dayArg(s), num(d), weekendMask(w), holidaySet(h, ctx))
+    }
   },
   {
     name: 'DAYS',

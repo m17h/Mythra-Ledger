@@ -245,7 +245,7 @@ function parseComplex(v: Scalar): Cx {
   if (typeof v === 'number') return { re: v, im: 0, sfx: '' }
   if (typeof v === 'boolean') throw ERR.VALUE
   if (v === null || v === undefined) return { re: 0, im: 0, sfx: '' }
-  const s = v.toString().trim()
+  const s = v.toString().replace(/ /g, '')
   const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?(?:([+-])((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?([ij]))?$/.exec(s)
   const pure = /^([+-]?)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?([ij])$/.exec(s)
   if (pure && !(m && m[1] !== undefined && m[4] === undefined)) {

@@ -347,6 +347,7 @@ define('Logical', [
     kinds: 'ba',
     fn: ([arr, fn]: Value[], ctx) => {
       if (arr === undefined) return ERR.VALUE
+      if (fn === undefined) return ERR.CALC
       const lam = lambdaArg(fn)
       const m = ctx.matrix(arr)
       return Matrix.col(Array.from({ length: m.rows }, (_, r) => lambdaScalar(ctx.callLambda(lam, [Matrix.row(m.rowAt(r))]), ctx)))
@@ -359,6 +360,7 @@ define('Logical', [
     kinds: 'ba',
     fn: ([arr, fn]: Value[], ctx) => {
       if (arr === undefined) return ERR.VALUE
+      if (fn === undefined) return ERR.CALC
       const lam = lambdaArg(fn)
       const m = ctx.matrix(arr)
       return Matrix.row(Array.from({ length: m.cols }, (_, c) => lambdaScalar(ctx.callLambda(lam, [Matrix.col(m.colAt(c))]), ctx)))
