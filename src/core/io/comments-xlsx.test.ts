@@ -23,14 +23,14 @@ const NOTE = '<comment ref="D5" authorId="0" shapeId="0"><text><r><rPr><b/><sz v
 const SHAPE = `<v:shape id="_x0000_s1026" type="#_x0000_t202" style='position:absolute;margin-left:400pt;margin-top:120pt;width:150pt;height:75pt;z-index:2;visibility:visible' fillcolor="#c8e6ff" strokecolor="#ff0000" o:insetmode="auto"><v:fill color2="infoBackground [80]"/><v:textbox style='mso-direction-alt:auto'><div style='text-align:left'></div></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>5, 10, 4, 5, 7, 42, 9, 5</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>4</x:Row><x:Column>3</x:Column><x:Visible/></x:ClientData></v:shape>`
 
 /** A file as Excel writes it: a resolved thread with a reply and a mention, and a formatted note in view. */
-async function excelFile(): Promise<Uint8Array> {
+async function excelFile(threads = THREADS): Promise<Uint8Array> {
   const wb = new Workbook(); createEngine(wb)
   cmd.addComment(wb, wb.sheets[0].id, at('B2'), { id: id(1), author: 'Ann Lee', text: 'x', date: '2025-05-01T08:09:10.11Z' })
   cmd.setNote(wb, wb.sheets[0].id, at('D5'), 'Ann:\nlook', 'Ann')
   const { zip, names } = await parts(await exportXlsx(wb))
   const put = async (re: RegExp, edit: (xml: string) => string) => { const n = names.find((x) => re.test(x))!; zip.file(n, edit(await zip.file(n)!.async('string'))) }
   await put(/persons\/person/, () => PERSONS)
-  await put(/threadedComment\d/, () => THREADS)
+  await put(/threadedComment\d/, () => threads)
   await put(/xl\/comments\d/, (x) => x.replace(/<authors>.*<\/authors>/, `<authors><author>Ann</author><author>tc=${id(1)}</author></authors>`).replace('authorId="0"', 'authorId="1"').replace(/<comment ref="D5".*?<\/comment>/s, NOTE))
   await put(/vmlDrawing\d/, (x) => x.replace(/<v:shape id="[^"]*"(?:(?!<v:shape ).)*<x:Row>4<\/x:Row>.*?<\/v:shape>/s, SHAPE))
   for (const n of names) if (/sheet2\.xml$/.test(n)) zip.file(n, (await zip.file(n)!.async('string')).replace(/<sheetData>.*<\/sheetData>/s, '<sheetData/>'))
@@ -58,6 +58,10 @@ describe('comments of an Excel file', () => {
     expect(legacy).toContain('<color indexed="81"/>')
     expect(vml).toContain('strokecolor="#ff0000"')
     expect(vml).toContain('<x:Anchor>5, 10, 4, 5, 7, 42, 9, 5</x:Anchor>')
+  })
+
+  it('have the line ends of XML', async () => {
+    expect(get(await open(await excelFile(THREADS.replace('\n', '\r\n'))), 'B2')!.text).toBe('@Bo please check <this>\ntwice')
   })
 
   it('keep what the edit leaves alone', async () => {

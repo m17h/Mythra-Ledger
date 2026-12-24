@@ -45,7 +45,7 @@ import { plainDrawing } from '../shapes/plain'
 import { isThread } from '../../comments'
 import { sheetAxes, type Axes } from '../../shapes/place'
 import { textPrint } from '../../model/richText'
-import { noteAnchor, Persons, REL_PERSON, REL_THREADED, sidecarNotes, threadNote, threadsXml, TYPE_PERSON, TYPE_THREADED } from '../commentsXml'
+import { noteAnchor, NOTE_RPR, Persons, REL_PERSON, REL_THREADED, sidecarNotes, threadNote, threadsXml, TYPE_PERSON, TYPE_THREADED } from '../commentsXml'
 import { BAG_PART, BAG_REL, BAG_TYPE, BAG_XML } from '../featureBag'
 import type { FileFormat, SheetKeeper } from '../preserve/save'
 import { findTable } from '../../model/tables'
@@ -225,7 +225,7 @@ function commentsXml(wb: Workbook, sheet: Sheet, keep?: SheetKeeper): string {
     }
     const t = note.text
     const preserve = /^\s|\s$|\n/.test(t) ? ' xml:space="preserve"' : ''
-    const text = keep?.noteText(key) ?? (note.rich?.of === textPrint(t) ? `<text>${runsXml(wb, t, note.rich.runs)}</text>` : `<text><r><t${preserve}>${escapeXml(encodeXString(t))}</t></r></text>`)
+    const text = keep?.noteText(key) ?? (note.rich?.of === textPrint(t) ? `<text>${runsXml(wb, t, note.rich.runs)}</text>` : `<text><r>${NOTE_RPR}<t${preserve}>${escapeXml(encodeXString(t))}</t></r></text>`)
     return `<comment ref="${ref}" authorId="${authorId(note.author ?? 'Mythra Ledger')}">${text}</comment>`
   })
   const root = threads ? ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="xr" xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision"' : ''
@@ -241,7 +241,7 @@ function vmlXml(sheet: Sheet, idmap: number, keep?: SheetKeeper, other?: { root:
     const { row, col } = keyToAddress(key)
     const kept = isThread(note) ? undefined : keep?.noteShape(key, `_x0000_s${idmap * 1024 + 1 + i}`, axesNow)
     if (kept) return kept
-    return `<v:shape id="_x0000_s${idmap * 1024 + 1 + i}" type="#_x0000_t202" style="position:absolute; margin-left:105.3pt;margin-top:10.5pt;width:97.8pt;height:59.1pt;z-index:${i + 1};visibility:${note.visible ? 'visible' : 'hidden'}" fillcolor="${note.fill ?? 'infoBackground [80]'}" strokecolor="none [81]" o:insetmode="auto"><v:fill color2="infoBackground [80]"/><v:shadow color="none [81]" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto" inset="1.3mm,1.3mm,2.5mm,2.5mm"><div style="text-align:left"/></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${noteAnchor(note, row, col, axesNow)}</x:Anchor><x:Locked>True</x:Locked><x:AutoFill>False</x:AutoFill><x:LockText>True</x:LockText><x:Row>${row}</x:Row><x:Column>${col}</x:Column>${note.visible ? '<x:Visible/>' : ''}</x:ClientData></v:shape>`
+    return `<v:shape id="_x0000_s${idmap * 1024 + 1 + i}" type="#_x0000_t202" style="position:absolute; margin-left:105.3pt;margin-top:10.5pt;width:108pt;height:59.25pt;z-index:${i + 1};visibility:${note.visible ? 'visible' : 'hidden'}" fillcolor="${note.fill ?? 'infoBackground [80]'}" strokecolor="none [81]" o:insetmode="auto"><v:fill color2="infoBackground [80]"/><v:shadow color="none [81]" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto" inset="1.3mm,1.3mm,2.5mm,2.5mm"><div style="text-align:left"/></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${noteAnchor(note, row, col, axesNow)}</x:Anchor><x:Locked>True</x:Locked><x:AutoFill>False</x:AutoFill><x:LockText>True</x:LockText><x:Row>${row}</x:Row><x:Column>${col}</x:Column>${note.visible ? '<x:Visible/>' : ''}</x:ClientData></v:shape>`
   })
   const noteType = '<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>'
   const ids = [...(other?.idmaps ?? []), ...(shapes.length || !other ? [idmap] : [])].join(',')

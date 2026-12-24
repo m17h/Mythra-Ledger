@@ -9,7 +9,7 @@ import { anchorRect, rectToAnchor } from '../charts/anchor'
 import { formatAddress, keyToAddress, parseRange } from '../model/address'
 import { textPrint } from '../model/richText'
 import type { Sheet } from '../model/sheet'
-import type { Comment, CommentPost, NoteBox } from '../model/types'
+import type { Comment, CommentPost, FontStyle, NoteBox } from '../model/types'
 import type { Axes } from '../shapes/place'
 import { relationships } from './fast/scanPackage'
 import { findClose, findTag, runText } from './fast/xmlText'
@@ -130,7 +130,7 @@ async function readThreads(zip: JSZip, sheetPath: string, rels: Map<string, { ty
     if (!at || !id) continue
     const extra = elementsOf(c).filter((k) => local(k.name) !== 'text').map(serialize).join('')
     const name = people.get(person ?? '')
-    const post: CommentPost = { text: decodeXString(textOf(kid(c, 'text'))), id, ...(name ? { author: name } : {}), ...(date ? { date: /(?:Z|[+-]\d\d:?\d\d)$/.test(date) ? date : `${date}Z` } : {}), ...(person ? { person } : {}), ...(extra ? { extra } : {}) }
+    const post: CommentPost = { text: decodeXString(textOf(kid(c, 'text')).replace(/\r\n?/g, '\n')), id, ...(name ? { author: name } : {}), ...(date ? { date: /(?:Z|[+-]\d\d:?\d\d)$/.test(date) ? date : `${date}Z` } : {}), ...(person ? { person } : {}), ...(extra ? { extra } : {}) }
     if (parent) { rest.push([post, parent]); continue }
     const comment: Comment = { ...post, ...(/^(1|true)$/.test(attr(c, 'done') ?? '') ? { done: true as const } : {}) }
     byId.set(id, comment)
@@ -153,13 +153,21 @@ export function personsIn(xml: string): Person[] {
   return elementsOf(parseEl(xml)).filter((p) => local(p.name) === 'person').map((p) => ({ id: attr(p, 'id') ?? '', name: attr(p, 'displayName') ?? '', xml: serialize(p) }))
 }
 
+/** The font new notes have, which goes without saying. */
+export const NOTE_FONT = { name: 'Tahoma', size: 9 }
+const isNoteFont = (f: FontStyle | undefined): boolean => !!f && f.name === NOTE_FONT.name && f.size === NOTE_FONT.size && !f.bold && !f.italic && !f.underline && !f.strike && !f.vertAlign && (!f.color || f.color === '#000000')
+export const NOTE_RPR = '<rPr><sz val="9"/><color indexed="81"/><rFont val="Tahoma"/><family val="2"/></rPr>'
+
+/** Do all runs of a <comment> say they have the usual font (and the model nothing more about them)? */
+export const hasNoteFont = (xml: string): boolean => { const n = (re: RegExp) => xml.match(re)?.length ?? 0, runs = n(/<rPr\b/g); return runs === n(/<rFont val="Tahoma"/g) && runs === n(/<sz val="9"/g) }
+
 /** What can only be told on the finished sheet: the box, from its corners, and the fonts of the text. */
 export function settleNote(n: FileNote, base: StyleBase, axes: () => Axes): Comment {
   const c = n.comment
   if (n.runs) {
     let runs: ReturnType<typeof readRuns>
     try { runs = readRuns(n.runs, c.text, base) } catch { /* plain, then */ }
-    if (runs?.runs.length) c.rich = { of: textPrint(c.text), runs: runs.runs }
+    if (runs?.runs.length && !runs.runs.every((r) => isNoteFont(r.font))) c.rich = { of: textPrint(c.text), runs: runs.runs }
   }
   if (n.anchor) {
     const box = boxFrom(n.anchor, n.row, n.col, axes())
@@ -182,10 +190,10 @@ export const sidecarNotes = (sheet: Sheet): [number, Comment][] => [...sheet.com
 
 // ---- writing ------------------------------------------------------------------------------------
 
+/** Where ExcelJS puts every note. */
 const usualAnchor = (row: number, col: number): string => `${col + 1}, 6, ${Math.max(0, row - 1)}, 14, ${col + 3}, 2, ${row + 3}, 16`
 /** Corners of a note's box for <x:Anchor>. */
 export function noteAnchor(c: Comment, row: number, col: number, axes: () => Axes): string {
-  if (!c.box) return usualAnchor(row, col)
   const at = axes(), { from, to } = rectToAnchor(noteRect(c, row, col, at), at.cols, at.rows, 1), px = (v?: number) => Math.round(v ?? 0)
   return [from.col, px(from.dx), from.row, px(from.dy), to.col, px(to.dx), to.row, px(to.dy)].join(', ')
 }

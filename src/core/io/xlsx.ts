@@ -19,7 +19,7 @@ import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './shapes/read'
 import { isPlainNote } from '../comments'
 import { sheetAxes, type Axes } from '../shapes/place'
-import { readComments, settleNote, sidecarNotes, type FileNote } from './commentsXml'
+import { NOTE_FONT, readComments, settleNote, sidecarNotes, type FileNote } from './commentsXml'
 import { plainDrawing } from './shapes/plain'
 import { mapNativeNames, mergeCharts, readChartSheets, readSheetCharts, writeSheetCharts, type NativeChart } from './chartsXml'
 import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFrom, outlineRowSignature, snapshotCells, writeSheetData, type CellSnapshot, type NativeRow } from './sheetWriter'
@@ -863,7 +863,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     }
     for (const [key, note] of sheet.comments) {
       const a = keyToAddress(key)
-      ws.getCell(a.row + 1, a.col + 1).note = { texts: [{ text: encodeXString(note.text) }], author: encodeXString(note.author ?? 'Mythra Ledger') }
+      ws.getCell(a.row + 1, a.col + 1).note = { texts: [{ font: { ...NOTE_FONT, family: 2, color: { indexed: 81 } }, text: encodeXString(note.text) }], author: encodeXString(note.author ?? 'Mythra Ledger') }
     }
     if (!big) for (const [key, link] of sheet.hyperlinks) {
       const a = keyToAddress(key), c = ws.getCell(a.row + 1, a.col + 1)

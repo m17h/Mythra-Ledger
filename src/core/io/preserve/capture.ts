@@ -17,7 +17,7 @@ import { tableXml } from '../tableXml'
 import { isGeneratedChart, type NativeChart } from '../chartsXml'
 import { CLAIMED, MERGED_SHEET_ELEMENTS, relKind } from './claims'
 import { isThread, postsOf } from '../../comments'
-import { noteLookKey, isPlainPerson, noteShapes, OWN_NOTE, personsIn } from '../commentsXml'
+import { hasNoteFont, noteLookKey, isPlainPerson, noteShapes, OWN_NOTE, personsIn } from '../commentsXml'
 import type { StyleSource } from './styles'
 import type { ObjectProps } from '../../shapes/types'
 import type { ReadDrawing } from '../shapes/read'
@@ -329,7 +329,7 @@ export class Capture {
       const note = cell && sheet.comments.get(cellKey(cell.row, cell.col))
       if (!cell || !note || isThread(note)) continue
       const shape = byCell.get(cellKey(cell.row, cell.col))
-      const styled = /<rPr\b/.test(c.xml) && !note.rich
+      const styled = /<rPr\b/.test(c.xml) && !note.rich && !hasNoteFont(c.xml)
       if (!styled && (!shape || shape.includes(OWN_NOTE))) continue
       out.notes.push({ row: cell.row, col: cell.col, text: note.text, author: note.author, rich: JSON.stringify(note.rich), look: noteLookKey(note), xml: serialize(kid(el, 'text') ?? el), shape })
     }
