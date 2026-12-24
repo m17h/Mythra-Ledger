@@ -2,7 +2,7 @@ import * as cmd from '../commands'
 import { Workbook, newId } from '../model/workbook'
 import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import { pictureText, type CellValue } from '../model/types'
+import { pictureText, type CellStyle, type CellValue } from '../model/types'
 import { formatCellValue } from '../format'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { ruleSchema, validationSchema } from './definitions'
@@ -13,10 +13,13 @@ import { HIDDEN_FORMULA, lockInfo, protectionTool, shownTables } from './protect
 import { checkboxTool, commentTool, shapeTool } from './objectTools'
 import { pivotTool } from './pivotTool'
 import { applyAutoFilter } from '../commands/filter'
+import { autoFill } from '../commands/fill'
 import { analysisTool, consolidateTool, dataTableTool, forecastTool, goalSeekTool, scenarioTool, solverTool } from './whatifTools'
 import { advancedFilterTool, errorsTool, goToTool, pasteTool, shownColors, sortKeysFrom, traceTool } from './auditTools'
 import { cellStyleTool, readableStyle, richTextTool, themeTool } from './formatTools'
 import { outlineTool, subtotalTool, tableTool } from './tableTools'
+import { WINDOW_TOOL_NAMES } from './windowSchemas'
+import { cleanDataTool, pageSetupTool, sparklineTool } from './dataTools'
 
 export interface ToolContext {
   wb: Workbook
@@ -26,6 +29,8 @@ export interface ToolContext {
   setSelection(selection: ToolContext['selection']): void
   replaceWorkbook(wb: Workbook): void
   dirty?: boolean
+  /** A saved action the user runs: its changes are the user's, not Claude's. */
+  by?: { origin: 'user' | 'claude'; author: string }
 }
 export type ToolResult = Record<string, unknown>
 const opts = { origin: 'claude' as const }
@@ -33,8 +38,10 @@ const labels = new WeakMap<Workbook, Set<string>>()
 const reads = new Set(['get_workbook_overview', 'get_selection', 'read_range', 'find', 'evaluate_formula', 'trace_formula'])
 /** Read calculated values and then write: they make their own undo step (see whatifTools), and cannot follow edits of the same batch. */
 const solo = new Set(['goal_seek', 'scenario', 'solver', 'forecast_sheet', 'consolidate', 'analysis_tool'])
-const outside = new Set([...reads, ...solo, 'undo', 'redo', 'create_new_workbook', 'select_range', 'go_to_special', 'recalculate'])
+const outside = new Set([...reads, ...solo, 'undo', 'redo', 'create_new_workbook', 'select_range', 'go_to_special', 'recalculate', ...WINDOW_TOOL_NAMES])
 const CAP = 10000
+/** An action the user runs may touch as much as the same command by hand. */
+const USER_CAP = 5_000_000
 export function sheetFor(ctx: ToolContext, name?: string): Sheet {
   const s = name ? ctx.wb.getSheet(name) ?? ctx.wb.getSheetByName(name) : ctx.wb.getSheet(ctx.activeSheetId)
   if (!s) throw new Error(`Sheet not found: ${name ?? ctx.activeSheetId}. Use get_workbook_overview.`)
@@ -47,7 +54,7 @@ export function target(ctx: ToolContext, ref: string, name?: string): { s: Sheet
   if (p.sheet && name && sheetFor(ctx, name).id !== s.id) throw new Error('Sheet argument conflicts with range prefix.')
   return { s, r: p.range }
 }
-function bounded(r: RangeAddress, cap = CAP): void { const { rows, cols } = rangeSize(r); if (rows * cols > cap) throw new Error(`Range exceeds ${cap} cells. Split into smaller ranges.`) }
+function bounded(ctx: ToolContext, r: RangeAddress): void { const cap = ctx.by ? USER_CAP : CAP; const { rows, cols } = rangeSize(r); if (rows * cols > cap) throw new Error(`Range exceeds ${cap} cells. Split into smaller ranges.`) }
 export function index(v: string | number, axis: 'row' | 'col'): number {
   const n = typeof v === 'number' ? v - 1 : axis === 'col' ? lettersToCol(v) : /^\d+$/.test(v) ? Number(v) - 1 : -1
   if (!Number.isInteger(n) || n < 0 || n >= (axis === 'row' ? MAX_ROWS : MAX_COLS)) throw new Error(`Invalid ${axis} index: ${v}`)
@@ -79,6 +86,21 @@ function selection(ctx: ToolContext): ToolResult {
   return { sheet: s.name, sheetId: s.id, activeCell: formatAddress(a), ranges: ctx.selection.ranges.map(formatRange), preview }
 }
 
+const CLEARABLE = /^(font|fill|border|alignment|protection)(\.[a-zA-Z]+)?$|^numberFormat$/
+/** A style patch with the paths of `clear` ("fill", "font.bold") taken away. */
+function stylePatch(style: CellStyle | undefined, clear: string[] | undefined): CellStyle {
+  if (!style && !clear) throw new Error('style or clear is required')
+  const out: Record<string, unknown> = {}
+  for (const path of clear ?? []) {
+    if (!CLEARABLE.test(path)) throw new Error(`clear: unknown setting ${path}. Use e.g. fill, border, font.bold, alignment.wrapText, numberFormat.`)
+    const [part, field] = path.split('.')
+    if (field && !(part in out && out[part] === undefined)) out[part] = { ...(out[part] as object | undefined), [field]: undefined }
+    else out[part] = undefined
+  }
+  for (const [k, v] of Object.entries(style ?? {})) out[k] = v && typeof v === 'object' ? { ...(out[k] as object | undefined), ...v } : v
+  return out as CellStyle
+}
+
 /** Throws useful errors; the IPC executor turns these into MCP isError results. */
 export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolResult {
   if (!isToolName(name)) throw new Error(`Unknown Mythra Ledger tool: ${name}`)
@@ -98,6 +120,7 @@ export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolR
 
 /** Run `write` as one undo step that belongs to Claude. */
 function commit<T>(ctx: ToolContext, name: string, write: () => T): T {
+  if (ctx.by) return ctx.wb.transact(name.replaceAll('_', ' '), write, ctx.by.origin)
   const label = `Claude: ${name} [${newId('call')}]`
   let owned = labels.get(ctx.wb); if (!owned) { owned = new Set(); labels.set(ctx.wb, owned) }
   const result = ctx.wb.transact(label, write, 'claude')
@@ -146,7 +169,11 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     }
     case 'fill': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const src = target(ctx, a.source, s.id)
-      bounded(r); bounded(src.r)
+      bounded(ctx, r); bounded(ctx, src.r)
+      if (a.mode !== 'copy' || a.what !== 'all') {
+        autoFill(wb, s.id, src.r, r, { ...opts, mode: a.mode, what: a.what })
+        return { message: `Filled ${s.name}!${formatRange(r)}`, sheet: s.name, range: formatRange(r) }
+      }
       const ds = rangeSize(r), ss = rangeSize(src.r)
       if (ds.rows % ss.rows || ds.cols % ss.cols) throw new Error('Destination dimensions must be multiples of source dimensions.')
       const clip = cmd.snapshotRange(wb, src.s.id, src.r)
@@ -154,9 +181,9 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       cmd.pasteRange(wb, s.id, r, clip, 'all', false, opts); return { message: `Filled ${s.name}!${formatRange(r)}`, sheet: s.name, range: formatRange(r) }
     }
     case 'clear_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); cmd.clearRange(wb, s.id, r, a.what, opts); return { message: `Cleared ${s.name}!${formatRange(r)}`, sheet: s.name, range: formatRange(r) } }
-    case 'format_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (!(r.start.row === 0 && r.end.row === MAX_ROWS - 1) && !(r.start.col === 0 && r.end.col === MAX_COLS - 1)) bounded(r); cmd.formatRange(wb, s.id, r, a.style, opts); return { message: 'Formatted range', sheet: s.name, range: formatRange(r) } }
-    case 'set_borders': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); cmd.setBorders(wb, s.id, r, a.preset, a.edge, opts); return { message: 'Applied borders', sheet: s.name, range: formatRange(r) } }
-    case 'merge_cells': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); if (a.mode === 'unmerge') cmd.unmergeCells(wb, s.id, r, opts); else cmd.mergeCells(wb, s.id, r, a.mode, opts); return { message: a.mode, sheet: s.name, range: formatRange(r) } }
+    case 'format_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (!(r.start.row === 0 && r.end.row === MAX_ROWS - 1) && !(r.start.col === 0 && r.end.col === MAX_COLS - 1)) bounded(ctx, r); cmd.formatRange(wb, s.id, r, stylePatch(a.style, a.clear), opts); return { message: 'Formatted range', sheet: s.name, range: formatRange(r) } }
+    case 'set_borders': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(ctx, r); cmd.setBorders(wb, s.id, r, a.preset, a.edge, opts); return { message: 'Applied borders', sheet: s.name, range: formatRange(r) } }
+    case 'merge_cells': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(ctx, r); if (a.mode === 'unmerge') cmd.unmergeCells(wb, s.id, r, opts); else cmd.mergeCells(wb, s.id, r, a.mode, opts); return { message: a.mode, sheet: s.name, range: formatRange(r) } }
     case 'insert_delete': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); const at = index(a.at, a.axis); if (at + a.count > (a.axis === 'row' ? MAX_ROWS : MAX_COLS)) throw new Error('Band exceeds bounds.'); const fn = a.axis === 'row' ? a.action === 'insert' ? cmd.insertRows : cmd.deleteRows : a.action === 'insert' ? cmd.insertCols : cmd.deleteCols; fn(wb, s.id, at, a.count, opts); return { message: `${a.action} ${a.count} ${a.axis}s`, sheet: s.name } }
     case 'resize': case 'hide': {
       const a = name === 'resize' ? toolRegistry.resize.schema.parse(raw) : toolRegistry.hide.schema.parse(raw); const s = sheetFor(ctx, a.sheet)
@@ -192,11 +219,17 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         case 'activate': if (s.props.hidden) throw new Error('Unhide sheet first.'); ctx.setActiveSheet(s.id); break
         case 'hide': if (wb.sheets.filter(s => !s.props.hidden).length < 2 && !s.props.hidden) throw new Error('Keep at least one visible sheet.'); wb.setSheetProp(s.id, 'hidden', true); if (ctx.activeSheetId === s.id) ctx.setActiveSheet(wb.sheets.find(sh => !sh.props.hidden)!.id); break
         case 'show': wb.setSheetProp(s.id, 'hidden', false); break
+        case 'view':
+          if (a.gridlines === undefined && a.headings === undefined && a.zoom === undefined) throw new Error('view needs gridlines, headings or zoom.')
+          if (a.gridlines !== undefined) wb.setSheetProp(s.id, 'showGridlines', a.gridlines)
+          if (a.headings !== undefined) wb.setSheetProp(s.id, 'showHeaders', a.headings)
+          if (a.zoom !== undefined) wb.setSheetProp(s.id, 'zoom', a.zoom / 100)
+          break
       }
       return { message: `${a.action}: ${s.name}`, sheet: s.name }
     }
     case 'select_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (s.props.hidden) throw new Error('Unhide sheet first.'); ctx.setActiveSheet(s.id); ctx.setSelection({ active: r.start, ranges: [r] }); return { message: 'Selected range', sheet: s.name, range: formatRange(r) } }
-    case 'sort_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(r); cmd.sortRange(wb, s.id, r, sortKeysFrom(wb, r, a.keys, a.leftToRight), a.hasHeader, { ...opts, caseSensitive: a.caseSensitive, leftToRight: a.leftToRight, keepHidden: true }); return { message: 'Sorted range', sheet: s.name, range: formatRange(r) } }
+    case 'sort_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(ctx, r); cmd.sortRange(wb, s.id, r, sortKeysFrom(wb, r, a.keys, a.leftToRight), a.hasHeader, { ...opts, caseSensitive: a.caseSensitive, leftToRight: a.leftToRight, keepHidden: true }); return { message: 'Sorted range', sheet: s.name, range: formatRange(r) } }
     case 'set_autofilter': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); const columns = Object.fromEntries(Object.entries(a.columns ?? {}).map(([k, v]) => { const i = index(k, 'col'); if (i < r.start.col || i > r.end.col) throw new Error('Filter column outside range.'); return [i, shownColors(wb, v)] })); if (a.enabled && s.props.tables.some(t => rangesIntersect(t.range, r))) throw new Error('This range belongs to a table: use the table tool with action filter.'); applyAutoFilter(wb, s.id, a.enabled ? { range: r, columns } : undefined, 'Filter', undefined, 'claude'); return { message: 'Updated autofilter' } }
     case 'find': case 'replace': {
       const a = name === 'find' ? toolRegistry.find.schema.parse(raw) : toolRegistry.replace.schema.parse(raw); const s0 = sheetFor(ctx, a.sheet)
@@ -233,6 +266,9 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'table': return tableTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'outline': return outlineTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'subtotal': return subtotalTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'clean_data': return cleanDataTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'sparkline': return sparklineTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'page_setup': return pageSetupTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'rich_text': return richTextTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'cell_style': return cellStyleTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'theme': return themeTool(ctx, toolRegistry[name].schema.parse(raw))
@@ -286,9 +322,16 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'comment': return commentTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'hyperlink': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (a.target && !/^(https?:|mailto:|#)/i.test(a.target)) throw new Error('Only http(s), mailto or internal links are supported.'); wb.setHyperlink(s.id, r.start.row, r.start.col, a.target ? { target: a.target, tooltip: a.tooltip } : undefined); return { message: 'Updated hyperlink' } }
     case 'evaluate_formula': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); const at = a.at ? parseAddress(a.at) : ctx.selection.active; if (!at) throw new Error('Invalid at address.'); if (!wb.engine) throw new Error('Formula engine is not ready.'); return { value: wb.engine.evaluate(readLinks(wb.links, validateFormula(wb, a.formula), (n) => !!wb.getSheetByName(n), wb.folder).formula, s.id, at) } }
-    case 'recalculate': { const a = toolRegistry[name].schema.parse(raw); if (!wb.engine) throw new Error('Formula engine is not ready.'); wb.engine.recalculate(a.full); return { message: 'Recalculated workbook' } }
+    case 'recalculate': { const a = toolRegistry[name].schema.parse(raw); if (!wb.engine) throw new Error('Formula engine is not ready.')
+      if (a.mode || a.iterative) {
+        const was = { enabled: false, maxIterations: 100, maxChange: 0.001, ...wb.props.iterativeCalc }
+        commit(ctx, name, () => wb.setWorkbookProps({ ...wb.props, ...(a.mode ? { calcMode: a.mode === 'exceptDataTables' ? 'autoNoTable' : a.mode } : {}), ...(a.iterative ? { iterativeCalc: { ...was, ...a.iterative } } : {}) }))
+        return { message: 'Changed the calculation options' }
+      }
+      wb.engine.recalculate(a.full); return { message: 'Recalculated workbook' } }
     case 'undo': case 'redo': { const label = name === 'undo' ? wb.undoLabel : wb.redoLabel; if (!label || !labels.get(wb)?.has(label)) throw new Error(`Cannot ${name}: the next step is not a Claude tool change. Use the app's history controls.`); return { message: name === 'undo' ? wb.undo() ? 'Undid Claude change' : 'Nothing to undo' : wb.redo() ? 'Redid Claude change' : 'Nothing to redo' } }
     case 'create_new_workbook': { toolRegistry[name].schema.parse(raw); if (ctx.dirty !== false && (wb.canUndo || wb.names.length || wb.sheets.length > 1 || wb.sheets.some(s => s.cells.size || s.props.tables.length || s.props.charts.length || s.props.images.length || s.props.shapes?.length || s.comments.size || s.hyperlinks.size))) throw new Error('Save the current workbook first; unsaved content will not be discarded.'); const next = new Workbook(); ctx.replaceWorkbook(next); return { message: 'Created empty workbook' } }
+    case 'data_source': case 'action': case 'version_history': throw new Error(`${name} runs in the app window, not here.`)
     case 'pivot_table': return pivotTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'apply_operations': { const a = toolRegistry[name].schema.parse(raw); return { message: `Applied ${a.operations.length} operations in one undo step`, results: a.operations.map(x => dispatch(ctx, x.tool as ToolName, x.args)) } }
   }

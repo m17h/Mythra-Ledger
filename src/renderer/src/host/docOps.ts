@@ -12,7 +12,10 @@ import { pictureOf, type CellValue } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import { executeTool } from '@core/api'
 import { exportCsv } from '@core/io/csv'
-import { cellIsEmpty, clipToUsed, currentRegion, findDataEdge, isWholeCols, isWholeRows } from '../grid/selection'
+import { currentRegion, dataRegionOf, guessHeader } from '@core/model/region'
+import { cellIsEmpty, clipToUsed, findDataEdge, isWholeCols, isWholeRows } from '../grid/selection'
+
+export { dataRegionOf, guessHeader }
 import { applyAutoFilter, detectFilterRange } from '../filter/logic'
 import { checkValidation, listValues, validationAt } from '../grid/validation'
 import { selectionStats } from '../statusbar/selectionStats'
@@ -48,33 +51,6 @@ export interface OpResult {
 }
 
 const lastRange = (sel: DocSelection) => sel.ranges[sel.ranges.length - 1]
-
-/** Header detection for sort/filter: first row text while data below differs, or bold. */
-export function guessHeader(wb: Workbook, sheet: Sheet, range: RangeAddress): boolean {
-  if (range.end.row <= range.start.row) return false
-  let textCount = 0
-  let cols = 0
-  let differs = false
-  for (let c = range.start.col; c <= Math.min(range.end.col, range.start.col + 50); c++) {
-    cols++
-    const v = sheet.getValue(range.start.row, c)
-    const below = sheet.getValue(range.start.row + 1, c)
-    if (typeof v === 'string' && v !== '') textCount++
-    if (typeof v === 'string' && typeof below !== 'string' && below !== null) differs = true
-    if (wb.styles.get(sheet.styleIdAt(range.start.row, c)).font?.bold && !wb.styles.get(sheet.styleIdAt(range.start.row + 1, c)).font?.bold) differs = true
-  }
-  return textCount === cols && differs
-}
-
-/** Range to sort/filter: the selection if multi-cell, else the current region. */
-export function dataRegionOf(sheet: Sheet, sel: DocSelection): RangeAddress | null {
-  const r = lastRange(sel)
-  if (r.start.row !== r.end.row || r.start.col !== r.end.col) {
-    if (isWholeCols(r) || isWholeRows(r)) return clipToUsed(r, sheet.usedRange())
-    return r
-  }
-  return currentRegion(sheet, sel.active)
-}
 
 /** Excel's AutoSum range guess for a single cell. */
 export function guessSumRange(sheet: Sheet, at: CellAddress): RangeAddress | null {
@@ -138,60 +114,16 @@ export function removeDuplicatesOp({ wb, sheet, sheetId, selection }: OpContext,
   const region = table ? tableAutoFilter(table).range : dataRegionOf(sheet, selection)
   if (!region) return { message: 'Select a range of data first.' }
   const header = table ? table.headerRow : (arg.header ?? guessHeader(wb, sheet, region))
-  const compare = arg.columns ?? Array.from({ length: region.end.col - region.start.col + 1 }, (_, i) => region.start.col + i)
-  const start = region.start.row + (header ? 1 : 0)
-  const seen = new Set<string>()
-  const keep: number[] = []
-  for (let r = start; r <= region.end.row; r++) {
-    const key = JSON.stringify(compare.map((c) => {
-      const v = sheet.getValue(r, c)
-      return typeof v === 'string' ? v.toLowerCase() : v
-    }))
-    if (!seen.has(key)) {
-      seen.add(key)
-      keep.push(r)
-    }
-  }
-  const removed = region.end.row - start + 1 - keep.length
+  const { removed, kept } = cmd.removeDuplicateRows(wb, sheetId, region, { header, columns: arg.columns, table: table ?? undefined })
   if (!removed) return { message: 'No duplicate values found.' }
-  const engine = wb.engine
-  wb.transact('Remove duplicates', () => {
-    const snaps = keep.map((r) => Array.from({ length: region.end.col - region.start.col + 1 }, (_, i) => sheet.getCell(r, region.start.col + i)).map((c) => (c ? { ...c } : undefined)))
-    snaps.forEach((row, i) =>
-      row.forEach((c, j) => {
-        const dest = { row: start + i, col: region.start.col + j }
-        if (!c) return wb.setCell(sheetId, dest.row, dest.col, undefined)
-        const data = { value: c.formula !== undefined ? null : c.value, formula: c.formula, styleId: c.styleId } as { value: CellValue; formula?: string; styleId?: number }
-        if (data.formula !== undefined && engine) data.formula = engine.translateFormula(data.formula, { row: keep[i], col: dest.col }, dest)
-        if (data.formula === undefined) delete data.formula
-        if (!data.styleId) delete data.styleId
-        wb.setCell(sheetId, dest.row, dest.col, data)
-      })
-    )
-    if (table) cmd.deleteTableRows(wb, table.id, start + keep.length, region.end.row)
-    else cmd.clearRange(wb, sheetId, { start: { row: start + keep.length, col: region.start.col }, end: region.end }, 'all')
-  })
-  return { message: `${removed} duplicate value${removed === 1 ? '' : 's'} found and removed; ${keep.length} unique value${keep.length === 1 ? '' : 's'} remain.` }
+  return { message: `${removed} duplicate value${removed === 1 ? '' : 's'} found and removed; ${kept} unique value${kept === 1 ? '' : 's'} remain.` }
 }
 
 export function textToColumnsOp({ wb, sheet, sheetId, selection }: OpContext): OpResult {
   const r = lastRange(selection)
   if (r.start.col !== r.end.col) return { message: 'Text to Columns can only convert one column at a time.' }
   const used = clipToUsed(r, sheet.usedRange()) ?? r
-  const texts: string[] = []
-  for (let row = used.start.row; row <= used.end.row; row++) {
-    const v = sheet.getValue(row, used.start.col)
-    texts.push(typeof v === 'string' ? v : v === null ? '' : String(v))
-  }
-  const sample = texts.join('\n')
-  const delim = sample.includes('\t') ? '\t' : sample.includes(',') ? ',' : sample.includes(';') ? ';' : sample.includes('|') ? '|' : ' '
-  wb.transact('Text to Columns', () => {
-    texts.forEach((t, i) => {
-      if (!t) return
-      const parts = t.split(delim).map((s) => s.trim())
-      parts.forEach((p, j) => cmd.setCellInput(wb, sheetId, used.start.row + i, used.start.col + j, p))
-    })
-  })
+  cmd.splitColumn(wb, sheetId, used)
   return {}
 }
 

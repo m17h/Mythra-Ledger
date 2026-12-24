@@ -290,7 +290,7 @@ export function commentTool(ctx: ToolContext, a: Args<'comment'>): ToolResult {
     return { message: `${a.action}: ${n} changed`, sheet: s.name }
   }
   const { s, r } = target(ctx, need(a.range, 'range'), a.sheet), at = r.start, done = { message: `${a.action}: comment`, sheet: s.name, cell: formatAddress(at) }
-  const post = () => ({ id: newGuid(), author: 'Claude', text: need(a.text, 'text'), date: new Date().toISOString() })
+  const post = () => ({ id: newGuid(), author: ctx.by?.author ?? 'Claude', text: need(a.text, 'text'), date: new Date().toISOString() })
   switch (a.action) {
     case 'add': { const p = post(); cmd.addComment(wb, s.id, at, p, opts); return { ...done, id: p.id } }
     case 'reply': { const p = post(); cmd.replyToComment(wb, s.id, at, p, opts); return { ...done, id: p.id } }
@@ -302,6 +302,6 @@ export function commentTool(ctx: ToolContext, a: Args<'comment'>): ToolResult {
       if (!n) throw new Error('There is no note in that range.')
       return { ...done, message: `convert_note: ${n} converted` }
     }
-    case 'note': cmd.setNote(wb, s.id, at, a.text ?? '', a.author ?? 'Claude', opts); return { ...done, message: a.text === undefined ? 'Removed note' : 'Updated note' }
+    case 'note': cmd.setNote(wb, s.id, at, a.text ?? '', a.author ?? ctx.by?.author ?? 'Claude', opts); return { ...done, message: a.text === undefined ? 'Removed note' : 'Updated note' }
   }
 }

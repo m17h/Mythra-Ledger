@@ -11,7 +11,7 @@ import type { CellStyle, CellValue } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import type { ToolContext, ToolResult } from './index'
 import { need, target } from './index'
-import type { toolRegistry } from './schemas'
+import { styleSchema, type toolRegistry } from './schemas'
 
 const opts = { origin: 'claude' as const }
 type Args<K extends 'rich_text' | 'cell_style' | 'theme'> = ReturnType<(typeof toolRegistry)[K]['schema']['parse']>
@@ -81,7 +81,7 @@ export function cellStyleTool(ctx: ToolContext, a: Args<'cell_style'>): ToolResu
   const wb = ctx.wb
   if (a.action === 'list') return { items: styleGallery(wb.props).map((g) => ({ group: g.label, styles: g.styles.map((x) => x.name) })) }
   const look = (s: Sheet, r: RangeAddress): CellStyle => wb.styles.get(s.styleIdAt(r.start.row, r.start.col)) as CellStyle
-  const name = need(a.name, 'name')
+  const name = need(a.name, 'name'), style = a.style && (styleSchema.parse(a.style) as CellStyle)
   if (a.action !== 'create' && !findCellStyle(wb.props, name)) throw new Error(`There is no cell style named "${name}". Use action "list".`)
   switch (a.action) {
     case 'apply': {
@@ -91,13 +91,13 @@ export function cellStyleTool(ctx: ToolContext, a: Args<'cell_style'>): ToolResu
     }
     case 'create': {
       const at = a.range ? target(ctx, a.range, a.sheet) : undefined
-      if (!a.style && !at) throw new Error('style or range is required')
-      cmd.createCellStyle(wb, { name, style: (a.style as CellStyle | undefined) ?? look(at!.s, at!.r), parts: a.parts }, opts)
+      if (!style && !at) throw new Error('style or range is required')
+      cmd.createCellStyle(wb, { name, style: style ?? look(at!.s, at!.r), parts: a.parts }, opts)
       return { message: `Created cell style ${name.trim()}` }
     }
     case 'update': {
-      if (!a.style && !a.newName && !a.parts) throw new Error('style, parts or newName is required')
-      cmd.modifyCellStyle(wb, name, { ...(a.style ? { style: a.style as CellStyle } : {}), ...(a.parts ? { parts: a.parts } : {}), ...(a.newName ? { name: a.newName } : {}) }, opts)
+      if (!style && !a.newName && !a.parts) throw new Error('style, parts or newName is required')
+      cmd.modifyCellStyle(wb, name, { ...(style ? { style } : {}), ...(a.parts ? { parts: a.parts } : {}), ...(a.newName ? { name: a.newName } : {}) }, opts)
       return { message: `Updated cell style ${a.newName ?? name}` }
     }
     case 'duplicate': return { message: 'Duplicated cell style', name: cmd.duplicateCellStyle(wb, name, a.newName, opts) }

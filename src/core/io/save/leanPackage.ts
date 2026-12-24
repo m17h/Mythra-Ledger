@@ -48,6 +48,7 @@ import { plainDrawing } from '../shapes/plain'
 import { isThread } from '../../comments'
 import { sheetAxes, type Axes } from '../../shapes/place'
 import { LINK_REL, linkPart } from '../linksXml'
+import { writeActions } from '../actionsXml'
 import { writeQueries, type QueryPackage } from '../queriesXml'
 import { richPackage, type RichPackage } from '../richValuesXml'
 import { textPrint } from '../../model/richText'
@@ -523,6 +524,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
     await writeQueries(wb, pack)
     workbook = pack.workbook
   }
+  writeActions(wb, { parts: others as QueryPackage['parts'], wbRels, types })
   others.sort((a, b) => natural(a.name, b.name))
   const dec = new TextDecoder()
   const finalTables = others.filter(o => /^xl\/tables\/[^/]+\.xml$/.test(o.name)).map(o => dec.decode(o.data as Uint8Array)).join('')

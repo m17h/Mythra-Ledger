@@ -1,4 +1,5 @@
 import type { QueryDef } from '../query/types'
+import type { SavedAction } from '../actions/types'
 import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
@@ -726,6 +727,8 @@ export interface WorkbookProps {
   updateLinks?: 'never' | 'always'
   /** Get Data: where tables come from and how they are cleaned up (core/query). */
   queries?: QueryDef[]
+  /** Saved actions kept in this workbook (core/actions). They never run by themselves. */
+  actions?: SavedAction[]
 }
 
 /** Kinds of formatting a cell style can include, as in Excel's Style dialog. */

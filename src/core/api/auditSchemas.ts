@@ -55,11 +55,11 @@ export const auditRegistry = {
     })
   },
   paste_special: {
-    description: 'Copy source and paste it at range with Excel\'s Paste Special choices. what: all, formulas, values, formats, comments, validation, noBorders, columnWidths, allAndColumnWidths, formulasAndNumberFormats, valuesAndNumberFormats, valuesAndFormats, allMergingConditionalFormats. operation combines with the cells there (add, subtract, multiply, divide; formulas are composed). link writes references to the source. Rows hidden by a filter are not copied. range is the top-left cell, or a larger area to repeat the copy in.',
+    description: 'Copy source and paste it at range with Excel\'s Paste Special choices. what: all, formulas, values, formats, comments, validation, noBorders, columnWidths, allAndColumnWidths, formulasAndNumberFormats, valuesAndNumberFormats, valuesAndFormats, allMergingConditionalFormats. operation combines with the cells there (add, subtract, multiply, divide; formulas are composed). link writes references to the source. cut moves the cells instead; formulas follow them. Rows hidden by a filter are not copied. range is the top-left cell, or a larger area to repeat the copy in.',
     schema: z.object({
       sheet, source: range, range,
       what: z.enum(['all', 'formulas', 'values', 'formats', 'comments', 'validation', 'noBorders', 'columnWidths', 'allAndColumnWidths', 'formulasAndNumberFormats', 'valuesAndNumberFormats', 'valuesAndFormats', 'allMergingConditionalFormats']).default('all'),
-      operation: z.enum(['none', 'add', 'subtract', 'multiply', 'divide']).default('none'), skipBlanks: z.boolean().default(false), transpose: z.boolean().default(false), link: z.boolean().default(false)
+      operation: z.enum(['none', 'add', 'subtract', 'multiply', 'divide']).default('none'), skipBlanks: z.boolean().default(false), transpose: z.boolean().default(false), link: z.boolean().default(false), cut: z.boolean().default(false)
     })
   },
   advanced_filter: {

@@ -225,6 +225,7 @@ export class Workbook {
   }
 
   private trimHistory(): void {
+    if (this.group) return
     while (this.undoStack.length > this.maxHistory || (this.undoStack.length > 1 && this.historyBytes > this.maxHistoryBytes)) {
       const dropped = this.undoStack.shift()!
       this.historyBytes -= dropped.bytes ?? 0
@@ -402,7 +403,7 @@ export class Workbook {
    */
   transactInto<T>(token: object, label: string, fn: () => T, origin: ChangeOrigin = 'system'): T {
     const top = this.undoStack[this.undoStack.length - 1]
-    if (this.current || this.suspendHistory || !top || top.token !== token || this.redoStack.length) return this.transact(label, fn, origin)
+    if (this.current || this.suspendHistory || !top || top.token !== token || this.redoStack.length || (this.group && this.undoStack.length <= this.group.at)) return this.transact(label, fn, origin)
     this.mergeInto = top
     try {
       return this.transact(label, fn, origin)
@@ -506,7 +507,50 @@ export class Workbook {
     return this.redoStack[this.redoStack.length - 1]?.label
   }
 
+  /** Set while the steps of a saved action run (see beginGroup). */
+  private group: { at: number; redo: HistoryEntry[]; lost: boolean } | null = null
+
+  /**
+   * Several undo steps that become one (a saved action): each commits by itself, so that the next
+   * one sees calculated values, until endGroup joins them or cancelGroup takes them back.
+   */
+  beginGroup(): void {
+    if (this.group || this.current || this.suspendHistory) throw new Error('Another action is still running.')
+    this.group = { at: this.undoStack.length, redo: this.redoStack, lost: false }
+  }
+  get inGroup(): boolean {
+    return this.group !== null
+  }
+  /** Join the steps since beginGroup into one. False: nothing was changed. */
+  endGroup(label: string, origin: ChangeOrigin = 'user'): boolean {
+    const g = this.group
+    if (!g) return false
+    this.group = null
+    const steps = this.undoStack.splice(g.at)
+    const last = steps[steps.length - 1]
+    if (!last) return false
+    const ops: Op[] = []
+    for (const s of steps) for (const op of s.ops) ops.push(op)
+    this.undoStack.push({ label, origin, ops, token: last.token, bytes: steps.reduce((n, s) => n + (s.bytes ?? 0), 0) })
+    this.trimHistory()
+    return true
+  }
+  /** Take back everything since beginGroup; Redo is again what it was. */
+  cancelGroup(): void {
+    const g = this.group
+    if (!g) return
+    if (this.endGroup('Cancelled action')) {
+      this.undo()
+      const undone = this.redoStack.pop()
+      this.historyBytes -= undone?.bytes ?? 0
+      this.redoStack = g.redo
+      for (const e of g.redo) this.historyBytes += e.bytes ?? 0
+    }
+    if (g.lost) throw new Error('Part of the action could not be taken back.')
+  }
+
   undo(): boolean {
+    if (this.group) return false
     if (!this.undoStack.length) return false
     this.beforeMutation()
     const entry = this.undoStack.pop()
@@ -522,6 +566,7 @@ export class Workbook {
   }
 
   redo(): boolean {
+    if (this.group) return false
     if (!this.redoStack.length) return false
     this.beforeMutation()
     const entry = this.redoStack.pop()
@@ -587,6 +632,7 @@ export class Workbook {
     this.undoStack = []
     this.redoStack = []
     this.historyBytes = 0
+    if (this.group) Object.assign(this.group, { at: 0, redo: [], lost: true })
   }
 
   // ----- cell mutations -----------------------------------------------------
