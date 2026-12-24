@@ -185,7 +185,10 @@ export class VersionStore {
       // The same contents again: one version is enough.
       const same = book.versions.find((v) => v.hash === made.hash && (v === last || kind === 'original'))
       if (same) { Object.assign(same, extra); await this.write(book); return same }
-      const v: VersionInfo = { id: `${Math.max(1e10, Math.floor(this.now()))}-${randomBytes(4).toString('hex')}`, savedAt, size: made.size, hash: made.hash, kind, ...extra, ...(made.encrypted ? { encrypted: true } : {}) }
+      // Two in one millisecond keep their order: the id decides between equal times.
+      let at = Math.max(1e10, Math.floor(this.now()))
+      while (book.versions.some((v) => v.id.startsWith(`${at}-`))) at++
+      const v: VersionInfo = { id: `${at}-${randomBytes(4).toString('hex')}`, savedAt, size: made.size, hash: made.hash, kind, ...extra, ...(made.encrypted ? { encrypted: true } : {}) }
       await rename(temp, this.file(book, v.id))
       book.versions = [...book.versions, v].sort(newest)
       await this.write(book)
