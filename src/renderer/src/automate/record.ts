@@ -10,6 +10,7 @@ import { formatAddress, formatRange, parseSheetRange } from '@core/model/address
 import type { PrintSettings } from '@core/model/types'
 import type { Sheet } from '@core/model/sheet'
 import { useDoc } from '../state/doc'
+import { paneCtls } from '../grid/controller'
 import { hostFor } from '../host/current'
 import { docQuery } from '../host/route'
 import { listen, unlisten, type TappedCall } from '../host/tap'
@@ -21,6 +22,8 @@ export interface Slot {
   gesture: number
   steps: ActionStep[]
   cannot?: string
+  /** How a sheet is shown: no undo step, so Undo does not take it back. */
+  free?: true
 }
 interface Recording {
   on: boolean
@@ -54,11 +57,16 @@ const change = (id: number, fn: (s: Slot) => Slot | null): void => put(useRecord
 
 const names = (s: Session, kind: string): string => { const n = (s.counts.get(kind) ?? 0) + 1; s.counts.set(kind, n); return `${kind} ${n}` }
 
+/** What the (upper left) grid shows first. */
+function first(sheetId: string): { row: number; col: number } | undefined {
+  const vp = sheetId === useDoc.getState().activeSheetId ? paneCtls.get('tl')?.viewport() : undefined
+  return !vp ? undefined : { row: vp.geom.rows.indexAt(vp.geom.rows.offset(vp.geom.frozenRows) + vp.scrollY), col: vp.geom.cols.indexAt(vp.geom.cols.offset(vp.geom.frozenCols) + vp.scrollX) }
+}
 function facts(s: Session): Facts {
   const doc = useDoc.getState(), wb = doc.workbook
   return {
     wb, sheetId: doc.activeSheetId, selection: doc.selection, untouched: s.untouched,
-    sheet: (id) => (id === s.home ? '' : s.made.get(id) ?? wb.getSheet(id)?.name ?? ''), made: (id) => s.made.get(id), query: <T,>(name: string, arg?: unknown) => docQuery<T>(name, arg)
+    sheet: (id) => (id === s.home ? '' : s.made.get(id) ?? wb.getSheet(id)?.name ?? ''), made: (id) => s.made.get(id), first, query: <T,>(name: string, arg?: unknown) => docQuery<T>(name, arg)
   }
 }
 
@@ -89,8 +97,8 @@ function heard(s: Session, call: TappedCall, label: string): (ok: boolean, resul
   const kept = new Promise<boolean>((r) => { settle = r })
   // Nothing to show yet, and a view that reads while it renders must not make another one render: nobody is told.
   const state = useRecorder.getState()
-  state.slots = [...state.slots, { id, gesture, steps: [] }]
-  s.undone = []
+  state.slots = [...state.slots, { id, gesture, steps: [], ...(call[0] === 'cmd' && call[1] === 'setSheetView' ? { free: true as const } : {}) }]
+  if (!state.slots.at(-1)!.free) s.undone = []
   const own = print ? Promise.resolve(null as Translated) : translate(call, f, label).then((t) => t, () => label || call[1])
   const claim = (d: Draft, oid: string) => { if (!s.made.has(oid)) { const name = names(s, d.makes!.name); s.made.set(oid, `{${name}}`) } }
   // An id that is known before is good for calls that follow at once.
@@ -106,7 +114,7 @@ function heard(s: Session, call: TappedCall, label: string): (ok: boolean, resul
     if (typeof t === 'string') { const cannot = t; return change(id, (x) => ({ ...x, cannot })) }
     const steps = t.map((d) => placed(d, absolute))
     for (const step of steps) { const why = problem(step, s.made.values()); if (why) return change(id, (x) => ({ ...x, cannot: `${describeStep(step).toLowerCase()} (${why})` })) }
-    t.forEach((d, i) => { const oid = d.makes && idOf(d, results, before, s); if (oid) { claim(d, oid); steps[i].as = s.made.get(oid)!.slice(1, -1) } })
+    t.forEach((d, i) => { const oid = d.makes && idOf(d, Array.isArray(results) ? results[i] : results, before, s); if (oid) { claim(d, oid); steps[i].as = s.made.get(oid)!.slice(1, -1) } })
     change(id, (x) => ({ ...x, steps }))
   }).finally(() => s.pending.delete(work))
   let results: unknown
@@ -141,10 +149,10 @@ export function startRecording(): void {
   listen({
     calls: (calls, label) => { const all = calls.map((c) => heard(s, c, label)); return (ok, result, changed) => { for (const d of all) d(ok, result, changed) } },
     undo: () => {
-      const { slots } = useRecorder.getState(), last = slots.at(-1)?.gesture
+      const { slots } = useRecorder.getState(), last = slots.findLast((x) => !x.free)?.gesture, taken = (x: Slot) => x.gesture === last && !x.free
       if (last === undefined) return put([{ id: ids++, gesture: ++gesture, steps: [], cannot: 'undoing what was done before the recording' }])
-      s.undone.push(slots.filter((x) => x.gesture === last))
-      put(slots.filter((x) => x.gesture !== last))
+      s.undone.push(slots.filter(taken))
+      put(slots.filter((x) => !taken(x)))
     },
     redo: () => { const back = s.undone.pop(); if (back) put([...useRecorder.getState().slots, ...back]) }
   }, wb, !hostFor(wb))

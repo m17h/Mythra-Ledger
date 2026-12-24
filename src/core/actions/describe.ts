@@ -44,6 +44,7 @@ const ACTIONS_OF_SHEET: Record<string, (a: Args) => string> = {
   add: (a) => `Add a sheet${a.name ? ` named ${quote(a.name)}` : ''}`, rename: (a) => `Rename ${a.sheet ?? 'the sheet'} to ${quote(a.name)}`, delete: (a) => `Delete the sheet ${a.sheet ?? '(the active one)'}`,
   duplicate: (a) => `Copy the sheet ${a.sheet ?? '(the active one)'}`, move: (a) => `Move the sheet ${a.sheet ?? ''} to position ${a.index}`, tab_color: (a) => `${a.color ? `Color the tab ${a.color}` : 'Remove the tab color'}${inSheet(a)}`,
   activate: (a) => `Go to the sheet ${a.sheet ?? ''}`, hide: (a) => `Hide the sheet ${a.sheet ?? ''}`, show: (a) => `Show the sheet ${a.sheet ?? ''}`,
+  save_view: (a) => `Keep how the workbook is shown as the view ${quote(a.name)}`, show_view: (a) => `Show the view ${quote(a.name)}`, delete_view: (a) => `Delete the view ${quote(a.name)}`,
   view: (a) => [a.gridlines === undefined ? '' : `${a.gridlines ? 'Show' : 'Hide'} gridlines`, a.headings === undefined ? '' : `${a.headings ? 'Show' : 'Hide'} headings`, a.zoom === undefined ? '' : `Zoom to ${a.zoom}%`].filter(Boolean).join(', ') + inSheet(a)
 }
 const table = (a: Args) => a.table ?? a.id ?? 'the table'
@@ -67,8 +68,8 @@ export const DESCRIBE: Record<string, (a: Args) => string> = {
   select_range: (a) => `Select ${at(a.range)}`,
   sort_range: (a) => `Sort ${at(a.range)} by ${(Array.isArray(a.keys) ? (a.keys as Args[]) : []).map((k) => `${k.column ? `column ${k.column}` : `row ${k.row}`}${k.by && k.by !== 'value' ? ` (${words(k.by)})` : ''}${k.descending ? ', descending' : ''}`).join(', then ')}`,
   set_autofilter: (a) => (a.enabled === false ? `Remove the filter of ${at(a.range)}` : `Filter ${at(a.range)}${Object.keys(obj(a.columns)).length ? ` by column ${Object.keys(obj(a.columns)).join(', ')}` : ''}`),
-  replace: (a) => `Replace ${quote(a.text, 30)} with ${quote(a.replacement, 30)}${a.range ? ` in ${at(a.range)}` : ' on the whole sheet'}${a.in === 'formulas' ? ', in formulas' : ''}`,
-  freeze_panes: (a) => (a.rows || a.cols ? `Freeze ${[a.rows ? n(a.rows, 'row') : '', a.cols ? n(a.cols, 'column') : ''].filter(Boolean).join(' and ')}` : 'Unfreeze panes'),
+  replace: (a) => `Replace ${quote(a.text, 30)} with ${quote(a.replacement, 30)}${a.range ? ` in ${at(a.range)}` : ' on the whole sheet'}${a.in === 'formulas' ? ', in formulas' : ''}${a.wholeCell ? ', whole cells only' : ''}`,
+  freeze_panes: (a) => (a.rows || a.cols ? `${a.split ? 'Split the window after' : 'Freeze'} ${[a.rows ? n(a.rows, 'row') : '', a.cols ? n(a.cols, 'column') : ''].filter(Boolean).join(' and ')}` : 'Unfreeze panes'),
   conditional_format: (a) => (a.action === 'remove' ? 'Remove conditional formatting' : `Conditional formatting on ${at(a.range)}: ${(Array.isArray(a.rules) ? (a.rules as Args[]) : []).map((r) => words(r.type)).join(', ')}`),
   data_validation: (a) => (a.action === 'remove' ? 'Remove data validation' : `Data validation on ${at(a.range)}: ${words(obj(a.data).type)}`),
   defined_name: (a) => (a.action === 'create_from_selection' ? `Create names from ${at(a.range)}` : a.action === 'remove' ? `Delete the name ${a.name}` : `Define the name ${a.name} as ${quote(a.formula)}`),
@@ -101,7 +102,7 @@ export const DESCRIBE: Record<string, (a: Args) => string> = {
   rich_text: (a) => `Formatted text in ${at(a.range)}`,
   cell_style: (a) => (a.action === 'apply' ? `Cell style ${quote(a.name)} on ${at(a.range)}` : `Cell style ${quote(a.name)}: ${words(a.action)}`),
   theme: (a) => `Theme: ${a.theme ?? [typeof a.colors === 'string' ? a.colors : a.colors ? 'own colors' : '', typeof a.fonts === 'string' ? a.fonts : a.fonts ? 'own fonts' : ''].filter(Boolean).join(', ')}`,
-  shape: (a) => `${words(a.action).replace(/^./, (c) => c.toUpperCase())} ${a.preset ? words(a.preset) : a.control ? words(a.control) : a.wordArt !== undefined ? 'WordArt' : 'object'}${a.at ? ` at ${a.at}` : ''}`,
+  shape: (a) => slicer(a) ?? `${words(a.action).replace(/^./, (c) => c.toUpperCase())} ${a.preset ? words(a.preset) : a.control ? words(a.control) : a.wordArt !== undefined ? 'WordArt' : 'object'}${a.at ? ` at ${a.at}` : ''}`,
   checkbox: (a) => (a.action === 'set' ? `${a.checked ? 'Check' : 'Uncheck'} the boxes in ${at(a.range)}` : `${a.action === 'remove' ? 'Remove the checkboxes from' : 'Checkboxes in'} ${at(a.range)}`),
   comment: (a) => `${words(a.action ?? 'note').replace(/^./, (c) => c.toUpperCase())}${a.range ? ` at ${at(a.range)}` : ''}${a.text ? `: ${quote(a.text)}` : ''}`,
   hyperlink: (a) => (a.target ? `Link ${at(a.range)} to ${quote(a.target)}` : `Remove the link of ${at(a.range)}`),
@@ -113,6 +114,18 @@ export const DESCRIBE: Record<string, (a: Args) => string> = {
   pivot_table: (a) => `PivotTable ${a.name ?? a.id ?? ''}: ${words(a.action)}${a.source ? ` from ${at(a.source)}` : ''}`,
   chart: (a) => `${a.action === 'add' ? 'Add a chart' : `Chart: ${words(a.action)}`}${a.variant ? ` (${words(a.variant)})` : ''}${a.dataRange ? ` of ${at(a.dataRange)}` : ''}`,
   protection: (a) => `${words(a.action).replace(/^./, (c) => c.toUpperCase())}`
+}
+/** The shape tool on a slicer or timeline. */
+function slicer(a: Args): string | undefined {
+  const s = obj(obj(a.data).slicer)
+  if (!Object.keys(s).length) return undefined
+  const what = a.action === 'add' ? `${s.timeline ? 'Timeline' : 'Slicer'} for ${quote(s.field, 40)} of ${s.table ?? s.pivot}` : `Slicer ${a.id ?? list(a.ids)}`
+  const out = [
+    s.choose === 'all' ? 'clear its filter' : Array.isArray(s.choose) ? `choose ${list(s.choose.map((x) => quote(x, 30)))}` : '', Array.isArray(s.toggle) ? `switch ${list(s.toggle.map((x) => quote(x, 30)))}` : '',
+    s.from !== undefined || s.to !== undefined ? `show ${[s.from ? `from ${s.from}` : '', s.to ? `to ${s.to}` : ''].filter(Boolean).join(' ')}` : '', Array.isArray(s.connect) ? (s.connect.length ? `connect with ${list(s.connect)}` : 'disconnect from all PivotTables') : '', s.overwrite ? 'cells in the way may be replaced' : '',
+    ...Object.entries(s).filter(([k]) => !['table', 'pivot', 'field', 'timeline', 'choose', 'toggle', 'from', 'to', 'connect', 'overwrite'].includes(k)).map(([k, v]) => `${words(k).replace(/^./, (c) => c.toLowerCase())} ${typeof v === 'boolean' ? (v ? 'on' : 'off') : v ?? 'none'}`)
+  ].filter(Boolean)
+  return `${what}${out.length ? `: ${out.join(', ')}` : ''}`
 }
 const SHEET_IN_TEXT = new Set(['sheet_operation'])
 

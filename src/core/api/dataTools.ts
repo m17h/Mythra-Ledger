@@ -4,6 +4,7 @@ import * as cmd from '../commands'
 import { replacePrintSettings } from '../commands/print'
 import { addSparklines, clearSparklines, groupsInRanges, sheetSparklines, updateSparklineGroups } from '../commands/sparklines'
 import { colToLetters, formatAddress, formatRange, MAX_COLS, MAX_ROWS, parseRange, quoteSheetName, type RangeAddress } from '../model/address'
+import { inRegion, regionOf, validTag } from '../locale/region'
 import { dataRegionOf, guessHeader } from '../model/region'
 import type { Sheet } from '../model/sheet'
 import { tableAt, tableAutoFilter } from '../model/tables'
@@ -24,7 +25,8 @@ export function cleanDataTool(ctx: ToolContext, a: Args<'clean_data'>): ToolResu
   if (a.action === 'text_to_columns') {
     const used = s.usedRange(), rows = used ? { start: { row: Math.max(r.start.row, used.start.row), col: r.start.col }, end: { row: Math.min(r.end.row, used.end.row), col: r.end.col } } : r
     if (rows.start.row > rows.end.row) throw new Error('There is no text in this range.')
-    const done = cmd.splitColumn(wb, s.id, rows, a.delimiter, opts)
+    if (a.region !== undefined && !validTag(a.region)) throw new Error(`Unknown region: ${a.region}. Give a language tag such as de-DE.`)
+    const done = inRegion(regionOf(a.region ?? 'en-US'), () => cmd.splitColumn(wb, s.id, rows, a.delimiter, opts))
     return { message: `Split into ${done.columns} column(s) at ${JSON.stringify(done.delimiter)}`, sheet: s.name }
   }
   const table = tableAt(s, r.start.row, r.start.col) ?? undefined

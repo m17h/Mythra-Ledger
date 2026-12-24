@@ -23,8 +23,8 @@ export const sparklineLook = z.strictObject({
 const record = z.record(z.string(), z.unknown())
 export const dataRegistry = {
   clean_data: {
-    description: 'Data tools. remove_duplicates: keep the first row of each combination in range (or in the whole table that range lies in); columns = letters to compare, default all; ask first. text_to_columns: split the texts of one column at delimiter (default: guessed) into the cells to its right. flash_fill: fill the column of the cell range from the examples typed there.',
-    schema: z.object({ sheet, action: z.enum(['remove_duplicates', 'text_to_columns', 'flash_fill']), range, columns: z.array(z.string()).min(1).optional(), hasHeader: z.boolean().optional().describe('Default: guessed'), delimiter: z.string().min(1).max(20).optional() })
+    description: 'Data tools. remove_duplicates: keep the first row of each combination in range (or in the whole table that range lies in); columns = letters to compare, default all; ask first. text_to_columns: split the texts of one column at delimiter (default: guessed) into the cells to its right; region ("de-DE") when their numbers and dates are not written as in the US. flash_fill: fill the column of the cell range from the examples typed there.',
+    schema: z.object({ sheet, action: z.enum(['remove_duplicates', 'text_to_columns', 'flash_fill']), range, columns: z.array(z.string()).min(1).optional(), hasHeader: z.boolean().optional().describe('Default: guessed'), delimiter: z.string().min(1).max(20).optional(), region: z.string().max(35).optional() })
   },
   sparkline: {
     description: 'Small charts in cells. add: data range (one row or column of it per cell of range) and type; update: type and/or look for the groups at range; clear; list. look: color, negativeColor, highColor, ..., markers, highPoint, lowPoint, firstPoint, lastPoint, negativePoints, showAxis, lineWeight, minAxis/maxAxis (individual, group or a number), displayEmptyCellsAs (gap, zero, span).',

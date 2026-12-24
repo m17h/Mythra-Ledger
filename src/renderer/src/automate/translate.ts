@@ -1,7 +1,8 @@
 /**
  * What the user does, as steps of a saved action. The recorder hears about every change in the
  * notation of the document host ([module, name, ...arguments], see host/tap.ts); this turns each
- * into calls of the tool API, which is what actions are made of. What has no such words is not left
+ * into calls of the tool API, which is what actions are made of. Steps are kept in the invariant form, so that an
+ * action recorded in one region runs the same in another. What has no such words is not left
  * out silently: the answer is then the reason, which the recorder shows.
  */
 import { ACTION_LIMITS, readsOnly } from '@core/actions'
@@ -11,6 +12,14 @@ import type { ObjectChange } from '@core/commands/objects'
 import type { FindOptions } from '@core/commands/findReplace'
 import { colToLetters, formatAddress, formatRange, MAX_COLS, MAX_ROWS, quoteSheetName, rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
 import { filterByCell, sortKeyFromCell } from '@core/commands/filterCriteria'
+import { inputOptions, paneLines, pivotSlicers, slicerConnections, viewPatch, type SheetViewProps } from '@core/commands'
+import type { InsertSlicersInput, SlicerPick, SlicerSettings } from '@core/commands/slicers'
+import type { NewCustomView } from '@core/commands/customViews'
+import { serialToIso } from '@core/io/pivot/xml'
+import { regionTag, invariantSearch, invariantTyped } from '@core/locale/typedText'
+import { region as typedIn, US } from '@core/locale/region'
+import { pivotAt } from '@core/pivot/getPivotData'
+import type { SlicerView } from '@core/slicers/types'
 import type { Sheet } from '@core/model/sheet'
 import { findTable, showsFilterButtons, tableAt, tableAutoFilter } from '@core/model/tables'
 import type { AutoFilter, CellStyle, ChartDef, ColumnFilter, ConditionalFormat, DataValidation, Hyperlink, PrintSettings, SheetProps, TableDef, WorkbookProps } from '@core/model/types'
@@ -37,6 +46,8 @@ export interface Facts {
   made(id: string): string | undefined
   /** Whether the user has selected nothing else since the recording began. */
   untouched: boolean
+  /** The first cell of a sheet the window shows, when that is not the first of the sheet. */
+  first?(sheetId: string): CellAddress | undefined
   query<T>(name: string, arg?: unknown): T | Promise<T>
 }
 
@@ -179,7 +190,11 @@ const table = (f: Facts, id: string): { t: TableDef; args: Args } => {
   return { t: hit.table, args: { ...on(f, hit.sheet.id), table: f.made(id) ?? hit.table.name } }
 }
 const columnOf = (t: TableDef, c: string | number): string => (typeof c === 'number' ? t.columns[c]?.name ?? '' : c)
-const filter = ({ dynamic, ...c }: ColumnFilter): Args => ({ ...defined(c as Args), ...(dynamic ? { dynamic: { type: dynamic.type } } : {}) })
+const filter = ({ dynamic, ...c }: ColumnFilter): Args => {
+  // Compared with what the user sees: "contains 1,5" is something else elsewhere.
+  if (typedIn() !== US && c.custom?.some(({ value: v }) => !Number.isFinite(Number(v)) && invariantSearch(v) !== v)) throw new Error('a filter for part of a number or date, which is written differently in other regions')
+  return ({ ...defined(c as Args), ...(dynamic ? { dynamic: { type: dynamic.type } } : {}) })
+}
 function filterStep(f: Facts, sheetId: string, af: AutoFilter | undefined, tableId?: string): Draft[] {
   if (tableId) {
     const { t, args } = table(f, tableId), cols = Object.entries(af?.columns ?? {})
@@ -205,13 +220,36 @@ function writeSteps(f: Facts, sheetId: string, from: CellAddress, rows: readonly
   const width = rows.reduce((w, r) => Math.max(w, r.length), 0)
   if (!width) return null
   if (width * rows.length > MOST) return `entering ${(width * rows.length).toLocaleString('en-US')} cells at once (an action keeps at most ${MOST.toLocaleString('en-US')})`
-  if (rows.length === 1 && width === 1) return [step('write_range', { ...on(f, sheetId), range: cell(f, sheetId, from), values: [[rows[0][0]]] })]
+  const typed = invariantRows(f, sheetId, from, rows)
+  if (typeof typed === 'string') return typed
+  rows = typed.rows
+  if (rows.length === 1 && width === 1) return [step('write_range', { ...on(f, sheetId), range: cell(f, sheetId, from), values: [[rows[0][0]]] }), ...typed.formats]
   const out: Draft[] = [], per = Math.max(1, Math.floor(CHUNK / width))
   for (let i = 0; i < rows.length; i += per) {
     const part = rows.slice(i, i + per).map((r) => Array.from({ length: width }, (_, j) => r[j] ?? null))
     out.push(step('write_range', { ...on(f, sheetId), range: formatRange({ start: { row: from.row + i, col: from.col }, end: { row: from.row + i + part.length - 1, col: from.col + width - 1 } }), values: part }))
   }
-  return out
+  return [...out, ...typed.formats]
+}
+/** Texts typed in the user's region in the US form, and formats that form cannot bring along (the user's own currency). */
+function invariantRows(f: Facts, sheetId: string, from: CellAddress, rows: readonly (readonly unknown[])[]): { rows: readonly (readonly unknown[])[]; formats: Draft[] } | string {
+  if (typedIn() === US) return { rows, formats: [] }
+  const s = sheetOf(f, sheetId), names = inputOptions(f.wb, sheetId), own = new Map<string, RangeAddress[]>()
+  const out = rows.map((r, i) => r.map((v, j) => {
+    const at = { row: from.row + i, col: from.col + j }
+    if (typeof v !== 'string' || (s.props.pivots?.length && pivotAt(f.wb, sheetId, at.row, at.col))) return v
+    const { text, format } = invariantTyped(v, names)
+    const had = format && f.wb.styles.get(s.cells.styleIdOf(at.row, at.col) ?? s.styleIdAt(at.row, at.col)).numberFormat
+    if (format && (!had || had === 'General')) {
+      const list = own.get(format) ?? [], above = list.find((x) => x.start.col === at.col && x.end.row === at.row - 1)
+      if (above) above.end = at
+      else list.push({ start: at, end: { ...at } })
+      own.set(format, list)
+    }
+    return text
+  }))
+  const formats = [...own].flatMap(([numberFormat, list]) => list.map((r) => step('format_range', { ...on(f, sheetId), range: r.start === r.end || same(r, cellRange(r.start)) ? cell(f, sheetId, r.start) : formatRange(r), style: { numberFormat } })))
+  return formats.length > 50 ? 'entering many amounts in different places at once' : { rows: out, formats }
 }
 function fillStep(f: Facts, sheetId: string, r: RangeAddress, dir: 'down' | 'right'): Draft | null {
   const axis = dir === 'down' ? 'row' : 'col', one = r.start[axis] === r.end[axis], from = r.start[axis] - (one ? 1 : 0)
@@ -367,10 +405,13 @@ const def = <A extends unknown[]>(names: string | string[], fn: (f: Facts, a: A)
 def<[string, number, number, string]>('cmd.setCellInput', (f, [s, row, col, raw]) => writeSteps(f, s, { row, col }, [[raw]]))
 def<[string, CellAddress, unknown[][]]>('cmd.setRangeInputs', (f, [s, from, rows]) => writeSteps(f, s, from, rows))
 def<[string, number, number, string, { at: number; font?: object }[] | undefined]>('cmd.setCellRich', (f, [s, row, col, raw, runs]) => {
-  if (!runs?.length) return writeSteps(f, s, { row, col }, [[raw]])
+  if (!runs?.length || invariantTyped(raw).text !== raw) return runs?.length ? 'text with several looks that reads as a number or date' : writeSteps(f, s, { row, col }, [[raw]])
   return [step('rich_text', { ...on(f, s), action: 'set', range: cell(f, s, { row, col }), runs: runs.map((r, i) => ({ text: raw.slice(r.at, runs[i + 1]?.at), ...(r.font ? { font: r.font } : {}) })).filter((r) => r.text) })]
 })
-def<[string, RangeAddress[], CellAddress, string]>('fill.fillSelectionInput', (f, [s, ranges, active, raw]) => [step('write_range', { ...on(f, s), range: cell(f, s, active), values: [[raw]] }), ...each(f, s, ranges, (range) => step('fill', { ...on(f, s), source: cell(f, s, active), range }))])
+def<[string, RangeAddress[], CellAddress, string]>('fill.fillSelectionInput', (f, [s, ranges, active, raw]) => {
+  const typed = writeSteps(f, s, active, [[raw]])
+  return !Array.isArray(typed) ? typed : [...typed, ...each(f, s, ranges, (range) => step('fill', { ...on(f, s), source: cell(f, s, active), range }))]
+})
 def<[string, RangeAddress, CellStyle]>('cmd.formatRange', (f, [s, r, patch]) => { const p = stylePatch(patch); return Object.keys(p).length ? [step('format_range', { ...on(f, s), range: at(f, s, r), ...p })] : null })
 def<[string, RangeAddress, string, object | undefined]>('cmd.setBorders', (f, [s, r, preset, edge]) => [step('set_borders', { ...on(f, s), range: at(f, s, r), preset, edge })])
 def<[string, RangeAddress, string | undefined]>('cmd.mergeCells', (f, [s, r, mode]) => [step('merge_cells', { ...on(f, s), range: at(f, s, r), mode: mode ?? 'merge' })])
@@ -472,7 +513,12 @@ def<[{ columns?: number[]; header?: boolean } | undefined]>('op.removeDuplicates
   const t = activeTable(f), { region: r, header } = await region(f)
   return [step('clean_data', { ...on(f, f.sheetId), action: 'remove_duplicates', range: at(f, f.sheetId, r), columns: a?.columns && letters(a.columns), hasHeader: t ? undefined : a?.header ?? header })]
 })
-def<[]>('op.textToColumns', (f) => [step('clean_data', { ...on(f, f.sheetId), action: 'text_to_columns', range: at(f, f.sheetId, f.selection.ranges[f.selection.ranges.length - 1]) })])
+def<[]>('op.textToColumns', (f) => {
+  // The signs in the texts are those of the region they are split in, wherever the action runs.
+  const region = typedIn() === US ? undefined : regionTag()
+  if (region === null) return 'splitting texts with your own regional signs'
+  return [step('clean_data', { ...on(f, f.sheetId), action: 'text_to_columns', range: at(f, f.sheetId, f.selection.ranges[f.selection.ranges.length - 1]), region })]
+})
 def<[string, CellAddress]>('cmd.flashFill', (f, [s, c]) => [step('clean_data', { ...on(f, s), action: 'flash_fill', range: cell(f, s, c) })])
 def<[{ range: RangeAddress; options: SubtotalOptions }]>('op.addSubtotals', (f, [{ range, options: o }]) => [step('subtotal', { ...on(f, f.sheetId), range: at(f, f.sheetId, range), groupBy: colToLetters(o.groupBy), columns: letters(o.columns), function: o.fn, replace: o.replace, pageBreaks: o.pageBreaks, summaryBelow: o.summaryBelow })])
 def<[RangeAddress]>('op.removeSubtotals', (f, [r]) => [step('subtotal', { ...on(f, f.sheetId), action: 'remove', range: at(f, f.sheetId, r) })])
@@ -540,9 +586,10 @@ def<[string, string, { sheetId?: string; location?: CellAddress; newSheet?: bool
 
 def<[string, string, FindOptions]>('findReplace.replaceAll', (f, [text, replacement, o]) => {
   if (o.within === 'workbook') return 'Replace All in the whole workbook (within the sheet can be recorded)'
-  if (o.entireCell) return 'Replace All of entire cells'
-  const used = sheetOf(f, o.sheetId).usedRange(), ranges = o.ranges ?? (used ? [used] : [])
-  return each(f, o.sheetId, ranges, (range) => step('replace', { ...on(f, o.sheetId), range, text, replacement, caseSensitive: !!o.matchCase, in: o.lookIn ?? 'formulas' }))
+  const used = sheetOf(f, o.sheetId).usedRange(), ranges = o.ranges ?? (used ? [used] : []), search = [invariantSearch(text), invariantSearch(replacement)]
+  if (search.includes(null)) return 'Replace All of signs or parts of numbers as your region writes them'
+  ;[text, replacement] = search as string[]
+  return each(f, o.sheetId, ranges, (range) => step('replace', { ...on(f, o.sheetId), range, text, replacement, caseSensitive: !!o.matchCase, in: 'both', wholeCell: o.entireCell || undefined }))
 })
 def<[string, CellAddress, ConsolidateOptions]>('cmd.consolidate', (f, [s, c, o]) => (o.books?.length ? 'consolidating other workbooks' : [step('consolidate', { ...on(f, s), at: cell(f, s, c), sources: o.refs, function: o.fn, topLabels: !!o.topLabels, leftLabels: !!o.leftLabels, links: !!o.link, overwrite: !o.onlyEmpty })]))
 def<[string, RangeAddress, string, string]>('cmd.dataTableFromText', (f, [s, r, row, col]) => [step('data_table', { ...on(f, s), range: at(f, s, r), rowInput: row || undefined, columnInput: col || undefined })])
@@ -550,6 +597,73 @@ def<[GoalSeekRequest]>('cmd.acceptGoalSeek', (f, [r]) => [step('goal_seek', { ..
 def<[string, string]>('cmd.showScenario', (f, [s, name]) => [step('scenario', { ...on(f, s), action: 'show', name })])
 def<[string]>('cmd.loadQuery', (f, [id]) => { const q = f.wb.props.queries?.find((x) => x.id === id); return q?.load.tableId ? [step('data_source', { action: 'refresh', name: q.name })] : 'loading a query to a new place' })
 def<[]>('cmd.applyLinks', () => [step('data_source', { action: 'update_links' })])
+
+// ----- how sheets are shown ---------------------------------------------------------------------
+
+def<[string, Partial<SheetViewProps>]>('cmd.setSheetView', (f, [s, given]) => {
+  const p = sheetOf(f, s).props, patch = viewPatch(given), here = on(f, s), now = { ...p, ...patch }, out: Draft[] = []
+  const view = defined({ gridlines: 'showGridlines' in patch && patch.showGridlines !== p.showGridlines ? patch.showGridlines : undefined, headings: 'showHeaders' in patch && patch.showHeaders !== p.showHeaders ? patch.showHeaders : undefined, zoom: patch.zoom !== undefined && patch.zoom !== p.zoom ? Math.max(10, Math.min(400, Math.round(patch.zoom * 100))) : undefined })
+  if (Object.keys(view).length) out.push(step('sheet_operation', { ...here, action: 'view', ...view }))
+  if (patch.split && !eq(patch.split, p.split)) { const n = paneLines(sheetOf(f, s), patch.split, now, f.first?.(s)); out.push(step('freeze_panes', { ...here, rows: n.rows, cols: n.cols, split: true })) }
+  else if (patch.freeze && !eq(patch.freeze, p.freeze)) out.push(step('freeze_panes', { ...here, rows: patch.freeze.rows, cols: patch.freeze.cols }))
+  else if (('split' in patch || 'freeze' in patch) && !now.split && !now.freeze && (p.split || p.freeze)) out.push(step('freeze_panes', { ...here, rows: 0, cols: 0 }))
+  return out
+})
+def<[NewCustomView]>('cmd.addCustomView', (_f, [v]) => [step('sheet_operation', { action: 'save_view', name: v.name.trim(), ...(v.print ? {} : { print: false }), ...(v.hidden ? {} : { hidden: false }) })])
+const viewName = (f: Facts, id: string): string => { const v = f.wb.props.customViews?.find((x) => x.id === id); if (!v) throw new Error('the view is gone'); return v.name }
+def<[string]>('cmd.applyCustomView', (f, [id]) => [step('sheet_operation', { action: 'show_view', name: viewName(f, id) })])
+def<[string]>('cmd.deleteCustomView', (f, [id]) => [step('sheet_operation', { action: 'delete_view', name: viewName(f, id) })])
+
+// ----- slicers and timelines ----------------------------------------------------------------------
+
+const slicerStep = (f: Facts, s: string, ids: readonly string[], slicer: Args, data: Args = {}): Draft => step('shape', { ...on(f, s), action: 'update', ...(ids.length === 1 ? { id: object(f, s, ids[0]) } : { ids: ids.map((id) => object(f, s, id)) }), data: { ...data, ...(Object.keys(slicer).length ? { slicer } : {}) } })
+/** Settings as the tool names them; absent ones stand for the default. */
+function slicerLook(patch: Partial<Omit<SlicerView, 'cache'>>): Args {
+  const out: Args = {}
+  for (const [k, v] of Object.entries(patch) as [keyof SlicerView, unknown][]) switch (k) {
+    case 'caption': case 'style': out[k] = v ?? null; break
+    case 'columns': out.columns = v ?? 1; break
+    case 'rowHeight': if (v === undefined) throw new Error('taking the height of the buttons back'); out.buttonHeight = v; break
+    case 'header': case 'selectionLabel': case 'levelLabel': case 'scrollbar': out[k] = v !== false; break
+    case 'fixed': out.fixed = !!v; break
+    case 'level': out.level = v; break
+    case 'scroll': case 'cache': case 'name': break
+    default: throw new Error(`the ${words(k).toLowerCase()} of a slicer`)
+  }
+  return out
+}
+def<[string, InsertSlicersInput]>('cmd.insertSlicers', (f, [s, i]) => {
+  if (i.at) throw new Error('this way to insert a slicer')
+  const target = 'table' in i.target ? { table: table(f, i.target.table).args.table } : { pivot: pivot(f, i.target.pivot).name }
+  return i.fields.map((field, n) => step('shape', { ...on(f, s), action: 'add', ...(n ? { dx: 25 * n, dy: 25 * n } : {}), data: { slicer: { ...target, field, ...(i.timeline ? { timeline: true } : {}) } } }, { kind: 'object', id: i.ids?.[n], name: i.timeline ? 'Timeline' : 'Slicer' }))
+})
+def<[string, string[], Partial<Omit<SlicerView, 'cache'>>]>('cmd.setSlicerView', (f, [s, ids, patch]) => { const look = slicerLook(patch); return Object.keys(look).length ? [slicerStep(f, s, ids, look)] : null })
+def<[string, string[], number]>('cmd.setButtonWidth', (f, [s, ids, width]) => [slicerStep(f, s, ids, { buttonWidth: Math.round(width * 100) / 100 })])
+// Where a timeline is scrolled to is looking at it, nothing to repeat.
+def<[string, string, Partial<SlicerView>]>('cmd.showTimeline', (f, [s, id, { level }]) => { const now = sheetOf(f, s).props.shapes?.find((x) => x.id === id)?.slicer?.level ?? 'months'; return level && level !== now ? [slicerStep(f, s, [id], { level })] : null })
+def<[string, string, SlicerSettings, (Partial<Omit<SlicerView, 'cache'>> & { objectName?: string }) | undefined]>('cmd.setSlicerSettings', (f, [s, id, set, view]) => {
+  const { objectName, ...look } = view ?? {}, was = sheetOf(f, s).props.shapes?.find((x) => x.id === id), c = f.wb.props.slicers?.find((x) => x.id === was?.slicer?.cache), same = slicerLook(was?.slicer ?? {}), out: Args = {}
+  for (const [k, v] of Object.entries(slicerLook(look))) if (!eq(v, k in same ? same[k] : k === 'caption' || k === 'style' ? null : k !== 'fixed')) out[k] = v
+  if ('descending' in set && !!set.descending !== !!c?.descending) out.descending = !!set.descending
+  if ('customLists' in set && set.customLists !== c?.customLists) out.customLists = set.customLists !== false
+  if ('noData' in set && set.noData !== c?.noData) out.noData = set.noData ?? 'last'
+  if (set.name !== undefined && set.name.trim() !== c?.name) out.formulaName = set.name.trim()
+  const name = objectName?.trim(), renamed = name && name !== (was?.slicer?.name ?? was?.name) ? { name } : {}
+  return Object.keys(out).length || 'name' in renamed ? [slicerStep(f, s, [id], out, renamed)] : null
+})
+/** A view of a slicer cache, for steps on what all its views share. */
+function viewOf(f: Facts, cache: string): { s: string; id: string } {
+  for (const x of f.wb.sheets) { const hit = x.props.shapes?.find((o) => o.slicer?.cache === cache); if (hit) return { s: x.id, id: hit.id } }
+  throw new Error('the slicer is gone')
+}
+const connect = (f: Facts, cache: string, pivots: readonly string[], force?: boolean): Draft => { const { s, id } = viewOf(f, cache); return slicerStep(f, s, [id], { connect: pivots.map((p) => pivot(f, p).name), ...(force ? { overwrite: true } : {}) }) }
+def<[string, string[], { force?: boolean } | undefined]>('cmd.connectSlicer', (f, [cache, pivots, o]) => [connect(f, cache, pivots, o?.force)])
+def<[string, string[], { force?: boolean } | undefined]>('cmd.connectPivot', (f, [id, caches, o]) =>
+  pivotSlicers(f.wb, id).filter((x) => x.on !== caches.includes(x.id)).map((x) => { const now = slicerConnections(f.wb, x.id).filter((p) => p.on).map((p) => p.id); return connect(f, x.id, x.on ? now.filter((p) => p !== id) : [...now, id], o?.force) }))
+def<[string, string, SlicerPick, { force?: boolean } | undefined]>('cmd.pickSlicer', (f, [s, id, pick, o]) => {
+  const what: Args = pick === 'clear' ? { choose: 'all' } : 'from' in pick ? { from: serialToIso(Math.min(pick.from, pick.to)).slice(0, 10), to: serialToIso(Math.max(pick.from, pick.to)).slice(0, 10) } : { [pick.toggle ? 'toggle' : 'choose']: pick.items.map((x) => x || '(blank)') }
+  return [slicerStep(f, s, [id], { ...what, ...(o?.force ? { overwrite: true } : {}) })]
+})
 
 /** What Claude did while the recording runs is a call of the tool API already. */
 function fromTool(f: Facts, name: string, args: Args): Translated {

@@ -2,6 +2,8 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Copy, Trash2, TriangleAlert } from 'lucide-react'
 import { ACTION_LIMITS, describeStep, parseAction, type ActionInput, type ActionStep, type SavedAction } from '@core/actions'
+import { boxNumber, typedNumber } from '@core/commands/boxText'
+import { region, US } from '@core/locale/region'
 import { formatAddress } from '@core/model/address'
 import { Field, Modal } from '../dialogs/Modal'
 import { useDoc } from '../state/doc'
@@ -70,9 +72,7 @@ export function ActionEditor({ d }: { d: Extract<DialogState, { type: 'actionEdi
             <select aria-label="Type" value={i.type} onChange={(e) => { const type = e.target.value as ActionInput['type']; setInput(k, { type, default: type === 'range' ? '{selection}' : undefined, choices: type === 'choice' ? ['First', 'Second'] : undefined }) }}>{TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             <input aria-label="Question" placeholder="Question" value={i.prompt ?? ''} onChange={(e) => setInput(k, { prompt: e.target.value || undefined })} />
             {i.type === 'choice' && <input aria-label="Choices" placeholder="Choices, with commas" defaultValue={i.choices?.join(', ')} onChange={(e) => setInput(k, { choices: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />}
-            <input aria-label="Suggested value" placeholder="Suggested value" value={i.default === undefined ? '' : i.default === '{selection}' ? 'the selection' : String(i.default)} readOnly={i.default === '{selection}'}
-              onFocus={() => { if (i.default === '{selection}') setInput(k, { default: undefined }) }}
-              onChange={(e) => setInput(k, { default: !e.target.value ? undefined : i.type === 'number' && Number.isFinite(Number(e.target.value)) ? Number(e.target.value) : e.target.value })} />
+            <Suggested key={`${k} ${i.type}`} input={i} onChange={(v) => setInput(k, { default: v })} />
             <button type="button" className="icon-btn" aria-label={`Delete input ${i.name}`} title="Delete" onClick={() => set({ inputs: inputs.filter((_, x) => x !== k) })}><Trash2 size={14} /></button>
           </div>
         ))}
@@ -97,9 +97,17 @@ export function ActionEditor({ d }: { d: Extract<DialogState, { type: 'actionEdi
         </div>
         {step ? <StepForm key={at} step={step} relative={relative} onChange={setStep} onBad={(k, text) => setBad((b) => { const next = { ...b }; if (text) next[`${at}.${k}`] = text; else delete next[`${at}.${k}`]; return next })} /> : <div className="au-form muted">The settings of a step show here.</div>}
       </div>
+      {region() !== US && <p className="muted small">Actions do the same in every region: values, dates and formulas in steps are written as in the US (1.5, 12/31/2026, =SUM(A1,B1)).</p>}
       <Problem text={t.error || taken || problem} />
     </Modal>
   )
+}
+
+function Suggested({ input: i, onChange }: { input: ActionInput; onChange: (v: string | number | undefined) => void }): React.JSX.Element {
+  // Its own text: what is typed is not a number yet at every moment ("1,").
+  const [text, setText] = useState(typeof i.default === 'number' ? boxNumber(i.default) : i.default ?? ''), here = text === '{selection}'
+  const type = (t: string) => { setText(t); onChange(!t ? undefined : i.type === 'number' && Number.isFinite(typedNumber(t)) ? typedNumber(t) : t) }
+  return <input aria-label="Suggested value" placeholder="Suggested value" value={here ? 'the selection' : text} readOnly={here} onFocus={() => { if (here) type('') }} onChange={(e) => type(e.target.value)} />
 }
 
 function StepForm({ step, relative, onChange, onBad }: { step: ActionStep; relative: boolean; onChange: (patch: Partial<ActionStep>) => void; onBad: (key: string, text: string) => void }): React.JSX.Element {

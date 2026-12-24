@@ -27,13 +27,18 @@ let told = false
 let touched = false
 
 export const listening = (): boolean => tap !== null && depth === 0
+/** Work that belongs to what was reported already, or to another window: nobody is told. */
+export function quietly<T>(run: () => T): T {
+  depth++
+  try { return run() } finally { depth-- }
+}
 
 export function report(calls: readonly TappedCall[], label = ''): Done {
-  if (!tap) return () => {}
+  if (!tap || depth) return () => {}
   told = true
   return tap.calls(calls, label)
 }
-export const reportUndo = (kind: 'undo' | 'redo'): void => { tap?.[kind]() }
+export const reportUndo = (kind: 'undo' | 'redo'): void => { if (!depth) tap?.[kind]() }
 
 /** Run a call on this thread and report it (flag off). */
 export function tapped<T>(call: TappedCall, run: () => T): T {

@@ -4,8 +4,7 @@ import * as objects from '../commands/objects'
 import { commentsOf, isThread, newGuid } from '../comments'
 import { cellKey, formatAddress, formatRange, parseSheetRange, quoteSheetName, rangeContains, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import { findTable } from '../model/tables'
-import { serialToIso } from '../io/pivot/xml'
+
 import type { Workbook } from '../model/workbook'
 import type { Comment } from '../model/types'
 import { controlState, linkedCell, newControl } from '../shapes/controls'
@@ -18,6 +17,8 @@ import type { Box, ControlDef, ControlType, ShapeDef, ShapeFill, ShapeLine, Shap
 import { actionMacro, runsAction } from '../actions/button'
 import { need, sheetFor, target, type ToolContext, type ToolResult } from './index'
 import { isLinePreset, SHAPE_HELP, shapeData, type objectRegistry, type ShapeData } from './objectSchemas'
+import { targetGiven } from './slicerSchemas'
+import { addSlicer, changeSlicer, slicerBrief } from './slicerTools'
 
 const opts = { origin: 'claude' as const }
 type Args<K extends keyof typeof objectRegistry> = ReturnType<(typeof objectRegistry)[K]['schema']['parse']>
@@ -34,19 +35,7 @@ const given = (o: Json): Json => Object.fromEntries(Object.entries(o).filter(([,
 const kindOf = (r: ObjectRef): string => (r.kind !== 'shape' ? (r.kind === 'image' ? 'picture' : 'chart') : r.obj.kind === 'control' ? `control ${r.obj.control!.type}` : r.obj.kind === 'other' ? `${r.obj.other?.what ?? 'Object'} (shown only)` : r.obj.textBox ? 'textBox' : r.obj.kind)
 const px = (v: number) => Math.round(v * 10) / 10
 
-/** What a slicer or timeline filters and what is chosen in it. */
-function slicerBrief(wb: Workbook, shape: ShapeDef): Json {
-  const c = cmd.slicerCache(wb, shape.slicer!.cache), d = c && cmd.slicerData(wb, [c.id])[c.id]
-  if (!c || !d) return {}
-  const on = d.items.filter((x) => x.on), hit = c.table !== undefined ? findTable(wb, c.table) : null
-  return given({
-    field: d.title, table: hit?.table.name, pivots: c.pivots && cmd.connectedPivots(wb, c).map((x) => x.pivot.name), filtered: d.filtered, off: d.off,
-    items: d.items.length || undefined, chosen: c.kind === 'slicer' && d.filtered ? on.slice(0, 50).map((x) => x.text) : undefined,
-    from: d.line?.from === undefined ? undefined : serialToIso(d.line.from).slice(0, 10), to: d.line?.to === undefined ? undefined : serialToIso(d.line.to).slice(0, 10)
-  })
-}
-
-function brief(wb: Workbook, p: Placed, s: Sheet, axes: Axes, live: ReturnType<typeof liveData>): Json {
+function brief(wb: Workbook, p: Placed, s: Sheet, axes: Axes, live: ReturnType<typeof liveData>, whole = false): Json {
   const { obj } = p.ref, shape = p.ref.kind === 'shape' ? p.ref.obj : undefined, { x, y, w, h, rot } = p.place
   const cell = (cx: number, cy: number) => formatAddress({ row: axes.rows.indexAt(Math.max(0, cy)), col: axes.cols.indexAt(Math.max(0, cx)) })
   const text = shape?.textLink ? live.texts[shape.textLink] : plainText(shape?.text)
@@ -54,7 +43,7 @@ function brief(wb: Workbook, p: Placed, s: Sheet, axes: Axes, live: ReturnType<t
     id: obj.id, name: obj.name, kind: kindOf(p.ref), preset: shape?.geom?.preset, text: text ? (text.length > 500 ? text.slice(0, 500) + '… [truncated]' : text) : undefined, textLink: shape?.textLink,
     range: `${cell(x, y)}:${cell(Math.max(x, x + w - 1), Math.max(y, y + h - 1))}`, width: px(w), height: px(h), rotation: rot || undefined, group: obj.group, hidden: obj.hidden || undefined, alt: obj.alt, link: obj.link?.target,
     ends: shape?.ends, source: p.ref.kind === 'image' ? p.ref.obj.source : undefined,
-    control: shape?.control && given({ cell: linkedCell(shape, live), range: shape.control.range, ...controlState(shape, live) }), slicer: shape?.slicer && slicerBrief(wb, shape),
+    control: shape?.control && given({ cell: linkedCell(shape, live), range: shape.control.range, ...controlState(shape, live) }), slicer: shape?.slicer && slicerBrief(wb, shape, whole),
     ...(obj.macro ? { runs: wb.props.actions?.find((x) => runsAction(obj.macro, x.id))?.name ?? `macro ${obj.macro}` } : {})
   })
 }
@@ -63,7 +52,7 @@ const withoutPictures = (v: unknown): unknown => (typeof v === 'string' ? (v.sta
 
 const FIELDS = {
   all: ['name', 'alt', 'altTitle', 'hidden', 'locked', 'print', 'placement', 'runs'], turned: ['link', 'rotation', 'flipH', 'flipV'],
-  shape: ['adjust', 'fill', 'line', 'shadow', 'text', 'textLink'], line: ['adjust', 'line', 'shadow'], image: ['line', 'shadow'], control: ['control', 'text']
+  shape: ['adjust', 'fill', 'line', 'shadow', 'text', 'textLink'], line: ['adjust', 'line', 'shadow'], image: ['line', 'shadow'], control: ['control', 'text'], slicer: ['slicer']
 }
 const CAPTIONED = new Set<ControlType>(['checkBox', 'optionButton', 'groupBox', 'label', 'button'])
 const CONTROL_FIELDS: Record<ControlType, readonly string[]> = {
@@ -188,9 +177,10 @@ function glueFrom(a: Args<'shape'>, s: Sheet, axes: Axes, was: ShapeDef | undefi
 }
 
 function addObject(ctx: ToolContext, a: Args<'shape'>, s: Sheet, d: ShapeData): ToolResult {
-  if ([a.preset, a.wordArt, a.control].filter((x) => x !== undefined).length !== 1) throw new Error('Give one of preset, wordArt or control.')
+  if ([a.preset, a.wordArt, a.control, d.slicer].filter((x) => x !== undefined).length !== 1) throw new Error('Give one of preset, wordArt, control or data.slicer.')
   if (a.id || a.ids) throw new Error('id is for objects that exist.')
   const { wb } = ctx, axes = sheetAxes(s)
+  if (d.slicer) return newSlicer(ctx, a, s, d, axes)
   let made: NewShape, w = DEFAULT_SIZE * 1.5, h = DEFAULT_SIZE * 0.75
   if (a.control) { const { w: cw, h: ch, ...c } = newControl(a.control); made = c; w = cw; h = ch } else if (a.wordArt !== undefined) {
     const words = d.text === undefined ? undefined : typeof d.text === 'string' ? d.text : d.text.text
@@ -217,6 +207,16 @@ function addObject(ctx: ToolContext, a: Args<'shape'>, s: Sheet, d: ShapeData): 
   return { message: 'add: shape', id, name: objects.findObject(wb, s.id, id)!.obj.name, sheet: s.name }
 }
 
+function newSlicer(ctx: ToolContext, a: Args<'shape'>, s: Sheet, d: ShapeData, axes: Axes): ToolResult {
+  if (a.from !== undefined || a.to !== undefined) throw new Error('from and to are for lines; a timeline takes data.slicer.from and to.')
+  const { wb } = ctx, box = a.at === undefined ? undefined : boxFrom(ctx, a, s, axes, { x: 0, y: 0, w: 0, h: 0 }), { slicer, name, ...rest } = d
+  const id = addSlicer(wb, s, slicer!, box ? { at: box } : { by: { x: a.dx ?? 0, y: a.dy ?? 0 } }), ref = objects.findObject(wb, s.id, id)!
+  const { set, turn } = changes(ctx, s, ref, rest), size = { ...(box?.w ? { w: box.w } : a.width === undefined ? {} : { w: a.width }), ...(box?.h ? { h: box.h } : a.height === undefined ? {} : { h: a.height }), ...turn }
+  if (Object.keys(set).length || Object.keys(size).length || d.placement) objects.updateObjects(wb, s.id, [{ id, set, place: size, ...(d.placement ? { placement: d.placement } : {}) }], opts)
+  changeSlicer(wb, s, id, slicer!, name)
+  return { message: 'add: slicer', id, name: objects.findObject(wb, s.id, id)!.obj.name, sheet: s.name, slicer: slicerBrief(wb, objects.findObject(wb, s.id, id)!.obj as ShapeDef) }
+}
+
 export function shapeTool(ctx: ToolContext, a: Args<'shape'>): ToolResult {
   if (a.action === 'help') return SHAPE_HELP
   const wb = ctx.wb, s = sheetFor(ctx, a.sheet), d = shapeData.parse(a.data ?? {})
@@ -226,7 +226,7 @@ export function shapeTool(ctx: ToolContext, a: Args<'shape'>): ToolResult {
     const key = objects.objectNamed(wb, s.id, a.id)?.obj.id, p = all.find((x) => x.ref.obj.id === key)
     if (!p) throw new Error('Object not found. Use action list without id.')
     const { anchor, ...def } = p.ref.obj
-    return { sheet: s.name, ...brief(wb, p, s, axes, live), placement: placementOf(anchor), details: withoutPictures(def) }
+    return { sheet: s.name, ...brief(wb, p, s, axes, live, true), placement: placementOf(anchor), details: withoutPictures(def) }
   }
   if (a.action === 'add') { if (s.props.chartSheet) throw new Error('A chart sheet cannot hold objects.'); return addObject(ctx, a, s, d) }
 
@@ -246,12 +246,15 @@ export function shapeTool(ctx: ToolContext, a: Args<'shape'>): ToolResult {
   const single = ids.length === 1 ? refs[0] : undefined, axes = sheetAxes(s), places = new Map(placeAll(s.props, axes).map((p) => [p.ref.obj.id, p.place]))
   if (!single && (a.at !== undefined || a.from !== undefined || a.to !== undefined || d.name !== undefined || d.control)) throw new Error('at, from, to, data.name and data.control are for one object.')
   if (a.wordArt !== undefined || a.control !== undefined) throw new Error('wordArt and control are for action add; change a control with data.control.')
+  if (d.slicer && targetGiven(d.slicer)) throw new Error('What a slicer filters is set when it is added: add another one, or connect PivotTables with data.slicer.connect.')
+  // The names of slicers are unique in the workbook: their own command sees to it.
+  const slicerName = single?.kind === 'shape' && single.obj.slicer ? d.name : undefined
   const list = refs.map((r): objects.ObjectChange => {
     const o = r.obj as ShapeDef, was = places.get(o.id)!
     if (a.preset !== undefined && (r.kind !== 'shape' || !['shape', 'line'].includes(r.obj.kind) || isLinePreset(a.preset) !== (r.obj.kind === 'line') || a.preset === 'textBox')) throw new Error('A shape can become another shape, and a line another line.')
     const fresh = a.preset === undefined ? undefined : newShape(a.preset)!
     const base = fresh ? { ...r, obj: { ...r.obj, geom: fresh.geom } } as ObjectRef : r
-    const { set, turn } = changes(ctx, s, base, d)
+    const { set, turn } = changes(ctx, s, base, slicerName === undefined ? d : { ...d, name: undefined })
     if (fresh) { set.geom ??= fresh.geom; if (o.kind === 'line') set.line = { ...(set.line ?? o.line) as ShapeLine, ...given({ start: fresh.line?.start, end: fresh.line?.end }) } }
     const box = a.at !== undefined || a.width !== undefined || a.height !== undefined ? boxFrom(ctx, a, s, axes, was) : undefined
     if (a.from !== undefined || a.to !== undefined) {
@@ -261,9 +264,11 @@ export function shapeTool(ctx: ToolContext, a: Args<'shape'>): ToolResult {
     if (d.control && !(r.kind === 'shape' && r.obj.control)) throw new Error('data.control is for form controls.')
     return { id: o.id, ...(Object.keys(set).length ? { set } : {}), ...(box || Object.keys(turn).length ? { place: { ...box, ...turn } } : {}), ...(d.placement ? { placement: d.placement } : {}) }
   })
-  objects.updateObjects(wb, s.id, list, opts)
+  if (list.some((c) => c.set || c.place || c.placement)) objects.updateObjects(wb, s.id, list, opts)
+  if (d.slicer || slicerName !== undefined) for (const id of ids) changeSlicer(wb, s, id, d.slicer ?? {}, slicerName)
   if (d.control) objects.setControl(wb, s.id, ids[0], controlPatch(ctx, s, (single!.obj as ShapeDef).control!, d.control), opts)
-  return { message: 'update: shape', ...(single ? { id: ids[0] } : { ids }), sheet: s.name }
+  const now = d.slicer && single ? objects.findObject(wb, s.id, ids[0])?.obj as ShapeDef | undefined : undefined
+  return { message: 'update: shape', ...(single ? { id: ids[0] } : { ids }), sheet: s.name, ...(now?.slicer ? { slicer: slicerBrief(wb, now) } : {}) }
 }
 
 // ---------------------------------------------------------------------------

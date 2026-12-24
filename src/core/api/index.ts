@@ -5,16 +5,18 @@ import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_R
 import type { Sheet } from '../model/sheet'
 import { pictureText, type CellStyle, type CellValue } from '../model/types'
 import { formatCellValue } from '../format'
-import { inInvariant } from '../locale/region'
+import { inInvariant, userRegion } from '../locale/region'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { ruleSchema, validationSchema } from './definitions'
 import { chartTool } from './chartTool'
+import { newGuid } from '../comments'
 import { readLinks, showLinks } from '../links'
 import { hasPassword, isFormulaHidden, shownFormula } from '../model/protection'
 import { HIDDEN_FORMULA, lockInfo, protectionTool, shownTables } from './protectionTool'
 import { checkboxTool, commentTool, shapeTool } from './objectTools'
 import { pivotTool } from './pivotTool'
 import { applyAutoFilter } from '../commands/filter'
+import { findAll, replaceAll, type FindOptions } from '../commands/findReplace'
 import { autoFill } from '../commands/fill'
 import { analysisTool, consolidateTool, dataTableTool, forecastTool, goalSeekTool, scenarioTool, solverTool } from './whatifTools'
 import { advancedFilterTool, errorsTool, goToTool, pasteTool, shownColors, sortKeysFrom, traceTool } from './auditTools'
@@ -117,7 +119,7 @@ function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResult {
   if (name === 'apply_operations') {
     const batch = toolRegistry.apply_operations.schema.parse(args)
     for (const item of batch.operations) {
-      if (!isToolName(item.tool) || outside.has(item.tool) || item.tool === 'apply_operations' || (item.tool === 'sheet_operation' && ['activate', 'delete', 'hide'].includes(String(item.args.action))) || ['list', 'help'].includes(String(item.args.action))) throw new Error(`Tool ${item.tool} is not allowed in a batch`)
+      if (!isToolName(item.tool) || outside.has(item.tool) || item.tool === 'apply_operations' || (item.tool === 'sheet_operation' && ['activate', 'delete', 'hide', 'show_view'].includes(String(item.args.action))) || ['list', 'help'].includes(String(item.args.action))) throw new Error(`Tool ${item.tool} is not allowed in a batch`)
       toolRegistry[item.tool].schema.parse(item.args)
     }
   }
@@ -142,6 +144,21 @@ function own(wb: Workbook, label: string): string {
 }
 /** The label of an undo step made for Claude outside executeTool: its undo tool may take that back. */
 export const claudeLabel = (wb: Workbook, name: string): string => own(wb, `Claude: ${name} [${newId('call')}]`)
+
+/** View > Custom Views, by name. */
+function customViewTool(ctx: ToolContext, action: 'save_view' | 'show_view' | 'delete_view', name: string, print = true, hidden = true): ToolResult {
+  const wb = ctx.wb, view = wb.props.customViews?.find((v) => v.name.toLowerCase() === name.trim().toLowerCase())
+  if (action === 'save_view') {
+    cmd.keepCustomView(wb, { id: view?.id ?? newGuid().replace(/[{}]/g, '').toUpperCase(), name, print, hidden, sheetId: ctx.activeSheetId }, ctx.selection.active)
+    return { message: `Saved the view ${name.trim()}` }
+  }
+  if (!view) throw new Error(`There is no view called ${name}. Use get_workbook_overview.`)
+  if (action === 'delete_view') { cmd.deleteCustomView(wb, view.id); return { message: `Deleted the view ${view.name}` } }
+  const { all, sheetId, active } = cmd.showCustomView(wb, view.id)
+  if (sheetId !== undefined) ctx.setActiveSheet(sheetId)
+  if (active) ctx.setSelection({ active, ranges: [{ start: active, end: active }] })
+  return { message: `Shown as in ${view.name}`, ...(all ? {} : { warning: 'Some settings could not be applied, because a sheet or the workbook is protected.' }) }
+}
 
 function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
   const wb = ctx.wb, step = <T,>(write: () => T): T => commit(ctx, name, write)
@@ -209,7 +226,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         const fitted = new Map<number, number>()
         if (a.autofit) for (const [pos, cell] of s.cellsInRange(s.usedRange() ?? { start: { row: 0, col: 0 }, end: { row: 0, col: 0 } })) {
           const i = pos[a.axis]; if (i < from || i > to) continue
-          const text = formatCellValue(cell.value, wb.styles.get(s.styleIdAt(pos.row, pos.col)).numberFormat).text
+          const text = formatCellValue(cell.value, wb.styles.get(s.styleIdAt(pos.row, pos.col)).numberFormat, userRegion()).text
           const estimate = a.axis === 'col' ? Math.min(600, Math.max(...text.split('\n').map(t => t.length)) * 7.5 + 18) : Math.min(400, text.split('\n').length * 20 + 4)
           fitted.set(i, Math.max(fitted.get(i) ?? (a.axis === 'row' ? s.props.defaultRowHeight : s.props.defaultColWidth), estimate))
         }
@@ -224,6 +241,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'sheet_operation': {
       const a = toolRegistry[name].schema.parse(raw)
       if (a.action === 'add') { const s = cmd.addSheet(wb, a.name, a.index === undefined ? undefined : a.index - 1, opts); return { message: 'Added sheet', sheet: s.name, id: s.id } }
+      if (a.action === 'save_view' || a.action === 'show_view' || a.action === 'delete_view') return customViewTool(ctx, a.action, need(a.name, 'name'), a.print, a.hidden)
       const s = sheetFor(ctx, a.sheet)
       switch (a.action) {
         case 'rename': cmd.renameSheet(wb, s.id, need(a.name, 'name'), opts); break
@@ -249,6 +267,13 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'find': case 'replace': {
       const a = name === 'find' ? toolRegistry.find.schema.parse(raw) : toolRegistry.replace.schema.parse(raw); const s0 = sheetFor(ctx, a.sheet)
       const { s, r } = a.range ? target(ctx, a.range, a.sheet) : { s: s0, r: s0.usedRange() ?? { start: { row: 0, col: 0 }, end: { row: 0, col: 0 } } }
+      if (a.in === 'both') {
+        if (a.regex) throw new Error('regex is for in: values or formulas.')
+        const how: FindOptions = { within: 'sheet', sheetId: s.id, ranges: [r], lookIn: 'formulas', matchCase: a.caseSensitive, entireCell: a.wholeCell }, hit = findAll(wb, a.text, how), n = replaceAll(wb, a.text, a.replacement, how, opts)
+        for (const m of hit) { const f = s.getCell(m.row, m.col)?.formula; if (f !== undefined) validateFormula(wb, f) }
+        return { message: `Replaced text in ${n} cells`, sheet: s.name, range: formatRange(r) }
+      }
+      if ('wholeCell' in a && a.wholeCell) throw new Error('wholeCell is for in: both.')
       const re = matcher(a.text, a.regex, a.caseSensitive); const hits: unknown[] = []; let total = 0
       const cells = [...s.cellsInRange(r)].sort(([x], [y]) => x.row - y.row || x.col - y.col)
       if (name === 'replace' && cells.length > CAP) throw new Error('Replace capped at 10000 populated cells; use a smaller range.')
@@ -269,7 +294,14 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       }
       return 'replacement' in a ? { message: `Replaced text in ${total} cells`, sheet: s.name, range: formatRange(r) } : { sheet: s.name, matches: hits, total, nextOffset: a.offset + hits.length < total ? a.offset + hits.length : null }
     }
-    case 'freeze_panes': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); wb.setSheetProp(s.id, 'freeze', a.rows || a.cols ? { rows: a.rows, cols: a.cols } : undefined); if (s.props.split) wb.setSheetProp(s.id, 'split', undefined); return { message: 'Updated frozen panes' } }
+    case 'freeze_panes': {
+      const a = toolRegistry[name].schema.parse(raw), s = sheetFor(ctx, a.sheet), some = a.rows || a.cols
+      if (a.split && some && s.props.chartSheet) throw new Error('A chart sheet cannot be split.')
+      const split = a.split ? cmd.splitAfter(s, { rows: a.rows, cols: a.cols, to: { row: Math.min(a.rows, MAX_ROWS - 1), col: Math.min(a.cols, MAX_COLS - 1) } }, s.props) : undefined
+      wb.setSheetProp(s.id, 'freeze', some && !a.split ? { rows: a.rows, cols: a.cols } : undefined)
+      if (split || s.props.split) wb.setSheetProp(s.id, 'split', split)
+      return { message: split ? 'Split the window' : 'Updated frozen panes', sheet: s.name }
+    }
     case 'conditional_format': {
       const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet)
       if (a.action === 'list') return { items: s.props.conditionalFormats }

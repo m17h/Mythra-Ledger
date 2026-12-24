@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { AppWindow, BookOpen, TriangleAlert } from 'lucide-react'
 import { describeAction, isActionMacro, type ActionInput, type InputValues, type SavedAction } from '@core/actions'
+import { boxNumber, typedNumber } from '@core/commands/boxText'
 import { formatRange } from '@core/model/address'
 import { useRangePicker } from '../audit/parts'
 import { Field, Modal } from '../dialogs/Modal'
@@ -17,14 +18,14 @@ import './automate.css'
 
 const today = (): string => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const selected = (): string => { const s = useDoc.getState().selection; return formatRange(s.ranges[s.ranges.length - 1] ?? { start: s.active, end: s.active }) }
-const first = (i: ActionInput): string => (i.default === '{selection}' || (i.default === undefined && i.type === 'range') ? selected() : i.default !== undefined ? String(i.default) : i.type === 'choice' ? i.choices![0] : i.type === 'date' ? today() : '')
+const first = (i: ActionInput): string => (i.default === '{selection}' || (i.default === undefined && i.type === 'range') ? selected() : typeof i.default === 'number' ? boxNumber(i.default) : i.default !== undefined ? i.default : i.type === 'choice' ? i.choices![0] : i.type === 'date' ? today() : '')
 
 /** Before a run: the inputs, what every step will do here, and for an action from elsewhere the question whether to trust it. */
 export function RunDialog({ kept }: { kept: Kept }): React.JSX.Element {
   const { action } = kept, inputs = action.inputs ?? [], t = useTask(), pick = useRangePicker()
   const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(inputs.map((i) => [i.name, first(i)])))
   const [trusted, setTrusted] = useState<boolean | null>(null), [plan, setPlan] = useState<string[]>(() => describeAction(action))
-  const values = (): InputValues => Object.fromEntries(inputs.map((i) => { const v = text[i.name]; return [i.name, i.type === 'number' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : i.type === 'range' ? v.replace(/^=/, '').replace(/\$/g, '') : v] }))
+  const values = (): InputValues => Object.fromEntries(inputs.map((i) => { const v = text[i.name]; return [i.name, i.type === 'number' && Number.isFinite(typedNumber(v)) ? typedNumber(v) : i.type === 'range' ? v.replace(/^=/, '').replace(/\$/g, '') : v] }))
   const here = useDoc((s) => s.selection)
   useEffect(() => { void isAllowed(kept).then(setTrusted) }, [kept])
   useEffect(() => {

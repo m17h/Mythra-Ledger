@@ -4,7 +4,8 @@
  */
 import { MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
-import { Axis } from '@core/model/axis'
+import type { Axis } from '@core/model/axis'
+import { rowHeaderWidth, viewAxes } from '@core/commands/view'
 
 export interface Rect {
   x: number
@@ -24,13 +25,7 @@ export interface SheetGeometry {
   frozenCols: number
 }
 
-const zoomed = (px: number, zoom: number) => Math.max(0, Math.round(px * zoom))
-
-/** Width of the row-header column; grows with the number of digits shown. */
-export function rowHeaderWidth(maxRowShown: number, zoom: number): number {
-  const digits = String(maxRowShown + 1).length
-  return Math.round(Math.max(36, 10 + digits * 8) * zoom)
-}
+export { rowHeaderWidth }
 
 const cache = new WeakMap<Sheet, { key: string; geom: { rows: Axis; cols: Axis } }>()
 
@@ -39,16 +34,7 @@ export function buildAxes(sheet: Sheet, zoom: number, layoutVersion: number): { 
   const key = `${zoom}|${layoutVersion}|${sheet.props.defaultRowHeight}|${sheet.props.defaultColWidth}`
   const hit = cache.get(sheet)
   if (hit && hit.key === key) return hit.geom
-  const rowOv: [number, number][] = []
-  for (const [r, h] of sheet.rowHeights) rowOv.push([r, zoomed(h, zoom)])
-  for (const r of sheet.hiddenRows) rowOv.push([r, 0])
-  const colOv: [number, number][] = []
-  for (const [c, w] of sheet.colWidths) colOv.push([c, zoomed(w, zoom)])
-  for (const c of sheet.hiddenCols) colOv.push([c, 0])
-  const geom = {
-    rows: new Axis(MAX_ROWS, zoomed(sheet.props.defaultRowHeight, zoom), rowOv),
-    cols: new Axis(MAX_COLS, zoomed(sheet.props.defaultColWidth, zoom), colOv)
-  }
+  const geom = viewAxes(sheet, zoom)
   cache.set(sheet, { key, geom })
   return geom
 }
