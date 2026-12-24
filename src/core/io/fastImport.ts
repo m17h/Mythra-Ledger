@@ -23,7 +23,7 @@ import { jsDateToSerial } from '../model/dates'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
 import { hideTableFilters } from './tableXml'
 import { addGroup, buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, styleBase, type SheetCellSource } from './xlsx'
-import { forExcelJS, elements, openXml, unprefixMain } from './ooxml'
+import { escapeXml, forExcelJS, elements, openXml, unprefixMain } from './ooxml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { F_ARRAY, F_CM, F_FORMULA, F_STR_RESULT, K_BOOL, K_DATE, K_ERR, K_NUM, K_SST, K_STR, type Slab } from './fast/sheetScanner'
 import { relationships, scanPackage, startTags, type PackageMessage, type ScanMessage, type SheetEndMessage } from './fast/scanPackage'
@@ -223,7 +223,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     const shift = pkg!.date1904 ? 1462 : 0
     const entry = pkg!.sheets[slab.sheet]
     // The Cellar sidecar sheet is never a user sheet.
-    if (entry.state === 'veryHidden' && !sheets.has(slab.sheet) && slab.n && slab.rows[0] === 0 && slab.cols[0] === 0 && slab.str[0] >= 0 && slab.strings[slab.str[0]] === META) metaSheets.add(slab.sheet)
+    if (entry.state === 'veryHidden' && !sheets.has(slab.sheet) && slab.n && slab.rows[0] === 0 && slab.cols[0] === 0 && (slab.kind[0] === K_SST ? sst[slab.num[0]] : slab.strings[slab.str[0]]) === META) metaSheets.add(slab.sheet)
     if (metaSheets.has(slab.sheet)) return
     const sheet = sheetFor(slab.sheet)
     // Storage bulk-load API (no undo closures, no events); plain map writes on older models.
@@ -326,7 +326,13 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
       source.zip.file(s.path, skeleton.replace(/<(?:[\w.-]+:)?mergeCells\b[^>]*(?:\/>|>[\s\S]*?<\/(?:[\w.-]+:)?mergeCells>)/g, ''))
       sheetXml.set(s.name, skeleton)
     })
-    for (const s of pkg.sheets) if (s.state === 'veryHidden' && s.path) sheetXml.set(s.name, await source.zip.file(s.path)?.async('string') ?? '')
+    for (const s of pkg.sheets) if (s.state === 'veryHidden' && s.path) {
+      const xml = await source.zip.file(s.path)?.async('string') ?? ''
+      sheetXml.set(s.name, xml)
+      // Excel makes shared strings of the sidecar's text; the library gets the package without those.
+      const { sst } = pkg
+      if (/\bt="s"/.test(xml)) source.zip.file(s.path, xml.replace(/<((?:[\w.-]+:)?)c\b([^>]*?)\st="s"([^>]*)>\s*<(?:[\w.-]+:)?v>(\d+)<\/(?:[\w.-]+:)?v>/g, (_, p: string, before: string, after: string, i: string) => `<${p}c${before} t="inlineStr"${after}><${p}is><${p}t xml:space="preserve">${escapeXml(sst[Number(i)] ?? '')}</${p}t></${p}is>`))
+    }
     source.zip.remove('xl/sharedStrings.xml')
     source.zip.remove('xl/calcChain.xml')
     const comments = new Map<number, Awaited<ReturnType<typeof readComments>>>()

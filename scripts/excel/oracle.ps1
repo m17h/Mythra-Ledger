@@ -12,6 +12,7 @@
 #   save  C:\folder\file.xlsx                saves what is there so far (.xlsx, .xlsb, .xls or .ods by its extension)
 #   keep                                     from here on the cells of old/new/cse lines keep their formulas
 #   read  C:\folder\file.xlsx                opens a file, calculates everything anew, and gives one line per formula:
+#                                            (a third field: saves it there, as Excel writes it)
 #                                            {"at": "Sheet!C2", "f2", "f", "v", "kind": "" | "array" | "dynamic"}
 # The cell is emptied again after each question (unless "keep").
 param([Parameter(Mandatory = $true)][string]$Ask, [Parameter(Mandatory = $true)][string]$Answers)
@@ -85,6 +86,7 @@ try {
             $out.WriteLine('{"at":' + [J]::S($s.Name + '!' + $c.Address($false, $false)) + ',"f2":' + [J]::S($c.Formula2) + ',"f":' + [J]::S($c.Formula) + ',"v":' + [J]::V($c.Value2) + ',"kind":"' + $kind + '"}'); $count++
           } }
         }
+        if ($x.Count -gt 2) { Remove-Item $x[2] -Force -ErrorAction SilentlyContinue; $file.SaveCopyAs($x[2]) }
         $file.Close($false)
       }
       default {
