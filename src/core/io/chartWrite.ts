@@ -13,6 +13,7 @@ import { autoColor } from '../charts/palette'
 import { splitPoints } from '../charts/pie'
 import { followPivot, pivotOfChart } from '../charts/pivotChart'
 import type { AxisFormat, AxisId, ChartColor, DataLabels, ErrorBars, LabelPosition, LayoutRect, LineFormat, MarkerFormat, PointFormat, PointLabel, TextFormat, Trendline } from '../charts/types'
+import { layered } from '../charts/gradient'
 import { fillXml, lnXml, richXml, solidXml, spPrXml, txPrXml } from './drawingml'
 import { escapeXml } from './ooxml'
 
@@ -148,8 +149,8 @@ function pointXml(ctx: Ctx, p: PointFormat, group: Group, s: ChartSeries, color:
   if (group === 'line' || group === 'scatter' || group === 'radar') x += p.marker || p.fill ? markerXml({ ...s.marker, ...p.marker, fill: p.marker?.fill ?? p.fill ?? s.marker?.fill, line: p.marker?.line ?? s.marker?.line }, 'circle', color) : ''
   if (group !== 'area' && group !== 'surface') x += flag('bubble3D', 0)
   if (pie && p.explosion !== undefined) x += `<c:explosion val="${Math.round(p.explosion)}"/>`
-  if (group === 'line' || group === 'scatter' || group === 'radar') x += p.line ? `<c:spPr>${lnXml({ ...s.line, ...p.line }, color, 2.25, true)}</c:spPr>` : ''
-  else x += spPrXml({ fill: { ...s.fill, ...p.fill }, line: p.line ?? s.line }, color, pie ? 'bg1' : undefined, pie ? 1.5 : 0.75)
+  if (group === 'line' || group === 'scatter' || group === 'radar') x += p.line ? `<c:spPr>${lnXml(layered(s.line, p.line), color, 2.25, true)}</c:spPr>` : ''
+  else x += spPrXml({ fill: layered(s.fill, p.fill), line: p.line ?? s.line }, color, pie ? 'bg1' : undefined, pie ? 1.5 : 0.75)
   void ctx
   return x + '</c:dPt>'
 }

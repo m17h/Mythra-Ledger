@@ -10,6 +10,7 @@ import type { ArrowSize, ArrowType, Placement, ShapeDef, ShapeFill, ShapeLine, S
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
 import { focusGrid } from '../grid/controller'
 import { Check, Choice, ColorField, NumberField, Section, Slider, TextField } from '../charts/fields'
+import { GradientFields, newGradient } from '../charts/GradientFields'
 import { useCharts } from '../charts/state'
 import { canTurn, changeParts, changePlaces, changeShapes, formatTextBox, hasText, placementNow, selectedParts, selectedPlaces, setPlacement } from './objectEdit'
 import { SelectionPaneBody } from './SelectionPane'
@@ -72,13 +73,10 @@ const AUTO_FILL: ShapeFill = { color: 'accent1' }
 function FillPart({ fill, plain }: { fill: ShapeFill | undefined; plain?: boolean }): React.JSX.Element {
   const f = fill && !fill.none ? fill : undefined, mode = !f ? 'none' : f.gradient ? 'gradient' : f.pattern ? 'pattern' : f.picture ? 'picture' : 'solid', color = f?.color ?? f?.gradient?.stops[0]?.color ?? AUTO_FILL.color!
   const set = (to: ShapeFill | undefined, label = 'Fill') => changeShapes(label, (s) => (s.kind === 'line' ? null : { fill: to && Object.fromEntries(Object.entries(to).filter(([, v]) => v !== undefined)) }))
-  const stops = f?.gradient ? [...f.gradient.stops].sort((a, b) => a.at - b.at) : []
-  const grad = (g: Partial<NonNullable<ShapeFill['gradient']>>) => set({ ...f, gradient: { ...f!.gradient!, ...g } })
-  const stop = (i: number, p: Partial<(typeof stops)[number]>) => grad({ stops: stops.map((s, k) => (k === i ? { ...s, ...p } : s)) })
   return (
     <Section title="Fill">
       <Choice label="Fill" value={mode} options={[['none', 'No fill'], ['solid', 'Solid fill'], ...(plain ? [] : [['gradient', 'Gradient fill'], ['pattern', 'Pattern fill']] as const), ...(mode === 'picture' ? [['picture', 'Picture fill']] as const : [])]} onPick={(v) =>
-        set(v === 'none' ? undefined : v === 'solid' ? { color } : v === 'gradient' ? { gradient: { stops: [{ at: 0, color: `${color.split(' ')[0]} lumMod:5000 lumOff:95000` }, { at: 1, color }], angle: 90 } } : v === 'pattern' ? { color, pattern: { name: 'pct50', back: 'bg1' } } : f)} />
+        set(v === 'none' ? undefined : v === 'solid' ? { color } : v === 'gradient' ? { gradient: newGradient(color) } : v === 'pattern' ? { color, pattern: { name: 'pct50', back: 'bg1' } } : f)} />
       {mode === 'solid' && <ColorField label="Color" value={f!.color} auto={false} onPick={(c) => c && set({ ...f, color: c })} />}
       {(mode === 'solid' || mode === 'picture') && !plain && <Slider label="Transparency" min={0} max={100} value={percent(f!.transparency)} onCommit={(v) => set({ ...f, transparency: part(v) })} />}
       {mode === 'pattern' && <>
@@ -86,21 +84,7 @@ function FillPart({ fill, plain }: { fill: ShapeFill | undefined; plain?: boolea
         <ColorField label="Foreground" value={f!.color} auto={false} onPick={(c) => c && set({ ...f, color: c })} />
         <ColorField label="Background" value={f!.pattern!.back} auto={false} onPick={(c) => c && set({ ...f, pattern: { ...f!.pattern!, back: c } })} />
       </>}
-      {f?.gradient && <>
-        <Choice label="Type" value={f.gradient.path ?? 'linear'} options={[['linear', 'Linear'], ['circle', 'Radial'], ['rect', 'Rectangular'], ['shape', 'Path']]} onPick={(v) => grad(v === 'linear' ? { path: undefined, center: undefined, angle: 90 } : { path: v, angle: undefined })} />
-        {!f.gradient.path && <NumberField label="Angle" unit="°" min={0} max={359.9} value={f.gradient.angle ?? 0} onCommit={(angle) => grad({ angle: angle ?? 0 })} />}
-        {stops.map((s, i) => (
-          <div key={i} className="cf-stop">
-            <ColorField label={`Stop ${i + 1}`} value={s.color} auto={false} onPick={(c) => c && stop(i, { color: c })} />
-            <NumberField label="Position" unit="%" min={0} max={100} value={percent(s.at)} onCommit={(v) => v !== undefined && stop(i, { at: v / 100 })} />
-            <Slider label="Transparency" min={0} max={100} value={percent(s.transparency)} onCommit={(v) => stop(i, { transparency: part(v) })} />
-          </div>
-        ))}
-        <div className="cf-buttons">
-          <button className="btn" disabled={stops.length >= 10} onClick={() => { const a = stops[stops.length - 2] ?? stops[0], b = stops[stops.length - 1]; grad({ stops: [...stops, { ...b, at: Math.round(((a.at + b.at) / 2) * 100) / 100 }] }) }}>Add Stop</button>
-          <button className="btn" disabled={stops.length <= 2} onClick={() => grad({ stops: stops.slice(0, -1) })}>Remove Stop</button>
-        </div>
-      </>}
+      {f?.gradient && <GradientFields gradient={f.gradient} onChange={(gradient) => set({ ...f, gradient })} />}
     </Section>
   )
 }

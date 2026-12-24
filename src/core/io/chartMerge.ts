@@ -1,6 +1,6 @@
 /**
  * Writing an edited chart back into the chart part it was opened from. The part keeps everything
- * the model has no field for (gradients, effects, 3-D views, extensions …); only what differs
+ * the model has no field for (pictures and patterns as fills, effects, 3-D views, extensions …); only what differs
  * between the definition read at import (`was`) and today's (`now`) is replaced. See merge3.
  */
 import type { ChartDef, ChartSeries } from '../model/types'
@@ -211,7 +211,8 @@ export function chartDetails(xml: string): string[] {
   const has = (tag: string) => new RegExp(`<(?:[\\w.-]+:)?(?:${tag})\\b`).test(xml)
   return [
     ...(has('view3D') ? ['3-D view'] : []),
-    ...(has('gradFill|blipFill|pattFill') ? ['gradient, picture and pattern fills'] : []),
+    ...(has('blipFill|pattFill') ? ['picture and pattern fills'] : []),
+    ...(/<(?:[\w.-]+:)?(defRPr|rPr)\b(?:(?!<\/(?:[\w.-]+:)?\1>)[^])*<(?:[\w.-]+:)?gradFill\b/.test(xml.replace(/<(?:[\w.-]+:)?(?:defRPr|rPr)\b[^>]*\/>/g, '')) ? ['text filled with a gradient'] : []),
     ...(/<(?:[\w.-]+:)?(?:effectLst|scene3d|sp3d)\b[^>]*[^/]>/.test(xml) ? ['effects'] : []),
     ...(has('userShapes') ? ['shapes drawn inside'] : [])
   ]

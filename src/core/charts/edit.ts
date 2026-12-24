@@ -138,7 +138,7 @@ export function abilities(def: ChartDef): Abilities {
     trendlines: plain && t !== 'stock', errorBars: !ex && t !== 'radar' && t !== 'surface' && !PIE_TYPES.has(t),
     dataTable: !ex && ['column', 'bar', 'line', 'area', 'stock', 'combo'].includes(t),
     dropLines: has('line') || has('area') || t === 'stock', highLowLines: has('line') || t === 'stock', upDownBars: has('line') || t === 'stock',
-    secondary: SECONDARY_TYPES.has(t) && t !== 'stock', legend: t !== 'histogram' && t !== 'funnel', labels: t !== 'surface'
+    secondary: SECONDARY_TYPES.has(t) && t !== 'stock', legend: t !== 'histogram' && t !== 'funnel' && t !== 'map', labels: t !== 'surface' && t !== 'map'
   }
 }
 
@@ -207,7 +207,7 @@ function setShape(def: ChartDef, id: string, part: 'fill' | 'line', next: FillFo
 export function setFill(def: ChartDef, id: string, patch: Partial<FillFormat> | null): ChartPatch {
   const cur = fillOf(def, id)
   if (!cur) return {}
-  const next = patch === null ? undefined : tidy({ ...cur, ...(patch.color !== undefined ? { none: undefined } : {}), ...patch })
+  const next = patch === null ? undefined : tidy({ ...cur, ...(patch.color !== undefined || patch.gradient ? { none: undefined } : {}), ...(patch.color !== undefined || patch.none ? { gradient: undefined } : {}), ...patch })
   const e = parseElement(id)
   if (e.kind !== 'series') return setShape(def, id, 'fill', next)
   const { color, ...rest } = next ?? {}
@@ -216,7 +216,7 @@ export function setFill(def: ChartDef, id: string, patch: Partial<FillFormat> | 
 export function setLine(def: ChartDef, id: string, patch: Partial<LineFormat> | null): ChartPatch {
   const cur = lineOf(def, id)
   if (!cur) return {}
-  const next = patch === null ? undefined : tidy({ ...cur, ...(patch.color !== undefined || patch.width !== undefined || patch.dash !== undefined ? { none: undefined } : {}), ...patch })
+  const next = patch === null ? undefined : tidy({ ...cur, ...(patch.color !== undefined || patch.gradient || patch.width !== undefined || patch.dash !== undefined ? { none: undefined } : {}), ...(patch.color !== undefined || patch.none ? { gradient: undefined } : {}), ...patch })
   const e = parseElement(id), s = def.series[e.series ?? -1]
   switch (e.kind) {
     case 'axis': return patchAxis(def, e.axis!, { line: next })

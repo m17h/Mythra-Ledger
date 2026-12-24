@@ -17,6 +17,8 @@ function outline(s: Exclude<Shape, { t: 'text' }>): string {
 export function condense(shapes: Shape[]): Shape[] {
   if (shapes.length < MANY) return shapes
   const out: Shape[] = []
+  // Shapes with one gradient share the object.
+  const grads = new Map<object, number>(), grad = (g: object | undefined) => (g ? grads.get(g) ?? (grads.set(g, grads.size), grads.size - 1) : '')
   let run = new Map<string, { shape: Shape & { t: 'path' }; parts: string[] }>(), el: string | undefined
   const flush = () => {
     for (const { shape, parts } of run.values()) { shape.d = parts.join(''); out.push(shape) }
@@ -29,11 +31,11 @@ export function condense(shapes: Shape[]): Shape[] {
     const opacity = s.t === 'path' ? s.opacity : undefined
     // Bubbles lie over each other: the light rim of each would hide all the others.
     const stroke = s.t === 'circle' && s.stroke === 'bg' ? undefined : s.stroke
-    const key = `${s.fill}|${stroke}|${s.sw}|${s.dash}|${s.fo}|${s.so}|${s.clip}|${opacity}`
+    const key = `${s.fill}|${stroke}|${s.sw}|${s.dash}|${s.fo}|${s.so}|${s.clip}|${opacity}|${grad(s.grad)}|${grad(s.sgrad)}`
     let same = run.get(key)
     if (!same) {
-      const { fill, sw, dash, fo, so, clip } = s
-      const look = Object.fromEntries(Object.entries({ el: s.el, fill, stroke, sw, dash, fo, so, clip, opacity }).filter(([, v]) => v !== undefined))
+      const { fill, sw, dash, fo, so, clip, grad, sgrad } = s
+      const look = Object.fromEntries(Object.entries({ el: s.el, fill, stroke, sw, dash, fo, so, clip, grad, sgrad, opacity }).filter(([, v]) => v !== undefined))
       run.set(key, (same = { shape: { t: 'path', d: '', ...look }, parts: [] }))
     }
     same.parts.push(outline(s))

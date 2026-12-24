@@ -13,14 +13,17 @@ import { drawAxesChart, legendKey } from './cartesian'
 import { condense } from './condense'
 import { chartColor } from './colors'
 import type { ChartData } from './data'
+import { layered } from './gradient'
 import { categoryName, pointFormats } from './labels'
 import { autoColor } from './palette'
+import { drawMapData } from './mapData'
 import { drawPie, sliceColor } from './pie'
 import { drawRadar } from './radar'
 import type { AxisScale } from './scale'
 import { ellipsize, LABEL_SIZE, maxOf, Painter, r1, textWidth, TITLE_SIZE, wrap, type Box, type SceneElement, type SceneMarks, type Shape } from './shapes'
 import { categoryTree, drawBox, drawFunnel, drawHistogram, drawSunburst, drawSurface, drawTreemap, drawWaterfall, oneColor, surfaceBands, WATERFALL_NAMES } from './special'
 import { trendlineName } from './stats'
+import type { FillFormat } from './types'
 
 export { TITLE_SIZE, LABEL_SIZE, textWidth, linePath } from './shapes'
 export type { Paint, Shape, SceneElement, SceneMarks } from './shapes'
@@ -77,10 +80,10 @@ interface LegendEntry {
 function legendEntries(p: Painter): LegendEntry[] {
   const { def, data } = p
   const out: LegendEntry[] = []
-  const box = (label: string, color: string) => out.push({ label, at: out.length, draw: (x, cy, w) => p.add({ t: 'rect', x: r1(x + w / 2 - 4.5), y: r1(cy - 4.5), w: 9, h: 9, fill: color }) })
+  const box = (label: string, color: string, fill?: FillFormat) => out.push({ label, at: out.length, draw: (x, cy, w) => p.add({ t: 'rect', x: r1(x + w / 2 - 4.5), y: r1(cy - 4.5), w: 9, h: 9, ...p.fill(fill, color) }) })
   if (perPoint(def, data)) {
     const own = pointFormats(def, 0)
-    data.categories.forEach((_, i) => { const f = own.get(i)?.fill; box(categoryName(data, i), f?.color ? chartColor(f.color, p.theme) : isPie(def) ? sliceColor(p, i) : chartColor(autoColor(i, def.palette), p.theme)) })
+    data.categories.forEach((_, i) => { const { gradient, color } = layered<FillFormat>(def.series[0]?.fill, own.get(i)?.fill); box(categoryName(data, i), color ? chartColor(color, p.theme) : isPie(def) ? sliceColor(p, i) : chartColor(autoColor(i, def.palette), p.theme), gradient && { gradient }) })
   } else if (def.type === 'waterfall') WATERFALL_NAMES.forEach((n, i) => box(n, chartColor(def.series[0]?.color ?? autoColor(i, def.palette), p.theme)))
   else if (def.type === 'surface') surfaceBands(p).bands.forEach((b) => box(b.label, b.color))
   else if (def.type === 'treemap' || def.type === 'sunburst') categoryTree(data).children.forEach((c, i) => box(c.name, chartColor(oneColor(def) ? def.series[0]?.color ?? autoColor(0, def.palette) : autoColor(i, def.palette), p.theme)))
@@ -191,7 +194,7 @@ export function buildScene(def: ChartDef, data: ChartData, width: number, height
   if (data.pivot?.buttons.length) { box = pivotRoom(data, box); drawButtons(p) }
   box = drawTitle(p, box)
   const plotted = data.series.some((s) => s.values.some((v) => v !== null))
-  if (box.h > 60 && box.w > 80 && (plotted || !isPie(def))) box = layoutLegend(p, box, legendPosition(def, data), legendEntries(p))
+  if (def.type !== 'map' && box.h > 60 && box.w > 80 && (plotted || !isPie(def))) box = layoutLegend(p, box, legendPosition(def, data), legendEntries(p))
   let scene: ChartScene = { width, height, shapes: p.shapes, plot: box, elements: p.elements, marks: p.marks, ...(radius ? { radius } : {}) }
   if (box.w < 20 || box.h < 20) return scene
   if (!plotted) {
@@ -220,6 +223,7 @@ function draw(p: Painter, box: Box): { plot: Box; valueScale?: AxisScale } {
     case 'funnel': return drawFunnel(p, box)
     case 'treemap': return drawTreemap(p, box)
     case 'sunburst': return drawSunburst(p, box)
+    case 'map': return drawMapData(p, box)
     default: return drawAxesChart(p, box)
   }
 }

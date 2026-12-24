@@ -19,7 +19,7 @@ import { CHARTEX } from '../charts/defaults'
 import { readClassicChart, type ReadChart } from './chartRead'
 import { CHART_COLORS_XML, CHART_STYLE_XML, CT_CHART_COLORS, CT_CHART_STYLE, REL_CHART_COLORS, REL_CHART_STYLE } from './chartStyleXml'
 import { classicChartXml, NS_A, NS_C, NS_R } from './chartWrite'
-import { chartexXml, CT_CHARTEX, isGeneratedChartex, NS_CX, NS_CX2, readChartex, REL_CHARTEX } from './chartexXml'
+import { chartexXml, CT_CHARTEX, isGeneratedChartex, NS_CX, NS_CX2, NS_CX4, readChartex, REL_CHARTEX } from './chartexXml'
 import { mapChartRefs } from '../charts/refs'
 import { chartSheetXml, CT_CHARTSHEET, readChartSheet, type ChartSheetProps } from './chartSheetXml'
 import { elements, escapeXml, unescapeXml } from './ooxml'
@@ -78,7 +78,7 @@ export function chartFrameXml(def: ChartDef, frameId: number, name: string, relI
   const frame = (uri: string, chart: string) => `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr>${props}<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${uri}">${chart}</a:graphicData></a:graphic></xdr:graphicFrame>`
   if (!CHARTEX.has(def.type)) return frame(NS_C, `<c:chart xmlns:c="${NS_C}" xmlns:r="${NS_R}" r:id="${relId}"/>`)
   // Programs without these types show the text instead, as with files of Excel itself.
-  const cx = def.type === 'funnel' ? 'cx2' : 'cx1', ns = cx === 'cx2' ? NS_CX2 : 'http://schemas.microsoft.com/office/drawing/2015/9/8/chartex'
+  const cx = def.type === 'funnel' ? 'cx2' : def.type === 'map' ? 'cx4' : 'cx1', ns = cx === 'cx2' ? NS_CX2 : cx === 'cx4' ? NS_CX4 : 'http://schemas.microsoft.com/office/drawing/2015/9/8/chartex'
   return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:${cx}="${ns}" Requires="${cx}">${frame(NS_CX, `<cx:chart xmlns:cx="${NS_CX}" xmlns:r="${NS_R}" r:id="${relId}"/>`)}</mc:Choice><mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="4572000" cy="2743200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="white"/></a:solidFill><a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1100"/><a:t>This chart isn't available in your version of Excel.</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent>`
 }
 

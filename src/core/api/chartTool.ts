@@ -23,7 +23,12 @@ function merge(base: unknown, patch: Json): Json {
   const out: Json = isObject(base) ? { ...base } : {}
   for (const [k, v] of Object.entries(patch)) {
     if (v === null) delete out[k]
-    else out[k] = isObject(v) ? merge(out[k], v) : v
+    else out[k] = isObject(v) && k !== 'gradient' ? merge(out[k], v) : v
+  }
+  // One colour (or none) in place of a gradient.
+  if (typeof patch.color === 'string' || patch.none === true) {
+    if (!patch.gradient) delete out.gradient
+    for (const k of ['fill', 'line']) if (isObject(out[k]) && !(isObject(patch[k]) && patch[k].gradient)) { const { gradient: _g, ...rest } = out[k]; void _g; out[k] = rest }
   }
   return out
 }
@@ -120,7 +125,7 @@ export function chartTool(ctx: ToolContext, a: Args): ToolResult {
     if (chart.pivot && Array.isArray(series) && series.some((x) => !isObject(x) || !('index' in x) || 'values' in x || 'categories' in x)) throw new Error('The series of a PivotChart come from its PivotTable; entries with index can format them.')
     if (type !== undefined && type !== next.type) {
       const t = chartSchema.shape.type.parse(type)
-      next = { ...next, ...variantPatch(defaultVariant(t), next as unknown as ChartDef) }
+      next = { ...next, ...variantPatch(typeVariant(t), next as unknown as ChartDef) }
     }
     next = merge(next, rest)
     if (series !== undefined) next.series = mergeSeries(next.series as ChartSeries[], series)
@@ -137,6 +142,7 @@ export function chartTool(ctx: ToolContext, a: Args): ToolResult {
 const clean = (def: Json): Json => Object.fromEntries(Object.entries(def).filter(([k, v]) => v !== undefined && !(k !== 'series' && isObject(v) && tidy(v) === undefined && !KEEP_EMPTY.has(k))))
 /** An empty object here means "there is one, as usual". */
 const KEEP_EMPTY = new Set(['dropLines', 'highLowLines', 'upDownBars', 'dataTable'])
+const typeVariant = (t: ChartDef['type']): ChartVariant => { if (t === 'map') throw new Error('Map charts cannot be made here: they only come from files, and are shown as their title and data.'); return defaultVariant(t) }
 const plainType = (t: ChartDef['type']): ChartDef['type'] => (t === 'combo' ? 'column' : t)
 const layoutOf = (a: Args) => (a.seriesIn ? { byColumns: a.seriesIn === 'columns' } : {})
 
@@ -144,7 +150,7 @@ const layoutOf = (a: Args) => (a.seriesIn ? { byColumns: a.seriesIn === 'columns
 function create(ctx: ToolContext, a: Args, s: Sheet, variant: ChartVariant | undefined): Json {
   const wb = ctx.wb, { series, type, ...rest } = a.data ?? {}
   delete (rest as Json).anchor
-  const wanted = variant ?? (type === undefined ? undefined : defaultVariant(chartSchema.shape.type.parse(type)))
+  const wanted = variant ?? (type === undefined ? undefined : typeVariant(chartSchema.shape.type.parse(type)))
   let base: Json
   if (a.pivot !== undefined) {
     if (a.dataRange || series) throw new Error('A PivotChart takes its data from the PivotTable: leave out dataRange and data.series.')

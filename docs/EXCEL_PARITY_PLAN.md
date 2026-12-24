@@ -84,7 +84,6 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   they show #BLOCKED!, or the value of the file. Linked data types of files stay what they are (with their fields), but
   are not refreshed and have no card.
 - How Excel shows pictures in cells saved here could not be seen: under automation it does not show its own either.
-- Map charts are kept in files but not shown. Chart gradients show as their first colour.
 - Shapes: bevels, glow, 3-D and WordArt warps are kept but not drawn; no smart guides; form controls cannot be
   grouped here. ActiveX controls are only a frame.
 - Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no

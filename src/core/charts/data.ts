@@ -253,6 +253,8 @@ export function resolveChartData(wb: Workbook, hostSheetId: string, chart: Chart
     }
     if (s.sizes) out.sizes = (read(s.sizes)?.values ?? []).map(toNumber)
     if (s.errorBars?.some((e) => e.type === 'custom')) out.errors = s.errorBars.map((e) => (e.type === 'custom' ? { plus: numbers(e.plus), minus: numbers(e.minus) } : null))
+    // A map can colour places by what they are called.
+    if (chart.type === 'map' && vals?.values.some((v) => typeof v === 'string' && v)) out.labelTexts = vals.values.map((v, k) => formatCellValue(v, vals.formats[k]).text)
     if (s.labels && s.labels.cells) { const t = read(s.labels.cells); out.labelTexts = t?.values.map((v, k) => formatCellValue(v, t.formats[k]).text) ?? [] }
     return out
   })

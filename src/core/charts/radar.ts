@@ -1,5 +1,6 @@
 /** Radar charts: plain, with markers, filled. */
 import { pointFormats, pointLabelAt, SeriesLabels } from './labels'
+import { layered } from './gradient'
 import { axisScale, type AxisScale } from './scale'
 import { AUTO_SYMBOLS, ellipsize, fmtNum, LABEL_SIZE, maxOf, r1, textWidth, type Box, type Painter, type SceneMarks } from './shapes'
 import type { MarkerSymbol } from './types'
@@ -56,7 +57,7 @@ export function drawRadar(p: Painter, box: Box): { plot: Box; valueScale: AxisSc
       const auto: MarkerSymbol = def.style?.markers === true && !filled ? 'circle' : 'none'
       m.index.forEach((i, j) => {
         const pt = own.get(i), want = pt?.marker?.symbol ?? d?.marker?.symbol, sym = want === 'auto' ? AUTO_SYMBOLS[k % AUTO_SYMBOLS.length] : want ?? auto
-        p.marker(m.x[j], m.y[j], { ...d?.marker, ...pt?.marker, fill: { ...d?.marker?.fill, ...pt?.fill, ...pt?.marker?.fill } }, sym, s.color)
+        p.marker(m.x[j], m.y[j], { ...d?.marker, ...pt?.marker, fill: layered(layered(d?.marker?.fill, pt?.fill), pt?.marker?.fill) }, sym, s.color)
         const lb = lab.any ? lab.of(i) : undefined
         if (lb) labels.push(() => { const [x, y, an, ba] = pointLabelAt(m.x[j], m.y[j], 3, lb.position ?? 'above'); lab.draw(lb, i, lab.text(lb, i, { value: s.values[i] }), x, y, an, ba, undefined, [m.x[j], m.y[j]]) })
       })

@@ -471,6 +471,8 @@ export type ChartType =
   | 'treemap'
   | 'sunburst'
   | 'funnel'
+  /** Only from files: shown as its title and data. */
+  | 'map'
 
 export interface ChartSeries extends SeriesOptions {
   name?: string

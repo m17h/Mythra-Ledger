@@ -350,7 +350,8 @@ export const CHART_TYPE_LABELS: Record<ChartType, string> = {
   waterfall: 'Waterfall',
   treemap: 'Treemap',
   sunburst: 'Sunburst',
-  funnel: 'Funnel'
+  funnel: 'Funnel',
+  map: 'Map'
 }
 
 /** Every subtype by group, as menu items. */

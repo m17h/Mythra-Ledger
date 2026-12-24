@@ -50,7 +50,9 @@ export function sampleCharts(): { wb: Workbook; s: Sheet; charts: SampleChart[] 
     { type: 'treemap', title: 'Treemap', series: [{ name: 't', categories: `${S}!$H$2:$I$7`, values: q('B'), labels: { category: true } }], parentLabels: 'banner' },
     { type: 'sunburst', title: 'Sunburst', series: [{ name: 't', categories: `${S}!$H$2:$I$7`, values: q('B'), labels: { category: true } }] },
     { type: 'funnel', title: 'Funnel', series: ser('B'), dataLabels: true },
-    { type: 'surface', title: 'Surface', series: ser('BCD') }
+    { type: 'surface', title: 'Surface', series: ser('BCD') },
+    { type: 'column', title: 'Gradients', series: ser('BD', [{ color: 'accent1 lumMod:40000 lumOff:60000', fill: { gradient: { stops: [{ at: 0, color: 'accent1 lumMod:40000 lumOff:60000' }, { at: 1, color: 'accent1 lumMod:75000' }], angle: 90 } } }]), legend: 'bottom', plotArea: { fill: { color: '#FFFFFF', gradient: { stops: [{ at: 0, color: '#FFFFFF' }, { at: 1, color: '#D9E2F3' }], path: 'rect', center: [0.5, 0.5] } } } },
+    { type: 'map', title: 'Map', legend: 'none', series: ser('B') }
   ]
   return { wb, s, charts }
 }

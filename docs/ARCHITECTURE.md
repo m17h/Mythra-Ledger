@@ -209,6 +209,11 @@ src/renderer/src/    React UI
   waterfall, treemap, sunburst, funnel). A chart of an opened file keeps its part; an edit is merged into it
   (`chartMerge.ts`), so what the model does not know stays. 3-D charts are drawn flat (`from3d`) and stay 3-D
   in the file until their type changes.
+- Gradients are part of fills and lines (`FillFormat.gradient`, also of shapes); `charts/gradient.ts` writes them as SVG.
+  `color` is then the first stop, for what can have only one colour. Lay the format of a point over that of its
+  series with `layered`, not with a spread: a colour of its own ends the gradient below it.
+- Map charts (`type: 'map'`) come only from files. There are no outlines of countries here and none are asked for, so
+  `charts/mapData.ts` draws the title and the data as a table; the part keeps projection and cached outlines.
 - Check changes to the files with `scripts/excel/make-charts.ps1` (makes varied ones in Excel) and
   `check-charts.ps1` (reads back types, series, trendlines and axes; `-Png` saves Excel's own pictures).
 
