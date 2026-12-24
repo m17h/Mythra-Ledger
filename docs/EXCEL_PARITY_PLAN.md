@@ -102,7 +102,8 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Notes: font and colour are set for the whole note, not for a part of its text.
 - Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
   with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas; save files of ours with slicers in Excel
-  and open them here (opening, filtering and refreshing there were checked).
+  and open them here (opening, filtering and refreshing there were checked); look at comments with
+  mentions (it reports no threaded comments at all now), and at shape effects and WordArt beside ours.
 
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
