@@ -43,7 +43,7 @@ export function drawCheckbox(ctx: CanvasRenderingContext2D, b: { x: number; y: n
 }
 /** The same for printed pages; `em` is the size of the text around it. */
 export const checkboxSvg = (on: boolean, color: string): string =>
-  `<svg viewBox="0 0 100 100" role="img" aria-label="${on ? 'Checked' : 'Unchecked'}" style="width:.97em;height:.97em;flex:none;display:block"><rect x="5.5" y="5.5" width="89" height="89" rx="11" fill="${on ? color : 'none'}" stroke="${color}" stroke-width="11"/>${on ? '<path d="M23 53 42 71 78 31" fill="none" stroke="${tick(color)}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>' : ''}</svg>`
+  `<svg viewBox="0 0 100 100" role="img" aria-label="${on ? 'Checked' : 'Unchecked'}" style="width:.97em;height:.97em;flex:none;display:block"><rect x="5.5" y="5.5" width="89" height="89" rx="11" fill="${on ? color : 'none'}" stroke="${color}" stroke-width="11"/>${on ? `<path d="M23 53 42 71 78 31" fill="none" stroke="${tick(color)}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>` : ''}</svg>`
 
 /** Is the point on the box of a checkbox that can be ticked? */
 export function onCheckbox(wb: Workbook, sheet: Sheet, vp: Viewport, row: number, col: number, x: number, y: number): boolean {

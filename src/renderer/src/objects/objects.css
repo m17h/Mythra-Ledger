@@ -4,6 +4,8 @@
 .obj-pane { position: absolute; overflow: hidden; pointer-events: none; }
 .obj-shift { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
 .obj { position: absolute; pointer-events: auto; cursor: default; touch-action: none; }
+/* Dark text and lines straight on the dark sheet are light, like those of cells. */
+[data-theme='dark'] .obj.open { --shape-ink: var(--grid-text); --shape-paper: var(--grid-bg); }
 .obj.dragging { opacity: 0.85; }
 .obj.linked { cursor: pointer; }
 .obj-body { position: absolute; left: 0; top: 0; transform-origin: 0 0; }

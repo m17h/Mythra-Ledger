@@ -128,6 +128,15 @@ describe('drawing', () => {
     expect(html).not.toContain('<b>&')
     expect(html).toContain('stroke-dasharray')
   })
+  it('lets dark ink follow a dark sheet, only on screen and only without a fill', () => {
+    const open: ShapeDef = { ...s, fill: undefined, line: { color: 'tx1' }, text: { paras: [{ runs: [{ text: 'a' }, { text: 'b', color: '#FF0000' }] }] } }, screen = { ...ctx, onSheet: true }
+    const html = shapeHtml(open, 100, 50, screen)
+    expect(html).toContain('stroke="var(--shape-ink,#000000)"')
+    expect(html).toContain('color:var(--shape-ink,#000000)')
+    expect(html).toContain('color:#FF0000')
+    expect(shapeHtml(open, 100, 50, ctx)).not.toContain('--shape-ink')
+    expect(shapeHtml({ ...open, fill: { color: '#FFFFFF' } }, 100, 50, screen)).not.toContain('--shape-ink')
+  })
   it('shows the text of a linked cell and nothing for an empty shape', () => {
     expect(textHtml({ ...s, textLink: 'S!$A$1' }, 100, 50, { ...ctx, linked: () => '42' })).toContain('42')
     expect(textHtml({ ...s, text: undefined }, 100, 50, ctx)).toBe('')

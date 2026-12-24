@@ -6,7 +6,7 @@ import type { CellValue, SheetProps } from '../model/types'
 import { chartColor } from '../charts/colors'
 import type { LiveData } from './live'
 import { placeAll, type Axes, type Place } from './place'
-import { esc, parasHtml, shapeHtml, shownText, type ShapeContext } from './render'
+import { contextOn, esc, parasHtml, shapeHtml, shownText, type ShapeContext } from './render'
 import type { ControlDef, ControlType, ShapeDef, ShapeText } from './types'
 
 /** What Excel calls controls of each kind. */
@@ -87,18 +87,18 @@ const DEFAULT_TEXT: ShapeText = { paras: [], look: { size: 8, font: 'Segoe UI', 
 const caption = (s: ShapeDef, ctx: ShapeContext): string => { const t = shownText(s, ctx); return t ? parasHtml({ ...t, look: { ...DEFAULT_TEXT.look, ...t.look } }, ctx) : '' }
 
 export function controlHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext, live: LiveData): string {
-  const c = s.control!, st = controlState(s, live), text = caption(s, ctx)
+  const c = s.control!, st = controlState(s, live), text = caption(s, c.type === 'button' ? { ...ctx, onSheet: false } : contextOn(s, ctx))
   const fill = s.fill?.color && !s.fill.none ? `background:${chartColor(s.fill.color, ctx.theme)};` : '', line = s.line?.color && !s.line.none ? `border:${Math.max(1, (s.line.width ?? 0.75) * 4 / 3)}px solid ${chartColor(s.line.color, ctx.theme)};` : ''
-  const font = "font:10.67px/1.2 'Segoe UI',sans-serif;color:#000;"
+  const font = "font:10.67px/1.2 'Segoe UI',sans-serif;color:#000;", over = s.fill?.color && !s.fill.none ? '' : 'color:var(--shape-ink,#000);'
   if (c.type === 'checkBox' || c.type === 'optionButton') {
     const round = c.type === 'optionButton', on = st.checked === true
     const mark = round ? (on ? `<circle cx="6.5" cy="6.5" r="3.2" fill="#fff"/>` : '') : on ? '<path d="M3 6.8L5.4 9.2L10 4.2" fill="none" stroke="#fff" stroke-width="1.5"/>' : st.checked === 'mixed' ? '<rect x="3.5" y="3.5" width="6" height="6" fill="#0F6CBD"/>' : ''
     const face = round ? `<circle cx="6.5" cy="6.5" r="6" fill="${on ? ON : '#fff'}" stroke="${on ? ON : '#5C5C5C'}"/>` : `<rect x=".5" y=".5" width="12" height="12" rx="1.5" fill="${on ? ON : '#fff'}" stroke="${on ? ON : '#5C5C5C'}"/>`
-    return box(`inset:0;${fill}${line}${font}display:flex;align-items:center;overflow:hidden;gap:4px;padding:0 3px`, `<svg width="13" height="13" style="flex:none">${face}${mark}</svg><div style="min-width:0;white-space:pre-wrap">${text}</div>`, 'press')
+    return box(`inset:0;${fill}${line}${font}${over}display:flex;align-items:center;overflow:hidden;gap:4px;padding:0 3px`, `<svg width="13" height="13" style="flex:none">${face}${mark}</svg><div style="min-width:0;white-space:pre-wrap">${text}</div>`, 'press')
   }
   if (c.type === 'button') return box(`inset:0;${font}display:flex;flex-direction:column;justify-content:center;text-align:center;overflow:hidden;padding:3px;background:${FACE};border:1px solid ${EDGE};border-radius:3px;white-space:pre-wrap`, text, 'press')
-  if (c.type === 'label') return box(`inset:0;${fill}${line}${font}overflow:hidden;padding:2px 3px;white-space:pre-wrap`, text)
-  if (c.type === 'groupBox') return box(`inset:7px 0 0 0;border:1px solid ${EDGE}`) + box(`left:8px;top:0;max-width:${Math.max(0, w - 16)}px;overflow:hidden;${font}background:#fff;padding:0 3px;white-space:pre`, text)
+  if (c.type === 'label') return box(`inset:0;${fill}${line}${font}${over}overflow:hidden;padding:2px 3px;white-space:pre-wrap`, text)
+  if (c.type === 'groupBox') return box(`inset:7px 0 0 0;border:1px solid ${EDGE}`) + box(`left:8px;top:0;max-width:${Math.max(0, w - 16)}px;overflow:hidden;${font}${over}background:var(--shape-paper,#fff);padding:0 3px;white-space:pre`, text)
   if (c.type === 'comboBox') {
     const item = st.selected ? live.lists[c.range ?? '']?.[st.selected - 1] ?? '' : '', bw = Math.min(CONTROL_ARROW, w / 2)
     return box(`inset:0;${font}background:#fff;border:1px solid ${EDGE};display:flex;align-items:center;padding:0 ${bw + 2}px 0 4px;overflow:hidden;white-space:pre`, esc(item), 'drop') + button('down', w - bw, 0, bw, h, 'drop')

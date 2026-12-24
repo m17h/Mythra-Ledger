@@ -27,6 +27,8 @@ export interface ItemProps {
   chosen: boolean
   selected: boolean
   dragging: boolean
+  /** The sheet is behind it, no other object. */
+  open: boolean
   editing: { typed?: string; all?: boolean; at?: { x: number; y: number } } | null
   onText: (s: ShapeDef, text: ShapeText) => void
 }
@@ -52,7 +54,7 @@ export const ObjectItem = memo(function ObjectItem(p: ItemProps): React.JSX.Elem
   const link = 'link' in o ? o.link : undefined
   return (
     <div
-      className={`obj obj-${ref.kind}${shape ? ` obj-${shape.kind}` : ''}${shape?.control ? ` ctl-${shape.control.type}` : ''}${p.selected ? ' selected' : ''}${p.dragging ? ' dragging' : ''}${link && !p.selected ? ' linked' : ''}`}
+      className={`obj obj-${ref.kind}${shape ? ` obj-${shape.kind}` : ''}${shape?.control ? ` ctl-${shape.control.type}` : ''}${p.selected ? ' selected' : ''}${p.dragging ? ' dragging' : ''}${p.open ? ' open' : ''}${link && !p.selected ? ' linked' : ''}`}
       data-oid={o.id} role="img" aria-label={o.alt || o.name || undefined} title={link && !p.selected ? link.tooltip || link.target.replace(/^#/, '') : undefined}
       style={{ left: r2(place.x - p.ox), top: r2(place.y - p.oy), width: r2(place.w), height: r2(place.h), transform: place.rot ? `rotate(${r2(place.rot)}deg)` : undefined }}
     >
@@ -68,7 +70,7 @@ export const ObjectItem = memo(function ObjectItem(p: ItemProps): React.JSX.Elem
     </div>
   )
 }, (a, b) => a.wb === b.wb && a.sheetId === b.sheetId && a.item.ref.obj === b.item.ref.obj && samePlace(a.item.place, b.item.place) && a.zoom === b.zoom && a.ox === b.ox && a.oy === b.oy &&
-  (a.item.ref.kind !== 'chart' || a.version === b.version) && a.ctx === b.ctx && a.live === b.live && a.cells === b.cells && a.chosen === b.chosen && a.selected === b.selected && a.dragging === b.dragging && a.editing === b.editing && a.onText === b.onText)
+  (a.item.ref.kind !== 'chart' || a.version === b.version) && a.ctx === b.ctx && a.live === b.live && a.cells === b.cells && a.chosen === b.chosen && a.selected === b.selected && a.dragging === b.dragging && a.open === b.open && a.editing === b.editing && a.onText === b.onText)
 
 /** Captions of controls stand beside their marks. */
 function forEditor(s: ShapeDef): ShapeDef {

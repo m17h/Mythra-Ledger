@@ -44,6 +44,22 @@ const TILE = 4000
 const STEP = 400
 const NOTHING: Placed[] = []
 
+const overs = new WeakMap<readonly Placed[], Set<string>>()
+/** Objects without a fill whose middle is over another object: that one is behind their text, not the sheet. */
+function overOf(items: readonly Placed[]): Set<string> {
+  let out = overs.get(items)
+  if (out) return out
+  overs.set(items, (out = new Set()))
+  const solid: Placed['place'][] = []
+  for (const p of items) {
+    if (p.hidden) continue
+    const s = p.ref.kind === 'shape' ? p.ref.obj : null, filled = !s || (!!s.fill && !s.fill.none), { x, y, w, h } = p.place, cx = x + w / 2, cy = y + h / 2
+    if (filled) solid.push(p.place)
+    else if (solid.some((b) => cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h)) out.add(p.ref.obj.id)
+  }
+  return out
+}
+
 export function ObjectLayer(): React.JSX.Element | null {
   useSyncExternalStore(subscribeViewport, viewportTick)
   const wb = useDoc((s) => s.workbook), sheetId = useDoc((s) => s.activeSheetId), version = useDoc((s) => s.version)
@@ -53,7 +69,7 @@ export function ObjectLayer(): React.JSX.Element | null {
   const layer = useRef<HTMLDivElement>(null), focus = useRef<HTMLDivElement>(null), stopDrag = useRef<(() => void) | null>(null)
   const sheet = wb.getSheet(sheetId), theme = wb.theme
   const live = useLive(wb, sheet, version), pictures = usePictures(wb, sheet, version)
-  const ctx = useMemo<ShapeContext>(() => ({ theme: theme.colors, font: theme.minor }), [theme.colors, theme.minor])
+  const ctx = useMemo<ShapeContext>(() => ({ theme: theme.colors, font: theme.minor, onSheet: true }), [theme.colors, theme.minor])
   const liveCtx = useMemo<ShapeContext>(() => ({ ...ctx, linked: (ref) => live.texts[ref] }), [ctx, live])
 
   // Wheel over an object scrolls the grid (forward to the canvas' own wheel handler).
@@ -236,6 +252,7 @@ export function ObjectLayer(): React.JSX.Element | null {
     if (p && p.ref.kind === 'shape' && p.ref.obj.control && !set.has(id)) clickControl(e, sheetId, p.ref.obj)
   }
 
+  const over = overOf(now.items)
   const list = panes(vp), dragging = preview ? new Set(preview.d.changes.map((c) => c.id)) : null, usesCells = hasLive(sheet)
   const originOf = (pane: Pane) => {
     const { tx, ty } = paneShift(vp, pane.frozenRows, pane.frozenCols), left = pane.clip.x - tx, top = pane.clip.y - ty
@@ -250,7 +267,7 @@ export function ObjectLayer(): React.JSX.Element | null {
         <div className="obj-shift" style={{ transform: `translate(${ox - left}px,${oy - top}px)` }}>
           {items.map((p) => {
             const o = p.ref.obj, id = o.id, uses = p.ref.kind === 'shape' && usesCells && (!!p.ref.obj.textLink || !!p.ref.obj.control)
-            return <ObjectItem key={id} wb={wb} sheetId={sheetId} item={p} zoom={zoom} ox={ox} oy={oy} version={version} ctx={uses ? liveCtx : ctx} live={uses ? live : NO_LIVE} cells={p.ref.kind === 'image' && p.ref.obj.source ? pictures[p.ref.obj.source] : undefined}
+            return <ObjectItem key={id} wb={wb} sheetId={sheetId} item={p} zoom={zoom} ox={ox} oy={oy} version={version} open={!over.has(id)} ctx={uses ? liveCtx : ctx} live={uses ? live : NO_LIVE} cells={p.ref.kind === 'image' && p.ref.obj.source ? pictures[p.ref.obj.source] : undefined}
               chosen={single === id && !cellEdit && !preview} selected={set.has(id)} dragging={!!dragging?.has(id)} editing={editing?.id === id && editing.sheetId === sheetId ? editing : null} onText={onText} />
           })}
         </div>

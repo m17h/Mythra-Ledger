@@ -24,7 +24,14 @@ export interface ShapeContext {
   linked?: (ref: string) => string | undefined
   /** Mark runs with their place ("paragraph.run") for the editor. */
   editing?: boolean
+  /** On screen: dark ink of shapes without a fill can be another one (`--shape-ink`), for a dark sheet behind them. */
+  onSheet?: boolean
 }
+
+/** The theme's text colour where the sheet is behind it, as for cells. */
+const ink = (css: string, ctx: ShapeContext): string => (ctx.onSheet && (css === ctx.theme.dk1.toUpperCase() || css === '#000000') ? `var(--shape-ink,${css})` : css)
+/** `ctx` for what stands on the shape's own fill, if it has one. */
+export const contextOn = (s: Pick<ShapeDef, 'fill'>, ctx: ShapeContext): ShapeContext => (ctx.onSheet && s.fill && !s.fill.none ? { ...ctx, onSheet: false } : ctx)
 
 export const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const r2 = (n: number) => String(Math.round(n * 100) / 100)
@@ -115,9 +122,9 @@ export function shadowCss(s: ShapeShadow | undefined, theme: ThemeColors): strin
 const rgba = (hex: string, a: number) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${r2(a)})` }
 
 /** The outline of a shape, without the <svg>. */
-export function outlineSvg(o: Outline, s: Pick<ShapeDef, 'fill' | 'line'> & Turned, w: number, h: number, theme: ThemeColors): string {
+export function outlineSvg(o: Outline, s: Pick<ShapeDef, 'fill' | 'line'> & Turned, w: number, h: number, theme: ThemeColors, ctx?: ShapeContext): string {
   const fill = paintOf(s.fill, w, h, theme), line = s.line && !s.line.none && s.line.color ? s.line : undefined
-  const width = line ? lineWidth(line) : 0, stroke = line ? chartColor(line.color!, theme) : 'none'
+  const width = line ? lineWidth(line) : 0, colour = line ? chartColor(line.color!, theme) : 'none', stroke = ctx ? ink(colour, contextOn(s, ctx)) : colour
   const dash = line && dashArray(line.dash, width), cap = line?.cap === 'rnd' ? 'round' : line?.cap === 'sq' ? 'square' : undefined
   const pen = line ? ` fill="none" stroke="${stroke}" stroke-width="${r2(width)}" stroke-linejoin="${line.cap === 'rnd' ? 'round' : 'miter'}" stroke-miterlimit="8"${dash ? ` stroke-dasharray="${dash}"` : ''}${cap ? ` stroke-linecap="${cap}"` : ''}${line.transparency ? ` stroke-opacity="${r2(1 - line.transparency)}"` : ''}` : ''
   // All areas first: some shapes list the lines over them before.
@@ -144,11 +151,11 @@ const svgTag = (w: number, h: number, inner: string, style = '') => `<svg width=
 // text
 // ---------------------------------------------------------------------------
 
-export function lookCss(l: TextLook, theme: ThemeColors, scale = 1): string {
+export function lookCss(l: TextLook, theme: ThemeColors, scale = 1, ctx?: ShapeContext): string {
   let css = ''
   if (l.font) css += `font-family:${cssFont(l.font)},'Segoe UI',sans-serif;`
   if (l.size !== undefined) css += `font-size:${r2(l.size * PT * scale * (l.raise ? 0.66 : 1))}px;`
-  if (l.color) css += `color:${chartColor(l.color, theme)};`
+  if (l.color) css += `color:${ctx ? ink(chartColor(l.color, theme), ctx) : chartColor(l.color, theme)};`
   if (l.noFill) css += 'color:transparent;'
   if (l.bold !== undefined) css += `font-weight:${l.bold ? 700 : 400};`
   if (l.italic !== undefined) css += `font-style:${l.italic ? 'italic' : 'normal'};`
@@ -163,11 +170,11 @@ function paraHtml(p: TextPara, at: number, look: TextLook, scale: number, ctx: S
   let css = `margin:${r2((p.before ?? 0) * PT * scale)}px 0 ${r2((p.after ?? 0) * PT * scale)}px ${r2(p.indent ?? 0)}px;text-align:${ALIGN[p.align ?? 'left']};`
   if (p.first) css += `text-indent:${r2(p.first)}px;`
   if (p.line && p.line !== 1) css += `line-height:${r2(p.line * 1.2)};`
-  const run = (text: string, l: TextLook, i: number) => (text === '\n' ? `<br${ctx.editing ? ` data-r="${at}.${i}"` : ''}>` : `<span${ctx.editing ? ` data-r="${at}.${i}"` : ''} style="${esc(lookCss(l, ctx.theme, scale))}">${esc(text)}</span>`)
+  const run = (text: string, l: TextLook, i: number) => (text === '\n' ? `<br${ctx.editing ? ` data-r="${at}.${i}"` : ''}>` : `<span${ctx.editing ? ` data-r="${at}.${i}"` : ''} style="${esc(lookCss(l, ctx.theme, scale, ctx))}">${esc(text)}</span>`)
   let inner = p.runs.map((r, i) => run(r.text, r, i)).join('')
   const empty = !p.runs.length || p.runs[p.runs.length - 1].text === '\n'
   if (empty) inner += `<span style="${esc(lookCss({ size: look.size, ...p.end }, ctx.theme, scale))}"><br></span>`
-  if (p.bullet && !ctx.editing && !(empty && p.runs.length === 0)) inner = `<span style="${esc(lookCss({ ...p.runs[0] }, ctx.theme, scale))}display:inline-block;text-indent:0;min-width:${r2(Math.max(0, -(p.first ?? 0)))}px">${esc(p.bullet)}</span>` + inner
+  if (p.bullet && !ctx.editing && !(empty && p.runs.length === 0)) inner = `<span style="${esc(lookCss({ ...p.runs[0] }, ctx.theme, scale, ctx))}display:inline-block;text-indent:0;min-width:${r2(Math.max(0, -(p.first ?? 0)))}px">${esc(p.bullet)}</span>` + inner
   return `<div style="${css}"${ctx.editing ? ` data-p="${at}"` : ''}>${inner}</div>`
 }
 
@@ -192,7 +199,7 @@ export function parasHtml(t: ShapeText, ctx: ShapeContext): string {
   return t.paras.map((p, i) => paraHtml(p, i, look, t.scale ?? 1, ctx)).join('')
 }
 /** Style of the box around a shape's text and of the block with its paragraphs. */
-export function textStyle(s: Pick<ShapeDef, 'geom'> & Turned, t: ShapeText, w: number, h: number, ctx: ShapeContext): { box: string; block: string } {
+export function textStyle(s: Pick<ShapeDef, 'geom' | 'fill'> & Turned, t: ShapeText, w: number, h: number, ctx: ShapeContext): { box: string; block: string } {
   const b = textBoxOf(s, w, h), sideways = t.turn === 'left' || t.turn === 'right'
   const bw = sideways ? b.h : b.w, bh = sideways ? b.w : b.h
   const turn = (s.flipV ? 180 : 0) + (t.turn === 'right' ? 90 : t.turn === 'left' ? -90 : 0)
@@ -200,14 +207,14 @@ export function textStyle(s: Pick<ShapeDef, 'geom'> & Turned, t: ShapeText, w: n
   const pad = t.turn === 'right' ? [r, bottom, l, top] : t.turn === 'left' ? [l, top, r, bottom] : [top, r, bottom, l]
   return {
     box: `position:absolute;box-sizing:border-box;left:${r2(b.x + (b.w - bw) / 2)}px;top:${r2(b.y + (b.h - bh) / 2)}px;width:${r2(bw)}px;height:${r2(bh)}px;padding:${pad.map((p) => `${r2(p)}px`).join(' ')};display:flex;flex-direction:column;justify-content:${t.anchor === 'middle' ? 'center' : t.anchor === 'bottom' ? 'flex-end' : 'flex-start'};${t.center ? 'align-items:center;' : ''}${turn ? `transform:rotate(${turn}deg);` : ''}${t.clip ? 'overflow:hidden;' : ''}${t.turn === 'stacked' ? 'writing-mode:vertical-rl;text-orientation:upright;' : ''}`,
-    block: `flex:none;${t.wrap === false ? 'white-space:pre;' : 'white-space:pre-wrap;overflow-wrap:break-word;'}${t.wrap === false && !t.center ? `align-self:${{ left: 'flex-start', center: 'center', right: 'flex-end', justify: 'flex-start' }[t.paras[0]?.align ?? 'left']};` : ''}line-height:1.2;letter-spacing:0;${lookCss({ font: ctx.font, ...look }, ctx.theme, t.scale ?? 1)}`
+    block: `flex:none;${t.wrap === false ? 'white-space:pre;' : 'white-space:pre-wrap;overflow-wrap:break-word;'}${t.wrap === false && !t.center ? `align-self:${{ left: 'flex-start', center: 'center', right: 'flex-end', justify: 'flex-start' }[t.paras[0]?.align ?? 'left']};` : ''}line-height:1.2;letter-spacing:0;${lookCss({ font: ctx.font, ...look }, ctx.theme, t.scale ?? 1, contextOn(s, ctx))}`
   }
 }
 export function textHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext): string {
   const t = shownText(s, ctx)
   if (!t?.paras.some((p) => p.runs.length)) return ''
   const style = textStyle(s, t, w, h, ctx)
-  return `<div style="${esc(style.box)}"><div style="${esc(style.block)}">${parasHtml(t, ctx)}</div></div>`
+  return `<div style="${esc(style.box)}"><div style="${esc(style.block)}">${parasHtml(t, contextOn(s, ctx))}</div></div>`
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +230,7 @@ export function shapeHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext, 
   if (s.kind === 'other') return otherHtml(s, w, h, ctx)
   const at = { ...s, flipH: turned.flipH, flipV: turned.flipV }
   const o = outline(s.geom ?? { preset: 'rect' }, w, h), shadow = shadowCss(s.shadow, ctx.theme)
-  return svgTag(w, h, outlineSvg(o, at, w, h, ctx.theme), shadow ? `;filter:${shadow}` : '') + textHtml(at, w, h, ctx)
+  return svgTag(w, h, outlineSvg(o, at, w, h, ctx.theme, ctx), shadow ? `;filter:${shadow}` : '') + textHtml(at, w, h, ctx)
 }
 
 function otherHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext): string {
