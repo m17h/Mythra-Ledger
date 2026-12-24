@@ -2,7 +2,7 @@ import * as cmd from '../commands'
 import { Workbook, newId } from '../model/workbook'
 import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import { pictureText, type CellValue } from '../model/types'
+import { shownError, type CellValue } from '../model/types'
 import { formatCellValue } from '../format'
 import { inInvariant } from '../locale/region'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
@@ -70,7 +70,7 @@ function listSource(f: string): string {
 function valueText(v: CellValue): string | null {
   if (v === null) return null
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-  if (typeof v === 'object') return v.picture ? pictureText(v.picture) : v.code
+  if (typeof v === 'object') return shownError(v)
   return String(v)
 }
 function selection(ctx: ToolContext): ToolResult {

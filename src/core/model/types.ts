@@ -36,7 +36,15 @@ export interface ErrorValue {
    * what knows about pictures (`pictureOf`).
    */
   picture?: CellPicture
+  /**
+   * The cell holds a value of a linked data type (a stock, a place) or another rich value of the
+   * opened file this app only shows. Like a picture it is this error only for calculations.
+   */
+  data?: RichData
 }
+
+/** A rich value of the opened file, by its number there (`Workbook.preserved.rich`), and what its cell shows. */
+export interface RichData { vm: number; text: string }
 
 /** How IMAGE fits a picture into its cell: 0 whole picture, 1 fill the cell, 2 its own size, 3 the given size. */
 export interface CellPicture {
@@ -63,16 +71,20 @@ export const pictureOf = (v: unknown): CellPicture | undefined => (isError(v) ? 
 
 export const pictureValue = (picture: CellPicture): ErrorValue => ({ type: 'error', code: '#VALUE!', picture })
 
-/** What stands for a picture where only text can: its alternative text, as in Excel's CSV files. */
-export const pictureText = (p: CellPicture): string => p.alt || 'Picture'
+export const dataValue = (data: RichData): ErrorValue => ({ type: 'error', code: '#VALUE!', data })
 
-/** An error or picture as one string (tiles, blocks of a save), and back. */
-export const errorText = (v: ErrorValue): string => (v.picture ? `${v.code}\u0001${JSON.stringify(v.picture)}` : v.code)
+/** Text of an error; of a picture its alternative text (as in Excel's CSV files), of a data type its name. */
+export const shownError = (v: ErrorValue): string => (v.picture ? v.picture.alt || 'Picture' : v.data ? v.data.text : v.code)
+
+/** An error, picture or data type as one string (tiles, blocks of a save), and back. */
+export const errorText = (v: ErrorValue): string => (v.picture || v.data ? `${v.code}\u0001${JSON.stringify(v.picture ?? v.data)}` : v.code)
 export function errorFromText(text: string): ErrorValue {
   const at = text.indexOf('\u0001')
-  return at < 0 ? { type: 'error', code: text as ErrorCode } : { type: 'error', code: text.slice(0, at) as ErrorCode, picture: JSON.parse(text.slice(at + 1)) as CellPicture }
+  if (at < 0) return { type: 'error', code: text as ErrorCode }
+  const code = text.slice(0, at) as ErrorCode, rich = JSON.parse(text.slice(at + 1)) as CellPicture | RichData
+  return 'vm' in rich ? { type: 'error', code, data: rich } : { type: 'error', code, picture: rich }
 }
-export const sameError = (a: ErrorValue, b: ErrorValue): boolean => a.code === b.code && (a.picture === b.picture || (!!a.picture && !!b.picture && errorText(a) === errorText(b)))
+export const sameError = (a: ErrorValue, b: ErrorValue): boolean => a.code === b.code && ((a.picture === b.picture && a.data === b.data) || errorText(a) === errorText(b))
 
 export function makeError(code: ErrorCode, message?: string): ErrorValue {
   return message ? { type: 'error', code, message } : { type: 'error', code }

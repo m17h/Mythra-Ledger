@@ -51,7 +51,7 @@ import { isThread } from '../../comments'
 import { sheetAxes, type Axes } from '../../shapes/place'
 import { LINK_REL, linkPart } from '../linksXml'
 import { writeQueries, type QueryPackage } from '../queriesXml'
-import { richPackage, type RichPackage } from '../richValuesXml'
+import { mergeRich, richPackage, type RichPackage } from '../richValuesXml'
 import { textPrint } from '../../model/richText'
 import { noteAnchor, NOTE_RPR, Persons, REL_PERSON, REL_THREADED, sidecarNotes, threadNote, threadsXml, TYPE_PERSON, TYPE_THREADED } from '../commentsXml'
 import { BAG_PART, BAG_REL, BAG_TYPE, BAG_XML } from '../featureBag'
@@ -456,15 +456,17 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
   const newBag = !wb.preserved?.styles?.bag && wb.styles.all().some(s => s.checkbox)
   if (newBag) { zip.file(BAG_PART, BAG_XML); types.push(`<Override PartName="/${BAG_PART}" ContentType="${BAG_TYPE}"/>`) }
   if (persons.size) { zip.file('xl/persons/person.xml', persons.xml()); types.push(`<Override PartName="/xl/persons/person.xml" ContentType="${TYPE_PERSON}"/>`) }
-  const inCells = richPackage([...cellPictures], wb.online.pictures)
+  // Rich values of an opened file (stocks, places) keep their parts and numbers.
+  const fileRich = keep && wb.preserved?.rich && !opts.losses ? await mergeRich(keep, [...cellPictures], wb.online.pictures, hasDynamic) : null
+  const inCells = fileRich ? null : richPackage([...cellPictures], wb.online.pictures)
   for (const p of inCells?.parts ?? []) zip.file(p.name, p.data)
   for (const t of inCells?.types ?? []) types.push(`<Override PartName="/${t.name}" ContentType="${t.type}"/>`)
   for (const e of inCells?.extensions ?? []) defaults.add(e)
-  const hasMetadata = hasDynamic || !!inCells
+  const hasMetadata = hasDynamic || !!inCells || !!fileRich, cellVm = fileRich?.vm ?? inCells?.vm
   let wbRels: { id: string; type: string; target: string; external?: boolean }[] = [
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: 'rId2', type: `${REL}/styles`, target: 'styles.xml' },
-    ...(inCells?.rels ?? []),
+    ...(fileRich?.rels ?? inCells?.rels ?? []),
     ...(hasMetadata ? [{ id: 'rId3', type: `${REL}/sheetMetadata`, target: 'metadata.xml' }] : []),
     ...(persons.size ? [{ id: 'rIdCellarPersons', type: REL_PERSON, target: 'persons/person.xml' }] : []),
     ...(newBag ? [{ id: 'rIdCellarBag', type: BAG_REL, target: BAG_PART.slice(3) }] : []),
@@ -537,9 +539,9 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
   if (theme.rels.length) parts.push(part('xl/theme/_rels/theme1.xml.rels', relsXml(theme.rels)))
   for (const st of sheetState) {
     parts.push({ name: st.path, data: [], hostSheet: st.sheet.id })
-    hostSheets.push({ sheetId: st.sheet.id, sheetName: st.sheet.name, path: st.path, head: st.head, tail: st.tail, xf, nativeRows: [...st.rows], dynamic: [...st.dynamic], dynamicRanges: st.ranges, ...(rich ? { rich } : {}), ...(inCells ? { pictures: inCells.vm } : {}) })
+    hostSheets.push({ sheetId: st.sheet.id, sheetName: st.sheet.name, path: st.path, head: st.head, tail: st.tail, xf, nativeRows: [...st.rows], dynamic: [...st.dynamic], dynamicRanges: st.ranges, ...(rich ? { rich } : {}), ...(cellVm ? { pictures: cellVm } : {}) })
   }
   parts.push(part(`xl/worksheets/sheet${n + 1}.xml`, sidecarXml), ...others)
-  if (hasMetadata) parts.push(part('xl/metadata.xml', metadataXml(hasDynamic, inCells)))
+  if (hasMetadata) parts.push(part('xl/metadata.xml', fileRich?.metadata ?? metadataXml(hasDynamic, inCells)))
   return { parts: applyFinal(parts, !!wb.props.final), hostSheets }
 }

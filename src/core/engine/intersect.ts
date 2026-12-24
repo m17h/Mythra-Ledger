@@ -85,7 +85,7 @@ function signature(name: string): Signature | undefined {
       for (const n of names.split(' ')) table.set(n, sig)
     }
     // Not asked, because they use online services.
-    for (const n of 'WEBSERVICE TRANSLATE DETECTLANGUAGE IMAGE'.split(' ')) table.set(n, { args: 'V', result: 's' })
+    for (const n of 'WEBSERVICE TRANSLATE DETECTLANGUAGE IMAGE FIELDVALUE _FV'.split(' ')) table.set(n, { args: 'V', result: 's' })
     table.set('STOCKHISTORY', { args: 'V', result: 'a' })
   }
   return table.get(name)

@@ -88,7 +88,8 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,
   no pages that build their tables with scripts, no proxy of the system. M beyond the common steps is kept, not run.
 - Nothing free and without an account answers STOCKHISTORY, TRANSLATE, DETECTLANGUAGE or data types (stocks, places):
-  they show #BLOCKED!, or the value of the file. Linked data types become plain values on save, with a warning.
+  they show #BLOCKED!, or the value of the file. Linked data types of files stay what they are (with their fields), but
+  are not refreshed and have no card.
 - Pictures in cells come from IMAGE or a file; there is no Insert > Place in Cell yet. How Excel shows the ones
   saved here could not be seen: under automation it does not show its own either.
 - Map charts are kept in files but not shown. Chart gradients show as their first colour.

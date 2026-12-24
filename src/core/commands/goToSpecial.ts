@@ -62,7 +62,7 @@ function wantsType(v: CellValue, t: Required<GoToTypes>): boolean {
   if (typeof v === 'number') return t.numbers
   if (typeof v === 'string') return t.text
   if (typeof v === 'boolean') return t.logicals
-  if (isError(v)) return v.picture ? t.text : t.errors
+  if (isError(v)) return v.picture || v.data ? t.text : t.errors
   return t.text // a formula whose result is empty
 }
 

@@ -3,6 +3,7 @@
  * afterwards: edits live in the model and in Workbook.structuralLog, and save.ts combines the
  * three. See README.md in this folder for how a later feature takes ("claims") something over.
  */
+import type { CellValue } from '../../model/types'
 import type { Workbook } from '../../model/workbook'
 import type { FeatureBag } from '../featureBag'
 import type { Person } from '../commentsXml'
@@ -157,6 +158,12 @@ export interface PreservedPackage {
    * io/slicers/save.ts writes those.
    */
   slicers?: { caches: Map<string, string>; views: Map<string, { part: string; attrs: string }> }
+  /**
+   * Rich values of a kind the model only shows (linked data types), with everything around them:
+   * relationships of the workbook to their parts and to the metadata; `known`: the numbers pictures in
+   * cells have there (with the picture they had); `fields`: what `A1.Price` gives, by number.
+   */
+  rich?: { rels: PreservedRel[]; known: Map<string, { vm: number; image?: string }>; fields: Map<number, Map<string, CellValue>> }
   /** Things that cannot be written back at all. */
   lost: PreservedLoss[]
 }

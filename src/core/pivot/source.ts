@@ -42,7 +42,8 @@ export function readPivotSource(wb: Workbook, source: Source, only?: 'headers'):
   const c2 = Math.min(src.range.end.col, used ? used.end.col : c1)
   let r2 = Math.min(src.range.end.row, used ? used.end.row : r1)
   if (c2 < c1) throw new PivotError('Reference isn’t valid.')
-  const value = (r: number, c: number): CellValue => sheet.getValue(r, c)
+  // A stock or place is an item by its name.
+  const value = (r: number, c: number): CellValue => { const v = sheet.getValue(r, c); return v !== null && typeof v === 'object' && v.data ? v.data.text : v }
   // Whole-column sources stop at the last non-empty row.
   if (only) r2 = r1
   while (r2 > r1 && [...Array(c2 - c1 + 1).keys()].every((i) => { const v = value(r2, c1 + i); return v === null || v === '' })) r2--

@@ -49,9 +49,9 @@ export function errorFromCode(code: string): ErrorValue | undefined {
 
 export const ERROR_CODES = Object.keys(ERR_BY_CODE)
 
-/** An error. A picture in a cell is none (as for ISERROR), though calculating with it gives #VALUE!. */
+/** An error. A picture or data type in a cell is none (as for ISERROR), though calculating with it gives #VALUE!. */
 export function isErr(v: unknown): v is ErrorValue {
-  return typeof v === 'object' && v !== null && (v as ErrorValue).type === 'error' && (v as ErrorValue).picture === undefined
+  return typeof v === 'object' && v !== null && (v as ErrorValue).type === 'error' && (v as ErrorValue).picture === undefined && (v as ErrorValue).data === undefined
 }
 
 /** What an error or a picture gives in a calculation. */

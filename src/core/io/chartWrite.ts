@@ -4,7 +4,7 @@
  * are written by chartexXml.ts.
  */
 import { parseSheetRange, quoteSheetName } from '../model/address'
-import type { ChartDef, ChartSeries, ChartType } from '../model/types'
+import { shownError, type ChartDef, type ChartSeries, type ChartType } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { effectiveType, readRef, resolveChartData, seriesName, type ChartData } from '../charts/data'
 import { AUTO, autoBetween, autoGap, AUTO_HOLE, autoOverlap, AXIS_TITLE_PT, isXY, PIE_TYPES, TEXT_PT, TITLE_PT } from '../charts/defaults'
@@ -47,7 +47,7 @@ function numRef(ctx: Ctx, f: string): string {
 }
 function catRef(ctx: Ctx, f: string, series: number): string {
   const cells = read(ctx, f), vals = cells?.values ?? []
-  const text = (v: (typeof vals)[number]) => (v === null ? '' : typeof v === 'object' ? v.code : String(v))
+  const text = (v: (typeof vals)[number]) => (v === null ? '' : typeof v === 'object' ? shownError(v) : String(v))
   if (/^=?\s*\{/.test(f)) return vals.every((v) => typeof v === 'number') ? numCache(vals as number[], 'General', 'c:numLit') : `<c:strLit><c:ptCount val="${vals.length}"/>${points(vals.map(text))}</c:strLit>`
   const [rows, cols] = cells?.shape ?? [1, 1], n = ctx.data.series[series]?.values.length ?? 0
   if (rows > 1 && cols > 1) {

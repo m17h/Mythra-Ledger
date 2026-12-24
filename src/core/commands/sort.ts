@@ -1,7 +1,7 @@
 /** Sorting rows or columns by values, displayed colours, icons and custom lists. */
 import { cellKey, MAX_ROWS, rangesIntersect, rangeSize, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import type { CellData, CellValue, SortKey } from '../model/types'
+import { isError, type CellData, type CellValue, type SortKey } from '../model/types'
 import { toCellData, type Workbook } from '../model/workbook'
 import { findTable, tableAutoFilter } from '../model/tables'
 import { partOfArrayAt, rangeInside } from './arrays'
@@ -80,6 +80,7 @@ function keyColumn(wb: Workbook, sheet: Sheet, body: RangeAddress, axis: 'row' |
     if (isBlank(v)) rank[i] = 4
     else if (typeof v === 'number') num[i] = v
     else if (typeof v === 'string') (rank[i] = 1), (str[i] = v)
+    else if (isError(v) && v.data) (rank[i] = 1), (str[i] = v.data.text)
     else if (typeof v === 'boolean') (rank[i] = 2), (num[i] = Number(v))
     else rank[i] = 3
   }
