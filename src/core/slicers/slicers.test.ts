@@ -169,10 +169,24 @@ describe('slicers of PivotTables', () => {
     cmd.connectSlicer(wb, cache, [p.id])
     expect([total(p.id), total(q.id)]).toEqual([15, 57])
     expect(() => cmd.connectSlicer(wb, cache, ['nope'])).toThrow(/share its data/)
+    // Once connected they share their data, whatever is done to one of them.
+    cmd.updatePivot(wb, p.sheet, p.id, { groups: [{ name: 'Area', base: 'Region', by: 'items', groups: [{ name: 'Both', items: ['East', 'West'] }] }] })
+    expect(def(q.id).groups).toHaveLength(1)
   })
-  it('keep standing without a PivotTable and say so', () => {
-    const p = pivot(), s = add(data, p.id, 'Region')
+  it('go with their last PivotTable, and come back with undo', () => {
+    const p = pivot(), q = pivot(), s = add(data, p.id, 'Region')
+    cmd.connectSlicer(wb, shape(data, s).slicer!.cache, [p.id, q.id])
     cmd.deletePivot(wb, p.sheet, p.id)
+    expect(state(data, s).off).toBeUndefined()
+    cmd.deleteSheet(wb, q.sheet)
+    expect(wb.getSheet(data)!.props.shapes ?? []).toEqual([])
+    expect(wb.props.slicers).toBeUndefined()
+    wb.undo()
+    expect(state(data, s).off).toBeUndefined()
+  })
+  it('keep standing when they are disconnected, and say so', () => {
+    const p = pivot(), s = add(data, p.id, 'Region')
+    cmd.connectSlicer(wb, shape(data, s).slicer!.cache, [])
     expect(state(data, s).off).toMatch(/not connected/)
     expect(() => cmd.pickSlicer(wb, data, s, { items: ['East'] })).toThrow(/not connected/)
   })

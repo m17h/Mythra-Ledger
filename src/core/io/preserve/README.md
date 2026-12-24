@@ -89,10 +89,21 @@ What later work replaces:
 
 ## What is not kept
 
-Each of these produces a line in the warning before the save: what a chart part cannot keep when the type of the chart changes (3-D view, effects), PivotTables cut by an edit and slicers without their
-source, digital signatures, change history of legacy shared workbooks, linked data types,
-pictures no Excel file can hold, macros when saving as .xlsx, and everything in
-files in the Strict Open XML format or with damaged relationships.
+Each of these produces a line in the warning before the save, which says what to do about it:
+
+- macros when saving as .xlsx; digital signatures; the change history of legacy shared workbooks;
+- what a chart part cannot keep when the type of the chart changes (3-D view, effects);
+- slicers and timelines the user connected to nothing;
+- PivotTables whose data nobody has any more. That takes a file saved without its source data whose
+  source is gone too, and a change of the report: otherwise the cache is written from the source as it is
+  (columns renamed since under their old names), from the data that was kept when it was deleted
+  (`src/core/pivot/kept.ts`), or from the cache of the file;
+- PivotTables with contradicting parts, when an edit goes through the middle of them;
+- number formats that values pasted from a linked data type brought along;
+- in files with damaged relationships, what could not be found.
+
+Files in the Strict Open XML format are turned into the usual format before they are read
+(`../strict.ts`), so nothing of them is lost; they are saved in the usual one.
 
 Known limits without a warning: the tables of a duplicated sheet have only what the model knows; what an opened file had already lost (its signature, say) is not
 remembered in a document recovered by AutoRecover.

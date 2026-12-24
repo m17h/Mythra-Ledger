@@ -131,7 +131,7 @@ describe('changes to them', { timeout: 60_000 }, () => {
   it('goes with its table and its PivotTable', async () => {
     const wb = await open(), page = wb.getSheetByName('Page')!
     cmd.deletePivot(wb, page.id, page.props.pivots![0].id)
-    expect((await saveLosses(wb)).map((l) => l.kind)).toEqual(['slicer'])
+    expect(await saveLosses(wb)).toEqual([])
     const p = await saved(wb)
     expect(p.sheet('Page')).not.toContain('slicerList')
     expect(part(p, /drawings\/drawing/, 'name="Box"')).not.toContain('sle:slicer')
@@ -219,9 +219,9 @@ describe('new ones', { timeout: 60_000 }, () => {
     expect(items(next, 'Rep')).toBe('-Ann +Bob -Cid -Dee +Eve')
     expect(part(await saved(wb), /slicerCaches/, 'sourceName="Rep"')).not.toContain('nd=')
     cmd.deleteCols(wb, data.id, 1, 1)
-    const lost = await saveLosses(wb)
-    expect(lost.map((l) => l.message)).toEqual(expect.arrayContaining(['PivotTables that use columns their source data no longer has: Excel gets their values only', 'Slicers and timelines whose PivotTable or table is gone']))
-    await saved(wb)
+    expect(await saveLosses(wb)).toEqual([])
+    const last = await open(await foreign(await exportXlsx(wb)))
+    expect(last.getSheetByName('Pivots')!.props.pivots!.map((p) => p.name).sort()).toEqual(['PT1', 'PT2'])
   })
 
   it('beside those of a file, on its PivotTables', async () => {

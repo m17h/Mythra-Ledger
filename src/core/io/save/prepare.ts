@@ -45,6 +45,7 @@ export function standIn(wb: Workbook, host: Set<string>): Workbook {
   s.folder = wb.folder
   s.online = wb.online
   s.preserved = wb.preserved // never edited
+  for (const [k, v] of wb.pivotData) s.pivotData.set(k, v)
   s.structuralLog = wb.structuralLog && [...wb.structuralLog]
   for (const sheet of wb.sheets) {
     const copy = new Sheet(sheet.id, sheet.name)

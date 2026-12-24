@@ -14,7 +14,7 @@ export interface SlicerCache {
   /** Name for formulas, unique in the workbook, e.g. "Slicer_Region". */
   name: string
   kind: 'slicer' | 'timeline'
-  /** PivotTables (ids) it filters, and the field. Ids of PivotTables that are gone may stay: undo brings them back. */
+  /** PivotTables (ids) it filters, and the field. Ids of PivotTables that are gone may stay; with the last one the slicer goes. */
   pivots?: string[]
   field?: string
   /** The table (id) it filters, and the id of the column (TableDef.columns[].id). */

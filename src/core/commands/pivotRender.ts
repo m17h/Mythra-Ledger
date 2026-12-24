@@ -215,7 +215,7 @@ export function renderPivot(wb: Workbook, sheetId: string, def: PivotDef, force:
 
   for (const area of oldAreas(old)) for (const [addr] of [...oldSheet.cellsInRange(area)]) wb.setCell(oldSheet.id, addr.row, addr.col, undefined)
   for (const area of areas) for (const [addr] of [...sheet.cellsInRange(area)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
-  const next: PivotDef = { ...def, output, cellIndex: res.index }
+  const next: PivotDef = { ...def, source: { ...def.source, fields: source.headers }, output, cellIndex: res.index }
   if (modern) next.report = res.report
   const nameOf = formats ? cellNames(next) : null
   // Many cells share few styles.

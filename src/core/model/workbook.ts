@@ -7,6 +7,7 @@ import { styleForValue } from './richText'
 import { checkMutation, hasPassword, MARKED_FINAL, NEEDS_PASSWORD, type Mutation } from './protection'
 import { DEFAULT_THEME, resolveColor, resolveStyle, type WorkbookTheme } from './theme'
 import type { StructuralLogEntry } from './structuralLog'
+import type { KeptPivotData } from '../pivot/kept'
 import type { PreservedPackage } from '../io/preserve/types'
 import { linkBytes, type WorkbookLink } from '../links/model'
 import { Online } from '../online'
@@ -201,6 +202,8 @@ export class Workbook {
    * never edited; undefined when the file had none, and then nothing below costs anything.
    */
   preserved?: PreservedPackage
+  /** Source data deleted under PivotTables that use it, by PivotTable id (see pivot/kept.ts). */
+  readonly pivotData = new Map<string, KeptPivotData>()
   /** Row, column and sheet edits since import; only kept while `preserved` is set. */
   structuralLog: StructuralLogEntry[] | null = null
 

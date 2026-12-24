@@ -100,7 +100,7 @@ describe('files with preserved content', { timeout: 60_000 }, () => {
     await change(() => cmd.deleteSheet(useDoc.getState().workbook, sheetId('Report')))
     command('file.save')
     const d = await answer('Cancel')
-    expect(d.message).toContain('Slicers and timelines whose PivotTable or table is gone (on “Data”)')
+    expect(d.message).toContain('Slicers and timelines whose PivotTable was deleted (they filter nothing any more) (on “Data”)')
     await settle()
     expect(saves()).toBe(0)
     expect(useDoc.getState().dirty).toBe(true)

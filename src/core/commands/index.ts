@@ -28,6 +28,7 @@ import { localFormula } from '../locale/formulaText'
 import { region, US } from '../locale/region'
 import { parseInput, type ParseInputOptions } from './input'
 import { assertBandAllowed, assertPermitted, assertStructure, assertUnlocked, assertUnprotected, isFormulaHidden, permits, protectionOf } from '../model/protection'
+import { keepPivotData, trackPivotColumns } from '../pivot/kept'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, dropPivotsIn, duplicatePivots } from './pivot'
 import { assertBandKeepsPivots } from './pivotGuard'
 import { renamePivotCell } from './pivotActions'
@@ -824,6 +825,7 @@ function structural(wb: Workbook, sheetId: string, axis: 'row' | 'col', at: numb
   wb.transact(
     opts?.label ?? `${insert ? 'Insert' : 'Delete'} ${what}`,
     () => wb.unguarded(() => {
+      trackPivotColumns(wb, sheetId, axis, at, count, insert)
       if (!insert && axis === 'col' && tableUpkeep) dropTableColumnRefs(wb, sheetId, at, count)
       if (!insert) reanchorRelativeRules(wb, sheet, axis, at, count)
       // Reports deleted with their lines: their charts keep what they show.
@@ -1031,6 +1033,7 @@ export function deleteSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): void
   assertStructure(wb)
   wb.transact(opts?.label ?? 'Delete sheet', () => wb.unguarded(() => {
     const change: StructuralChange = { kind: 'deleteSheet', sheetId, name: sheet.name }
+    keepPivotData(wb, { sheetId })
     releasePivotCharts(wb, sheet.props.pivots ?? [])
     adjustAllFormulas(wb, change)
     breakPivotSources(wb, sheetId)

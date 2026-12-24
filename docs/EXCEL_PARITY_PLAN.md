@@ -68,8 +68,9 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - 3 Stars, 3 Triangles and 5 Boxes: sorting by icon is stored as a sort by value.
 - Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.
 - Modifying the Normal style changes the font only. Outline symbols on/off is not stored.
-- Slicers: "Show items deleted from the data source" is kept but not offered; they cannot be rotated; those without
-  a PivotTable or table are placeholders when a file has them, and are not saved (with a warning) when they lose it here.
+- Slicers: "Show items deleted from the data source" is kept but not offered; they cannot be rotated. Without
+  a PivotTable they are placeholders. They go when their PivotTable is deleted (Excel leaves them standing, with nothing to
+  filter), and one the user connects to nothing is not saved (with a warning).
 - Split panes: the file gets the first cell of the lower right pane, not where each pane is scrolled to.
 - Several windows: only the first window's view is saved, and a file with several opens one (the others are kept);
   no Hide/Unhide; no pointing at cells in another window while writing a formula. Commands for files, data and Claude
@@ -80,8 +81,6 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   messages and labels of number groups in PivotTables are in the US form. macOS: only language and region are read,
   not separators the user changed.
 - A date or number typed into a column too narrow for it shows #### (Excel widens the column).
-- Renaming a column of a PivotTable's source and inserting columns there in one session saves the changed PivotTables
-  as values (with a warning).
 - Pivots: "merge and center labels" and custom styles are not shown.
 - Quick Analysis has no preview on hover.
 - `.xls` and `.xlsb`: formulas to other workbooks become values when such a file is opened, and when an `.ods` is saved.

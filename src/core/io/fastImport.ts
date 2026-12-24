@@ -20,6 +20,7 @@ import { Sheet } from '../model/sheet'
 import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { applyFileTables } from '../model/dataTable'
 import { jsDateToSerial } from '../model/dates'
+import { fromStrict } from './strict'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
 import { readComments } from './commentsXml'
 import { hideTableFilters } from './tableXml'
@@ -138,7 +139,7 @@ function isoToSerial(s: string): number | null {
 
 /** Load a workbook with the fast path. Rejects on any error (callers fall back to importXlsx). */
 export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastImportOptions = {}): Promise<Workbook> {
-  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  const bytes = await fromStrict(data instanceof Uint8Array ? data : new Uint8Array(data))
   const runner = opts.scan ?? inlineScan
   const wb = new Workbook({ empty: true })
   const META = 'Cellar metadata v1'

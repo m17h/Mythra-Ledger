@@ -180,6 +180,11 @@ export function connectSlicer(wb: Workbook, cacheId: string, pivotIds: readonly 
     const list = () => fieldLabels(from!, readPivotSource(wb, from!.source), c.field!)
     const filter = from && fieldFilter(from, c.field!, list)
     put(wb, slicerCaches(wb).map((x) => (x.id === cacheId ? { ...x, pivots: [...pivotIds] } : x)))
+    // One slicer goes with one cache: from now on they refresh, group and change their source together.
+    if (pivotIds.length > 1) {
+      const cache = pivotIds.map((id) => findPivot(wb, id)!.pivot.cache).find((x) => x !== undefined) ?? newId('cache')
+      for (const s of wb.sheets) if (s.props.pivots?.some((p) => wanted.has(p.id) && p.cache === undefined)) wb.setSheetProp(s.id, 'pivots', s.props.pivots.map((p) => (wanted.has(p.id) && p.cache === undefined ? { ...p, cache } : p)))
+    }
     if (filter) for (const id of pivotIds) if (!before.some((b) => b.pivot.id === id)) { const at = findPivot(wb, id)!; writePivotFilter(wb, at.sheetId, id, c.field!, filter, opts?.force) }
     for (const b of before) if (!wanted.has(b.pivot.id)) release(wb, b.pivot.id, c, opts?.force)
   }, o(opts))
@@ -294,13 +299,13 @@ function pickTable(wb: Workbook, c: SlicerCache, pick: SlicerPick, label: string
 // ---------------------------------------------------------------------------
 
 /**
- * After every change: slicers whose table or column is gone go too, a cache without views is dropped
+ * After every change: slicers whose table, column or (last) PivotTable is gone go too, a cache without views is dropped
  * (and with it a filter only it could show). All inside the undo step that caused it.
  */
 commitHooks.push((wb, cs) => {
   const list = slicerCaches(wb)
   if (!list.length || !(cs.sheetProps.size || cs.sheetList || cs.names)) return
-  const lost = new Set(list.filter((c) => c.table !== undefined && !slicedColumn(wb, c)).map((c) => c.id))
+  const lost = new Set(list.filter((c) => (c.table !== undefined ? !slicedColumn(wb, c) : !!c.pivots?.length && !connectedPivots(wb, c).length)).map((c) => c.id))
   const used = new Set<string>()
   for (const sheet of wb.sheets) {
     const gone: string[] = []

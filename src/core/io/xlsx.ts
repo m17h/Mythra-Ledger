@@ -16,6 +16,7 @@ import { encodeXString, decodeXString, splitString } from './strings'
 import { decodeText, parseSharedStrings, runText } from './fast/xmlText'
 import { materializeDefaultXf, materializeDefaultReferences } from './defaultXf'
 import { readCentralDirectory } from './fast/zipReader'
+import { fromStrict } from './strict'
 import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './shapes/read'
 import { isPlainNote } from '../comments'
@@ -357,7 +358,7 @@ const importHook = (): ImportHook | undefined => (globalThis as { __cellarAfterC
 
 export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbook> {
   const x: Xml = new ExcelJS.Workbook()
-  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  const bytes = await fromStrict(data instanceof Uint8Array ? data : new Uint8Array(data))
   const hook = importHook()
   const original = hook ? bytes.slice() : bytes
   readCentralDirectory(bytes) // bounds and resource caps also apply to the classic fallback
@@ -570,7 +571,7 @@ async function openCapture(ctx: ImportContext): Promise<{ sheet(...a: Parameters
   return {
     sheet: (...a) => attempt(() => capture!.sheet(...a)),
     chartSheet: (...a) => attempt(() => capture!.chartSheet(...a)),
-    finish: () => { attempt(() => capture!.finish(ctx.wb)); if (failure) module.Capture.unreadable(ctx.wb, failure) }
+    finish: () => { attempt(() => capture!.finish(ctx.wb)); if (failure) module.Capture.unreadable(ctx.wb) }
   }
 }
 

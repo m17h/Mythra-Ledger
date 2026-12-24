@@ -21,6 +21,7 @@ import type { CmdOpts } from './index'
 import { assertWholeArrays } from './arrays'
 import { hasContent, shiftCells } from './shiftCells'
 import { renameColumnRefs, renameTableRefs, tableRefsToA1 } from './tableRefs'
+import { keepPivotData } from '../pivot/kept'
 import { protectionOf } from '../model/protection'
 
 const o = (opts?: CmdOpts) => opts?.origin ?? 'user'
@@ -256,6 +257,7 @@ const BAKE_LIMIT = 500_000
 export function convertTableToRange(wb: Workbook, id: string, opts?: CmdOpts): void {
   const { sheet, table: t } = need(wb, id)
   wb.transact(opts?.label ?? 'Convert to range', () => {
+    keepPivotData(wb, { table: id })
     showFiltered(wb, sheet, t)
     tableRefsToA1(wb, sheet, t)
     const def = tableStyle(t.styleName, wb.theme.colors)
@@ -282,6 +284,7 @@ export function convertTableToRange(wb: Workbook, id: string, opts?: CmdOpts): v
 export function deleteTable(wb: Workbook, id: string, opts?: CmdOpts): void {
   const { sheet, table: t } = need(wb, id)
   wb.transact(opts?.label ?? 'Remove table', () => {
+    keepPivotData(wb, { table: id })
     showFiltered(wb, sheet, t)
     put(wb, sheet, id, null)
   }, o(opts))

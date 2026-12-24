@@ -177,6 +177,17 @@ export async function zipFiles(files: Record<string, string | Uint8Array>): Prom
 }
 
 /** A saved package, opened for inspection. */
+/** The file in the "Strict Open XML" format, as Excel writes that. */
+export async function toStrict(data: Uint8Array): Promise<Uint8Array> {
+  const zip = await JSZip.loadAsync(data)
+  for (const [name, f] of Object.entries(zip.files)) if (/\.(xml|rels|vml)$/.test(name)) zip.file(name, (await f.async('string'))
+    .replace(/(=")http:\/\/schemas\.openxmlformats\.org\/(spreadsheetml|officeDocument|drawingml)\/2006\/([^"]*)/g, (_m, q: string, area: string, rest: string) => `${q}http://purl.oclc.org/ooxml/${area}/${rest.replace('extended-properties', 'extendedProperties').replace('custom-properties', 'customProperties')}`)
+    .replace(/(<a:(?:tint|shade|lumMod|lumOff|satMod|alpha) val=")(\d+)"/g, (_m, a: string, n: string) => `${a}${Number(n) / 1000}%"`)
+    .replace(/(<c:gapWidth val=")(\d+)"/g, '$1$2%"')
+    .replace('<workbook ', '<workbook conformance="strict" '))
+  return zip.generateAsync({ type: 'uint8array' })
+}
+
 export class Package {
   constructor(readonly text: Map<string, string>, readonly bytes: Map<string, Uint8Array>) {}
   static async open(data: Uint8Array): Promise<Package> {

@@ -27,8 +27,8 @@ export function resolvePivotSource(wb: Workbook, src: Source): Source {
   return src
 }
 
-/** Read a pivot source range: first row = field names (unique, non-blank), trailing blank rows dropped. */
-export function readPivotSource(wb: Workbook, source: Source, only?: 'headers'): PivotSource {
+/** Read a pivot source range: first row = field names (unique, non-blank), trailing blank rows dropped. `known`: names for blank ones. */
+export function readPivotSource(wb: Workbook, source: Source, only?: 'headers', known?: string[]): PivotSource {
   const src = resolvePivotSource(wb, source)
   if (src.broken) {
     if (src.name !== undefined) throw new PivotError(`Reference isn’t valid: the name “${src.name}” does not stand for a range of cells. Use Change Data Source.`)
@@ -50,7 +50,8 @@ export function readPivotSource(wb: Workbook, source: Source, only?: 'headers'):
   const headers: string[] = []
   const seen = new Map<string, number>()
   for (let c = c1; c <= c2; c++) {
-    const h = value(r1, c)
+    let h = value(r1, c)
+    if (h === null || h === '') h = known?.[c - c1] || null
     if (h === null || h === '') throw new PivotError('The PivotTable field name is not valid. To create a PivotTable report, you must use data that is organized as a list with labeled columns.')
     let name = typeof h === 'object' ? h.code : String(h)
     const k = name.toLowerCase()

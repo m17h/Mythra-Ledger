@@ -147,6 +147,8 @@ export function snapshot(wb: WB): Snapshot {
       return out
     }
     const props = { ...s.props, merges: [...s.props.merges].map((m) => JSON.stringify(m)).sort() }
+    // Column names at the last refresh (pivot/kept.ts) are only for saving; v1 has no such note.
+    if (props.pivots) props.pivots = props.pivots.map((p) => ({ ...p, source: Object.fromEntries(Object.entries(p.source).filter(([k]) => k !== 'fields')) as typeof p.source }))
     return {
       name: s.name,
       props: canon(props),

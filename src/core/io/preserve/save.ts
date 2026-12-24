@@ -29,7 +29,8 @@ import { escapeXml, unescapeXml, unprefixMain } from '../ooxml'
 import { themeToXml } from '../themeXml'
 import { ruleFormulaToFile } from '../xlsx'
 import { formatCellValue } from '../../format'
-import { resolvePivotSource } from '../../pivot/source'
+import { readCache } from '../pivot/cache'
+import { sourceOf } from '../pivot/save'
 import { Adjuster, History } from './changes'
 import { chartKey, idAttr } from './capture'
 import { MERGED_SHEET_ELEMENTS, REL, relKind, SHEET_ORDER, WORKBOOK_ORDER } from './claims'
@@ -57,6 +58,9 @@ export interface KeeperOptions {
   /** Only `losses` is wanted: leave the bytes of parts written as they are out. */
   check?: boolean
 }
+
+/** Slicers that filter nothing: Excel files cannot hold them without their PivotTable or table. */
+export const SLICERS_GONE = 'Slicers and timelines that are not connected to a PivotTable or table (connect them with Slicer > Report Connections)'
 
 export class Keeper {
   readonly kept: PreservedPackage
@@ -109,7 +113,9 @@ export class Keeper {
         if (live) {
           // The model has this one: io/pivot/save.ts writes it, if it is still there.
           for (const s of this.wb.sheets) for (const p of s.props.pivots ?? []) {
-            if (p.native?.part !== rel.part || p.native.copy || !p.output || (p.native.edited && resolvePivotSource(this.wb, p.source).broken)) continue
+            if (p.native?.part !== rel.part || p.native.copy || !p.output) continue
+            // One of the few that become values.
+            if (p.native.edited && !(await sourceOf(this.wb, this.out, [p], cache, readCache(await this.out.text(cache)), 'headers'))) continue
             const key = `${Number(this.kept.book.sheetIds[originId])}|${attr(root.open, 'name') ?? ''}`
             alive.add(key)
             this.livePivots.set(key, { tabId: this.sheetId(s.id), name: p.name, cache })
@@ -121,7 +127,7 @@ export class Keeper {
           const state = ref ? s.adj.block(ref) : 'gone'
           if (state === 'gone' || state === 'broken') {
             this.deadParts.add(`${rel.part}@${s.sheet.id}`)
-            if (state === 'broken') this.lose('pivot', 'PivotTables whose report area was cut by inserted, deleted or moved cells (their values stay)', s.sheet.name)
+            if (state === 'broken') this.lose('pivot', 'PivotTables Mythra Ledger cannot read whose cells you inserted, deleted or moved in part (their values stay; undo that to keep them)', s.sheet.name)
           } else { c.kept = true; if (!s.origin.copy) alive.add(`${this.sheetId(s.sheet.id)}|${attr(root.open, 'name') ?? ''}`) }
         }
       }
@@ -153,7 +159,7 @@ export class Keeper {
         : pivots.length > 0 && !pivots.some((p) => alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`))
       if (dead) this.deadParts.add(rel.part)
       // What became of those in the model, the model says.
-      if (dead && !(table === undefined && this.kept.slicers?.caches.has(rel.part))) deadNames.add(attr(root, 'name') ?? '')
+      if (dead && !this.kept.slicers?.caches.has(rel.part)) deadNames.add(attr(root, 'name') ?? '')
       for (const p of pivots) { const now = this.livePivots.get(`${attr(p, 'tabId')}|${attr(p, 'name')}`); if (now) this.slicerSources.push({ cache: now.cache, field: attr(root, 'sourceName') ?? '' }) }
       if (!dead) for (const p of pivots) if (!alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`)) this.deadParts.add(`${rel.part}#${attr(p, 'tabId')}|${attr(p, 'name')}`)
     }
@@ -165,7 +171,7 @@ export class Keeper {
       if ((kind !== 'slicer' && kind !== 'timeline') || !rel.part) continue
       for (const e of elementsOf(parseEl(await this.out.text(rel.part)))) if (deadNames.has(attr(e, 'cache') ?? '')) { this.deadSlicers.add(attr(e, 'name') ?? ''); count++; sheets.add(s.sheet.name) }
     }
-    for (const name of sheets) this.lose('slicer', 'Slicers and timelines whose PivotTable or table is gone', name, sheets.size === 1 ? count : 1)
+    for (const name of sheets) this.lose('slicer', 'Slicers and timelines whose PivotTable was deleted (they filter nothing any more)', name, sheets.size === 1 ? count : 1)
   }
 
   /** Adjuster for references of the whole workbook. */
@@ -396,7 +402,7 @@ export class Keeper {
       if (lost.length) this.lose('chart', `Details of charts you changed to another type here: ${lost.join(', ')}`, where)
       return undefined
     }
-    if (lost.includes('3-D view') && !chartDetails(xml).includes('3-D view')) this.lose('chart', 'The 3-D view of charts you changed to another type here', where)
+    if (lost.includes('3-D view') && !chartDetails(xml).includes('3-D view')) this.lose('chart', 'The 3-D view of charts you changed to another type here (undo that to keep it)', where)
     const buttons = def.pivot && (def.pivot.buttons !== false) !== (was.pivot?.buttons !== false) ? def.pivot.buttons !== false : undefined
     xml = relinkPivot(xml, home ? { name: pivotSourceName(home.sheet.name, home.pivot.name), buttons } : def.pivot ? undefined : null)
     this.charts.set(`${part}@${ctx.sheetId}`, xml)
@@ -1103,7 +1109,7 @@ export class SheetKeeper {
       }
       if (kind !== 'chart' && had && !(await linkAll(el))) {
         if (kind === 'shape' && (obj.kind === 'other' || obj.kind === 'group')) {
-          this.k.lose('object', `Drawing objects whose content is missing in the file (${obj.kind === 'other' ? obj.other!.what : 'group'})`, this.sheet.name)
+          this.k.lose('object', `Drawing objects that are damaged in the file: their content is missing there (${obj.kind === 'other' ? obj.other!.what : 'group'})`, this.sheet.name)
           return undefined
         }
         // Something it refers to is missing in the file: as the model has it.

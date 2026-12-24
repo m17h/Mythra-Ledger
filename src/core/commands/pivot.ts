@@ -278,7 +278,9 @@ export function duplicatePivots(wb: Workbook, list: PivotDef[] | undefined): Piv
     let name = p.name
     for (let i = 2; used.has(name.toLowerCase()); i++) name = /\d+$/.test(p.name) ? p.name.replace(/\d+$/, '') + (Number(/\d+$/.exec(p.name)![0]) + i - 1) : `${p.name} ${i}`
     used.add(name.toLowerCase())
-    return { ...JSON.parse(JSON.stringify(p)), id: newId('pivot'), name, ...(p.native ? { native: { ...p.native, copy: true } } : {}) } as PivotDef
+    const id = newId('pivot'), kept = wb.pivotData.get(p.id)
+    if (kept) wb.pivotData.set(id, kept)
+    return { ...JSON.parse(JSON.stringify(p)), id, name, ...(p.native ? { native: { ...p.native, copy: true } } : {}) } as PivotDef
   })
 }
 

@@ -87,7 +87,6 @@ export class Capture {
 
   /** Read everything needed up front, so that the calls below are synchronous. */
   static async open(bytes: Uint8Array, source: { workbook: string; sheets: { name: string; path?: string }[] }, styles: StyleSource, formulas: FileFormulas): Promise<Capture> {
-    if (source.workbook.includes('purl.oclc.org/ooxml')) throw new Error(STRICT)
     const c = new Capture(bytes, sliceKids(unprefixMain(source.workbook)), styles, source.sheets, formulas.write)
     const types = await c.text('[Content_Types].xml')
     for (const t of types ? elementsOf(parseEl(types)) : []) {
@@ -399,7 +398,7 @@ export class Capture {
     }
     for (const r of wbRels) {
       const kind = relKind(r.type)
-      if (kind === 'revisionHeaders') this.lose({ kind: 'revisions', message: 'The change history of this shared workbook' })
+      if (kind === 'revisionHeaders') this.lose({ kind: 'revisions', message: 'The change history of this shared workbook (save a copy to keep the original with it)' })
       // Pictures in cells are in the model (richValuesXml.ts). With other rich values among them all are kept.
       if (kind === 'rdRichValueStructure' && [...(this.texts.get(r.part ?? '') ?? '').matchAll(/<(?:[\w.-]+:)?s\s[^>]*?\bt="([^"]*)"/g)].some((m) => !READ_VALUES.has(m[1])) && ['sheetMetadata', 'rdRichValue'].every((k) => wbRels.some((x) => relKind(x.type) === k && x.part && this.entries.has(x.part)))) out.rich = { rels: this.keepRels(wbRels.filter((x) => RICH.test(relKind(x.type)) || relKind(x.type) === 'sheetMetadata')), known: new Map(), fields: new Map() }
     }
@@ -414,7 +413,7 @@ export class Capture {
     book.rels = this.keepRels(wbRels.filter((r) => !bag(relKind(r.type)) && !CLAIMED.workbook.has(relKind(r.type)) && !RICH.test(relKind(r.type)) && !book.foreign.some((f) => f.rel.id === r.id)))
     if (book.rels.some((r) => relKind(r.type) === 'vbaProject')) out.macros = true
     const rootRels = this.rels('')
-    if (rootRels.some((r) => relKind(r.type) === 'origin')) this.lose({ kind: 'signature', message: 'The digital signature (it is only valid for the unchanged file)' })
+    if (rootRels.some((r) => relKind(r.type) === 'origin')) this.lose({ kind: 'signature', message: 'The digital signature (it is only valid for the unchanged file: sign the saved file again)' })
     out.rootRels = this.keepRels(rootRels.filter((r) => !CLAIMED.root.has(relKind(r.type)) && relKind(r.type) !== 'thumbnail'))
     const theme = this.texts.get('xl/theme/theme1.xml')
     if (theme && !isPlainTheme(theme) && this.keep('xl/theme/theme1.xml')) { out.theme = 'xl/theme/theme1.xml'; this.significant = true }
@@ -430,16 +429,12 @@ export class Capture {
   }
 
   /** The file has content of a kind this layer cannot read at all. */
-  static unreadable(wb: Workbook, error: unknown): void {
-    const message = error instanceof Error && error.message === STRICT
-      ? 'Everything Mythra Ledger has no feature for: the file is in the “Strict Open XML” format, which it can only read'
-      : 'Everything Mythra Ledger has no feature for: that part of the file is damaged'
-    wb.preserved = { ...emptyPackage(wb), lost: [{ kind: 'unreadable', message }] }
+  static unreadable(wb: Workbook): void {
+    wb.preserved = { ...emptyPackage(wb), lost: [{ kind: 'unreadable', message: 'What Mythra Ledger has no feature for: this file is damaged there. Save under another name to keep the original' }] }
     wb.structuralLog = []
   }
 }
 
-const STRICT = 'strict'
 /** Part names are case-insensitive, and percent-encoded in some archives but not in others. */
 const norm = (n: string): string => { try { return decodeURIComponent(n).toLowerCase() } catch { return n.toLowerCase() } }
 /** Relationships of the workbook to parts about rich values. */
