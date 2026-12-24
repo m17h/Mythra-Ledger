@@ -221,7 +221,7 @@ export class PivotBook {
   private fits({ sheetId, def }: Entry, rows: number, cols: number): boolean {
     const { props } = this.wb.getSheet(sheetId)!, at = def.location
     const area = { start: at, end: { row: at.row + rows, col: at.col + cols } }
-    return ![...(props.pivots ?? []).filter((p) => p.id !== def.id && p.output).map((p) => p.output!), ...props.merges, ...props.tables.map((t) => t.range)].some((r) => rangesIntersect(r, area))
+    return ![...(props.pivots ?? []).filter((p) => p.id !== def.id && p.output).map((p) => p.output!), ...props.merges.filter((m) => !(def.options?.mergeLabels && def.output && rangesIntersect(m, def.output))), ...props.tables.map((t) => t.range)].some((r) => rangesIntersect(r, area))
   }
 
   /** Does the sheet show something else than the source data gives now? Then Excel has to refresh. */

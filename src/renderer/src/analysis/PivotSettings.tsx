@@ -105,7 +105,7 @@ function OptionsDialog({ hit }: { hit: PivotHit }): React.JSX.Element {
   const set = (patch: PivotOptions) => setO((x) => ({ ...x, ...patch }))
   const ok = () => {
     // Settings that say what Excel does anyway are not kept.
-    const defaults: PivotOptions = { showHeaders: true, showButtons: true, autofit: true, keepFormat: true, indent: 1, filterWrap: 0, filtersOver: false, multipleFilters: false, refreshOnOpen: false, saveData: true, showDetails: true, altText: '', altTitle: '' }
+    const defaults: PivotOptions = { showHeaders: true, showButtons: true, autofit: true, keepFormat: true, indent: 1, filterWrap: 0, filtersOver: false, multipleFilters: false, refreshOnOpen: false, saveData: true, showDetails: true, mergeLabels: false, altText: '', altTitle: '' }
     const options = Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== undefined && v !== defaults[k as keyof PivotOptions])) as PivotOptions
     return apply([
       ...(name.trim() !== p.name ? [{ op: 'rename' as const, name }] : []),
@@ -120,6 +120,7 @@ function OptionsDialog({ hit }: { hit: PivotHit }): React.JSX.Element {
         <div className="pv-options-body">
           {tab === 'layout' && (
             <>
+              <Check label="Merge and center cells with labels" on={!!o.mergeLabels} set={(v) => set({ mergeLabels: v })} />
               <Field label="When in compact form, indent row labels (characters):" inline><input type="number" min={0} max={127} value={o.indent ?? 1} onChange={(e) => set({ indent: Math.max(0, Math.min(127, Math.round(Number(e.target.value) || 0))) })} /></Field>
               <Field label="Display fields in report filter area:" inline>
                 <select value={o.filtersOver ? 'over' : 'down'} onChange={(e) => set({ filtersOver: e.target.value === 'over' })}><option value="down">Down, Then Over</option><option value="over">Over, Then Down</option></select>

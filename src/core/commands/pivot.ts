@@ -14,7 +14,7 @@ import { pivotAreas } from '../pivot/getPivotData'
 import { readPivotSource, resolvePivotSource } from '../pivot/source'
 import type { PivotDef } from '../pivot/types'
 import type { CmdOpts } from './index'
-import { conflictArea, renderPivot as render, settlePivot } from './pivotRender'
+import { conflictArea, dropLabelMerges, renderPivot as render, settlePivot } from './pivotRender'
 import { releasePivotCharts } from './charts'
 import { assertPermitted, permits, protectionOf } from '../model/protection'
 import { connectedPivots, slicedFields, slicerCaches } from '../slicers/state'
@@ -338,6 +338,7 @@ export function deletePivot(wb: Workbook, sheetId: string, id: string, opts?: Cm
     assertPermitted(wb, sheetId, 'allowPivotTables')
     wb.unguarded(() => {
     releasePivotCharts(wb, [cur], opts?.keepValues)
+    if (!opts?.keepValues) dropLabelMerges(wb, sheet, cur)
     if (!opts?.keepValues) for (const area of isModern(cur) ? pivotAreas(cur) : cur.output ? [cur.output] : []) for (const [addr] of [...sheet.cellsInRange(area)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
     wb.setSheetProp(sheetId, 'pivots', (sheet.props.pivots ?? []).filter((p) => p.id !== id))
     })
