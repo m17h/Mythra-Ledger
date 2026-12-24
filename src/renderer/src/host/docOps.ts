@@ -30,6 +30,7 @@ import type { ChartDef, ChartType } from '@core/model/types'
 import { tableAt, tableAutoFilter } from '@core/model/tables'
 import { advancedAgain, AUDIT_OPS, AUDIT_QUERIES } from './auditOps'
 import { ACTION_OPS, ACTION_QUERIES } from './actionOps'
+import { VERSION_OPS, VERSION_QUERIES } from './versionOps'
 import { reapplyTableFilterOp, sortTableOp, TABLE_OPS, TABLE_QUERIES, toggleTableFilterOp, type RemoveDuplicatesArg } from './tableOps'
 
 export interface DocSelection {
@@ -346,6 +347,7 @@ export const DOC_OPS: Record<string, DocOp> = {
   ...TABLE_OPS,
   ...AUDIT_OPS,
   ...ACTION_OPS,
+  ...VERSION_OPS,
   addSheet: { run: ({ wb }, arg) => {
     const a = (arg ?? {}) as { name?: string; index?: number }
     return { activeSheetId: cmd.addSheet(wb, a.name, a.index).id }
@@ -391,6 +393,7 @@ export const DOC_QUERIES: Record<string, (ctx: OpContext, arg: unknown) => unkno
   ...TABLE_QUERIES,
   ...AUDIT_QUERIES,
   ...ACTION_QUERIES,
+  ...VERSION_QUERIES,
   edge: ({ sheet }, arg) => {
     const a = arg as { from: CellAddress; dRow: number; dCol: number }
     return findDataEdge(sheet, a.from, a.dRow, a.dCol, { rowHidden: (r) => sheet.hiddenRows.has(r), colHidden: (c) => sheet.hiddenCols.has(c) })

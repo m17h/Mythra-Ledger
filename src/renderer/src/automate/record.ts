@@ -87,7 +87,9 @@ function heard(s: Session, call: TappedCall, label: string): (ok: boolean, resul
   const print = isPrint(call) ? { sheetId: call[2] as string, was: structuredClone(f.wb.getSheet(call[2] as string)?.props.print) as PrintSettings | undefined } : null
   let settle!: (keep: boolean) => void
   const kept = new Promise<boolean>((r) => { settle = r })
-  put([...useRecorder.getState().slots, { id, gesture, steps: [] }])
+  // Nothing to show yet, and a view that reads while it renders must not make another one render: nobody is told.
+  const state = useRecorder.getState()
+  state.slots = [...state.slots, { id, gesture, steps: [] }]
   s.undone = []
   const own = print ? Promise.resolve(null as Translated) : translate(call, f, label).then((t) => t, () => label || call[1])
   const claim = (d: Draft, oid: string) => { if (!s.made.has(oid)) { const name = names(s, d.makes!.name); s.made.set(oid, `{${name}}`) } }

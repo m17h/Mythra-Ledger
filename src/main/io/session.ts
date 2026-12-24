@@ -16,7 +16,8 @@ import { markApprovedClose } from '../recovery'
 import { registerImageIpc } from './images'
 import { isQuitPending } from '../quitState'
 import { documentLocks } from '../locks'
-import { encryptPackage } from '../crypto/office'
+import { sealed } from '../crypto/sealed'
+import { versions } from '../versions'
 import { isOpenable, OPENABLE, WORKBOOK } from '../../shared/fileTypes'
 import { announceSaved } from '../data'
 
@@ -144,12 +145,10 @@ export async function validateDiscardApproval(win: BrowserWindow): Promise<boole
 }
 export function bypassAllClose(): void { for (const [id, state] of sessions) { state.bypassClose = true; markApprovedClose(id) } }
 
-/** The chunks of a file, encrypted when the document has a password. */
-async function sealed(chunks: Uint8Array[], password: string | undefined): Promise<Uint8Array[]> {
-  if (password === undefined) return chunks
-  const out: Uint8Array[] = []
-  for await (const chunk of encryptPackage(chunks, password)) out.push(chunk)
-  return out
+/** Write a workbook: copies of the old file for its version history end before, the new one is copied after. */
+async function writing<T>(path: string, password: string | undefined, write: () => Promise<T>): Promise<T> {
+  await versions().hold(path)
+  try { const r = await write(); void versions().saved(path, password); return r } catch (error) { versions().letGo(path); throw error }
 }
 
 export function registerFileIpc(createWindow: () => BrowserWindow): void {
@@ -162,7 +161,9 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
   listen('app:document-state', (event, value: DocumentState) => {
     const win = owner(event), state = sessions.get(win.id)
     if (!state || !value || typeof value.dirty !== 'boolean') return
-    state.path = typeof value.path === 'string' ? value.path : null; state.dirty = value.dirty
+    const path = typeof value.path === 'string' ? value.path : null
+    if (value.dirty && !state.dirty && path && path === state.path && isAbsolute(path)) versions().edited(path, openedFiles.digest(win.id, path))
+    state.path = path; state.dirty = value.dirty
     state.revision = Number.isSafeInteger(value.revision) && value.revision! >= 0 ? value.revision : undefined
     const title = state.path ? basename(state.path) : (typeof value.title === 'string' ? value.title.slice(0, 200) : 'Untitled')
     win.setTitle(`${state.dirty ? '● ' : ''}${title} — Mythra Ledger`)
@@ -193,7 +194,8 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
   })
   ipcMain.handle('files:read', async (event, path: string) => {
     owner(event); path = checkedPath(path)
-    const bytes = new Uint8Array(await readFile(path)); openedFiles.record(owner(event).id, path, contentHash(bytes)); await addRecent(path); return bytes
+    const bytes = new Uint8Array(await readFile(path)); const digest = contentHash(bytes)
+    openedFiles.record(owner(event).id, path, digest); void versions().opened(path, digest); await addRecent(path); return bytes
   })
   const saveDialog = async (win: BrowserWindow, suggested?: string, other?: { name: string; extension: 'csv' | 'ods' }) => {
     // The type a document has comes first: dialogs start with it.
@@ -211,7 +213,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     const valid = checkedPath(target, true)
     const notice = await noticeForBytes(bytes)
     const chunks = await sealed([bytes], encrypt)
-    await atomicWrite(valid, chunks); openedFiles.record(win.id, valid, contentHash(chunks))
+    await writing(valid, encrypt, () => atomicWrite(valid, chunks)); openedFiles.record(win.id, valid, contentHash(chunks))
     if (notice) win.webContents.send('io:save-notice', notice)
     announceSaved(valid, win.id)
     await addRecent(valid); return valid
@@ -227,7 +229,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     const zip = await buildZip(valid)
     const notice = await noticeForParts(valid)
     const chunks = await sealed(zip.chunks, encrypt)
-    await atomicWrite(file, chunks); openedFiles.record(win.id, file, contentHash(chunks))
+    await writing(file, encrypt, () => atomicWrite(file, chunks)); openedFiles.record(win.id, file, contentHash(chunks))
     if (notice) win.webContents.send('io:save-notice', notice)
     announceSaved(file, win.id)
     await addRecent(file); return file
@@ -242,7 +244,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     if (!target) return null
     const file = checkedPath(target, true)
     try {
-      const result = await hostSave({ ...valid, path: file, namespace: `window:${win.id}`, encrypt })
+      const result = await writing(file, encrypt, () => hostSave({ ...valid, path: file, namespace: `window:${win.id}`, encrypt }))
       if (result.sha256) openedFiles.record(win.id, file, result.sha256)
       else openedFiles.forget(win.id) // older io-host: use a snapshot, never a guessed file base
       if (result.notice) win.webContents.send('io:save-notice', result.notice)
@@ -273,7 +275,9 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     const target = typeof path === 'string' ? path : await saveDialog(win)
     if (!target) return null
     const file = checkedPath(target, true)
-    const token = await approvePortSave(win.id, file, encrypt)
+    await versions().hold(file)
+    const token = await approvePortSave(win.id, file, encrypt, written => { if (written) void versions().saved(file, encrypt); else versions().letGo(file) })
+    if (!token) versions().letGo(file)
     return token ? { token, path: file } : null
   })
   ipcMain.handle('files:drop-save-cache', (event, docId: unknown) => { const win = owner(event); if (typeof docId === 'string' && /^[A-Za-z0-9]{1,64}$/.test(docId)) dropDocument(`window:${win.id}:${docId}`) })

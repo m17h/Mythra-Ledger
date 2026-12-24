@@ -59,7 +59,7 @@ const WHY: Record<string, string> = {
   'cmd.protectSheet': PASSWORDS, 'cmd.unprotectSheet': PASSWORDS, 'cmd.protectWorkbook': PASSWORDS, 'cmd.unprotectWorkbook': PASSWORDS, 'cmd.setEditRanges': PASSWORDS, 'cmd.unlockEditRange': PASSWORDS, 'cmd.setFileSharing': PASSWORDS, 'cmd.setFinal': 'marking as final',
   'cmd.saveQuery': 'editing queries', 'cmd.saveAndLoad': 'getting data (refreshing it can be recorded)', 'cmd.setQueryProperties': 'editing queries', 'cmd.breakLinks': 'breaking links', 'cmd.changeLinkSource': 'changing the source of a link',
   'objects.addImage': 'inserting pictures', 'objects.updateImage': 'changing pictures', 'objects.pasteObjects': 'pasting objects', 'cmd.moveLines': 'moving rows or columns by dragging (cut and insert instead)', 'findReplace.replaceOne': 'replacing one match (Replace All can be recorded)',
-  'cmd.addWatches': 'the Watch Window', 'cmd.deleteWatches': 'the Watch Window', 'op.addWatches': 'the Watch Window', 'op.actionStart': 'running another action'
+  'cmd.addWatches': 'the Watch Window', 'cmd.deleteWatches': 'the Watch Window', 'op.addWatches': 'the Watch Window', 'op.versionSheet': 'restoring from an older version', 'op.versionCells': 'restoring from an older version', 'op.actionStart': 'running another action'
 }
 
 /** Words of one change. `call` and the facts are those from before it runs. */

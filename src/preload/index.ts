@@ -9,6 +9,7 @@ import { appApi } from './app'
 import { printApi, recoveryApi, spellApi, themeApi } from './features'
 import { securityApi } from './security'
 import { dataApi } from './data'
+import { versionsApi } from './versions'
 import { copyLegacyStorage } from './storageMigration'
 
 const api = {
@@ -21,7 +22,8 @@ const api = {
   recovery: recoveryApi,
   security: securityApi,
   spell: spellApi,
-  theme: themeApi
+  theme: themeApi,
+  versions: versionsApi
 }
 
 export type AppApi = typeof api

@@ -3,7 +3,7 @@
  * Slides in over the workbook and animates out when closed (Escape, the back arrow, or an action).
  */
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, FileDown, FilePlus, FileSpreadsheet, FileText, FolderOpen, Info, Printer, Save, SaveAll, Settings, X } from 'lucide-react'
+import { ArrowLeft, FileDown, FilePlus, FileSpreadsheet, FileText, FolderOpen, History, Info, Printer, Save, SaveAll, Settings, X } from 'lucide-react'
 import { useDoc } from '../state/doc'
 import { useDocValue } from '../host/useDocValue'
 import { docQuery } from '../host/route'
@@ -20,6 +20,8 @@ import { TEMPLATES } from './templates'
 import { PrintPage } from './PrintPage'
 import { clampMinutes, type Theme } from '../state/settings'
 import { ProtectCard } from './ProtectCard'
+import { VersionHistory } from '../versions/VersionHistory'
+import { VersionOptions } from '../versions/VersionOptions'
 import './backstage.css'
 
 const fileCmd = (id: string) => window.dispatchEvent(new CustomEvent('cellar:command', { detail: id }))
@@ -222,6 +224,7 @@ function OptionsPage(): React.JSX.Element {
           <span className="bs-inline">every <input type="number" aria-label="AutoRecover minutes" min={1} max={120} value={settings.autoRecoverMinutes} disabled={!settings.autoRecover} onChange={(e) => settings.update({ autoRecoverMinutes: clampMinutes(e.target.value) })} /> minutes</span>
         </label>
       </section>
+      <VersionOptions />
       <section className="bs-card bs-options">
         <h3>Advanced</h3>
         <Toggle label="Run document in background thread (experimental)" hint="Keeps the workbook, calculation and undo history in a background thread so typing and scrolling never wait for big operations. Takes effect in new windows. AutoRecover and some commands are not available yet in this mode." checked={settings.docHost} onChange={(v) => settings.update({ docHost: v })} />
@@ -251,7 +254,7 @@ function UpdatesSection(): React.JSX.Element {
 }
 
 const NAV: [BackstagePage | 'save' | 'saveAs' | 'close', string, typeof Info][] = [
-  ['info', 'Info', Info], ['new', 'New', FilePlus], ['open', 'Open', FolderOpen], ['save', 'Save', Save], ['saveAs', 'Save As', SaveAll],
+  ['info', 'Info', Info], ['new', 'New', FilePlus], ['open', 'Open', FolderOpen], ['save', 'Save', Save], ['saveAs', 'Save As', SaveAll], ['history', 'Version History', History],
   ['export', 'Export', FileDown], ['print', 'Print', Printer], ['close', 'Close', X]
 ]
 
@@ -298,6 +301,7 @@ export function Backstage(): React.JSX.Element | null {
           {page === 'info' && <InfoPage />}
           {page === 'new' && <NewPage />}
           {page === 'open' && <OpenPage />}
+          {page === 'history' && <VersionHistory />}
           {page === 'export' && <ExportPage />}
           {page === 'print' && <PrintPage />}
           {page === 'options' && <OptionsPage />}

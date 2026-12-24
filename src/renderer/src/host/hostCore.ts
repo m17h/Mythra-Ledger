@@ -485,7 +485,8 @@ export class HostCore {
         }
         const q = DOC_QUERIES[req.name]
         if (!q) throw new Error(`Unknown host query ${req.name}`)
-        return { value: this.reply({ value: q(this.ctxOf(req), req.arg) }) }
+        const answer = q(this.ctxOf(req), req.arg)
+        return answer instanceof Promise ? answer.then((value) => ({ value: this.reply({ value }) })) : { value: this.reply({ value: answer }) }
       }
       case 'tool':
         return this.tool(req)

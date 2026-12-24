@@ -9,6 +9,7 @@ import { Fragment, lazy, Suspense } from 'react'
 import { useUi, type DialogState } from '../state/ui'
 import { MOTION, usePresentValue } from '../motion/presence'
 import { DialogClosingContext, Modal } from './Modal'
+const VersionNameDialog = lazy(() => import('../versions/VersionOptions').then(m => ({ default: m.VersionNameDialog })))
 const FormatCellsDialog = lazy(() => import('./FormatCellsDialog').then(m => ({ default: m.FormatCellsDialog })))
 const FindDialog = lazy(() => import('./FindDialog').then(m => ({ default: m.FindDialog })))
 const ConditionalDialog = lazy(() => import('./ConditionalDialog').then(m => ({ default: m.ConditionalDialog })))
@@ -155,6 +156,7 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'themeFonts': return <ThemeFontsDialog />
     case 'advancedFilter': return <AdvancedFilterDialog />
     case 'password': return <PasswordDialog d={d} />
+    case 'versionName': return <VersionNameDialog d={d} />
     case 'protectSheet': return <ProtectSheetDialog />
     case 'protectWorkbook': return <ProtectWorkbookDialog />
     case 'editRanges': return <EditRangesDialog />

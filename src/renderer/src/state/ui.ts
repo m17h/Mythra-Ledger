@@ -73,6 +73,7 @@ export type DialogState =
   | { type: 'protectWorkbook' }
   | { type: 'editRanges' }
   | { type: 'saveOptions' }
+  | { type: 'versionName'; value: string; done(name: string | null): void }
   | { type: 'encrypt'; encrypted: boolean; submit(password: string): Promise<void> }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }
   | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'data' }
@@ -165,7 +166,7 @@ export interface FilterMenuState {
 }
 
 /** Pages of the File tab (backstage). */
-export type BackstagePage = 'info' | 'new' | 'open' | 'export' | 'print' | 'options'
+export type BackstagePage = 'info' | 'new' | 'open' | 'history' | 'export' | 'print' | 'options'
 
 export interface UiState {
   /** File tab (backstage) page, or null when the workbook is showing. */
