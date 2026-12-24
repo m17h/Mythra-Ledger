@@ -12,6 +12,7 @@ import { DEFAULT_SIZE, newShape, newWordArt, WORDART, type NewShape } from '../s
 import { placeAll, placementOf, sheetAxes, type Axes, type ObjectRef, type Place, type Placed } from '../shapes/place'
 import { plainText, setLook, setParas, withText, type LookPatch } from '../shapes/text'
 import type { Box, ControlDef, ControlType, ShapeDef, ShapeFill, ShapeLine, ShapeText } from '../shapes/types'
+import { actionMacro, runsAction } from '../actions/button'
 import { need, sheetFor, target, type ToolContext, type ToolResult } from './index'
 import { isLinePreset, SHAPE_HELP, shapeData, type objectRegistry, type ShapeData } from './objectSchemas'
 
@@ -30,7 +31,7 @@ const given = (o: Json): Json => Object.fromEntries(Object.entries(o).filter(([,
 const kindOf = (r: ObjectRef): string => (r.kind !== 'shape' ? (r.kind === 'image' ? 'picture' : 'chart') : r.obj.kind === 'control' ? `control ${r.obj.control!.type}` : r.obj.kind === 'other' ? `${r.obj.other?.what ?? 'Object'} (shown only)` : r.obj.textBox ? 'textBox' : r.obj.kind)
 const px = (v: number) => Math.round(v * 10) / 10
 
-function brief(p: Placed, s: Sheet, axes: Axes, live: ReturnType<typeof liveData>): Json {
+function brief(wb: ToolContext['wb'], p: Placed, s: Sheet, axes: Axes, live: ReturnType<typeof liveData>): Json {
   const { obj } = p.ref, shape = p.ref.kind === 'shape' ? p.ref.obj : undefined, { x, y, w, h, rot } = p.place
   const cell = (cx: number, cy: number) => formatAddress({ row: axes.rows.indexAt(Math.max(0, cy)), col: axes.cols.indexAt(Math.max(0, cx)) })
   const text = shape?.textLink ? live.texts[shape.textLink] : plainText(shape?.text)
@@ -38,14 +39,14 @@ function brief(p: Placed, s: Sheet, axes: Axes, live: ReturnType<typeof liveData
     id: obj.id, name: obj.name, kind: kindOf(p.ref), preset: shape?.geom?.preset, text: text ? (text.length > 500 ? text.slice(0, 500) + '… [truncated]' : text) : undefined, textLink: shape?.textLink,
     range: `${cell(x, y)}:${cell(Math.max(x, x + w - 1), Math.max(y, y + h - 1))}`, width: px(w), height: px(h), rotation: rot || undefined, group: obj.group, hidden: obj.hidden || undefined, alt: obj.alt, link: obj.link?.target,
     ends: shape?.ends, source: p.ref.kind === 'image' ? p.ref.obj.source : undefined,
-    control: shape?.control && given({ cell: linkedCell(shape, live), range: shape.control.range, ...controlState(shape, live) }), macro: obj.macro
+    control: shape?.control && given({ cell: linkedCell(shape, live), range: shape.control.range, ...controlState(shape, live) }), ...(obj.macro ? { runs: wb.props.actions?.find((x) => runsAction(obj.macro, x.id))?.name ?? `macro ${obj.macro}` } : {})
   })
 }
 /** Data URLs say nothing to a reader. */
 const withoutPictures = (v: unknown): unknown => (typeof v === 'string' ? (v.startsWith('data:') ? `(picture, ${v.length} characters)` : v) : Array.isArray(v) ? v.map(withoutPictures) : isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutPictures(x)])) : v)
 
 const FIELDS = {
-  all: ['name', 'alt', 'altTitle', 'hidden', 'locked', 'print', 'placement'], turned: ['link', 'rotation', 'flipH', 'flipV'],
+  all: ['name', 'alt', 'altTitle', 'hidden', 'locked', 'print', 'placement', 'runs'], turned: ['link', 'rotation', 'flipH', 'flipV'],
   shape: ['adjust', 'fill', 'line', 'shadow', 'text', 'textLink'], line: ['adjust', 'line', 'shadow'], image: ['line', 'shadow'], control: ['control', 'text']
 }
 const CAPTIONED = new Set<ControlType>(['checkBox', 'optionButton', 'groupBox', 'label', 'button'])
@@ -98,6 +99,11 @@ function changes(ctx: ToolContext, s: Sheet, r: ObjectRef, d: ShapeData): { set:
     if (d.link && !/^(https?:|mailto:|#)/i.test(d.link.target)) throw new Error('Only http(s), mailto or internal links (#Sheet!A1) are supported.')
     set.link = orNone(d.link)
   }
+  if (d.runs !== undefined) {
+    const action = d.runs === null ? undefined : ctx.wb.props.actions?.find((x) => x.name.toLowerCase() === d.runs!.toLowerCase())
+    if (d.runs !== null && !action) throw new Error(`This workbook has no saved action called ${d.runs}.`)
+    set.macro = action && actionMacro(action.id)
+  }
   if (d.fill !== undefined) set.fill = d.fill && !d.fill.none ? ({ ...(d.fill.color || d.fill.gradient ? {} : o.fill), ...d.fill } as ShapeFill) : undefined
   if (d.line !== undefined) set.line = lineFrom(o.line, d.line)
   if (d.shadow !== undefined) set.shadow = orNone(d.shadow)
@@ -136,7 +142,7 @@ function boxFrom(ctx: ToolContext, a: Args<'shape'>, s: Sheet, axes: Axes, was: 
   const b = { x: was.x, y: was.y, w: was.w, h: was.h }
   if (a.at !== undefined) {
     const { r } = target(ctx, a.at, s.name)
-    b.x = axes.cols.offset(r.start.col); b.y = axes.rows.offset(r.start.row)
+    b.x = axes.cols.offset(r.start.col) + (a.dx ?? 0); b.y = axes.rows.offset(r.start.row) + (a.dy ?? 0)
     if (parseSheetRange(a.at) && a.at.includes(':')) { b.w = axes.cols.offset(r.end.col) + axes.cols.size(r.end.col) - b.x; b.h = axes.rows.offset(r.end.row) + axes.rows.size(r.end.row) - b.y }
   }
   return { ...b, w: a.width ?? b.w, h: a.height ?? b.h }
@@ -146,7 +152,7 @@ type Glue = NonNullable<ShapeDef['ends']>
 /** The ends of a line: glued where the caller says, or at the connection sites nearest to each other. */
 function glueFrom(a: Args<'shape'>, s: Sheet, axes: Axes, was: ShapeDef | undefined, place: Place): Glue | undefined {
   const all = placeAll(s.props, axes), out: Glue = { ...was?.ends }
-  for (const [k, e] of [['start', a.from], ['end', a.to]] as const) if (e === null) delete out[k]; else if (e) out[k] = { id: e.id, site: e.site ?? -1 }
+  for (const [k, e] of [['start', a.from], ['end', a.to]] as const) if (e === null) delete out[k]; else if (e) out[k] = { id: s.props.shapes?.some((x) => x.id === e.id) ? e.id : s.props.shapes?.find((x) => x.name?.toLowerCase() === e.id.toLowerCase())?.id ?? e.id, site: e.site ?? -1 }
   if (out.start && out.start.id === out.end?.id) throw new Error('A line connects two different objects.')
   const sites = (e: Glue['start'], free: { x: number; y: number }) => {
     if (!e) return [{ site: -1, ...free }]
@@ -200,16 +206,15 @@ export function shapeTool(ctx: ToolContext, a: Args<'shape'>): ToolResult {
   const wb = ctx.wb, s = sheetFor(ctx, a.sheet), d = shapeData.parse(a.data ?? {})
   if (a.action === 'list') {
     const axes = sheetAxes(s), live = liveData(wb, s), all = placeAll(s.props, axes)
-    if (a.id === undefined) return { sheet: s.name, items: all.map((p) => brief(p, s, axes, live)) }
-    const p = all.find((x) => x.ref.obj.id === a.id)
+    if (a.id === undefined) return { sheet: s.name, items: all.map((p) => brief(wb, p, s, axes, live)) }
+    const key = objects.objectNamed(wb, s.id, a.id)?.obj.id, p = all.find((x) => x.ref.obj.id === key)
     if (!p) throw new Error('Object not found. Use action list without id.')
     const { anchor, ...def } = p.ref.obj
-    return { sheet: s.name, ...brief(p, s, axes, live), placement: placementOf(anchor), details: withoutPictures(def) }
+    return { sheet: s.name, ...brief(wb, p, s, axes, live), placement: placementOf(anchor), details: withoutPictures(def) }
   }
   if (a.action === 'add') { if (s.props.chartSheet) throw new Error('A chart sheet cannot hold objects.'); return addObject(ctx, a, s, d) }
 
-  const ids = a.ids ?? [need(a.id, 'id or ids')]
-  const refs = ids.map((id) => { const r = objects.findObject(wb, s.id, id); if (!r) throw new Error(`Object not found on ${s.name}: ${id}. Use action list.`); return r })
+  const refs = (a.ids ?? [need(a.id, 'id or ids')]).map((id) => { const r = objects.objectNamed(wb, s.id, id); if (!r) throw new Error(`Object not found on ${s.name}: ${id}. Use action list.`); return r }), ids = refs.map((r) => r.obj.id)
   switch (a.action) {
     case 'delete': objects.deleteObjects(wb, s.id, ids, opts); return { message: `Deleted ${ids.length === 1 ? 'the object' : `${ids.length} objects`}`, sheet: s.name }
     case 'duplicate': return { message: 'duplicate: shape', ids: objects.duplicateObjects(wb, s.id, ids, { x: 19, y: 19 }, undefined, opts), sheet: s.name }

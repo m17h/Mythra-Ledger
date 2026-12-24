@@ -80,6 +80,8 @@ export const DESCRIBE: Record<string, (a: Args) => string> = {
       case 'set_formula': return `Fill column ${a.column} of ${table(a)} with ${quote(a.formula)}`
       case 'filter': return a.columns ? `Filter ${table(a)} by ${Object.keys(obj(a.columns)).join(', ')}` : `Clear the filter of ${table(a)}`
       case 'resize': return `Resize ${table(a)} to ${at(a.range)}`
+      case 'update': return `Change ${table(a)}: ${Object.entries(obj(a.data)).map(([k, v]) => (k === 'name' ? `name ${v}` : typeof v === 'boolean' ? `${v ? '' : 'no '}${words(k)}` : `${words(k)} ${v ?? 'none'}`)).join(', ')}`
+      case 'insert_rows': case 'delete_rows': return `${a.action === 'insert_rows' ? 'Insert' : 'Delete'} ${n(a.count, 'row')} in ${table(a)} at row ${a.at}`
       default: return `${words(a.action).replace(/^./, (c) => c.toUpperCase())} of ${table(a)}${a.column ? `: ${a.column}` : ''}`
     }
   },

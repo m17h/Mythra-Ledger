@@ -33,11 +33,18 @@ export function loadingStatus(text: string | null): void {
 
 export const READ_ONLY_HINT = 'Still opening — editing is available as soon as the workbook has loaded (Esc cancels opening)'
 
-/** Tell the user why an edit did nothing. Returns true when the document is loading. */
+/** What is running over several steps that nobody may get in between (a saved action), in words. */
+let busy: string | null = null
+export const setBusy = (what: string | null): void => { busy = what }
+export const busyWith = (): string | null => busy
+/** Whether the document takes no edits now: it is still loading, or something runs on it. */
+export const isReadOnlyNow = (): boolean => isDocumentLoading() || busy !== null
+
+/** Tell the user why an edit did nothing. Returns true when the document takes none. */
 export function blockIfLoading(): boolean {
-  if (!isDocumentLoading()) return false
+  if (!isReadOnlyNow()) return false
   hintUntil = Date.now() + 2500
-  statusSink?.(READ_ONLY_HINT)
+  statusSink?.(isDocumentLoading() ? READ_ONLY_HINT : `${busy} is running`)
   return true
 }
 

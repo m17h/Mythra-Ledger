@@ -101,7 +101,10 @@ export function parseAction(raw: unknown): SavedAction {
   a.steps.forEach((s, i) => {
     try {
       checkStep(s, fillings)
-      if (s.as) take(s.as, { type: s.tool === 'sheet_operation' ? 'sheet' : 'id', value: 'x' })
+      if (s.as) {
+        take(s.as, { type: s.tool === 'sheet_operation' ? 'sheet' : 'id', value: 'x' })
+        if (s.tool !== 'sheet_operation') fillings.set(`${s.as} sheet`.toLowerCase(), { type: 'sheet', value: 'x' })
+      }
     } catch (e) { throw new Error(`Step ${i + 1}${allowed.has(s.tool) ? ` (${describeStep(s)})` : ''}: ${say(e)}`) }
   })
   return { ...JSON.parse(JSON.stringify(a)) as typeof a, id: a.id ?? newId('action') }

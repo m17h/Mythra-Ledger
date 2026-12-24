@@ -16,6 +16,8 @@ import * as objectsModule from '@core/commands/objects'
 import * as chartsModule from '@core/commands/charts'
 import * as sparklinesModule from '@core/commands/sparklines'
 import * as filterModule from '../filter/logic'
+import { Workbook } from '@core/model/workbook'
+import { listening, tapped } from './tap'
 import { PROBE, ViewWorkbook } from './viewWorkbook'
 
 type AnyFn = (...args: unknown[]) => unknown
@@ -35,7 +37,8 @@ function wrap(mod: string, name: string, fn: AnyFn): AnyFn {
   const direct = RECORD_DIRECT[mod]?.has(name) ?? false
   return function (this: unknown, ...args: unknown[]) {
     const wb = args[0]
-    if (!(wb instanceof ViewWorkbook) || wb.probing > 0) return fn.apply(this, args)
+    if (!(wb instanceof ViewWorkbook)) return listening() && wb instanceof Workbook ? tapped([mod, name, ...args.slice(1)], () => fn.apply(this, args)) : fn.apply(this, args)
+    if (wb.probing > 0) return fn.apply(this, args)
     if (direct) return wb.recordCall(mod, name, args.slice(1))
     wb.probing++
     let probing = true

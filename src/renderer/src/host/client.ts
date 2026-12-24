@@ -9,6 +9,7 @@ import type { ChangeSet, Workbook } from '@core/model/workbook'
 import { parseInput } from '@core/commands/input'
 import { createWorkerRpc } from '../workers/rpc'
 import { applyTile, tileKeys, tilesFor } from './tiles'
+import { report, reportUndo, type TappedCall } from './tap'
 import { QUIT_PENDING_MESSAGE, ViewSheet, ViewWorkbook, type HostLink, type RecordedBatch } from './viewWorkbook'
 import { isQuitPending } from '../lifecycle/quitGate'
 import {
@@ -310,8 +311,8 @@ export class DocClient implements HostLink {
 
   /** Run a hostable function (host/modules.ts) on the host and get its serialized result. */
   call<T>(mod: string, name: string, args: unknown[], read: boolean, ctx = this.hooks.context()): Promise<T> {
-    const cmdId = this.cmd()
-    return this.send({ type: 'call', epoch: this.epoch, cmdId, mod, name, args, read, ...ctx }).then((r) => r.value as T)
+    const cmdId = this.cmd(), done = read ? undefined : report([[mod, name, ...args]])
+    return this.send({ type: 'call', epoch: this.epoch, cmdId, mod, name, args, read, ...ctx }).then((r) => { done?.(true, r.value); return r.value as T }, (e) => { done?.(false); throw e })
   }
 
   private cmd(): number {
@@ -326,8 +327,9 @@ export class DocClient implements HostLink {
       this.echoes.set(cmdId, merged)
     }
     const ctx = this.hooks.context()
+    const done = report(b.calls as unknown as TappedCall[], b.label)
     this.send({ type: 'batch', epoch: this.epoch, cmdId, label: b.label, origin: b.origin, history: b.history, calls: b.calls, ...ctx })
-      .then(() => this.completed(cmdId), (e: Error) => this.failed(cmdId, e))
+      .then(() => { this.completed(cmdId); done(true) }, (e: Error) => { done(false); this.failed(cmdId, e) })
   }
 
   /**
@@ -364,11 +366,13 @@ export class DocClient implements HostLink {
 
   undo(): void {
     const cmdId = this.cmd()
+    reportUndo('undo')
     this.send({ type: 'undo', epoch: this.epoch, cmdId }).catch((e: Error) => this.failed(cmdId, e))
   }
 
   redo(): void {
     const cmdId = this.cmd()
+    reportUndo('redo')
     this.send({ type: 'redo', epoch: this.epoch, cmdId }).catch((e: Error) => this.failed(cmdId, e))
   }
 
@@ -378,9 +382,9 @@ export class DocClient implements HostLink {
 
   /** Run a named doc op (host/docOps.ts DOC_OPS) on the host. */
   op(name: string, arg?: unknown, ctx = this.hooks.context()): Promise<OpResult> {
-    const cmdId = this.cmd()
+    const cmdId = this.cmd(), done = report([['op', name, arg]])
     return this.send({ type: 'op', epoch: this.epoch, cmdId, name, arg, ...ctx })
-      .then((r) => ({ message: r.message, selection: r.selection, activeSheetId: r.activeSheetId, value: r.value }))
+      .then((r) => { const result = { message: r.message, selection: r.selection, activeSheetId: r.activeSheetId, value: r.value }; done(true, result); return result }, (e) => { done(false); throw e })
   }
 
   /** Run a read-only query (host/docOps.ts DOC_QUERIES) on the host. */

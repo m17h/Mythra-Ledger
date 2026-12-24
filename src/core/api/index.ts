@@ -1,5 +1,6 @@
 import * as cmd from '../commands'
 import { Workbook, newId } from '../model/workbook'
+import { carveValidations } from '../commands/rangeRules'
 import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
 import { pictureText, type CellStyle, type CellValue } from '../model/types'
@@ -122,12 +123,18 @@ export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolR
 function commit<T>(ctx: ToolContext, name: string, write: () => T): T {
   if (ctx.by) return ctx.wb.transact(name.replaceAll('_', ' '), write, ctx.by.origin)
   const label = `Claude: ${name} [${newId('call')}]`
-  let owned = labels.get(ctx.wb); if (!owned) { owned = new Set(); labels.set(ctx.wb, owned) }
   const result = ctx.wb.transact(label, write, 'claude')
-  owned.add(label)
-  if (owned.size > ctx.wb.maxHistory * 2 + 100) owned.delete(owned.values().next().value!)
+  own(ctx.wb, label)
   return result
 }
+function own(wb: Workbook, label: string): string {
+  let owned = labels.get(wb); if (!owned) { owned = new Set(); labels.set(wb, owned) }
+  owned.add(label)
+  if (owned.size > wb.maxHistory * 2 + 100) owned.delete(owned.values().next().value!)
+  return label
+}
+/** The label of an undo step made for Claude outside executeTool: its undo tool may take that back. */
+export const claudeLabel = (wb: Workbook, name: string): string => own(wb, `Claude: ${name} [${newId('call')}]`)
 
 function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
   const wb = ctx.wb, step = <T,>(write: () => T): T => commit(ctx, name, write)
@@ -258,6 +265,11 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'conditional_format': {
       const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet)
       if (a.action === 'list') return { items: s.props.conditionalFormats }
+      if (a.action === 'remove' && a.id === undefined && a.range !== undefined) {
+        const { s: on, r } = target(ctx, a.range, a.sheet), kept = on.props.conditionalFormats.filter((x) => !x.ranges.some((y) => rangesIntersect(y, r))), gone = on.props.conditionalFormats.length - kept.length
+        if (gone) wb.setSheetProp(on.id, 'conditionalFormats', kept)
+        return { message: `Removed ${gone} conditional format(s)` }
+      }
       if (a.action === 'remove') { const id = need(a.id, 'id'); if (!s.props.conditionalFormats.some(x => x.id === id)) throw new Error('Conditional format not found.'); wb.setSheetProp(s.id, 'conditionalFormats', s.props.conditionalFormats.filter(x => x.id !== id)); return { message: 'Removed conditional format' } }
       const { s: dest, r } = target(ctx, need(a.range, 'range'), a.sheet); const rules = need(a.rules, 'rules').map(x => ruleSchema.parse(x)); if (!rules.length) throw new Error('At least one rule required.')
       const id = newId('cf'); wb.setSheetProp(dest.id, 'conditionalFormats', [...dest.props.conditionalFormats, { id, ranges: [r], rules, priority: a.priority ?? dest.props.conditionalFormats.length + 1, stopIfTrue: a.stopIfTrue }]); return { message: 'Added conditional format', id }
@@ -290,12 +302,14 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       const dest = a.range !== undefined ? target(ctx, a.range, a.sheet) : { s: sheetFor(ctx, a.sheet), r: undefined }
       const s = dest.s; const list = s.props.dataValidations
       if (a.action === 'list') return { items: list }
+      // Cells have one rule: a new one takes the place of what they had.
+      if (a.action === 'remove' && a.id === undefined && dest.r) { wb.setSheetProp(s.id, 'dataValidations', carveValidations(wb, list, dest.r)); return { message: `Removed ${name}` } }
       const existing = list.find(x => x.id === a.id)
       if (a.action !== 'add' && !existing) throw new Error(`${name} id not found.`)
       if (a.action === 'remove') { wb.setSheetProp(s.id, 'dataValidations', list.filter(x => x.id !== a.id)); return { message: `Removed ${name}` } }
       const id = existing?.id ?? newId(name)
       const data = { ...existing, ...need(a.data, 'data'), id }
-      const ranges = dest.r ? [dest.r] : existing?.ranges; const parsed = validationSchema.parse(data); const item = { ...parsed, formulas: parsed.type === 'list' ? parsed.formulas.map(listSource) : parsed.formulas, id, ranges: need(ranges, 'range') }; wb.setSheetProp(s.id, 'dataValidations', [...s.props.dataValidations.filter(x => x.id !== id), item])
+      const ranges = dest.r ? [dest.r] : existing?.ranges; const parsed = validationSchema.parse(data); const item = { ...parsed, formulas: parsed.type === 'list' ? parsed.formulas.map(listSource) : parsed.formulas, id, ranges: need(ranges, 'range') }; const others = list.filter((x) => x.id !== id); wb.setSheetProp(s.id, 'dataValidations', [...(dest.r ? carveValidations(wb, others, dest.r) : others), item])
       return { message: `${a.action}: ${name}`, id, sheet: s.name }
     }
     case 'defined_name': {

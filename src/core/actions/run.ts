@@ -1,5 +1,5 @@
 /** Runs an action: every step commits by itself, in the end they are one undo step, and a failing step takes all back. */
-import { executeTool, type ToolContext, type ToolResult } from '../api'
+import { claudeLabel, executeTool, type ToolContext, type ToolResult } from '../api'
 import { parseAddress, type RangeAddress } from '../model/address'
 import type { Workbook } from '../model/workbook'
 import { describeStep } from './describe'
@@ -64,7 +64,23 @@ export class ActionRun {
     wb.beginGroup()
   }
 
+  private readonly sheets = new Map<string, string>()
+  private track(as: string, sheet: string | undefined): void {
+    const id = sheet === undefined ? undefined : this.wb.getSheetByName(sheet)?.id
+    if (id === undefined) return
+    this.sheets.set(as.toLowerCase(), id)
+    this.plan.fillings.set(as.toLowerCase(), { type: 'sheet', value: sheet! })
+  }
+  /** Sheets that steps made keep their name in the action when a later step gives them another. */
+  private renamed(): void {
+    for (const [as, id] of this.sheets) { const s = this.wb.getSheet(id); if (s) this.plan.fillings.set(as, { type: 'sheet', value: s.name }) }
+  }
+
   get steps(): number { return this.o.action.steps.length }
+  /** The step that comes next, from 0; `steps` when all are done. */
+  get position(): number { return this.next }
+  /** Whether the window has to do the next step (windowStep). */
+  get inWindow(): boolean { return WINDOW_TOOLS.has(this.o.action.steps[this.next]?.tool) }
 
   private get homeSheet(): string {
     const { wb } = this
@@ -73,7 +89,8 @@ export class ActionRun {
 
   /** The calls of the next step, for one the window does. */
   windowStep(): Record<string, unknown>[] {
-    return this.plan.calls(this.o.action.steps[this.next++])
+    const i = this.next++, step = this.o.action.steps[i]
+    try { return this.plan.calls(step) } catch (e) { throw stepError(i, step, e) }
   }
 
   /** Do the next step. Throws with its number and words; the caller then cancels. */
@@ -81,6 +98,7 @@ export class ActionRun {
     const i = this.next, step = this.o.action.steps[i]
     if (!step) throw new Error('This action has no more steps.')
     this.next++
+    this.renamed()
     try {
       let last: ToolResult = {}
       for (const args of this.plan.calls(step)) last = executeTool(this.context(), step.tool, args)
@@ -88,6 +106,9 @@ export class ActionRun {
         const made = step.tool === 'sheet_operation' ? last.sheet : (last.id ?? last.name)
         if (typeof made !== 'string') throw new Error(`This step made nothing that could be called {${step.as}}.`)
         this.plan.fillings.set(step.as.toLowerCase(), { type: step.tool === 'sheet_operation' ? 'sheet' : 'id', value: made })
+        this.track(step.as, step.tool === 'sheet_operation' ? made : undefined)
+        // A chart sheet or a PivotTable may have made a sheet of its own as well.
+        if (step.tool !== 'sheet_operation' && typeof last.sheet === 'string') this.track(`${step.as} sheet`, last.sheet)
       }
       return { message: typeof last.message === 'string' ? last.message : undefined }
     } catch (e) {
@@ -109,7 +130,7 @@ export class ActionRun {
   }
 
   finish(): { changed: boolean; view?: RunView } {
-    const changed = this.wb.endGroup(this.o.action.name, this.o.origin)
+    const changed = this.wb.endGroup(this.o.origin === 'claude' ? claudeLabel(this.wb, `action ${this.o.action.name}`) : this.o.action.name, this.o.origin)
     return { changed, ...(this.moved && this.wb.getSheet(this.view.activeSheetId) ? { view: this.view } : {}) }
   }
 

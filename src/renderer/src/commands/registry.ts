@@ -12,7 +12,7 @@ export interface CommandDef {
   shortcut?: string
 }
 
-import { blockIfLoading, commandAllowedWhileLoading, isDocumentLoading } from '../files/loadingState'
+import { blockIfLoading, commandAllowedWhileLoading, isReadOnlyNow } from '../files/loadingState'
 import { isQuitPending } from '../lifecycle/quitGate'
 import { refusal } from '../protection/guard'
 
@@ -40,7 +40,7 @@ export function isEnabled(id: string): boolean {
   const c = registry.get(id)
   if (!c) return false
   // While a workbook streams in, only commands that cannot change it stay enabled.
-  if (isDocumentLoading() && !commandAllowedWhileLoading(id)) return false
+  if (isReadOnlyNow() && !commandAllowedWhileLoading(id)) return false
   try {
     if (refusal(id)) return false
     return c.enabled ? c.enabled() : true
@@ -57,7 +57,7 @@ export function run(id: string, arg?: unknown): boolean {
     console.warn(`Unknown command: ${id}`)
     return false
   }
-  if (isDocumentLoading() && !commandAllowedWhileLoading(id)) { blockIfLoading(); return false }
+  if (isReadOnlyNow() && !commandAllowedWhileLoading(id)) { blockIfLoading(); return false }
   if ((gate && !gate(id)) || (c.enabled && !c.enabled())) return false
   // A shortcut for something protection forbids says so; menus and the ribbon show it greyed.
   const refused = refusal(id)

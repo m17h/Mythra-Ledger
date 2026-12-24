@@ -14,8 +14,8 @@ import { parseHTMLTable, parseTSV } from './format'
 import { selectRange } from '../commands/nav'
 import { blockIfLoading } from '../files/loadingState'
 import { hostFor } from '../host/current'
-import { copyPayload, pasteClipOp, type PasteClipArg } from '../host/docOps'
-import { after, isPromise, type Maybe } from '../host/route'
+import { copyPayload, type PasteClipArg } from '../host/docOps'
+import { after, docOp, isPromise, type Maybe } from '../host/route'
 import { growTables } from '../tables/growTables'
 
 const normalize = (s: string) => s.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
@@ -163,10 +163,7 @@ export function pasteInternal(opts: PasteOptions = {}): void {
     return
   }
   const arg: PasteClipArg = { data: clip.data, dest, what: opts.mode, operation: opts.operation, link: opts.link, transpose: opts.transpose, skipBlanks: opts.skipBlanks }
-  const host = hostFor(wb)
-  const done: Maybe<unknown> = host
-    ? host.op('pasteClip', arg).then((r) => r.value)
-    : pasteClipOp({ wb, sheetId }, arg).value
+  const done: Maybe<unknown> = after(docOp('pasteClip', arg), (r) => r.value)
   after(done, (r) => {
     const result = r as RangeAddress | undefined
     if (!result) return

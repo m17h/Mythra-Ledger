@@ -8,6 +8,8 @@ import type { DeepReadonly } from '@core/model/styles'
 import type { Runs } from '@core/model/richText'
 import type { FontStyle } from '@core/model/types'
 import { nextEdit, type EditSnapshot } from '../editing/editState'
+import type { SavedAction } from '@core/actions'
+import type { Kept } from '../automate/library'
 
 export interface PointRef {
   /** Span of the inserted reference text in `text`. */
@@ -110,6 +112,12 @@ export type DialogState =
   | { type: 'mergeStyles' }
   | { type: 'themeColors' }
   | { type: 'themeFonts' }
+  | { type: 'actionRun'; kept: Kept }
+  | { type: 'actionProgress' }
+  | { type: 'actionEditor'; action: SavedAction | null; place: 'workbook' | 'app'; cannot?: string[]; allowed?: boolean }
+  | { type: 'actionList' }
+  | { type: 'recordAction' }
+  | { type: 'assignAction'; sheetId: string; id: string }
   | { type: 'pivotCreate'; pivotId?: string; chart?: boolean }
   | { type: 'pivotValueField'; sheetId: string; pivotId: string; index: number; showAs?: string }
   | { type: 'pivot'; what: 'options' | 'field' | 'group' | 'calcField' | 'calcItem' | 'labelFilter' | 'valueFilter' | 'top10' | 'move' | 'pages'; sheetId: string; pivotId: string; field?: string }
