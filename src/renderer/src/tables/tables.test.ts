@@ -34,7 +34,7 @@ function fresh(): Workbook {
   core.createTable(wb, id, rg('A1:D4'), { name: 'Orders' })
   core.setCalculatedColumn(wb, wb.sheets[0].props.tables[0].id, 3, 'Orders[@Qty]*Orders[@[Unit Price]]')
   useDoc.getState().setWorkbook(wb)
-  useUi.setState({ editing: null, dialog: null, clip: null, hideOutline: false })
+  useUi.setState({ editing: null, dialog: null, clip: null })
   useSettings.setState({ tableAutoExpand: true, tableAutoFill: true, tableNamesInFormulas: true })
   return wb
 }

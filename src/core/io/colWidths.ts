@@ -18,5 +18,17 @@ export const pixelsToChars = (pixels: number, digit = 7): number => Math.trunc((
 /** Width of the columns of a sheet that does not say. */
 export const standardPixels = (digit = 7): number => Math.ceil((8 * digit + 5) / 8) * 8
 
+/** Height of a line, in ems. */
+const LINE: Record<string, number> = {
+  arial: 1.15, helvetica: 1.15, 'times new roman': 1.15, verdana: 1.215, tahoma: 1.207, 'segoe ui': 1.33, cambria: 1.172, consolas: 1.17, 'courier new': 1.133, georgia: 1.136, 'trebuchet ms': 1.16
+}
+/** Height of a row without contents: that of the default font. */
+export const standardRowPixels = (font: { name: string; size: number }): number => Math.round(((LINE[font.name.toLowerCase()] ?? 1.2207) * font.size * 96) / 72 + 1.95)
+
+/** A column as wide as before, counted in digits of the new default font. */
+export const refitPixels = (pixels: number, was: number, now: number): number =>
+  Math.round(pixels <= was + PADDING ? (pixels * (now + PADDING)) / (was + PADDING) : ((pixels - PADDING) / was) * now + PADDING)
+const PADDING = 5
+
 /** Files of this app up to 0.2.0 counted the padding twice; their metadata sheet has no `widths`. */
 export const oldCharsToPixels = (width: number): number => Math.trunc(width * 7 + 5)

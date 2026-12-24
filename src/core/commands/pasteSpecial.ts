@@ -245,7 +245,7 @@ export function pasteLink(wb: Workbook, sheetId: string, dest: RangeAddress, cli
 
 /** Rows of `range` that no filter hides, or undefined when that is all of them. Rows hidden by hand are copied. */
 export function unfilteredRows(sheet: Sheet, range: RangeAddress): number[] | undefined {
-  if (!sheet.hiddenRows.size) return undefined
+  if (!sheet.hiddenRows.size && sheet.props.hiddenFrom === undefined) return undefined
   const spans: [number, number][] = []
   const af = sheet.props.autoFilter
   if (af && Object.keys(af.columns).length) spans.push([af.range.start.row + 1, af.range.end.row])

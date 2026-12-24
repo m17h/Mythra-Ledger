@@ -78,6 +78,7 @@ function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number)
   const rows = new Map<number, NativeRow>()
   const outline = outlineToFile(sheet).rows
   const all = new Set<number>([...sheet.rowHeights.keys(), ...sheet.hiddenRows, ...sheet.rowStyles.keys(), ...outline.levels.keys(), ...outline.marked])
+  const tail = p.hiddenFrom, end = tail === undefined ? -1 : sheet.usedRange()?.end.row ?? -1
   for (const r of [...all].sort((a, b) => a - b)) {
     let attrs = ''
     const style = sheet.rowStyles.get(r)
@@ -92,12 +93,14 @@ function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number)
     if (outline.marked.has(r)) { nr.attrs += ' collapsed="1"'; nr.collapsed = '1' }
     rows.set(r + 1, nr)
   }
+  // With zeroHeight every row that is not listed is hidden: list the visible ones, and hide the listed ones after them.
+  if (tail !== undefined) for (let r = 0; r <= Math.max(tail - 1, end); r++) if (!rows.has(r + 1)) rows.set(r + 1, { attrs: r < tail ? '' : ' hidden="1"' })
   return rows
 }
 
 function sheetHead(sheet: Sheet, index: number, digit: number, xf: (id: number) => number = (id) => id): string {
   const p = sheet.props
-  let views = `<sheetView workbookViewId="0"${index === 0 ? ' tabSelected="1"' : ''} zoomScale="${Math.round(p.zoom * 100)}"${p.showGridlines === false ? ' showGridLines="0"' : ''}${p.showHeaders === false ? ' showRowColHeaders="0"' : ''}${p.rightToLeft ? ' rightToLeft="1"' : ''}`
+  let views = `<sheetView workbookViewId="0"${index === 0 ? ' tabSelected="1"' : ''} zoomScale="${Math.round(p.zoom * 100)}"${p.showGridlines === false ? ' showGridLines="0"' : ''}${p.showHeaders === false ? ' showRowColHeaders="0"' : ''}${p.hideOutline ? ' showOutlineSymbols="0"' : ''}${p.rightToLeft ? ' rightToLeft="1"' : ''}`
   if (p.freeze && (p.freeze.rows || p.freeze.cols)) {
     const { rows, cols } = p.freeze
     const pane = rows && cols ? 'bottomRight' : rows ? 'bottomLeft' : 'topRight'
@@ -117,7 +120,7 @@ function sheetHead(sheet: Sheet, index: number, digit: number, xf: (id: number) 
   }).join('')
   const fit = p.print && (p.print.fitToWidth !== undefined || p.print.fitToHeight !== undefined)
   const pr = (p.tabColor ? `<tabColor ${colorAttrs(p.tabColor)}/>` : '') + outlinePrXml(p) + (fit ? '<pageSetUpPr fitToPage="1"/>' : '')
-  return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr || p.advancedFilter ? `<sheetPr${p.advancedFilter ? ' filterMode="1"' : ''}>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth, digit)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
+  return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr || p.advancedFilter ? `<sheetPr${p.advancedFilter ? ' filterMode="1"' : ''}>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth, digit)}"${p.hiddenFrom !== undefined ? ' zeroHeight="1"' : ''}${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
 }
 
 /** <cfRule> for one model rule (formulas and transforms from the classic ruleToExcel). */

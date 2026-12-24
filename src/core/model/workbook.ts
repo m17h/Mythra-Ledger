@@ -195,7 +195,12 @@ export class Workbook {
   folder?: string
   /** What the web answered to WEBSERVICE and IMAGE, and the pictures in cells. */
   online = new Online()
-  props: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11, scheme: 'minor' } }
+  private ownProps: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11, scheme: 'minor' } }
+  get props(): WorkbookProps { return this.ownProps }
+  set props(p: WorkbookProps) {
+    this.ownProps = p
+    this.styles.setNormal(p.cellStyles?.find((s) => s.builtinId === 0)?.style)
+  }
   engine: WorkbookEngine | null = null
   /**
    * Content of the opened file that the model does not represent (io/preserve). Set by the importer,
@@ -995,7 +1000,27 @@ export class Workbook {
 
   setRowHidden(sheetId: string, row: number, hidden: boolean): void {
     checkLine('row', row)
+    const sheet = this.cellSheet(sheetId), tail = sheet.props.hiddenFrom
+    if (!hidden && tail !== undefined && row >= tail) return this.setRowsHidden(sheetId, row, row, false)
     this.setSetEntry(sheetId, (s) => s.hiddenRows, row, hidden, 'rowSize')
+  }
+
+  /** Hide or show many rows; "all the rest" of a sheet is one setting, as in files. */
+  setRowsHidden(sheetId: string, from: number, to: number, hidden: boolean): void {
+    checkLine('row', from)
+    checkLine('row', to)
+    const sheet = this.cellSheet(sheetId), last = MAX_ROWS - 1, tail = sheet.props.hiddenFrom, set = (r: number, on: boolean) => this.setSetEntry(sheetId, (s) => s.hiddenRows, r, on, 'rowSize')
+    if (hidden) {
+      if (to === last) return this.setSheetProp(sheetId, 'hiddenFrom', Math.min(from, tail ?? last))
+      for (let r = from; r <= Math.min(to, (tail ?? MAX_ROWS) - 1); r++) set(r, true)
+      return
+    }
+    if (tail !== undefined && to >= tail) {
+      this.setSheetProp(sheetId, 'hiddenFrom', to === last ? undefined : to + 1)
+      for (let r = tail; r < from; r++) set(r, true)
+    }
+    if (to - from < sheet.hiddenRows.size) for (let r = from; r <= to; r++) set(r, false)
+    else for (const r of [...sheet.hiddenRows]) if (r >= from && r <= to) set(r, false)
   }
 
   setColHidden(sheetId: string, col: number, hidden: boolean): void {

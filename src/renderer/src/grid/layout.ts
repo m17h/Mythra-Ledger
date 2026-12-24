@@ -36,7 +36,7 @@ const cache = new WeakMap<Sheet, { key: string; geom: { rows: Axis; cols: Axis }
 
 /** Build (cached) axes for a sheet at a zoom level. `layoutVersion` must change when sizes/hidden change. */
 export function buildAxes(sheet: Sheet, zoom: number, layoutVersion: number): { rows: Axis; cols: Axis } {
-  const key = `${zoom}|${layoutVersion}|${sheet.props.defaultRowHeight}|${sheet.props.defaultColWidth}`
+  const key = `${zoom}|${layoutVersion}|${sheet.props.defaultRowHeight}|${sheet.props.defaultColWidth}|${sheet.props.hiddenFrom ?? ''}`
   const hit = cache.get(sheet)
   if (hit && hit.key === key) return hit.geom
   const rowOv: [number, number][] = []
@@ -46,7 +46,7 @@ export function buildAxes(sheet: Sheet, zoom: number, layoutVersion: number): { 
   for (const [c, w] of sheet.colWidths) colOv.push([c, zoomed(w, zoom)])
   for (const c of sheet.hiddenCols) colOv.push([c, 0])
   const geom = {
-    rows: new Axis(MAX_ROWS, zoomed(sheet.props.defaultRowHeight, zoom), rowOv),
+    rows: new Axis(MAX_ROWS, zoomed(sheet.props.defaultRowHeight, zoom), rowOv, sheet.props.hiddenFrom),
     cols: new Axis(MAX_COLS, zoomed(sheet.props.defaultColWidth, zoom), colOv)
   }
   cache.set(sheet, { key, geom })

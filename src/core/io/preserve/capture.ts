@@ -420,7 +420,7 @@ export class Capture {
     out.core = kidsOfProps(this.texts.get('docProps/core.xml'), (t) => !['title', 'creator', 'modified', 'lastModifiedBy'].includes(t))
     out.app = kidsOfProps(this.texts.get('docProps/app.xml'), (t) => ['Company', 'Manager', 'HyperlinkBase'].includes(t))
     if (out.app.length || out.core.some((x) => !/^<dcterms:created\b/.test(x))) this.significant = true
-    out.styles = this.styles.preserved(wb.props.defaultFont)
+    out.styles = this.styles.preserved(wb.props)
     if (out.styles && (out.styles.tableStyles || out.styles.colors || (out.styles.ext && elementsOf(parseEl(out.styles.ext)).some((x) => elementsOf(x).some((k) => elementsOf(k).length))))) this.significant = true
     if (out.lost.length) this.significant = true
     if (!this.significant) return

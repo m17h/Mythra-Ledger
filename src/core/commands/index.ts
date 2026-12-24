@@ -18,6 +18,7 @@ import {
   type CellAddress,
   type RangeAddress
 } from '../model/address'
+import { digitPixels, standardPixels, standardRowPixels } from '../io/colWidths'
 import { typedFormula } from './links'
 import { showLinks, type WorkbookLink } from '../links'
 import { Sheet } from '../model/sheet'
@@ -557,6 +558,12 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     if (JSON.stringify(print) !== JSON.stringify(p.print)) wb.setSheetProp(sheet.id, 'print', print)
   }
 
+  // "All rows from here on are hidden" moves with its first row; lines that come up from the end are hidden too.
+  if (axis === 'row' && p.hiddenFrom !== undefined) {
+    const n = p.hiddenFrom, next = insert ? (at <= n ? n + count : n) : n - Math.max(0, Math.min(n, at + count) - at)
+    if (next !== n) wb.setSheetProp(sheet.id, 'hiddenFrom', next < MAX_ROWS ? next : undefined)
+  }
+
   // Outline groups expand / shrink / shift, and disappear when all their lines are deleted.
   const groupsKey = axis === 'row' ? 'rowGroups' : 'colGroups'
   const groups = p[groupsKey]
@@ -927,7 +934,8 @@ export function setRowHeights(wb: Workbook, sheetId: string, from: number, to: n
 
 export function setHidden(wb: Workbook, sheetId: string, axis: 'row' | 'col', from: number, to: number, hidden: boolean, opts?: CmdOpts): void {
   wb.transact(opts?.label ?? (hidden ? 'Hide' : 'Unhide'), () => {
-    for (let i = from; i <= to; i++) axis === 'row' ? wb.setRowHidden(sheetId, i, hidden) : wb.setColHidden(sheetId, i, hidden)
+    if (axis === 'row') wb.setRowsHidden(sheetId, from, to, hidden)
+    else for (let i = from; i <= to; i++) wb.setColHidden(sheetId, i, hidden)
   }, o(opts))
 }
 
@@ -967,7 +975,8 @@ export function addSheet(wb: Workbook, name?: string, index?: number, opts?: Cmd
   const finalName = name ?? uniqueSheetName(wb)
   const err = validateSheetName(wb, finalName)
   if (err) throw new Error(err)
-  const sheet = new Sheet(newId('sheet'), finalName)
+  const sheet = new Sheet(newId('sheet'), finalName), font = wb.props.defaultFont
+  Object.assign(sheet.props, { defaultColWidth: standardPixels(digitPixels(font)), defaultRowHeight: standardRowPixels(font) })
   wb.transact(opts?.label ?? 'Insert sheet', () => wb.insertSheet(sheet, index ?? wb.sheets.length), o(opts))
   return sheet
 }

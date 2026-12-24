@@ -7,6 +7,7 @@ import type { RangeAddress } from '../model/address'
 import { collapsedLines } from '../model/outline'
 import { protectionOf } from '../model/protection'
 import type { Sheet } from '../model/sheet'
+import { MAX_ROWS } from '../model/address'
 import { rowIsFiltered } from '../model/tables'
 import type { CustomSheetView, CustomView } from '../model/types'
 import type { Workbook } from '../model/workbook'
@@ -31,11 +32,14 @@ export function spansOf(lines: Iterable<number>): Spans {
 const within = (spans: Spans | undefined) => (i: number) => !!spans?.some(([a, b]) => i >= a && i <= b)
 
 /** Rows hidden by hand: those the filter hides belong to the filter. */
-const handHidden = (s: Sheet): number[] => (s.props.autoFilter ? [...s.hiddenRows].filter((r) => !rowIsFiltered(s.props, r)) : [...s.hiddenRows])
+const handHidden = (s: Sheet): Spans => {
+  const spans = s.hiddenRows.spans(0, MAX_ROWS - 1), tail = s.props.hiddenFrom ?? MAX_ROWS
+  return s.props.autoFilter ? spans.flatMap(([a, b]) => spansOf(Array.from({ length: Math.min(b + 1, tail) - a }, (_, i) => a + i).filter((r) => !rowIsFiltered(s.props, r))).concat(b >= tail ? [[Math.max(a, tail), b]] : [])) : spans
+}
 
 /** What the document has of a sheet's view. */
 function sheetPart(s: Sheet, print: boolean, hidden: boolean): Partial<CustomSheetView> {
-  const p = s.props, rows = spansOf(handHidden(s)), cols = spansOf(s.hiddenCols)
+  const p = s.props, rows = handHidden(s), cols = spansOf(s.hiddenCols)
   return {
     ...(p.hidden ? { hidden: true } : {}),
     ...(print ? { print: structuredClone(p.print ?? {}) } : {}),
@@ -116,8 +120,10 @@ function applyHidden(wb: Workbook, s: Sheet, v: CustomSheetView): void {
   const rows = within(v.hiddenRows), cols = within(v.hiddenCols), collapsed = collapsedLines(s.props.rowGroups)
   if (JSON.stringify(s.props.autoFilter) !== JSON.stringify(v.filter) || v.filter) applyAutoFilter(wb, s.id, v.filter && structuredClone(v.filter))
   const filtered = v.filter ? new Set([...s.hiddenRows].filter((r) => rowIsFiltered(s.props, r))) : null
+  const tail = v.hiddenRows?.find(([, b]) => b === MAX_ROWS - 1)?.[0]
+  if (s.props.hiddenFrom !== tail) wb.setSheetProp(s.id, 'hiddenFrom', tail)
   for (const r of [...s.hiddenRows]) if (!rows(r) && !filtered?.has(r) && !collapsed(r)) wb.setRowHidden(s.id, r, false)
-  for (const [a, b] of v.hiddenRows ?? []) for (let r = a; r <= b; r++) if (!s.hiddenRows.has(r)) wb.setRowHidden(s.id, r, true)
+  for (const [a, b] of v.hiddenRows ?? []) if (a !== tail) wb.setRowsHidden(s.id, a, b, true)
   for (const c of [...s.hiddenCols]) if (!cols(c)) wb.setColHidden(s.id, c, false)
   for (const [a, b] of v.hiddenCols ?? []) for (let c = a; c <= b; c++) if (!s.hiddenCols.has(c)) wb.setColHidden(s.id, c, true)
 }

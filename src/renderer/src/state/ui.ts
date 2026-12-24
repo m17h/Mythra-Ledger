@@ -180,8 +180,6 @@ export interface UiState {
   formulaBarExpanded: boolean
   showFormulas: boolean
   ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'slicer' | 'timeline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
-  /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
-  hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */
   showPageBreaks: boolean
   ribbonCollapsed: boolean
@@ -220,7 +218,6 @@ export const useUi = create<UiState>((set, get) => ({
   formulaBarExpanded: false,
   showFormulas: false,
   ribbonTab: 'home',
-  hideOutline: false,
   ribbonCollapsed: false,
   painter: null,
   scroll: {},

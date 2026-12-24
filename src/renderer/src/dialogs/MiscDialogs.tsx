@@ -3,6 +3,7 @@
  * Paste Special, Insert Function, Hyperlink, Comment, Unhide sheet, Insert/Delete cells.
  */
 import { boxNumber, typedNumber } from '@core/commands/boxText'
+import { digitPixels } from '@core/io/colWidths'
 import { region, US } from '@core/locale/region'
 import { useMemo, useState } from 'react'
 import { colToLetters, formatRange, MAX_COLS, MAX_ROWS, quoteSheetName, type RangeAddress } from '@core/model/address'
@@ -66,8 +67,9 @@ export function MessageDialog({ d }: { d: Extract<DialogState, { type: 'message'
 export function SizeDialog({ axis }: { axis: 'row' | 'col' }): React.JSX.Element {
   const { sheet, wb, sheetId, sel } = ctx()
   const px = axis === 'row' ? sheet.rowHeight(sel.active.row) || sheet.props.defaultRowHeight : sheet.colWidth(sel.active.col) || sheet.props.defaultColWidth
-  // Excel units: row height in points, column width in characters
-  const initial = axis === 'row' ? +(px * 0.75).toFixed(2) : +Math.max(0, (px - 5) / 7).toFixed(2)
+  // Excel units: row height in points, column width in characters of the default font
+  const digit = digitPixels(wb.props.defaultFont)
+  const initial = axis === 'row' ? +(px * 0.75).toFixed(2) : +Math.max(0, (px - 5) / digit).toFixed(2)
   const [v, setV] = useState(boxNumber(initial))
   return (
     <Modal
@@ -79,7 +81,7 @@ export function SizeDialog({ axis }: { axis: 'row' | 'col' }): React.JSX.Element
           void useUi.getState().showMessage('Mythra Ledger', axis === 'row' ? 'Row height must be between 0 and 409.' : 'Column width must be between 0 and 255.')
           return false
         }
-        const size = axis === 'row' ? Math.round(n / 0.75) : Math.round(n * 7 + 5)
+        const size = axis === 'row' ? Math.round(n / 0.75) : Math.round(n * digit + 5)
         wb.transact(axis === 'row' ? 'Row height' : 'Column width', () => {
           for (const r of sel.ranges) {
             if (axis === 'row') cmd.setRowHeights(wb, sheetId, r.start.row, r.end.row, size)

@@ -10,7 +10,7 @@ import { paneCtls } from '../grid/controller'
 import { useDoc, type Selection } from '../state/doc'
 import { useUi, type UiState } from '../state/ui'
 
-const UI_KEYS = ['showFormulas', 'showFormulaBar', 'hideOutline', 'showPageBreaks', 'ribbonCollapsed'] as const
+const UI_KEYS = ['showFormulas', 'showFormulaBar', 'showPageBreaks', 'ribbonCollapsed'] as const
 export interface WindowView {
   sheetId: string
   selections: Record<string, Selection>

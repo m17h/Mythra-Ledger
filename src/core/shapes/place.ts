@@ -24,7 +24,7 @@ export function sheetAxes(sheet: Sheet): Axes {
   }
   return {
     cols: new Axis(MAX_COLS, sheet.props.defaultColWidth, sizes(sheet.colWidths, sheet.hiddenCols)),
-    rows: new Axis(MAX_ROWS, sheet.props.defaultRowHeight, sizes(sheet.rowHeights, sheet.hiddenRows))
+    rows: new Axis(MAX_ROWS, sheet.props.defaultRowHeight, sizes(sheet.rowHeights, sheet.hiddenRows), sheet.props.hiddenFrom)
   }
 }
 

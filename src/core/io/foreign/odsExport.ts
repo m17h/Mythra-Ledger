@@ -392,6 +392,7 @@ class Writer {
   private body(s: Sheet, overlays: Overlay[], maps: string[], columnStyle: (col: number) => number, isProtected: boolean): void {
     const p = s.props, marks = new Set([0, MAX_ROWS]), mark = (a: number, b: number) => { marks.add(a); marks.add(Math.min(MAX_ROWS, b + 1)) }, groups = normalizeGroups(p.rowGroups), titles = p.print?.printTitlesRows
     for (const r of [...s.rowHeights.keys(), ...s.hiddenRows, ...s.rowStyles.keys()]) mark(r, r)
+    if (p.hiddenFrom !== undefined) mark(p.hiddenFrom, MAX_ROWS - 1)
     for (const g of groups) mark(g.start, g.end)
     if (titles) mark(titles[0], titles[1])
     for (const o of overlays) mark(o.rect.start.row, o.rect.end.row)

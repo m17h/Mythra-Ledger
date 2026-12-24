@@ -10,7 +10,7 @@ import { findTable, sheetFilters, tableAutoFilter, toTableFilter } from '../mode
 import { formatCellValue } from '../format'
 import { region, US, type Region } from '../locale/region'
 import { clearAdvancedFilter } from './advancedFilter'
-import { columnNumbers, filterChoices, hasCriterion, iconMatches, inDateGroup, isDateCell, LookReader, refreshDynamic, sameColor, testDynamic, type FilterChoices } from './filterCriteria'
+import { columnNumbers, filterChoices, hasCriterion, iconMatches, inDateGroup, isDateCell, LookReader, refreshDynamic, sameColor, testDynamic, themedColor, type FilterChoices } from './filterCriteria'
 import { assertPermitted, assertUnprotected, protectionOf } from '../model/protection'
 
 export * from './filterCriteria'
@@ -174,6 +174,8 @@ export function applyAutoFilter(wb: Workbook, sheetId: string, af: AutoFilter | 
       assertPermitted(wb, sheetId, 'allowAutoFilter')
       if (!prev || !af) assertUnprotected(wb, sheetId)
     }
+    const col = (k: string) => { const r = (af ?? prev)!.range; return { start: { row: r.start.row, col: Number(k) }, end: { row: r.end.row, col: Number(k) } } }
+    if (af) af = { ...af, columns: Object.fromEntries(Object.entries(af.columns).map(([k, f]) => [k, f.color ? { ...f, color: { ...f.color, ...(f.color.color ? { color: themedColor(wb, sheet, col(k), f.color.by, f.color.color) } : {}) } } : f])) }
     const wanted = table ? { ...prev!, columns: af?.columns ?? {}, sort: af?.sort, sortCaseSensitive: af?.sortCaseSensitive } : af
     const next = wanted && refreshDynamic(sheet, wanted)
     const scope = next?.range ?? prev?.range

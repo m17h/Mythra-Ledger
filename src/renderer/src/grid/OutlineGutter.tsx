@@ -27,9 +27,9 @@ const keepFocus = (e: React.MouseEvent) => e.preventDefault()
 export function OutlineGutter({ axis, sheet, vp: fallback }: { axis: Axis; sheet: Sheet; vp: Viewport }): React.JSX.Element | null {
   useSyncExternalStore(subscribeViewport, viewportTick)
   useDoc((s) => s.version)
-  const off = useUi((s) => s.hideOutline), pane = usePane()
+  const pane = usePane()
   const groups = axis === 'row' ? sheet.props.rowGroups : sheet.props.colGroups
-  if (off || !groups.length) return null
+  if (sheet.props.hideOutline || !groups.length) return null
   const vp = pane.ctl.current?.viewport() ?? fallback
   const lay = outlineLayout(vp, axis, groups, axis === 'row' ? sheet.hiddenRows : sheet.hiddenCols, summaryBefore(sheet.props, axis))
   if (!lay) return null

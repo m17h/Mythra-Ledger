@@ -45,8 +45,7 @@ function hiddenIn(sheet: Sheet, t: TableDef, owner: object): number[] {
   let list = m.get(key)
   if (!list) {
     list = []
-    for (const r of sheet.hiddenRows) if (r >= a && r <= b) list.push(r)
-    list.sort((x, y) => x - y)
+    for (const [from, to] of sheet.hiddenRows.spans(a, b)) for (let r = from; r <= to; r++) list.push(r)
     m.set(key, list)
   }
   return list

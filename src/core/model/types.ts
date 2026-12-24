@@ -669,6 +669,10 @@ export interface SheetProps {
   split?: SplitPanes
   defaultRowHeight: number
   defaultColWidth: number
+  /** Every row from this one to the end of the sheet is hidden (files: zeroHeight). */
+  hiddenFrom?: number
+  /** The outline symbols beside the headers are switched off (Ctrl+8). */
+  hideOutline?: boolean
   merges: RangeAddress[]
   conditionalFormats: ConditionalFormat[]
   dataValidations: DataValidation[]

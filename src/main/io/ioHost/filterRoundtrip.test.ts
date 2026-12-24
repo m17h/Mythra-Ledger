@@ -49,7 +49,8 @@ const COLUMNS: AutoFilter['columns'][] = [
 ]
 const SORT: SortKey[] = [
   { col: 0, descending: false, by: 'cellColor', color: '#FF0000' }, { col: 1, descending: true, by: 'fontColor', color: '#00B050' }, { col: 0, descending: false, by: 'cellColor' },
-  { col: 1, descending: false, by: 'icon', icon: { set: '3Arrows', id: 1 } }, { col: 2, descending: false, customList: 'High,Low' }
+  { col: 1, descending: false, by: 'icon', icon: { set: '3Arrows', id: 1 } }, { col: 2, descending: false, customList: 'High,Low' },
+  { col: 2, descending: true, by: 'icon', icon: { set: '3Stars', id: 2 } }, { col: 1, descending: false, by: 'icon', icon: { set: '5Boxes' } }, { col: 0, descending: false, by: 'cellColor', color: 'theme:accent1' }
 ]
 
 function sample(): Workbook {
@@ -68,6 +69,9 @@ function sample(): Workbook {
   const s = cmd.addSheet(wb, 'Plain')
   cmd.setRangeInputs(wb, s.id, { row: 0, col: 0 }, [['c', 'a', 'b'], [1, 2, 3]])
   wb.setSheetProp(s.id, 'sortState', { range: R('A1:C2'), keys: [{ col: 0, descending: true }], leftToRight: true, caseSensitive: true })
+  const bare = cmd.createTable(wb, s.id, R('E1:F4'))
+  cmd.setTableOptions(wb, bare, { headerRow: false })
+  cmd.sortList(wb, s.id, { range: R('E2:F4'), keys: [{ col: 5, descending: true }], header: false, tableId: bare })
   wb.setSheetProp(s.id, 'ignoredErrors', [{ ranges: [R('A1'), R('C1:D9')], checks: ['evalError', 'numberStoredAsText'] }, { ranges: [R('B2')], checks: ['formulaRange'] }])
   cmd.setCellInput(wb, s.id, 8, 0, '=1/0')
   wb.setWorkbookProps({ ...wb.props, iterativeCalc: { enabled: true, maxIterations: 25, maxChange: 0.01 } })
@@ -86,7 +90,6 @@ describe('filters, sorts and ignored errors in files', () => {
         const bytes = await save(wb)
         const plain = kept(await load(await withoutSidecar(bytes)))
         plain.sheets.pop() // the disabled metadata sheet
-        // The base schema has no 2010 icons for sorts; nothing here sorts by one.
         expect(plain).toEqual(kept(wb))
         expect(kept(await load(bytes))).toEqual(kept(wb))
       })

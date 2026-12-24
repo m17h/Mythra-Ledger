@@ -3,11 +3,11 @@ import { cellKey, MAX_ROWS, rangesIntersect, rangeSize, type RangeAddress } from
 import type { Sheet } from '../model/sheet'
 import { isError, type CellData, type CellValue, type SortKey } from '../model/types'
 import { toCellData, type Workbook } from '../model/workbook'
-import { findTable, tableAutoFilter } from '../model/tables'
+import { findTable, tableAutoFilter, toTableFilter } from '../model/tables'
 import { partOfArrayAt, rangeInside } from './arrays'
 import { assertNoPivots } from './pivotGuard'
 import { applyAutoFilter } from './filter'
-import { iconMatches, LookReader, sameColor } from './filterCriteria'
+import { iconMatches, LookReader, sameColor, themedKeys } from './filterCriteria'
 import { clearRange, collectKeyed, type CmdOpts } from './index'
 import { assertPermitted, assertUnlocked } from '../model/protection'
 
@@ -222,6 +222,7 @@ export function sortList(wb: Workbook, sheetId: string, a: SortListArg, opts?: C
   const label = opts?.label ?? 'Sort'
   if (!a.keys.length) throw new Error('Choose at least one column to sort by.')
   if (rangeSize(a.range).rows < 1) return
+  a = { ...a, keys: themedKeys(wb, sheet, a.range, a.keys, a.leftToRight) }
   wb.transact(label, () => {
     sortRange(wb, sheetId, a.range, a.keys, a.header, { ...opts, label, caseSensitive: a.caseSensitive, leftToRight: a.leftToRight, keepHidden: true })
     const table = a.tableId === undefined ? undefined : findTable(wb, a.tableId)?.table
@@ -229,7 +230,10 @@ export function sortList(wb: Workbook, sheetId: string, a: SortListArg, opts?: C
     // Remembering the sort is part of it.
     wb.unguarded(() => {
     if (table) {
-      if (table.headerRow) {
+      if (!table.headerRow) {
+        const filter = toTableFilter(table, { columns: {}, sort: a.keys, ...cs })
+        wb.setSheetProp(sheetId, 'tables', wb.getSheet(sheetId)!.props.tables.map((t) => (t.id === table.id ? { ...t, filter } : t)))
+      } else {
         const { sortCaseSensitive: _cs, ...af } = tableAutoFilter(table)
         applyAutoFilter(wb, sheetId, { ...af, sort: a.keys, ...cs }, label, table.id, opts?.origin)
       }

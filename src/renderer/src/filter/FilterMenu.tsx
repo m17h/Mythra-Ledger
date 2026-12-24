@@ -216,7 +216,7 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
               <div className="fm-looks">
                 {(list as readonly (string | IconRef | null)[]).filter((v) => mode === 'color' || v !== null).map((v, i) => {
                   const active = mode === 'color' && (by === 'icon' ? !!current?.icon && (v === null ? current.icon.id === undefined : (v as IconRef).set === current.icon.set && (v as IconRef).id === current.icon.id)
-                    : current?.color?.by === by && (current.color.color ?? null) === v)
+                    : current?.color?.by === by && (wb.color(current.color.color) ?? null) === v)
                   return <LookChip key={i} by={by} value={v} active={active} onClick={() => {
                     if (mode === 'sortColor') return sort(by === 'icon' ? { by: 'icon', icon: v as IconRef } : { by: by === 'cell' ? 'cellColor' : 'fontColor', color: v as string })
                     setCol(by === 'icon' ? { icon: (v as IconRef | null) ?? { set: (list.find((x) => x !== null) as IconRef).set } } : { color: { by, ...(v ? { color: v as string } : {}) } })

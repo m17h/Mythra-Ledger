@@ -107,7 +107,7 @@ export function readRef(wb: Workbook, hostSheetId: string, ref: string | undefin
         const cell = sheet.getCell(row, col)
         values.push(cell?.value ?? null)
         const sid = sheet.styleIdAt(row, col)
-        formats.push(sid ? wb.styles.get(sid).numberFormat : undefined)
+        formats.push(wb.styles.get(sid).numberFormat)
       }
     }
     return { values, formats, shape: [rows, cols.length] }

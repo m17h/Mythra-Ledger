@@ -59,7 +59,7 @@ export function CellStyleDialog({ mode, name: of }: { mode: 'new' | 'modify' | '
   const builtin = mode === 'modify' && start.was?.builtinId !== undefined
   const normal = mode === 'modify' && !!start.was && isNormal(start.was)
 
-  if (formatting) return <FormatCellsDialog key="format" tab={normal ? 'font' : 'number'} base={normal ? { font: { ...wb.props.defaultFont, ...style.font } } : style} onApply={setStyleFrom} onCancel={() => { setFormatting(false); return false }} />
+  if (formatting) return <FormatCellsDialog key="format" tab={normal ? 'font' : 'number'} base={normal ? { ...style, font: { ...wb.props.defaultFont, ...style.font } } : style} onApply={setStyleFrom} onCancel={() => { setFormatting(false); return false }} />
   function setStyleFrom(next: CellStyle): false {
     // What was formatted is included, as if its box had been ticked.
     const changed = STYLE_PARTS.filter((p) => partKey(next, p, wb.props) !== partKey(style, p, wb.props))
@@ -91,7 +91,7 @@ export function CellStyleDialog({ mode, name: of }: { mode: 'new' | 'modify' | '
         ))}
       </fieldset>
       <div className="cs-sample"><span style={styleCss({ name, parts, style: Object.fromEntries(parts.map((p) => [KEY[p], style[KEY[p]]])) as CellStyle }, wb.theme)}>AaBbCc 123</span></div>
-      {normal && <p className="muted small">Normal is the look of every cell without other formatting. Here its font and size can be changed.</p>}
+      {normal && <p className="muted small">Normal is the look of every cell without other formatting. Changing its font also changes the size of rows and columns that count in characters.</p>}
     </Modal>
   )
 }

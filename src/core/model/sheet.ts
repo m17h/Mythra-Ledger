@@ -1656,16 +1656,26 @@ export class LineMap<V> implements Map<number, V> {
 /** Set of LOGICAL line indexes, stored as line ids. */
 export class LineSet implements Set<number> {
   private readonly s = new Set<number>()
-  constructor(readonly order: Order) {}
+  /** `tail`: every line from this one on belongs to the set as well (`has`, `spans`); iterating leaves those out. */
+  constructor(readonly order: Order, private readonly tail: () => number | undefined = () => undefined) {}
 
   get size(): number {
     return this.s.size
+  }
+  /** Lines from..to in the set, as [first, last] runs in order. */
+  spans(from: number, to: number): [number, number][] {
+    const tail = this.tail() ?? Infinity, out: [number, number][] = [], end = Math.min(to, tail - 1)
+    const lines = end - from < this.s.size ? Array.from({ length: Math.max(0, end - from + 1) }, (_, i) => from + i).filter((i) => this.has(i)) : [...this].filter((i) => i >= from && i <= end).sort((a, b) => a - b)
+    const add = (a: number, b: number) => { const last = out[out.length - 1]; if (last && last[1] + 1 === a) last[1] = b; else out.push([a, b]) }
+    for (const i of lines) add(i, i)
+    if (tail <= to) add(Math.max(tail, from), to)
+    return out
   }
   get [Symbol.toStringTag](): string {
     return 'LineSet'
   }
   has(i: number): boolean {
-    return this.s.has(this.order.id(i))
+    return this.s.has(this.order.id(i)) || i >= (this.tail() ?? Infinity)
   }
   add(i: number): this {
     if (!(i >= 0 && i < this.order.length)) throw new RangeError(`Invalid line index ${i}`)
@@ -1829,7 +1839,8 @@ export class Sheet {
   readonly cells = new CellMap(this.rows, this.cols)
   readonly rowHeights = new LineMap<number>(this.rows)
   readonly colWidths = new LineMap<number>(this.cols)
-  readonly hiddenRows = new LineSet(this.rows)
+  /** Rows hidden one by one, and with `has` those after `props.hiddenFrom` too. */
+  readonly hiddenRows = new LineSet(this.rows, () => this.props?.hiddenFrom)
   readonly hiddenCols = new LineSet(this.cols)
   /** Columns whose width in `colWidths` was fitted to a number, not set by hand: they may grow again (`bestFit` in files). */
   readonly bestFit = new LineSet(this.cols)

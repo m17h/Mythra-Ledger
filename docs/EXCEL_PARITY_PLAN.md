@@ -65,9 +65,6 @@ After each wave the lead merges, runs typecheck, both test configs and the build
 Reported by the agents of finished waves. Whoever closes one removes the line.
 - Rows do not grow by themselves for a larger font, wrapped text or a cell style (Excel's auto height).
 - `FORECAST.ETS*` picks another season than Excel in about 1 of 17 series; the rest agrees (see the engine README).
-- 3 Stars, 3 Triangles and 5 Boxes: sorting by icon is stored as a sort by value.
-- Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.
-- Modifying the Normal style changes the font only. Outline symbols on/off is not stored.
 - Slicers: "Show items deleted from the data source" is kept but not offered; they cannot be rotated. Without
   a PivotTable they are placeholders. They go when their PivotTable is deleted (Excel leaves them standing, with nothing to
   filter), and one the user connects to nothing is not saved (with a warning).

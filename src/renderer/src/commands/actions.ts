@@ -289,13 +289,13 @@ function hideBands(axis: 'row' | 'col', hidden: boolean): void {
       let { from, to } = s
       if (!hidden && from === to) {
         // unhide adjacent hidden band (Excel: select around hidden rows)
-        const set = axis === 'row' ? sheet.hiddenRows : sheet.hiddenCols
+        const set = axis === 'row' ? sheet.hiddenRows : sheet.hiddenCols, last = (axis === 'row' ? MAX_ROWS : MAX_COLS) - 1
         while (from > 0 && set.has(from - 1)) from--
-        while (set.has(to + 1)) to++
+        while (to < last && set.has(to + 1)) to++
       }
       if (!hidden && from === 0 && to === 0) {
-        const set = axis === 'row' ? sheet.hiddenRows : sheet.hiddenCols
-        while (set.has(to + 1)) to++
+        const set = axis === 'row' ? sheet.hiddenRows : sheet.hiddenCols, last = (axis === 'row' ? MAX_ROWS : MAX_COLS) - 1
+        while (to < last && set.has(to + 1)) to++
       }
       cmd.setHidden(wb, sheetId, axis, from, Math.min(to, (axis === 'row' ? MAX_ROWS : MAX_COLS) - 1), hidden)
     }

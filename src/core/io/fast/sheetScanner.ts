@@ -44,7 +44,7 @@ export interface RowAttrs {
   rows: Int32Array
   xf: Int32Array
   ht: Float64Array
-  /** 1 = hidden, 2 = collapsed */
+  /** 1 = hidden, 2 = collapsed, 4 = listed (sheets that hide every other row) */
   flags: Uint8Array
   outline: Uint8Array
 }
@@ -135,6 +135,8 @@ export interface ScannerOptions {
 }
 
 type State = 'head' | 'data' | 'tail'
+/** <sheetFormatPr zeroHeight="1">: rows are hidden unless the file lists them. */
+export const ZERO_HEIGHT = /<(?:[\w.-]+:)?sheetFormatPr\b[^>]*\szeroHeight="(?:1|true)"/
 
 export class SheetScanner {
   private state: State = 'head'
@@ -147,6 +149,8 @@ export class SheetScanner {
   private rowsInSlab = 0
   private firstDone = false
   private rowSig = new Fnv()
+  /** Rows that are not listed are hidden. */
+  private zero = false
   private rowList: { r: number; xf: number; ht: number; flags: number; outline: number }[] = []
   private shared = new Map<string, { formula: string; row: number; col: number }>()
   /** Addresses of cells with a `cm` attribute (dynamic arrays) and their formula refs. */
@@ -182,6 +186,7 @@ export class SheetScanner {
       const gt = this.buf.indexOf('>', open)
       if (gt < 0) return
       this.head += this.buf.slice(0, open)
+      this.zero = ZERO_HEIGHT.test(this.head)
       if (this.buf.charCodeAt(gt - 1) === 47) { // <sheetData/>
         this.state = 'tail'
         this.tail = this.buf.slice(gt + 1)
@@ -297,7 +302,7 @@ export class SheetScanner {
     const hidden = a.hidden === '1' || a.hidden === 'true'
     const collapsed = a.collapsed === '1' || a.collapsed === 'true'
     const outline = a.outlineLevel !== undefined ? parseInt(a.outlineLevel, 10) || 0 : 0
-    if (xf >= 0 || !Number.isNaN(ht) || hidden || collapsed || outline) this.rowList.push({ r: this.row, xf, ht, flags: (hidden ? 1 : 0) | (collapsed ? 2 : 0), outline })
+    if (xf >= 0 || !Number.isNaN(ht) || hidden || collapsed || outline || this.zero) this.rowList.push({ r: this.row, xf, ht, flags: (hidden ? 1 : 0) | (collapsed ? 2 : 0) | (this.zero ? 4 : 0), outline })
   }
 
   private endRow(): void {
