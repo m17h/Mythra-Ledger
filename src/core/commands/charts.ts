@@ -11,7 +11,7 @@ import { isNameRef, mapChartRefs } from '../charts/refs'
 import { followPivot, pivotPlot } from '../charts/pivotChart'
 import { variantById, variantPatch } from '../charts/variants'
 import type { PivotDef } from '../pivot/types'
-import type { CmdOpts } from './index'
+import { isReservedSheetName, type CmdOpts } from './index'
 import { addChart } from './objects'
 import { createPivot, type CreatePivotInput, type PivotLocation } from './pivot'
 
@@ -29,6 +29,7 @@ function checkName(wb: Workbook, name: string): void {
   if (name.length > 31) throw new Error('Sheet names can have at most 31 characters.')
   if (/[\\/?*[\]:]/.test(name) || /^'|'$/.test(name)) throw new Error('A sheet name cannot contain \\ / ? * [ ] : or start or end with an apostrophe.')
   if (wb.getSheetByName(name)) throw new Error(`A sheet named "${name}" already exists.`)
+  if (isReservedSheetName(name)) throw new Error('Excel reserves the name "History". Choose another one.')
 }
 
 /** A new chart sheet with this chart, before sheet `before` (Excel puts it in front of the data). */

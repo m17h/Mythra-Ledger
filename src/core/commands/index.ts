@@ -958,7 +958,7 @@ export function setSheetProps(wb: Workbook, sheetId: string, patch: Partial<Shee
 // ---------------------------------------------------------------------------
 
 export function uniqueSheetName(wb: Workbook, base = 'Sheet'): string {
-  if (!wb.getSheetByName(base) && base !== 'Sheet') return base
+  if (!wb.getSheetByName(base) && base !== 'Sheet' && !isReservedSheetName(base)) return base
   for (let i = 1; ; i++) {
     // Sheet names are limited to 31 characters: truncate the base to make room for " (n)".
     const suffix = ` (${i + 1})`
@@ -968,6 +968,8 @@ export function uniqueSheetName(wb: Workbook, base = 'Sheet'): string {
 }
 
 const INVALID_SHEET_CHARS = /[\\/?*[\]:]/
+/** Excel opens files with a sheet of this name, but lets nobody type it. */
+export const isReservedSheetName = (name: string): boolean => name.trim().toLowerCase() === 'history'
 
 export function validateSheetName(wb: Workbook, name: string, exceptId?: string): string | null {
   if (!name.trim()) return 'Sheet name cannot be blank.'
@@ -976,6 +978,7 @@ export function validateSheetName(wb: Workbook, name: string, exceptId?: string)
   if (name.startsWith("'") || name.endsWith("'")) return 'Sheet name cannot begin or end with an apostrophe.'
   const existing = wb.getSheetByName(name)
   if (existing && existing.id !== exceptId) return 'That sheet name is already taken.'
+  if (isReservedSheetName(name) && existing?.name !== name) return 'Excel reserves the name "History". Choose another one.'
   return null
 }
 
