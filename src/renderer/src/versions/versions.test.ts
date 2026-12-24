@@ -19,7 +19,12 @@ import { openInHost } from '../host/session'
 import { journalNeedsSnapshot, setRecoveryBridgeForTest, type RecoveryBridge } from '../recovery/autorecover'
 import { useDoc } from '../state/doc'
 import { useUi, type DialogState } from '../state/ui'
-import { compareWithNow, compareWithOlder, keepNow, loadVersions, openPending, restoreVersion, summarise, summaryText, takeCells, takeSheet, useVersions, closeBeside } from './versions'
+import { DocClient } from '../host/client'
+import { portTransport } from '../host/views'
+import { useViews } from '../windows/state'
+import { endViews, serve } from '../windows/windows'
+import { regionOf, setUserRegion, US } from '@core/locale/region'
+import { askRestore, compareWithNow, compareWithOlder, keepNow, loadVersions, openPending, restoreVersion, summarise, summaryText, takeCells, takeSheet, useVersions, closeBeside } from './versions'
 
 const seal = async (bytes: Uint8Array, password: string): Promise<Uint8Array> => { const out: Uint8Array[] = []; for await (const c of encryptPackage([bytes], password)) out.push(c); return new Uint8Array(Buffer.concat(out)) }
 type Cells = Record<string, Record<string, string>>
@@ -112,6 +117,56 @@ describe('version history in the window', { timeout: 60_000 }, () => {
     expect(plan.changes.map((c) => [c.row, c.col, c.was, c.now])).toEqual([[0, 0, 'one', 'two'], [1, 1, '=B1*2', '=B1*3'], [4, 0, undefined, 'typed']])
     expect(r.diff.sheets.map((s) => [s.name, s.change])).toEqual(expect.arrayContaining([['Notes', 'removed'], ['Extra', 'added']]))
     expect((await compareWithOlder(newer, older))!.sheets.find((s) => s.name === 'Plan')!.cells).toBe(2)
+  })
+  it('with several windows on the workbook, acts on its document: all of them show what is taken back', async () => {
+    const [, older] = await two(), { port1, port2 } = new MessageChannel(), gone: string[] = [], errors: string[] = []
+    const context = () => ({ sheetId: client.view.sheets[0]?.id ?? '', selection: { active: { row: 0, col: 0 }, ranges: [{ start: { row: 0, col: 0 }, end: { row: 0, col: 0 } }] } })
+    const client: DocClient = new DocClient(portTransport(Promise.resolve(port2)), { reset() {}, changed() {}, status() {}, error: (m) => errors.push(m), fatal: (r) => gone.push(r), context }, 'x', { attach: new Map() })
+    const theirs = (row: number, col: number) => text(client.view, 'Plan', row, col), asked = vi.fn(async () => true)
+    Object.assign(window.api, { views: { finishOthers: asked, closeOthers: () => {} } })
+    useViews.setState({ count: 2 })
+    const off = doc().workbook, stop = useDoc.subscribe((s) => { if (s.workbook !== off) endViews() })
+    try {
+      serve(7, port1)
+      await client.ready
+      client.setViewport(client.view.sheets[0].id, 0, 40, 0, 10)
+      await until(() => client.viewportReady)
+      // Typed in the other window: part of what is compared.
+      cmd.setCellInput(client.view, client.view.sheets[0].id, 4, 0, 'typed there')
+      await client.barrier()
+      const plan = (await compareWithNow(older))!.diff.sheets.find((s) => s.name === 'Plan')!
+      expect(plan.changes.map((c) => c.now)).toEqual(['two', '=B1*3', 'typed there'])
+      await takeCells(older, [{ sheet: 'Plan', cells: [{ row: 0, col: 0 }, { row: 1, col: 1 }] }])
+      await until(() => theirs(0, 0) === 'one' && theirs(1, 1) === '=B1*2')
+      client.view.undo()
+      await until(() => input('Plan', 0, 0) === 'two' && theirs(0, 0) === 'two')
+      await takeSheet(older, 'Notes')
+      await until(() => !!client.view.getSheetByName('Notes'))
+      // A window that cannot finish its cell: nothing is restored.
+      asked.mockResolvedValueOnce(false)
+      const before = wb()
+      await expect(restoreVersion(older)).rejects.toThrow(/Another window/)
+      expect(wb()).toBe(before)
+      const answered = askRestore(older)
+      expect(JSON.stringify(await dialog('message'))).toContain('The other windows of this workbook will close.')
+      await answer('Restore')
+      expect(await answered).toBe(true)
+      expect([input('Plan', 0, 0), input('Plan', 4, 0)]).toEqual(['one', null])
+      await until(() => gone.length > 0)
+      // What the other window typed is in the version kept before.
+      const kept = (await versions())[0]
+      expect((await compareWithNow(kept))!.diff.sheets.find((s) => s.name === 'Plan')!.changes.map((c) => c.was)).toContain('typed there')
+      expect(errors).toEqual([])
+    } finally { stop(); useViews.setState({ count: 1 }); port2.close() }
+  })
+  it('shows formulas and numbers as the user writes them, and gives them to Claude in the US form', async () => {
+    const [, older] = await two()
+    await cmd.setCellInput(wb(), wb().getSheetByName('Plan')!.id, 1, 1, '=SUM(B1,1.5)')
+    setUserRegion(regionOf('de-DE'))
+    try {
+      const now = async (plain?: boolean) => (await compareWithNow(older, 10, plain))!.diff.sheets.find((s) => s.name === 'Plan')!.changes.find((c) => c.row === 1)!.now
+      expect([await now(), await now(true)]).toEqual(['=SUM(B1;1,5)', '=SUM(B1,1.5)'])
+    } finally { setUserRegion(US) }
   })
   it('takes cells and a sheet back, each undone in one step', async () => {
     const [, older] = await two()

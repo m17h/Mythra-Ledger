@@ -47,7 +47,12 @@ export function endViews(): void {
   if (useViews.getState().count > 1) viewsApi()?.closeOthers()
 }
 
-function passed({ command, arg, context }: PassedCommand): void {
+function passed(p: PassedCommand): void {
+  if (!useUi.getState().editing || p.command.startsWith('@')) return obey(p)
+  // Something is half typed here: it is finished first, or the command waits for another time.
+  void settle().then((ok) => (ok ? obey(p) : viewsApi()?.front())).catch((e) => console.error('A command of another window could not be run:', e))
+}
+function obey({ command, arg, context }: PassedCommand): void {
   const doc = useDoc.getState()
   if (context && doc.workbook.getSheet(context.sheetId)) {
     doc.setActiveSheet(context.sheetId)
@@ -82,7 +87,8 @@ export function pass(command: string, arg: unknown, how: { front: boolean; here:
 export function passFile(id: string): boolean {
   const how = passing(id)
   if (!how) return false
-  void Promise.resolve(commitEdit(null)).then((ok) => { if (ok !== false) pass(id, undefined, how) })
+  // What was typed reaches the document before the command does.
+  void settle().then((ok) => { if (ok) pass(id, undefined, how) }).catch((e) => console.error('The command could not be passed on:', e))
   return true
 }
 export const passBackstage = (page: BackstagePage): void => pass('@backstage', page, { front: true, here: false })

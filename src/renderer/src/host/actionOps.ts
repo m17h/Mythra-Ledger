@@ -20,6 +20,9 @@ export interface ActionProgress { at: number; steps: number; window?: Record<str
 const PORTION_MS = 60
 const runs = new WeakMap<Workbook, ActionRun>()
 
+/** Between two portions no other window of the document may change it: that would become part of the action. */
+export const actionRunning = (wb: Workbook): boolean => runs.has(wb)
+
 const viewOf = (c: OpContext) => ({ activeSheetId: c.sheetId, selection: c.selection })
 const current = (wb: Workbook): ActionRun => { const run = runs.get(wb); if (!run) throw new Error('This action is no longer running.'); return run }
 const stop = (wb: Workbook): void => { const run = runs.get(wb); runs.delete(wb); run?.cancel() }

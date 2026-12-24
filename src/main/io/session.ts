@@ -20,7 +20,7 @@ import { sealed } from '../crypto/sealed'
 import { versions } from '../versions'
 import { isOpenable, OPENABLE, WORKBOOK } from '../../shared/fileTypes'
 import { announceSaved } from '../data'
-import { closeInstead, documentChanged, documentWindow, finishAttached, isAttachedWindow } from '../windows/views'
+import { closeInstead, documentChanged, documentWindow, finishAttached, finishOthers, isAttachedWindow } from '../windows/views'
 
 interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
 const sessions = new Map<number, Session>()
@@ -183,7 +183,8 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     if (pending?.windowId === win.id && response && typeof response.dirty === 'boolean') { queries.delete(id); pending.resolve({ dirty: response.dirty, saved: response.saved === true, revision: response.revision }) }
   })
   listen('app:close', event => owner(event).close())
-  ipcMain.handle('app:confirm-replace', event => confirmDiscard(owner(event)))
+  // What is typed in the other windows of the workbook belongs to it, and is asked about with it.
+  ipcMain.handle('app:confirm-replace', async event => { const win = owner(event); return await finishOthers(win) && confirmDiscard(win) })
   ipcMain.handle('app:new-window', event => { owner(event); if (!isQuitPending()) createWindow() })
   ipcMain.handle('app:show-error', async (event, message: string) => { await dialog.showMessageBox(owner(event), { type: 'error', message: 'File operation failed', detail: String(message).slice(0, 2000) }) })
   ipcMain.handle('app:print', async event => {

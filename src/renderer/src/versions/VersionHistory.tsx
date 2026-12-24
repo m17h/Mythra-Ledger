@@ -70,7 +70,9 @@ export function VersionHistory(): React.JSX.Element {
 const askName = (value: string): Promise<string | null> => new Promise((resolve) => useUi.getState().openDialog({ type: 'versionName', value, done: resolve }))
 
 function Details({ v, older, path, busy, run, change, say }: { v: VersionInfo; older: VersionInfo | undefined; path: string; busy: string | null; run(what: string, fn: () => Promise<unknown>): Promise<void>; change(fn: () => Promise<unknown> | undefined): Promise<void>; say(text: string): void }): React.JSX.Element {
-  const [diff, setDiff] = useState<{ with: 'now' | 'older'; d: BookDiff; sheets?: string[] } | null>(null), here = useRef(true)
+  const [diff, setDiff] = useState<{ with: 'now' | 'older'; d: BookDiff; sheets?: string[] } | null>(null), here = useRef(true), wb = useDoc((s) => s.workbook), [old, setOld] = useState(false)
+  // Another window of the workbook, or data that was refreshed, changed it since.
+  useEffect(() => { setOld(false); return wb.on((cs) => { if (cs.origin !== 'system') setOld(true) }) }, [wb, diff])
   const api = versionsApi()!
   useEffect(() => { here.current = true; if (v.size <= AT_ONCE && !v.encrypted) void compare('now'); return () => { here.current = false } }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const compare = (what: 'now' | 'older') => run('Comparing…', async () => {
@@ -103,6 +105,7 @@ function Details({ v, older, path, busy, run, change, say }: { v: VersionInfo; o
         </span>
         {busy && <span className="muted small vh-busy" role="status"><LoaderCircle size={13} className="vh-spin" /> {busy}</span>}
       </div>
+      {old && diff?.with === 'now' && !busy && <p className="vh-note" role="status"><TriangleAlert size={14} /><span>The workbook has changed since. <button type="button" className="link" onClick={() => void compare('now')}>Compare again</button></span></p>}
       {diff ? <Diff key={`${diff.with}${diff.d.cells}`} {...diff} busy={!!busy} onSheet={sheet} onCells={cells} /> : !busy && <p className="muted vh-empty"><FileClock size={16} /> See which cells are different.</p>}
     </section>
   )

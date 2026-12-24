@@ -5,6 +5,7 @@
 import { importXlsxFast } from '@core/io/fastImport'
 import { importXlsx } from '@core/io/xlsx'
 import type { Workbook } from '@core/model/workbook'
+import { inInvariant } from '@core/locale/region'
 import { compareBooks, restoreCells, restoreSheet, type BookDiff } from '@core/versions'
 import type { DocOp, OpContext } from './docOps'
 
@@ -20,7 +21,7 @@ export interface PickedCells { sheet: string; was?: string; cells: { row: number
 export const VERSION_QUERIES: Record<string, (c: OpContext, arg: unknown) => unknown> = {
   versionOpen: async ({ wb }, arg) => { const { key, bytes } = arg as { key: string; bytes: Uint8Array }; beside.set(wb, { key, book: await readBook(bytes) }) },
   versionClose: ({ wb }) => { beside.delete(wb) },
-  versionCompare: ({ wb }, arg): BookDiff => { const { key, limit } = arg as { key: string; limit?: number }; return compareBooks(version(wb, key), wb, limit) },
+  versionCompare: ({ wb }, arg): BookDiff => { const { key, limit, plain } = arg as { key: string; limit?: number; plain?: boolean }, compare = () => compareBooks(version(wb, key), wb, limit); return plain ? inInvariant(compare) : compare() },
   versionSheets: ({ wb }, key): string[] => version(wb, key as string).sheets.map((s) => s.name)
 }
 export const VERSION_OPS: Record<string, DocOp> = {

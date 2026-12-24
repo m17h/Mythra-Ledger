@@ -10,6 +10,7 @@ import { shortcutLabel, useUi } from '../state/ui'
 import { AdaptiveGroup as RGroup } from '../toolbar/AdaptiveRibbon'
 import { RButton, RStack } from '../toolbar/controls'
 import { GalleryButton } from '../toolbar/GalleryButton'
+import { useViews } from '../windows/state'
 import { listActions, useLibrary, type Kept } from './library'
 import { dropRecording, setRelative, useRecorder } from './record'
 import './automate.css'
@@ -61,14 +62,14 @@ export function AutomateTab(): React.JSX.Element {
 
 /** Shown under the formula bar while recording, on every tab. */
 export function RecorderBar(): React.JSX.Element | null {
-  const { on, slots, count, relative } = useRecorder(), [open, setOpen] = useState(false)
+  const { on, slots, count, relative } = useRecorder(), [open, setOpen] = useState(false), windows = useViews((s) => s.count)
   if (!on) return null
   const cannot = slots.filter((s) => s.cannot), last = slots.at(-1)
   return (
     <div className="au-recorder" role="region" aria-label="Recorder">
       <div className="file-notice">
         <Circle size={13} className="au-dot" aria-hidden="true" />
-        <span role="status" className="gd-cut"><strong>Recording</strong> · {count} {count === 1 ? 'step' : 'steps'}{last?.cannot ? <span className="au-cannot"> · Cannot be recorded: {last.cannot}</span> : last?.steps.length ? <span className="muted"> · {describeStep(last.steps.at(-1)!)}</span> : null}</span>
+        <span role="status" className="gd-cut"><strong>Recording</strong> · {count} {count === 1 ? 'step' : 'steps'}{last?.cannot ? <span className="au-cannot"> · Cannot be recorded: {last.cannot}</span> : last?.steps.length ? <span className="muted"> · {describeStep(last.steps.at(-1)!)}</span> : windows > 1 ? <span className="muted"> · Only what you do in this window is recorded</span> : null}</span>
         <label className="check au-relative"><input type="checkbox" checked={relative} onChange={(e) => { setRelative(e.target.checked); focusGrid() }} /> Relative references</label>
         <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>Steps {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}</button>
         <button type="button" className="btn primary" onClick={() => run('automate.record')}>Stop</button>

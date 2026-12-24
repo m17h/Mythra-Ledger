@@ -12,10 +12,13 @@ import { askForSources, sourceStep } from '../data/sourceSteps'
 import { blockIfLoading, busyWith, setBusy } from '../files/loadingState'
 import type { ActionProgress } from '../host/actionOps'
 import type { OpResult } from '../host/docOps'
+import { hostClient } from '../host/current'
 import { docOp } from '../host/route'
 import { errorText } from '../state/helpers'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
+import { isAttached } from '../windows/attached'
+import { pass } from '../windows/windows'
 import { isAllowed, type Kept } from './library'
 
 interface RunState { name: string; at: number; steps: number; now: string; stopping: boolean }
@@ -93,6 +96,11 @@ async function perform(action: SavedAction, values: InputValues, origin: 'user' 
 export async function runKept(kept: Kept, values?: InputValues): Promise<void> {
   if (blockIfLoading() || useUi.getState().editing) return
   if (!values && (kept.action.inputs?.length || !await isAllowed(kept))) return useUi.getState().openDialog({ type: 'actionRun', kept })
+  // The window with the document runs it, on the sheet and selection of this one: it can stop it, and reads what it needs from outside.
+  if (isAttached()) {
+    await hostClient()?.barrier()
+    return pass('automate.run', { kept, values: values ?? {} }, { front: false, here: true })
+  }
   try {
     const { changed } = await performAction(kept.action, values ?? {}, 'user')
     useUi.getState().set({ status: changed ? `“${kept.action.name}” is done` : `“${kept.action.name}” changed nothing` })

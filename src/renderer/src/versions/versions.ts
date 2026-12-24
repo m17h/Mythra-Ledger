@@ -8,6 +8,7 @@ import type { Workbook } from '@core/model/workbook'
 import type { BookDiff } from '@core/versions'
 import { cachedValuesTrusted, exportXlsx, importXlsx } from '@core/io/xlsx'
 import { setLoadHint } from '@core/engine'
+import { userRegion } from '@core/locale/region'
 import type { VersionInfo, VersionList, VersionSummary } from '../../../shared/versions'
 import { stripExtension, WORKBOOK, workbookFormat } from '../../../shared/fileTypes'
 import { documentOpened } from '../data/links'
@@ -23,6 +24,7 @@ import type { PickedCells } from '../host/versionOps'
 import { needsFreshCopy } from '../recovery/autorecover'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
+import { useViews } from '../windows/state'
 import { createWorker } from '../workers/isolation'
 import type { DiffReply, DiffRequest } from './diffWorker'
 
@@ -78,7 +80,7 @@ async function diffFiles(older: Uint8Array, newer: Uint8Array, limit: number): P
     return await new Promise((resolve, reject) => {
       worker.onmessage = (e: MessageEvent<DiffReply>) => ('error' in e.data ? reject(new Error(e.data.error)) : resolve(e.data.done))
       worker.onerror = (e) => reject(new Error(e.message || 'The versions could not be compared.'))
-      worker.postMessage({ older, newer, limit } satisfies DiffRequest)
+      worker.postMessage({ older, newer, limit, region: userRegion() } satisfies DiffRequest)
     })
   } finally { worker.terminate() }
 }
@@ -112,8 +114,12 @@ async function currentBytes(wb: Workbook, path: string): Promise<Uint8Array> {
   const format = workbookFormat(path), host = hostFor(wb)
   return host ? host.query<Uint8Array>('exportXlsx', { format }, undefined, host.epoch) : exportXlsx(wb, { format })
 }
+/** The other windows of the workbook, whose typing belongs to it too. False: one of them needs an answer first. */
+const othersDone = async (): Promise<boolean> => useViews.getState().count < 2 || await (window as { api?: Window['api'] }).api?.views?.finishOthers() !== false
+const UNFINISHED = 'Another window of this workbook has a cell that cannot be finished as it is typed. Finish it there first.'
 /** Make a version of what the window shows now, saved or not. */
 export async function keepNow(name?: string): Promise<VersionInfo> {
+  if (!await othersDone()) throw new Error(UNFINISHED)
   const path = versionPath(), { workbook: wb, dirty } = useDoc.getState()
   if (!path) throw new Error('Save this workbook first. Versions are kept of saved workbooks.')
   const v = await api().add(path, dirty ? await currentBytes(wb, path) : null, name ? { name } : {}, ...lockArg(wb))
@@ -142,10 +148,10 @@ export function closeBeside(): void {
   opened = null
 }
 export const CHANGES_LISTED = 2000
-/** What is different in the workbook now. Null: no password was given. */
-export async function compareWithNow(v: VersionInfo, limit = CHANGES_LISTED): Promise<{ diff: BookDiff; sheets: string[] } | null> {
+/** What is different in the workbook now. Null: no password was given. `plain`: texts in the US form, for Claude. */
+export async function compareWithNow(v: VersionInfo, limit = CHANGES_LISTED, plain = false): Promise<{ diff: BookDiff; sheets: string[] } | null> {
   const key = await beside(v)
-  return key === null ? null : { diff: await docQuery<BookDiff>('versionCompare', { key, limit }), sheets: await docQuery<string[]>('versionSheets', key) }
+  return key === null ? null : { diff: await docQuery<BookDiff>('versionCompare', { key, limit, plain }), sheets: await docQuery<string[]>('versionSheets', key) }
 }
 /** What changed in this version since the one before it. */
 export async function compareWithOlder(v: VersionInfo, older: VersionInfo, limit = CHANGES_LISTED): Promise<BookDiff | null> {
@@ -180,6 +186,8 @@ export async function takeCells(v: VersionInfo, picked: PickedCells[]): Promise<
 export async function restoreVersion(v: VersionInfo): Promise<boolean> {
   const path = versionPath(), before = useDoc.getState().workbook, ui = useUi.getState()
   if (!path || blockIfLoading()) return false
+  // Outside the try below: this must not be something one goes on without.
+  if (!await othersDone()) throw new Error(UNFINISHED)
   const file = await readVersion(path, v)
   if (!file) return false
   try { await keepNow() } catch (e) {
@@ -205,7 +213,7 @@ export async function restoreVersion(v: VersionInfo): Promise<boolean> {
 export async function askRestore(v: VersionInfo, o: { sheet?: string; claude?: boolean } = {}): Promise<boolean> {
   const by = o.claude ? 'Claude proposes this. ' : '', from = `the version ${v.name ? `“${v.name}” ` : ''}of ${when(v.savedAt)}`
   const b = await useUi.getState().showMessage(o.sheet === undefined ? 'Restore this version?' : `Restore the sheet “${o.sheet}”?`, o.sheet === undefined
-    ? `${by}The workbook will show the contents of ${from}. What it shows now${useDoc.getState().dirty ? ', with the changes that are not saved,' : ''} is kept as a version first. The file changes only when you save.`
+    ? `${by}The workbook will show the contents of ${from}. What it shows now${useDoc.getState().dirty ? ', with the changes that are not saved,' : ''} is kept as a version first. The file changes only when you save.${useViews.getState().count > 1 ? ' The other windows of this workbook will close.' : ''}`
     : `${by}The sheet will be as in ${from}. Undo takes it back.`, ['Restore', 'Cancel'])
   return b === 'Restore' && (o.sheet === undefined ? restoreVersion(v) : takeSheet(v, o.sheet))
 }

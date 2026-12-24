@@ -359,7 +359,8 @@ export class DocClient implements HostLink {
       const row = Math.floor(k / MAX_COLS)
       const key = tileKey(echo.sheetId, Math.floor(row / TILE_ROWS), Math.floor((k - row * MAX_COLS) / TILE_COLS))
       const rec = this.tiles.get(key)
-      if (rec) rec.stale = true
+      // The tile did not have a cell that was typed into an empty one: it goes with the next copy of the tile.
+      if (rec) { rec.stale = true; rec.keys.push(k) }
       else this.view.getSheet(echo.sheetId)?.cells.delete(k)
     }
     this.pump()

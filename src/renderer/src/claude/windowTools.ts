@@ -132,7 +132,7 @@ async function versionTool(a: Args<'version_history'>, deadline: number): Promis
     const done = await within(askRestore(v, { claude: true, ...(a.sheet === undefined ? {} : { sheet: a.sheet }) }), deadline, late)
     return { restored: done, message: !done ? 'The user did not restore it. Nothing was changed.' : a.sheet === undefined ? 'Restored. What the workbook showed before is a version now, and the file changes when the user saves. Read cells again before you use them.' : `Restored the sheet “${a.sheet}”.` }
   }
-  const r = await within(compareWithNow(v, CELLS), deadline, late)
+  const r = await within(compareWithNow(v, CELLS, true), deadline, late)
   if (!r) throw new Error('This version is encrypted, and the user did not give its password.')
   const sheets = r.diff.sheets.filter((s) => a.sheet === undefined || s.name.toLowerCase() === a.sheet.toLowerCase())
   return {

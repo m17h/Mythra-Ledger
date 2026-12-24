@@ -26,7 +26,9 @@ import { encodeTile } from './tiles'
 import { clipsOf, keepClip } from './clips'
 import { serveView } from './views'
 import { HOST_MODULES, reviveArgs, serializeResult } from './modules'
+import { actionRunning } from './actionOps'
 import { DOC_OPS, DOC_QUERIES, copyPayload, type OpContext, type OpResult } from './docOps'
+import { quietly } from './tap'
 import {
   CHANGE_KEYS_CAP, TILE_COLS, TILE_ROWS, inRects, metaTransfers, tileKey, tileTransfers, type ChangeLite, type LinePairs, type TileRect,
   type DocContext, type HistoryState, type HostPush, type HostReply, type HostRequest, type MetaDelta, type SheetMeta, type Tile
@@ -45,6 +47,8 @@ export interface HostResult {
 
 /** What another window on the document may ask for: the document itself belongs to the first one. */
 const VIEW_REQUESTS = new Set<HostRequest['type']>(['attach', 'viewport', 'tiles', 'batch', 'op', 'undo', 'redo', 'query', 'call', 'ping'])
+
+const changes = (req: HostRequest): boolean => req.type === 'batch' || req.type === 'undo' || req.type === 'redo' || (req.type === 'call' && !req.read) || (req.type === 'op' && !DOC_OPS[req.name]?.readOnly)
 
 export class HostCore {
   wb: Workbook = new Workbook()
@@ -409,7 +413,13 @@ export class HostCore {
   handle(req: HostRequest): HostResult | Promise<HostResult> {
     validateRequest(req, { inProcess: this.opts.inProcess !== false })
     if (this.gone) throw new Error('This window no longer shows the document.')
-    if (this.opts.view && !VIEW_REQUESTS.has(req.type)) throw new Error('Only the first window of the document can do this.')
+    if (!this.opts.view) return this.answer(req)
+    if (!VIEW_REQUESTS.has(req.type)) throw new Error('Only the first window of the document can do this.')
+    if (actionRunning(this.opts.view) && changes(req)) throw new Error('A saved action is running on this workbook in its first window. Nothing was changed. Try again when it is done.')
+    // In the page with the document a recorder may listen: it hears what is done in its own window.
+    return quietly(() => this.answer(req))
+  }
+  private answer(req: HostRequest): HostResult | Promise<HostResult> {
     switch (req.type) {
       case 'attach': {
         if (!this.opts.view) throw new Error('This window has a document of its own.')

@@ -1,5 +1,5 @@
 /** Commands of the Automate tab, the shortcuts of saved actions, and the objects that run them. */
-import { actionMacro, exportActions, importActions, isActionMacro, type SavedAction } from '@core/actions'
+import { actionMacro, exportActions, importActions, isActionMacro, type InputValues, type SavedAction } from '@core/actions'
 import { setActionKeys, shortcutOwner } from '../commands/keyboard'
 import { register, run } from '../commands/registry'
 import { objectsCmd } from '../host/cmd'
@@ -79,7 +79,7 @@ export function registerAutomateActions(): void {
     { id: 'automate.manage', label: 'Manage Actions…', run: () => useUi.getState().openDialog({ type: 'actionList' }), enabled: notEditing },
     { id: 'automate.new', label: 'New Action…', run: () => useUi.getState().openDialog({ type: 'actionEditor', place: 'app', draft: { name: freeName('Action 1', 'app'), steps: [] } }), enabled: notEditing },
     { id: 'automate.import', label: 'Import Action…', run: openFile, enabled: notEditing },
-    { id: 'automate.run', label: 'Run Action', run: (arg) => { const k = typeof arg === 'string' ? findAction(arg) : (arg as Kept | undefined); if (k) return runKept(k) }, enabled: notEditing },
+    { id: 'automate.run', label: 'Run Action', run: (arg) => { const a = typeof arg === 'string' ? findAction(arg) : (arg as Kept | { kept: Kept; values: InputValues } | undefined); if (a) return 'kept' in a ? runKept(a.kept, a.values) : runKept(a) }, enabled: notEditing },
     { id: 'automate.assign', label: 'Assign Action…', run: (arg) => { const a = arg as { sheetId: string; id: string } | undefined; if (a) useUi.getState().openDialog({ type: 'assignAction', ...a }) }, enabled: notEditing }
   ])
   setActionKeys((shortcut) => {

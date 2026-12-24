@@ -95,6 +95,17 @@ describe('windows on one workbook', () => {
     expect(await finishAttached(b as any)).toBe(true)
   })
 
+  it('typing is finished in all others before the document is kept or replaced', async () => {
+    const a = book('Book.xlsx'), b = await more(a), c = await more(a)
+    expect(await a.call('views:finish-others')).toBe(true)
+    expect([a.asked(), b.asked(), c.asked()]).toEqual([[], ['commit'], ['commit']])
+    const front = vi.spyOn(c, 'focus')
+    c.answers = () => ({ ok: false })
+    expect(await a.call('views:finish-others')).toBe(false)
+    expect(front).toHaveBeenCalled()
+    expect(await book('Alone.xlsx').call('views:finish-others')).toBe(true)
+  })
+
   it('all go with the document: it is replaced, its page crashes, its window is gone', async () => {
     const a = book('Book.xlsx'), other = book('Other.xlsx')
     let b = await more(a)
