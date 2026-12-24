@@ -133,21 +133,25 @@ export class StepLog {
   /** Carry formula text (no "="; living in host cell `pk` of sheet `hostId`) from token `from` to `to`. */
   translate(text: string, hostId: string, pk: number, from: number, to: number): string {
     if (from >= to) return text
-    const i0 = this.after(from)
-    let i1 = i0
-    while (i1 < this.toks.length && this.toks[i1] <= to) i1++
-    if (i1 - i0 > 1) {
+    // A step and its own undo (or an undo and its redo) cancel out: the text is what it was. Going
+    // through both would lose a reference to deleted lines for good when nobody recorded this cell,
+    // e.g. on a sheet that was away meanwhile (its deletion undone after theirs).
+    const steps: BandStep[] = []
+    for (let i = this.after(from); i < this.toks.length && this.toks[i] <= to; i++) {
+      const s = this.steps[i]
+      const last = steps[steps.length - 1]
+      if (last !== undefined && last.change === s.change && last.dir !== s.dir) steps.pop()
+      else steps.push(s)
+    }
+    if (steps.length > 1) {
       // one tokenization for the whole run, unless a step rewrote this very cell
       const rk = recordKey(hostId, pk)
-      let plain = true
-      for (let i = i0; i < i1 && plain; i++) if (this.steps[i].records?.has(rk)) plain = false
-      if (plain) {
-        const changes: StructuralChange[] = []
-        for (let i = i0; i < i1; i++) changes.push(this.steps[i].dir === 1 ? this.steps[i].change : inverseChange(this.steps[i].change))
+      if (!steps.some((s) => s.records?.has(rk))) {
+        const changes: StructuralChange[] = steps.map((s) => (s.dir === 1 ? s.change : inverseChange(s.change)))
         return adjustFormulaSteps(text, hostId, changes, this.wb)
       }
     }
-    for (let i = i0; i < i1; i++) text = stepText(this.steps[i], text, hostId, pk, this.wb)
+    for (const s of steps) text = stepText(s, text, hostId, pk, this.wb)
     return text
   }
 }

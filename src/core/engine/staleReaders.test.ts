@@ -131,3 +131,47 @@ describe('a name without a sheet, $F$5 (200576)', () => {
     expectValues('A11', [2, 2, 2])
   })
 })
+
+describe('references to deleted lines come back with undo (308186)', () => {
+  const setup = () => {
+    const wb = new Workbook(), main = wb.sheets[0]
+    createEngine(wb)
+    const data = cmd.addSheet(wb, 'Data')
+    const set = (id: string, a: string, v: string) => cmd.setCellInput(wb, id, R(a).start.row, R(a).start.col, v)
+    set(data.id, 'F3', '5')
+    set(data.id, 'G3', '7')
+    const texts = ["SUM(Data!F$3:G3)", 'Data!F3', "INDIRECT(\"Data!F3\")+Data!$F$3"]
+    texts.forEach((f, i) => set(main.id, `C${i + 1}`, '=' + f))
+    const now = () => texts.map((_, i) => { const c = wb.getSheet(main.id)!.getCell(i, 2); return [c?.formula, c?.value] })
+    const before = texts.map((f, i) => [f, [12, 5, 10][i]])
+    expect(now()).toEqual(before)
+    return { wb, main, data, now, before }
+  }
+  for (const lines of ['columns', 'rows'] as const) {
+    it(`on a sheet that was deleted before the ${lines}`, () => {
+      const { wb, main, data, now, before } = setup()
+      cmd.deleteSheet(wb, main.id)
+      if (lines === 'columns') cmd.deleteCols(wb, data.id, 5, 1)
+      else cmd.deleteRows(wb, data.id, 2, 1)
+      wb.undo()
+      wb.undo()
+      expect(now()).toEqual(before)
+      wb.engine!.rebuild!()
+      expect(now()).toEqual(before)
+    })
+    it(`in cells that were cleared before the ${lines}`, () => {
+      const { wb, main, data, now, before } = setup()
+      cmd.clearRange(wb, main.id, R('C1:C3'), 'all')
+      if (lines === 'columns') cmd.deleteCols(wb, data.id, 5, 1)
+      else cmd.deleteRows(wb, data.id, 2, 1)
+      wb.undo()
+      wb.undo()
+      expect(now()).toEqual(before)
+      wb.redo()
+      wb.redo()
+      wb.undo()
+      wb.undo()
+      expect(now()).toEqual(before)
+    })
+  }
+})
