@@ -266,22 +266,6 @@ export function autofitColumnTexts(wb: Workbook, sheet: Sheet, from: number, to:
 }
 const lineLen = (t: string) => Math.max(...t.split('\n').map((l) => l.length))
 
-/** Cells of rows [from, to] for AutoFit row height (text only where it wraps or has formatting inside). */
-export function autofitRowCells(wb: Workbook, sheet: Sheet, from: number, to: number): { row: number; col: number; styleId: number; text?: string }[] {
-  const out: { row: number; col: number; styleId: number; text?: string }[] = []
-  const used = sheet.usedRange()
-  if (!used) return out
-  for (const [a, cell] of sheet.cellsInRange({ start: { row: from, col: used.start.col }, end: { row: to, col: used.end.col } })) {
-    const st = wb.styles.get(cell.styleId)
-    const e: { row: number; col: number; styleId: number; text?: string } = { row: a.row, col: a.col, styleId: cell.styleId ?? 0 }
-    if ((st.alignment?.wrapText || st.rich) && (cell.value !== null || cell.formula !== undefined) && !pictureOf(cell.value) && !sheet.mergeAt(a.row, a.col)) {
-      try { e.text = formatCellValue(cell.value, st.numberFormat).text } catch { e.text = String(cell.value ?? '') }
-    }
-    out.push(e)
-  }
-  return out
-}
-
 /** Spelling: text cells to check (same order and filter as spell/spelling.ts spellCells). */
 export function spellCellTexts(wb: Workbook, sheet: Sheet, from: CellAddress, within: RangeAddress | null): { cells: CellAddress[]; texts: string[]; locked: boolean[] } {
   const items: { a: CellAddress; t: string }[] = []
@@ -347,6 +331,7 @@ export const DOC_OPS: Record<string, DocOp> = {
   ...TABLE_OPS,
   ...AUDIT_OPS,
   ...ACTION_OPS,
+  autofitRows: { run: ({ wb, sheetId }, arg) => { wb.transact('AutoFit rows', () => { for (const s of (arg as { spans: { from: number; to: number }[] }).spans) cmd.autofitRows(wb, sheetId, s.from, s.to) }) } },
   ...VERSION_OPS,
   addSheet: { run: ({ wb }, arg) => {
     const a = (arg ?? {}) as { name?: string; index?: number }
@@ -445,10 +430,6 @@ export const DOC_QUERIES: Record<string, (ctx: OpContext, arg: unknown) => unkno
     const ctx = offscreenMeasure()
     if (ctx) return { widths: [...measureColumnWidthsWith(ctx, wb, sheet, a.from, a.to)] }
     return autofitColumnTexts(wb, sheet, a.from, a.to)
-  },
-  autofitRows: ({ wb, sheet }, arg) => {
-    const a = arg as { from: number; to: number }
-    return autofitRowCells(wb, sheet, a.from, a.to)
   },
   spellCells: ({ wb, sheet }, arg) => {
     const a = arg as { from: CellAddress; within: RangeAddress | null }

@@ -113,7 +113,7 @@ export class Styles {
 
 // ---- cells -------------------------------------------------------------------------------------
 
-export interface RowInfo { height?: number; hidden?: boolean; level?: number; collapsed?: boolean; style?: number }
+export interface RowInfo { height?: number; /** The height follows from the contents. */ auto?: boolean; hidden?: boolean; level?: number; collapsed?: boolean; style?: number }
 /** What a cell shows: number, text (index into the shared texts, or a formula's result), logical value, error or nothing. */
 export type Cached = { n: number } | { s: number } | { str: string } | { b: boolean } | { e: string } | null
 
@@ -128,7 +128,7 @@ export class Rows {
   }
   info(r: number, i: RowInfo): void {
     if (r >= MAX_ROWS) return
-    const a = attrs({ s: i.style ? String(i.style) : undefined, customFormat: !!i.style, ht: i.height, customHeight: i.height !== undefined, hidden: i.hidden, outlineLevel: i.level || undefined, collapsed: i.collapsed })
+    const a = attrs({ s: i.style ? String(i.style) : undefined, customFormat: !!i.style, ht: i.height, customHeight: i.height !== undefined && !i.auto, hidden: i.hidden, outlineLevel: i.level || undefined, collapsed: i.collapsed })
     if (a) this.row(r).info = a
   }
   /** `f`: formula text, or a whole <f> element. */

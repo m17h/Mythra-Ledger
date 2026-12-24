@@ -18,6 +18,7 @@
 import JSZip from 'jszip'
 import { scenariosXml } from '../scenariosXml'
 import { calcModeToFile } from '../../model/dataTable'
+import { autoHeight, rowHeightXml } from '../../model/rowHeight'
 import type { Workbook } from '../../model/workbook'
 import type { Sheet } from '../../model/sheet'
 import type { CellStyle, ConditionalFormat, ConditionalFormatRule, ImageDef, SheetProps } from '../../model/types'
@@ -83,8 +84,7 @@ function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number)
     const style = sheet.rowStyles.get(r)
     if (style) attrs += ` s="${xf(style)}" customFormat="1"`
     // Like the classic writer: hidden/styled/outlined rows without their own height get the default.
-    const h = sheet.rowHeights.get(r) ?? p.defaultRowHeight
-    attrs += ` ht="${h * 3 / 4}" customHeight="1"`
+    attrs += rowHeightXml(sheet.rowHeights.get(r) ?? autoHeight(p.defaultRowHeight))
     if (sheet.hiddenRows.has(r)) attrs += ' hidden="1"'
     const lvl = outline.levels.get(r)
     const nr: NativeRow = { attrs }

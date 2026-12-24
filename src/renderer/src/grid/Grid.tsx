@@ -820,7 +820,7 @@ export function Grid(): React.JSX.Element {
       return
     }
     if (hit.zone === 'rowHeader' && hit.resizeRow >= 0) {
-      autofitRows(hit.resizeRow, hit.resizeRow)
+      autofitRows([{ from: hit.resizeRow, to: hit.resizeRow }])
       return
     }
     if (hit.zone !== 'cell') return

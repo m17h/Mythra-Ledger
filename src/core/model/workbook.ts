@@ -39,6 +39,8 @@ export interface ChangeSet {
   cells: Map<string, Set<number>>
   /** Sheets whose row/col sizes, hidden state, row/col styles changed. */
   layout: Set<string>
+  /** Of those: columns whose width and rows whose style was set (what rows follow by themselves, commands/autoHeight.ts). */
+  lines?: Map<string, { cols: Set<number>; rows: Set<number> }>
   /** Sheets whose SheetProps changed (merges, CF, freeze, name, ...). */
   sheetProps: Set<string>
   /** Sheets added/removed/reordered. */
@@ -1071,7 +1073,15 @@ export class Workbook {
     this.record({
       redo: () => write(value),
       undo: () => write(before),
-      mark: (cs) => (kind === 'layout' ? cs.layout.add(sheetId) : markCell(cs, sheetId, key)),
+      mark: (cs) => {
+        if (kind !== 'layout') return markCell(cs, sheetId, key)
+        cs.layout.add(sheetId)
+        if ((map as unknown) === sheet.colWidths || (map as unknown) === sheet.rowStyles) {
+          let l = (cs.lines ??= new Map()).get(sheetId)
+          if (!l) cs.lines.set(sheetId, (l = { cols: new Set<number>(), rows: new Set<number>() }))
+          ;((map as unknown) === sheet.colWidths ? l.cols : l.rows).add(key)
+        }
+      },
       bytes: () => OP_BYTES + approxBytes(before) + approxBytes(value)
     })
   }

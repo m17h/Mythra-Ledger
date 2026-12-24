@@ -678,10 +678,7 @@ export function registerActions(): void {
       const { wb, sheetId } = ctx()
       wb.transact('AutoFit columns', () => colSpans().forEach((s) => autofitColumns(s.from, s.to, sheetId)))
     }),
-    D('format.autofitRows', 'AutoFit Row Height', () => {
-      const { wb, sheetId } = ctx()
-      wb.transact('AutoFit rows', () => rowSpans().forEach((s) => autofitRows(s.from, s.to, sheetId)))
-    }),
+    D('format.autofitRows', 'AutoFit Row Height', () => autofitRows(rowSpans())),
     D('format.rowHeight', 'Row Height…', () => useUi.getState().openDialog({ type: 'size', axis: 'row' })),
     D('format.colWidth', 'Column Width…', () => useUi.getState().openDialog({ type: 'size', axis: 'col' })),
     D('format.hideRows', 'Hide Rows', () => hideBands('row', true), 'Mod+9'),

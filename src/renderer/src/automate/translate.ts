@@ -378,6 +378,7 @@ def<[string, RangeAddress]>('cmd.unmergeCells', (f, [s, r]) => [step('merge_cell
 def<[string, RangeAddress, string | undefined]>('cmd.clearRange', (f, [s, r, what]) => [step('clear_range', { ...on(f, s), range: at(f, s, r), what: what ?? 'contents' })])
 def<[string, RangeAddress[]]>('cmd.deleteContents', (f, [s, ranges]) => each(f, s, ranges, (range) => step('clear_range', { ...on(f, s), range, what: 'contents' })))
 def<[string, number, number, number | undefined]>('cmd.setColWidths', (f, [s, a, b, w]) => resize(f, s, 'col', a, b, w))
+def<[{ spans: { from: number; to: number }[] }]>('op.autofitRows', (f, [{ spans }]) => spans.map((a) => step('resize', { ...on(f, f.sheetId), axis: 'row', from: line('row', a.from), ...(a.to === a.from ? {} : { to: line('row', a.to) }), autofit: true })))
 def<[string, number, number, number | undefined]>('cmd.setRowHeights', (f, [s, a, b, h]) => resize(f, s, 'row', a, b, h))
 def<[string, 'row' | 'col', number, number, boolean]>('cmd.setHidden', (f, [s, axis, from, to, hidden]) => [step('hide', { ...on(f, s), axis, from: line(axis, from), ...(to === from ? {} : { to: line(axis, to) }), hidden })])
 for (const [n, axis, action] of [['insertRows', 'row', 'insert'], ['deleteRows', 'row', 'delete'], ['insertCols', 'col', 'insert'], ['deleteCols', 'col', 'delete']] as const)

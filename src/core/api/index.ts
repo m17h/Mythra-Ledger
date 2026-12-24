@@ -199,6 +199,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       if (to < from || to - from > CAP) throw new Error('Invalid or too large index band.')
       if ('hidden' in a) cmd.setHidden(wb, s.id, a.axis, from, to, a.hidden, opts)
       else {
+        if (a.autofit && a.axis === 'row') { cmd.autofitRows(wb, s.id, from, to, opts); return { message: 'Resized', sheet: s.name } }
         const fitted = new Map<number, number>()
         if (a.autofit) for (const [pos, cell] of s.cellsInRange(s.usedRange() ?? { start: { row: 0, col: 0 }, end: { row: 0, col: 0 } })) {
           const i = pos[a.axis]; if (i < from || i > to) continue

@@ -3,6 +3,7 @@
  * (OffscreenCanvas): the rendered text of every visible cell, in its own font, exactly as the grid
  * draws it. No DOM or store imports, so the worker can run it over the whole document.
  */
+import type { TextMeasure } from '@core/commands'
 import type { Sheet } from '@core/model/sheet'
 import type { Workbook } from '@core/model/workbook'
 import type { DeepReadonly } from '@core/model/styles'
@@ -11,7 +12,7 @@ import { runsOf } from '@core/model/richText'
 import { cssFont, fontCss, formatted, wrapLines } from './render'
 import { layoutRuns } from './richLayout'
 
-type Measure = { font: string; measureText(text: string): { width: number } }
+export type Measure = { font: string; measureText(text: string): { width: number } }
 
 const widthOf = (ctx: Measure) => (font: string, text: string) => { ctx.font = font; return ctx.measureText(text).width }
 
@@ -27,12 +28,17 @@ export function textWidth(ctx: Measure, wb: Workbook, st: DeepReadonly<CellStyle
   return w + 8 + (st.alignment?.indent ?? 0) * 9
 }
 
-/** Row height (px at zoom 1) a cell needs; `text` only where it matters: wrapped or with formatting inside. */
-export function textHeight(ctx: CanvasRenderingContext2D, wb: Workbook, st: DeepReadonly<CellStyle>, text: string | undefined, colWidth: number): number {
-  const wrap = !!st.alignment?.wrapText, room = Math.max(4, colWidth - 6), runs = runsOf(st, text)
-  if (runs) return Math.ceil(layoutRuns(text!, runs, st.font, wb, 1, 1, fontCss, widthOf(ctx), wrap ? room : null, !wrap).h + 6)
-  const { font, px } = cssFont(st, wb, 1)
-  return Math.ceil((wrap && text !== undefined ? wrapLines(ctx, font, text, room).length : 1) * px * 1.2 + 6)
+/** How the core measures text for rows that follow their contents (core/commands/autoHeight.ts). */
+export function textMeasure(ctx: Measure): TextMeasure {
+  return {
+    lines: (wb, st, text, room) => {
+      const runs = runsOf(st, text)
+      if (runs) return layoutRuns(text, runs, st.font, wb, 1, 1, fontCss, widthOf(ctx), room, room === null).lines.map((l) => l.px)
+      const { font, px } = cssFont(st, wb, 1)
+      return (room === null ? [text] : wrapLines(ctx, font, text, room)).map(() => px)
+    },
+    width: (wb, st, text) => textWidth(ctx, wb, st, text)
+  }
 }
 
 /** Best width (px at zoom 1) per column in [from, to]; columns without content are absent. */

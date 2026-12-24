@@ -5,6 +5,7 @@
 import type JSZip from 'jszip'
 import { formatAddress, formatRange, parseAddress, parseRange, type CellAddress, type RangeAddress } from '../model/address'
 import { groupsFromFile, groupsToFile, outlineLevels } from '../model/outline'
+import { isAutoHeight } from '../model/rowHeight'
 import { lastDataRow } from '../model/tables'
 import { newId } from '../model/workbook'
 import { isError, type AutoFilter, type ColumnFilter, type DateGroup, type ErrorCheck, type IconRef, type SheetProps, type SortKey, type SortState, type TableDef } from '../model/types'
@@ -418,6 +419,22 @@ export function fixCollapsed(xml: string, sheet: Sheet, defaultWidth: number): s
     xml = el ? xml.replace(el[0], () => text) : xml.replace('<sheetData', () => `${text}<sheetData`)
   }
   return xml
+}
+
+/** The library says of every height that it was chosen by hand; only those that were stay so. */
+export function fixRowHeights(xml: string, sheet: Sheet): string {
+  return xml.replace(/<row\b[^>]*?\scustomHeight="1"[^>]*>/g, (tag) => (isAutoHeight(sheet.rowHeights.get(Number(/\br="(\d+)"/.exec(tag)?.[1]) - 1)) ? tag.replace(/\scustomHeight="1"/, '') : tag))
+}
+/** One-based rows of a file whose height was chosen by hand. */
+export function rowsWithOwnHeight(sheetXml: string): Set<number> {
+  const out = new Set<number>()
+  let at = 0
+  for (const m of sheetXml.matchAll(/<(?:[\w.-]+:)?row\b([^>]*)>/g)) {
+    const r = /\sr="(\d+)"/.exec(m[1])
+    at = r ? Number(r[1]) : at + 1
+    if (/\scustomHeight="(?:1|true)"/.test(m[1])) out.add(at)
+  }
+  return out
 }
 
 /**

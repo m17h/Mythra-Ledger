@@ -7,6 +7,7 @@ import { mapStructured, structuredToA1 } from '../../engine/structured'
 import { findCellStyle, NORMAL } from '../../model/cellStyles'
 import { isTableFormula } from '../../model/dataTable'
 import { normalizeGroups } from '../../model/outline'
+import { heightInPoints, isAutoHeight } from '../../model/rowHeight'
 import { runsOf, segments } from '../../model/richText'
 import { resolveColor, resolveStyle } from '../../model/theme'
 import { SNAP_ERR, SNAP_FALSE, SNAP_NUM, SNAP_SPILLED, SNAP_STR, SNAP_TRUE, type Sheet } from '../../model/sheet'
@@ -421,7 +422,7 @@ class Writer {
       while (nextOverlay < starts.length && starts[nextOverlay].rect.start.row <= r) { const o = starts[nextOverlay++]; if (o.rect.end.row >= r) active.push(o) }
       if (joined.length) joined = joined.filter((m) => m.end.row >= r)
       while (nextMerge < merges.length && merges[nextMerge].start.row <= r) { const m = merges[nextMerge++]; if (m.end.row >= r) joined.push(m) }
-      const px = s.rowHeights.get(r), height = px ?? p.defaultRowHeight, style = this.rows.id(`${height}|${px !== undefined}`, (name) => `<style:style style:name="${name}" style:family="table-row"><style:table-row-properties style:row-height="${pt(height * 0.75)}" style:use-optimal-row-height="${px === undefined}" fo:break-before="auto"/></style:style>`)
+      const own = !isAutoHeight(s.rowHeights.get(r)), height = s.rowHeights.has(r) ? heightInPoints(s.rowHeights.get(r)!) / 0.75 : p.defaultRowHeight, style = this.rows.id(`${height}|${own}`, (name) => `<style:style style:name="${name}" style:family="table-row"><style:table-row-properties style:row-height="${pt(height * 0.75)}" style:use-optimal-row-height="${!own}" fo:break-before="auto"/></style:style>`)
       const filtered = s.hiddenRows.has(r) && [p.autoFilter?.range, ...p.tables.filter((t) => t.filter).map((t) => t.range)].some((f) => f && r > f.start.row && r <= f.end.row)
       const open = `<table:table-row${attrs({ 'table:style-name': style, 'table:visibility': s.hiddenRows.has(r) ? (filtered ? 'filter' : 'collapse') : undefined })}>`, body = this.row(s, r, cells, { active, joined, notes: notes.get(r), links: links.get(r), spills, maps, columnStyle, isProtected })
       if (waiting && !cells.length && waiting.open === open && waiting.body === body && waiting.at + waiting.n === r && !groups.some((g) => g.start === r || g.end + 1 === r) && !(titles && (titles[0] === r || titles[1] + 1 === r))) { waiting.n += n; return }

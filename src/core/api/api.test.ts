@@ -137,7 +137,7 @@ describe('Cellar tools: sheet and structural operations', () => {
     call('insert_delete', { axis, action: 'delete', at: axis === 'row' ? 2 : 'B', count: 2 }); expect(s.getValue(1, 1)).toBe('a long title')
     const map = axis === 'row' ? s.rowHeights : s.colWidths; const hidden = axis === 'row' ? s.hiddenRows : s.hiddenCols
     call('resize', { axis, from: axis === 'row' ? 2 : 'B', size: 99 }); expect(map.get(1)).toBe(99)
-    call('resize', { axis, from: axis === 'row' ? 2 : 'B', autofit: true }); expect(map.get(1)).toBeGreaterThan(0)
+    call('resize', { axis, from: axis === 'row' ? 2 : 'B', autofit: true }); expect(axis === 'row' ? s.rowHeight(1) : map.get(1)).toBeGreaterThan(0); expect(map.get(1)).not.toBe(99)
     call('hide', { axis, from: axis === 'row' ? 2 : 'B', hidden: true }); expect(hidden.has(1)).toBe(true)
     call('hide', { axis, from: axis === 'row' ? 2 : 'B', hidden: false }); expect(hidden.has(1)).toBe(false)
   })
