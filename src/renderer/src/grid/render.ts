@@ -14,6 +14,8 @@ import { drawSparklines } from './sparklines'
 import { overTable, tableLook, type TableLook } from './tableLook'
 import { drawFold, foldAt, foldRect, foldWidth, hasPivotMarks, pivotButtonAt } from './pivotMarks'
 import { drawPaint, isDark, mainColor, paintOf, type Paint } from './fills'
+import { boxIn, drawCheckbox } from './checkbox'
+import { showsCheckbox } from '@core/commands/checkboxes'
 import { layoutRuns, type RichBlock } from './richLayout'
 import { runsOf, type Runs } from '@core/model/richText'
 import { fontNameOf, tintColor } from '@core/model/theme'
@@ -762,6 +764,16 @@ function drawCellText(
     iconW += foldWidth(zoom)
   }
   if (!text) return
+  if (showsCheckbox(st, cell.value) && !(p.showFormulas && cell.formula !== undefined)) {
+    if (!visible) return
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(rc.x, rc.y, rc.w - 1, rc.h - 1)
+    ctx.clip()
+    drawCheckbox(ctx, boxIn(rc, st, cssFont(st, wb, zoom).px, zoom), cell.value, color)
+    ctx.restore()
+    return
+  }
 
   const availW = rc.w - pad * 2 - indent - iconW
   ctx.fillStyle = color

@@ -293,7 +293,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
           firstSheet = m.activeTab
           estimate = m.sst.length * 2
           base = styleBase(m.themeXml, m.stylesXml, m.workbookXml)
-          styleSource = StyleSource.of(m.stylesXml)
+          styleSource = StyleSource.of(m.stylesXml, m.bagXml)
           styles = await probeStyles(wb, m, base, styleSource)
         } else if (m.type === 'slab') applySlab(m.slab)
         else if (m.type === 'sheetEnd') {

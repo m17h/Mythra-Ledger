@@ -54,6 +54,7 @@ export function InsertObjectGroups(): React.JSX.Element {
         </RStack>
       </RGroup>
       <RGroup label="Controls" icon={SquareCheck} compact>
+        <RButton icon={SquareCheck} label="Checkbox" command="insert.checkbox" large title="Show TRUE and FALSE as checkboxes in the selected cells" />
         <RDropdown icon={ToggleRight} label="Form Controls" large items={controlMenu} />
       </RGroup>
       <RGroup label="Charts" icon={ChartColumn}>

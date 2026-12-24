@@ -152,7 +152,7 @@ export function placeAll(p: Pick<SheetProps, 'charts' | 'images' | 'shapes'>, ax
 
 /** Corners of an anchor on the cells as they are now (an object that keeps its size may have grown out of `to`). */
 export function cornersNow(a: ObjectAnchor, axes: Axes): ObjectAnchor {
-  return a.ext ? rectToAnchor(anchorRect(a, axes.cols, axes.rows, 1), axes.cols, axes.rows, 1) : a
+  return a.ext ? { ...rectToAnchor(anchorRect(a, axes.cols, axes.rows, 1), axes.cols, axes.rows, 1), ext: a.ext, ...(a.at ? { at: a.at } : {}) } : a
 }
 
 /**

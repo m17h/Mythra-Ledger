@@ -23,6 +23,7 @@ import { tileCfEvaluator } from '../host/tileCf'
 import { OutlineGutter } from './OutlineGutter'
 import { gridCtl, notifyViewport, sameViewport } from './controller'
 import { onFlash, pruneFlash } from '../state/flash'
+import { onCheckbox } from './checkbox'
 import { drawFlash } from './flashOverlay'
 import { coloredRefs } from '../formula/tokens'
 import { gridKeyDown } from '../commands/keyboard'
@@ -665,6 +666,11 @@ export function Grid(): React.JSX.Element {
     const m = sheet.mergeAt(target.row, target.col)
     const anchor = m ? m.start : target
     const base = ctrl ? sel.ranges : []
+    // A click on a checkbox turns it, and selects its cell.
+    if (!ctrl && onCheckbox(doc().workbook, sheet, vp, target.row, target.col, x, y)) window.addEventListener('pointerup', (u) => {
+      const at = localPoint(u), now = vpRef.current
+      if (now && !useUi.getState().painter && onCheckbox(doc().workbook, sheet, now, target.row, target.col, at.x, at.y)) cmd.toggleCheckboxes(doc().workbook, sheet.id, [{ start: anchor, end: anchor }])
+    }, { once: true })
     drag.current = { kind: 'select', anchor, additive: ctrl, base }
     st.setSelection({ active: anchor, ranges: [...base, m ?? { start: target, end: target }] })
   }, [computeViewport, sheet, applyDrag])
@@ -697,7 +703,7 @@ export function Grid(): React.JSX.Element {
         if (filterButtonsAt(sheet, hit.row, hit.col)) {
           const br = filterButtonRect(cellRect(vp, hit.row, hit.col), vp.geom.zoom)
           if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) c = 'pointer'
-        } else if (pivotHit(sheet, vp, hit.row, hit.col, x, y)) c = 'pointer'
+        } else if (pivotHit(sheet, vp, hit.row, hit.col, x, y) || onCheckbox(doc().workbook, sheet, vp, hit.row, hit.col, x, y)) c = 'pointer'
       }
     }
     if (painter && c === 'cell') c = 'copy'

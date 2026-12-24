@@ -22,6 +22,7 @@ import { mapNativeNames, mergeCharts, readChartSheets, readSheetCharts, writeShe
 import { Cooperative, exportLimits, concatParts, injectEmptyCells, nativeRowsFrom, outlineRowSignature, snapshotCells, writeSheetData, type CellSnapshot, type NativeRow } from './sheetWriter'
 import type { RichTexts } from './save/richTexts'
 import { StyleSource } from './preserve/styles'
+import { BAG_PART } from './featureBag'
 import { NO_BASE, attrColor, cellFill, defaultFontFrom, diagonalFlags, modelColor, modelFont, richStyleId, type StyleBase } from './styleParts'
 import { argb } from './colorXml'
 import { defaultFontXml, fullFont, type FontBase } from './save/styleXml'
@@ -358,7 +359,8 @@ export async function importXlsx(data: ArrayBuffer | Uint8Array): Promise<Workbo
   const wb = new Workbook({ empty: true })
   const ctx = await importContext(x, source, stylesXml, wb)
   ctx.bytes = bytes
-  ctx.styleSource = StyleSource.of(stylesXml)
+  const bag = /\bType="[^"]*\/FeaturePropertyBag"/.test(await source.zip.file('xl/_rels/workbook.xml.rels')?.async('string') ?? '') ? BAG_PART : undefined
+  ctx.styleSource = StyleSource.of(stylesXml, bag && await source.zip.file(bag)?.async('string'))
   // Formatting beyond the model hangs on cellXfs entries, which ExcelJS does not tell us.
   if (ctx.styleSource.special()) {
     const probed = await probeStyles(wb, { workbookXml: source.workbook, workbookRels: '', stylesXml, themeXml: await source.zip.file('xl/theme/theme1.xml')?.async('string') ?? '' }, ctx.base, ctx.styleSource)
@@ -786,7 +788,7 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(props: Workbook['props']): Workbook['props'] {

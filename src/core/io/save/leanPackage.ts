@@ -42,6 +42,7 @@ import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
 import type { PreservedLoss } from '../preserve/types'
 import type { OutPart } from '../preserve/parts'
 import { plainDrawing } from '../shapes/plain'
+import { BAG_PART, BAG_REL, BAG_TYPE, BAG_XML } from '../featureBag'
 import type { FileFormat, SheetKeeper } from '../preserve/save'
 import { findTable } from '../../model/tables'
 import { sliceKids } from '../preserve/xml'
@@ -457,10 +458,14 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const it = wb.props.iterativeCalc
   const calc = `<calcPr calcId="171027" calcMode="${calcModeToFile(wb.props.calcMode)}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
   const allNames = names + builtins + advancedFilterNames(wb)
+  // Checkboxes in cells: formats refer to this part. A file's own bag gets an entry for them instead.
+  const newBag = !wb.preserved?.styles?.bag && wb.styles.all().some(s => s.checkbox)
+  if (newBag) { zip.file(BAG_PART, BAG_XML); types.push(`<Override PartName="/${BAG_PART}" ContentType="${BAG_TYPE}"/>`) }
   let wbRels: { id: string; type: string; target: string; external?: boolean }[] = [
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: 'rId2', type: `${REL}/styles`, target: 'styles.xml' },
     ...(hasDynamic ? [{ id: 'rId3', type: `${REL}/sheetMetadata`, target: 'metadata.xml' }] : []),
+    ...(newBag ? [{ id: 'rIdCellarBag', type: BAG_REL, target: BAG_PART.slice(3) }] : []),
     ...tabs.map((t, i) => (chartSheets.has(t.id) ? { id: t.rid, type: REL_CHARTSHEET, target: chartSheets.get(t.id)!.slice(3) } : { id: t.rid, type: `${REL}/worksheet`, target: `worksheets/sheet${i + 1}.xml` })),
     ...(pivots?.bookRels() ?? [])
   ]

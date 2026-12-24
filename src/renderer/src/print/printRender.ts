@@ -15,6 +15,8 @@ import { formatHeaderFooter, type HfRun, type HfSections } from '@core/print/hea
 import { pageAt, paginate, type PageDef, type PageLayout, type PaginateOptions } from '@core/print/pagination'
 import { paperOf } from '@core/print/paper'
 import { mergeStyle } from '@core/model/styles'
+import { checkboxSvg } from '../grid/checkbox'
+import { showsCheckbox } from '@core/commands/checkboxes'
 import { autoInk, fontCss as canvasFont, formatted, fontFamily } from '../grid/render'
 import { paintOf, paintSvg, type Paint } from '../grid/fills'
 import { runsOf, segments } from '@core/model/richText'
@@ -363,6 +365,7 @@ function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: numbe
   const pad = `padding:0 ${px(2 + (ta === 'right' ? indent : 0))} 1px ${px(2 + (ta === 'left' ? indent : 0))};`
   let text = fv.text
   if (cell.value === true || cell.value === false) text = text.toUpperCase()
+  if (showsCheckbox(st, cell.value)) return `<div class="pp-cell" style="left:${px(x0)};top:${px(y0)};width:${px(w)};height:${px(h)};justify-content:${ta === 'left' ? 'flex-start' : ta === 'right' ? 'flex-end' : 'center'};align-items:${va};${pad}${fontCss(st.font ?? {}, ctx.wb, 1)}">${checkboxSvg(cell.value, esc(color))}</div>`
   const wrap = !!al.wrapText
   const runs = text === cell.value ? runsOf(st, text, cell.formula) : undefined
   // Shrink to fit: as on screen, measured there.

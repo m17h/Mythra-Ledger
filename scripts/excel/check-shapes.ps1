@@ -57,7 +57,7 @@ try {
   foreach ($s in $wb.Worksheets) {
     if ($Sheet -and $s.Name -ne $Sheet) { continue }
     foreach ($h in $s.Shapes) { if ((Try-Get { $h.Type }) -ne 4) { Describe $h $s.Name } }
-    foreach ($c in $s.UsedRange.Cells) { if ((Try-Get { $c.CellControl.Type }) -eq 1) { [pscustomobject][ordered]@{ sheet = $s.Name; checkbox = $c.Address($false, $false); value = $c.Value2; formula = $(if ($c.HasFormula) { $c.Formula }) } | ConvertTo-Json -Compress } }
+    foreach ($c in $s.UsedRange.Cells) { if ((Try-Get { $c.CellControl.Type }) -gt 0) { [pscustomobject][ordered]@{ sheet = $s.Name; checkbox = $c.Address($false, $false); value = $c.Value2; formula = $(if ($c.HasFormula) { $c.Formula }) } | ConvertTo-Json -Compress } }
     foreach ($c in $s.CommentsThreaded) {
       [pscustomobject][ordered]@{ sheet = $s.Name; thread = $c.Parent.Address($false, $false); author = $c.Author.Name; text = $c.Text(); date = "$($c.Date)"; resolved = $c.Resolved; replies = @(foreach ($q in $c.Replies) { "$($q.Author.Name): $($q.Text())" }) } | ConvertTo-Json -Compress
     }

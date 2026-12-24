@@ -25,6 +25,8 @@ export interface PackageMessage {
   activeTab: number
   date1904: boolean
   stylesXml: string
+  /** The feature property bag that cell formats refer to. */
+  bagXml?: string
   themeXml: string
   sst: string[]
   /** Shared strings with formatting inside the text: index -> content of <si>. */
@@ -85,18 +87,18 @@ export async function scanPackage(bytes: Uint8Array, emit: Emit, signal?: { abor
   const view = startTags(workbookXml, 'workbookView')[0]
   const pr = startTags(workbookXml, 'workbookPr')[0]
   const relOfType = (suffix: string) => [...rels.values()].find(r => r.type.endsWith(suffix))
-  const stylesRel = relOfType('/styles'), themeRel = relOfType('/theme'), sstRel = relOfType('/sharedStrings')
+  const stylesRel = relOfType('/styles'), themeRel = relOfType('/theme'), sstRel = relOfType('/sharedStrings'), bagRel = relOfType('/FeaturePropertyBag')
   const stylesPath = stylesRel ? resolveTarget(workbookPath, stylesRel.target) : 'xl/styles.xml'
   const themePath = themeRel ? resolveTarget(workbookPath, themeRel.target) : 'xl/theme/theme1.xml'
   const sstPath = sstRel ? resolveTarget(workbookPath, sstRel.target) : 'xl/sharedStrings.xml'
-  const [stylesXml, themeXml, sstXml] = await Promise.all([inflateText(bytes, entry(stylesPath)), inflateText(bytes, entry(themePath)), inflateText(bytes, entry(sstPath))])
+  const [stylesXml, themeXml, sstXml, bagXml] = await Promise.all([inflateText(bytes, entry(stylesPath)), inflateText(bytes, entry(themePath)), inflateText(bytes, entry(sstPath)), bagRel ? inflateText(bytes, entry(resolveTarget(workbookPath, bagRel.target))) : ''])
   for (const path of [workbookPath, relsPathOf(workbookPath), stylesPath, themePath, sstPath]) checked.add(path)
   const sst = parseSharedStrings(sstXml)
   const requested = Math.max(0, Math.min(sheets.length - 1, Number(view?.activeTab ?? 0) || 0))
   const visible = (i: number) => !!sheets[i]?.path && (!sheets[i].state || sheets[i].state === 'visible')
   const activeTab = visible(requested) ? requested : Math.max(0, sheets.findIndex((_, i) => visible(i)))
   const sstRich = richSharedStrings(sstXml)
-  emit({ type: 'package', workbookXml, workbookRels, sheets, activeTab, date1904: pr?.date1904 === '1' || pr?.date1904 === 'true', stylesXml, themeXml, sst, ...(sstRich.size ? { sstRich } : {}) })
+  emit({ type: 'package', workbookXml, workbookRels, sheets, activeTab, date1904: pr?.date1904 === '1' || pr?.date1904 === 'true', stylesXml, ...(bagXml ? { bagXml } : {}), themeXml, sst, ...(sstRich.size ? { sstRich } : {}) })
   // Active sheet first (first screen), then the rest in workbook order.
   const order = sheets.map((_, i) => i)
   if (activeTab > 0) { order.splice(activeTab, 1); order.unshift(activeTab) }

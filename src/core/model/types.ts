@@ -158,6 +158,8 @@ export interface CellStyle {
   named?: string
   /** Formatting of parts of the cell's text; see model/richText.ts. */
   rich?: RichText
+  /** TRUE and FALSE show as a checkbox that a click or the space bar turns (Insert > Checkbox). */
+  checkbox?: true
   /**
    * What the opened file says about this formatting beyond the fields above (character sets, indexed
    * colours, reading order ...). Written back for every part above that still has the value it had at
@@ -197,6 +199,8 @@ export interface NativeStyle {
   xf?: string
   /** Built-in number format we have no code for. */
   numFmtId?: number
+  /** <ext> elements of the <xf> (XML), without a checkbox's. */
+  ext?: string
 }
 
 // ---------------------------------------------------------------------------

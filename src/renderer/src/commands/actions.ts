@@ -5,6 +5,7 @@
 import { MAX_COLS, MAX_ROWS, formatRange as a1Range, parseRange as cmdParseRange, type CellAddress, type RangeAddress } from '@core/model/address'
 import { cmd } from '../host/cmd'
 import * as cmdTypes from '@core/commands'
+import { showsCheckbox } from '@core/commands/checkboxes'
 import { tableDataRange } from '@core/model/tables'
 import { fillCmd } from '../host/cmd'
 const { fillDown, fillRight } = fillCmd
@@ -447,7 +448,13 @@ export function registerActions(): void {
     D('edit.pasteAs', 'Paste', (o) => pasteInternal(o as PasteOptions), undefined, () => { const c = useUi.getState().clip; return notEditing() && !!c && !c.cut }),
     D('edit.pasteTranspose', 'Paste Transpose', () => (useUi.getState().clip ? pasteInternal({ transpose: true }) : pasteClipboard({ transpose: true })), undefined, notEditing),
     D('edit.pasteSpecial', 'Paste Special…', () => useUi.getState().openDialog({ type: 'pasteSpecial' }), 'Mod+Alt+V', notEditing),
-    D('edit.delete', 'Clear Contents', () => clearWhat('contents', 'Clear contents'), 'Delete', notEditing),
+    D('edit.delete', 'Clear Contents', () => { const { wb, sheetId, sel } = ctx(); cmd.deleteContents(wb, sheetId, sel.ranges) }, 'Delete', notEditing),
+    D('insert.checkbox', 'Checkbox', () => { const { wb, sheetId, sel } = ctx(); cmd.insertCheckboxes(wb, sheetId, sel.ranges) }, undefined, notEditing),
+    // The space bar on a cell with a checkbox: turns those of the selection.
+    D('edit.toggleCheckbox', 'Check or Uncheck', () => { const { wb, sheetId, sel } = ctx(); cmd.toggleCheckboxes(wb, sheetId, sel.ranges) }, undefined, () => {
+      const { wb, sheet, sel: { active } } = ctx()
+      return notEditing() && showsCheckbox(wb.styles.get(sheet.styleIdAt(active.row, active.col)), sheet.getValue(active.row, active.col))
+    }),
     D('edit.clearAll', 'Clear All', () => clearWhat('all', 'Clear all')),
     D('edit.clearFormats', 'Clear Formats', () => clearWhat('formats', 'Clear formats')),
     D('edit.clearContents', 'Clear Contents', () => clearWhat('contents', 'Clear contents')),

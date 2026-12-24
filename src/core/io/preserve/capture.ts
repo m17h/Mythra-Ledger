@@ -403,7 +403,9 @@ export class Capture {
       if (/^rd[A-Z]/.test(kind) || kind === 'richData') this.lose(DATA_TYPES)
     }
     if (/<(?:[\w.-]+:)?valueMetadata\b/.test(this.texts.get('xl/metadata.xml') ?? '')) this.lose(DATA_TYPES)
-    book.rels = this.keepRels(wbRels.filter((r) => !CLAIMED.workbook.has(relKind(r.type)) && !/^rd[A-Z]|^richData/.test(relKind(r.type)) && !book.foreign.some((f) => f.rel.id === r.id)))
+    // A feature property bag with nothing but checkboxes in it is written afresh.
+    const bag = (kind: string) => kind === 'FeaturePropertyBag' && this.styles.bag?.plain
+    book.rels = this.keepRels(wbRels.filter((r) => !bag(relKind(r.type)) && !CLAIMED.workbook.has(relKind(r.type)) && !/^rd[A-Z]|^richData/.test(relKind(r.type)) && !book.foreign.some((f) => f.rel.id === r.id)))
     if (book.rels.some((r) => relKind(r.type) === 'vbaProject')) out.macros = true
     const rootRels = this.rels('')
     if (rootRels.some((r) => relKind(r.type) === 'origin')) this.lose({ kind: 'signature', message: 'The digital signature (it is only valid for the unchanged file)' })

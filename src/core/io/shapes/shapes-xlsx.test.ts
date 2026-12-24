@@ -6,7 +6,7 @@ import * as obj from '../../commands/objects'
 import { createEngine } from '../../engine'
 import { Workbook } from '../../model/workbook'
 import { newControl } from '../../shapes/controls'
-import { placeAll, sheetAxes } from '../../shapes/place'
+import { placeAll, placementOf, sheetAxes } from '../../shapes/place'
 import type { ControlType, ShapeDef } from '../../shapes/types'
 
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main', XDR = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
@@ -59,7 +59,7 @@ describe('shapes of an Excel file', () => {
     expect(element(xml, 'Target')).toBe(element(DRAWING, 'Target'))
     const back = await open(bytes)
     expect(named(back, 'Green').fill).toEqual({ color: '#00FF00' })
-    expect(named(back, 'Deep').fill).toEqual({ none: true })
+    expect(named(back, 'Deep').fill).toBeUndefined()
   })
   it('move with inserted rows by the way they are anchored; a glued line follows', async () => {
     const wb = await withDrawing(DRAWING), id = wb.sheets[0].id, before = place(wb, 'Target')
@@ -67,6 +67,7 @@ describe('shapes of an Excel file', () => {
     const back = await open(await exportXlsx(wb))
     expect(place(back, 'Target')).toEqual([before[0], before[1] + 40, before[2], before[3]])
     expect(place(back, 'Fancy')[3]).toBe(80 + 40)
+    expect(['Target', 'Fancy'].map((n) => placementOf(named(back, n).anchor))).toEqual(['move', 'moveAndSize'])
     expect(place(back, 'Glue')).toEqual(place(wb, 'Glue'))
   })
   it('survive a copy of the sheet, and deleting one leaves the others', async () => {
@@ -94,6 +95,7 @@ describe('shapes made here', () => {
       const was = strip(named(wb, n)), now = strip(named(back, n))
       expect(now).toMatchObject(JSON.parse(JSON.stringify({ geom: was.geom, fill: was.fill, line: was.line, shadow: was.shadow, rot: was.rot, flipH: was.flipH, alt: was.alt, hidden: was.hidden, textBox: was.textBox, text: was.text })))
       expect(place(back, n)).toEqual(place(wb, n))
+      expect(placementOf(named(back, n).anchor)).toBe(placementOf(named(wb, n).anchor))
     }
   })
 })

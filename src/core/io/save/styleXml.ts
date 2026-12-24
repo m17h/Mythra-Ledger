@@ -175,9 +175,9 @@ export class StyleSheetWriter {
     const borderId = hasBorder(s) ? this.borders.add(borderOf(s, borderXml(s.border!))) : 0
     const align = alignmentOf(s, s.alignment ? alignmentXml(s.alignment) : '')
     const prot = protectionXml(s.protection)
-    const ext = extensionOf(s)
+    const ext = extensionOf(s, this.keep?.bag ? this.keep.bag.checkbox ?? this.keep.bag.count : 0)
     const numFmtId = s.numberFormat && s.numberFormat !== 'General' ? this.fmtId(s.numberFormat) : ext.numFmtId
-    return { ids: `numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}"`, numFmtId, fontId, fillId, borderId, align, prot, attrs: ext.attrs }
+    return { ids: `numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}"`, numFmtId, fontId, fillId, borderId, align, prot, attrs: ext.attrs, ext: ext.ext }
   }
 
   private xfXml(s: Style, id: number): string {
@@ -185,7 +185,7 @@ export class StyleSheetWriter {
     const p = this.parts(s)
     const apply = `${p.numFmtId ? ' applyNumberFormat="1"' : ''}${p.fontId ? ' applyFont="1"' : ''}${p.fillId ? ' applyFill="1"' : ''}${p.borderId ? ' applyBorder="1"' : ''}${p.align ? ' applyAlignment="1"' : ''}${p.prot ? ' applyProtection="1"' : ''}`
     const xfId = s.named === undefined ? 0 : this.base.get(s.named.toLowerCase()) ?? 0
-    const body = p.align + p.prot
+    const body = p.align + p.prot + p.ext
     return `<xf ${p.ids} xfId="${xfId}"${p.attrs}${xfId ? this.applied(s, this.named[xfId]) : apply}${body ? `>${body}</xf>` : '/>'}`
   }
 

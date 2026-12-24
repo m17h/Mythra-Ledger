@@ -14,6 +14,7 @@ import type { ObjectAnchor, ShapeDef } from '../../shapes/types'
 import { rectToAnchor } from '../../charts/anchor'
 import { CONTROL_NAMES, optionPlaces, type OptionPlace } from '../../shapes/controls'
 import { CONTROL_NS, CONTROL_SHAPETYPE, controlEntry, controlParts, type ControlNow, type RawControl } from '../shapes/controls'
+import { addCheckbox } from '../featureBag'
 import { chartFingerprint, chartFrameXml, chartParts, chartSpaceXml, newChartSheet, CT_DRAWING } from '../chartsXml'
 import { objectKey, objectProps } from '../shapes/read'
 import { frameXml, groupBase, mergeObject, mergeProps, objectXml, setBox, type WriteOptions } from '../shapes/write'
@@ -242,6 +243,7 @@ export class Keeper {
   // ---- parts with references in them --------------------------------------------------------------
 
   private handlers(): Record<string, PartHandler> {
+    const bag = this.kept.styles?.bag
     const refs: PartHandler = (xml, _p, ctx) => {
       const names = this.kept.book.chartNames
       if (ctx.adj.idle && !names) return xml
@@ -276,6 +278,7 @@ export class Keeper {
     // The sheet shown first is always one of the model's; two selected tabs would open as a group.
     const tab: PartHandler = (xml) => xml.replace(/(<(?:[\w.-]+:)?sheetView\b[^>]*?)\s+tabSelected="[^"]*"/g, '$1')
     return {
+      FeaturePropertyBag: (xml) => (bag && bag.checkbox === undefined && this.wb.styles.all().some((s) => s.checkbox) ? addCheckbox(xml) : xml),
       chartsheet,
       dialogsheet: tab,
       xlMacrosheet: tab,

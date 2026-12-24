@@ -210,6 +210,11 @@ export function gridKeyDown(e: KeyboardEvent): void {
         run('edit.selectAll')
         return
       }
+      if (isEnabled('edit.toggleCheckbox')) {
+        e.preventDefault()
+        run('edit.toggleCheckbox')
+        return
+      }
       break
     case 'ContextMenu':
       e.preventDefault()

@@ -4,6 +4,7 @@
  * three. See README.md in this folder for how a later feature takes ("claims") something over.
  */
 import type { Workbook } from '../../model/workbook'
+import type { FeatureBag } from '../featureBag'
 import type { RawControl } from '../shapes/controls'
 
 /** A relationship of a preserved part (or of the workbook / a sheet / a drawing). */
@@ -107,6 +108,8 @@ export interface PreservedBook {
 }
 
 export interface PreservedStyles {
+  /** The feature property bag of the file, when it is kept: its complements of cell formats. */
+  bag?: FeatureBag
   root: Record<string, string>
   /** Font 0 (what "Normal" text uses), and what our writer makes of it. */
   font?: { raw: string; was: string }
