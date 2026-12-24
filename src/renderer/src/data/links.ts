@@ -44,7 +44,7 @@ export interface UpdateResult { failed: { index: number; path: string; message: 
  * Read the files of these links and take over their values. Only files the user has allowed are
  * read. `join`: belongs to the step just made (a formula was typed).
  */
-export async function updateLinks(wb: Workbook, indices: number[], join = false): Promise<UpdateResult> {
+export async function updateLinks(wb: Workbook, indices: number[], join = false, opts?: core.CmdOpts): Promise<UpdateResult> {
   const out: UpdateResult = { failed: [] }
   useLinks.setState({ busy: true })
   try {
@@ -68,7 +68,7 @@ export async function updateLinks(wb: Workbook, indices: number[], join = false)
         no(e instanceof ReadError ? e.failure : 'failed', e instanceof Error ? e.message : String(e))
       }
     }
-    if (updates.length && current(wb) && updates.every((u) => wb.links[u.index]?.path === u.link.path)) await call(wb, 'applyLinks', core.applyLinks, [updates, join])
+    if (updates.length && current(wb) && updates.every((u) => wb.links[u.index]?.path === u.link.path)) await call(wb, 'applyLinks', core.applyLinks, [updates, join, opts])
   } finally { useLinks.setState({ busy: false }) }
   return out
 }

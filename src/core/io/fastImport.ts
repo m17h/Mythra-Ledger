@@ -16,6 +16,7 @@
 import ExcelJS from 'exceljs/dist/exceljs.min.js'
 import JSZip from 'jszip'
 import { Workbook, newId } from '../model/workbook'
+import { heightFromFile } from '../model/rowHeight'
 import { Sheet } from '../model/sheet'
 import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { applyFileTables } from '../model/dataTable'
@@ -389,7 +390,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
             // Same rule as ExcelJS's row model: ht="0" means no height.
             for (let k = 0; k < ra.rows.length; k++) {
               const r = ra.rows[k]
-              if (ra.ht[k]) wb.setRowHeight(s.id, r, ra.ht[k] * 4 / 3)
+              if (ra.ht[k]) wb.setRowHeight(s.id, r, heightFromFile(ra.ht[k], !!(ra.flags[k] & 4)))
               if (ra.flags[k] & 1) wb.setRowHidden(s.id, r, true)
               const xfIndex = ra.xf[k]
               const sid = xfIndex >= 0 && xfIndex < styleOf.length ? styleOf[xfIndex] : 0

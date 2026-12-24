@@ -91,7 +91,12 @@ export function goToTool(ctx: ToolContext, a: Args<'go_to_special'>): ToolResult
 
 export function pasteTool(ctx: ToolContext, a: Args<'paste_special'>): ToolResult {
   const from = target(ctx, a.source, a.sheet), to = target(ctx, a.range, a.range.includes('!') ? undefined : a.sheet)
-  const clip = cmd.copyRanges(ctx.wb, from.s.id, [from.r])
+  if (a.cut) {
+    if ((a.what ?? 'all') !== 'all' || a.operation !== 'none' || a.skipBlanks || a.transpose || a.link) throw new Error('cut moves the cells as they are; leave the other choices out.')
+    cmd.moveRange(ctx.wb, from.s.id, from.r, to.s.id, to.r.start, opts)
+    return { message: 'Moved', sheet: to.s.name, range: formatRange({ start: to.r.start, end: { row: to.r.start.row + from.r.end.row - from.r.start.row, col: to.r.start.col + from.r.end.col - from.r.start.col } }) }
+  }
+  const copied = cmd.copyRanges(ctx.wb, from.s.id, [from.r]), clip = a.what === undefined ? cmd.withObjects(ctx.wb, copied) : copied
   const done = cmd.pasteSpecial(ctx.wb, to.s.id, to.r, clip, { what: a.what, operation: a.operation, skipBlanks: a.skipBlanks, transpose: a.transpose, link: a.link }, opts)
   return { message: 'Pasted', sheet: to.s.name, range: formatRange(done) }
 }

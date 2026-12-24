@@ -10,6 +10,7 @@ import { useUi, type DialogState } from '../state/ui'
 import { MOTION, usePresentValue } from '../motion/presence'
 import { DialogClosingContext, Modal } from './Modal'
 import { ArrangeWindowsDialog, CompareWindowsDialog, CustomViewsDialog, UnhideWindowDialog } from '../windows/WindowDialogs'
+const VersionNameDialog = lazy(() => import('../versions/VersionOptions').then(m => ({ default: m.VersionNameDialog })))
 const FormatCellsDialog = lazy(() => import('./FormatCellsDialog').then(m => ({ default: m.FormatCellsDialog })))
 const FindDialog = lazy(() => import('./FindDialog').then(m => ({ default: m.FindDialog })))
 const ConditionalDialog = lazy(() => import('./ConditionalDialog').then(m => ({ default: m.ConditionalDialog })))
@@ -81,6 +82,12 @@ const LinksDialog = lazy(() => import('../data/LinksDialog').then(m => ({ defaul
 const SolverDialog = lazy(() => import('../whatif/SolverDialog').then(m => ({ default: m.SolverDialog })))
 const ForecastDialog = lazy(() => import('../whatif/ForecastDialog').then(m => ({ default: m.ForecastDialog })))
 const AnalysisDialog = lazy(() => import('../whatif/AnalysisDialog').then(m => ({ default: m.AnalysisDialog })))
+const actionDialogs = () => import('../automate/ActionDialogs')
+const RunDialog = lazy(() => actionDialogs().then(m => ({ default: m.RunDialog })))
+const ProgressDialog = lazy(() => actionDialogs().then(m => ({ default: m.ProgressDialog })))
+const ActionList = lazy(() => actionDialogs().then(m => ({ default: m.ActionList })))
+const AssignDialog = lazy(() => actionDialogs().then(m => ({ default: m.AssignDialog })))
+const ActionEditor = lazy(() => import('../automate/ActionEditor').then(m => ({ default: m.ActionEditor })))
 
 const protectionDialogs = () => import('../protection/ProtectionDialogs')
 const PasswordDialog = lazy(() => protectionDialogs().then(m => ({ default: m.PasswordDialog })))
@@ -132,6 +139,11 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'queryProperties': return <QueryPropertiesDialog id={d.id} />
     case 'queryText': return <QueryTextDialog id={d.id} />
     case 'dataAnalysis': return <AnalysisDialog />
+    case 'actionRun': return <RunDialog kept={d.kept} />
+    case 'actionProgress': return <ProgressDialog />
+    case 'actionEditor': return <ActionEditor d={d} />
+    case 'actionList': return <ActionList />
+    case 'assignAction': return <AssignDialog sheetId={d.sheetId} id={d.id} />
     case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} chart={d.chart} />
     case 'pivot': return <PivotDialog d={d} />
     case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} showAs={d.showAs} />
@@ -158,6 +170,7 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'themeFonts': return <ThemeFontsDialog />
     case 'advancedFilter': return <AdvancedFilterDialog />
     case 'password': return <PasswordDialog d={d} />
+    case 'versionName': return <VersionNameDialog d={d} />
     case 'protectSheet': return <ProtectSheetDialog />
     case 'protectWorkbook': return <ProtectWorkbookDialog />
     case 'editRanges': return <EditRangesDialog />

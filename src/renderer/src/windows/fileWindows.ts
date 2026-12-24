@@ -11,12 +11,12 @@ import { cmd } from '../host/cmd'
 import { activePane } from '../grid/panes'
 import { buildAxes } from '../grid/layout'
 import { useDoc } from '../state/doc'
-import { useUi } from '../state/ui'
+import { useUi, type UiState } from '../state/ui'
 import { isAttached } from './attached'
 import { useViews } from './state'
 import { viewsApi } from './api'
 import { viewFromFile } from './fileView'
-import { captureView, placeGrids } from './viewState'
+import { applyView, captureView, placeGrids } from './viewState'
 
 /** Once the file is read to its end: its places, unless the user has gone somewhere meanwhile, and its other windows. */
 export function showAsSaved(wb: Workbook): void {
@@ -24,10 +24,14 @@ export function showAsSaved(wb: Workbook): void {
   if (!windows?.length || doc.workbook !== wb || isAttached()) return
   const v = viewFromFile(wb, windows[0]), a = doc.selection, fresh = doc.activeSheetId === v.sheetId && a.ranges.length === 1 && [a.active, a.ranges[0].start, a.ranges[0].end].every((c) => !c.row && !c.col)
   const ui = useUi.getState()
-  ui.set({ places: { ...ui.places, ...v.places }, panes: { ...v.panes, ...ui.panes } })
+  // The grid is there before the file is read to its end, and has written down that it stands at the
+  // beginning: that says nothing. Where the user scrolled meanwhile does.
+  const gone = (at: Partial<UiState['scroll'][string]> = {}) => Object.fromEntries(Object.entries(at).filter(([, px]) => px)), stands = captureView().scroll[v.sheetId]
+  const places = { ...ui.places, ...v.places }, scroll = Object.fromEntries(Object.entries(ui.scroll).filter(([id, at]) => !places[id] || Object.keys(gone(at)).length))
+  ui.set({ places, scroll, panes: { ...v.panes, ...ui.panes } })
   const selections = { ...v.selections, ...doc.sheetSelections }
   useDoc.setState({ sheetSelections: selections, ...(fresh && v.selections[v.sheetId] ? { selection: v.selections[v.sheetId] } : {}) })
-  if (fresh || JSON.stringify(doc.selection) === JSON.stringify(v.selections[v.sheetId])) placeGrids(v.sheetId)
+  if (fresh || JSON.stringify(doc.selection) === JSON.stringify(v.selections[v.sheetId])) placeGrids(v.sheetId, { places, scroll: { [v.sheetId]: gone(stands) } })
   if (windows.length < 2) return
   const list: SavedWindow[] = windows.map((w, i) => ({ ...(i ? { state: viewFromFile(wb, w) } : {}), bounds: w.bounds, hidden: w.hidden }))
   void viewsApi()?.restore?.(list).catch((e) => console.error('Could not open the other windows of the file:', e))
@@ -53,6 +57,20 @@ export function windowNow(): BookWindow {
     return JSON.parse(JSON.stringify(out))
   }
   return { sheet: v.sheetId, sheets: Object.fromEntries(wb.sheets.map((s) => [s.id, place(s)] as const).filter(([, p]) => Object.keys(p).length)) }
+}
+
+/**
+ * Before the contents are replaced by those of an older version: where the user is stays, not where
+ * they were when that version was saved. The answer puts it back, on the sheets with the same names.
+ */
+export function stayHere(): (wb: Workbook) => void {
+  const now = windowNow(), from = useDoc.getState().workbook, names = new Map(from.sheets.map((s) => [s.id, s.name]))
+  return (wb) => {
+    const there = (id: string | undefined) => (id === undefined ? undefined : wb.getSheetByName(names.get(id) ?? '')?.id)
+    const window: BookWindow = { sheet: there(now.sheet), sheets: Object.fromEntries(Object.entries(now.sheets).flatMap(([id, p]) => { const to = there(id); return to ? [[to, p]] : [] })) }
+    cmd.setBookWindows(wb, [window])
+    if (useDoc.getState().workbook === wb) applyView(viewFromFile(wb, window))
+  }
 }
 
 /** Take down how the workbook is shown, in all its windows, for the save that follows. No change of the document. */

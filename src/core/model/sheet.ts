@@ -1,4 +1,5 @@
 import { MAX_COLS, MAX_ROWS, cellKey, keyToAddress, type CellAddress, type RangeAddress } from './address'
+import { plainHeight } from './rowHeight'
 import { Order } from './order'
 import { errorFromText, errorText, type Cell, type CellValue, type Comment, type Hyperlink, type SheetProps } from './types'
 
@@ -1933,7 +1934,8 @@ export class Sheet {
 
   rowHeight(row: number): number {
     if (this.hiddenRows.has(row)) return 0
-    return this.rowHeights.get(row) ?? this.props.defaultRowHeight
+    const h = this.rowHeights.get(row)
+    return h === undefined ? this.props.defaultRowHeight : plainHeight(h)
   }
 
   colWidth(col: number): number {

@@ -585,7 +585,7 @@ class XlsbSheet {
     const xf = r.u32(), height = r.u16()
     r.skip(1)
     const f = r.u8()
-    this.out.rows.info(this.row, { height: height / 20, hidden: !!(f & 16), level: f & 7, collapsed: !!(f & 8), style: f & 64 ? this.book.style(xf) : undefined })
+    this.out.rows.info(this.row, { height: height / 20, auto: !(f & 32), hidden: !!(f & 16), level: f & 7, collapsed: !!(f & 8), style: f & 64 ? this.book.style(xf) : undefined })
   }
   private cell(id: number, r: Bytes): void {
     // The short forms leave out the column: it is the next one.

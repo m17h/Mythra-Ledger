@@ -7,6 +7,7 @@ import { objectsCmd } from '../host/cmd'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { focusGrid } from '../grid/controller'
+import { runMacro } from '../automate/automateActions'
 
 export const MACRO_NOTE = 'Macros do not run in this app. The macro stays in the file and runs in Excel.'
 const act = (sheetId: string, id: string, a: ControlAct): void => objectsCmd.operateControl(useDoc.getState().workbook, sheetId, id, a)
@@ -15,7 +16,7 @@ const shapeNow = (sheetId: string, id: string) => useDoc.getState().workbook.get
 /** The pointer went down on a control that is not selected. `open` shows the list of a combo box. */
 export function pressControl(e: React.PointerEvent, sheetId: string, s: ShapeDef, live: () => LiveData, zoom: number, open: () => void): void {
   const part = (e.target as Element).closest('[data-part]')?.getAttribute('data-part') ?? '', c = s.control!, root = (e.target as Element).closest('[data-oid]') as HTMLElement | null
-  const macro = () => { if (s.macro) void useUi.getState().showMessage('Mythra Ledger', `${s.name ?? 'This control'} runs the macro “${s.macro.replace(/^\[\d+\]!/, '')}”. ${MACRO_NOTE}`) }
+  const macro = () => { if (s.macro && !runMacro(s.macro)) void useUi.getState().showMessage('Mythra Ledger', `${s.name ?? 'This control'} runs the macro “${s.macro.replace(/^\[\d+\]!/, '')}”. ${MACRO_NOTE}`) }
   const up = (fn: (e: PointerEvent) => void) => window.addEventListener('pointerup', fn, { once: true })
   if (c.type === 'listBox') return // its entries answer to clicks, so that it can be scrolled
   if (part === 'press') return up((u) => { if (root?.contains(u.target as Node)) { if (c.type !== 'button') act(sheetId, s.id, { part: 'press' }); macro() } })

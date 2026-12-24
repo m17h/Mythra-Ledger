@@ -66,12 +66,17 @@ export function setUserRegion(r: Region): boolean {
 
 /** Runs `fn` with texts read and written in the invariant form (Claude's tools). `fn` must not be asynchronous. */
 export function inInvariant<T>(fn: () => T): T {
+  return inRegion(US, fn)
+}
+/** The same for texts with the signs of another region: those of cells an action was recorded with. */
+export function inRegion<T>(r: Region, fn: () => T): T {
+  const was = shown
   depth++
-  shown = US
+  shown = r
   try {
     return fn()
   } finally {
-    if (!--depth) shown = user
+    shown = --depth ? was : user
   }
 }
 

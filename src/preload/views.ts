@@ -27,6 +27,8 @@ export const viewsApi = {
   shown: (): void => ipcRenderer.send('views:shown'),
   /** The document of this window was replaced or lost: its other windows go. */
   closeOthers: (): void => ipcRenderer.send('views:close-others'),
+  /** Finish what is being typed in them; false: one of them needs an answer first, and is in front now. */
+  finishOthers: (): Promise<boolean> => ipcRenderer.invoke('views:finish-others'),
   onClosed: (cb: (id: number) => void) => listen('views:closed', cb),
   onInfo: (cb: (info: WindowsInfo) => void) => listen('views:info', cb),
   onQuestion: (cb: (q: WindowQuestion) => void) => listen('views:question', cb),

@@ -100,7 +100,7 @@ export interface RenderParams {
 // ---------------------------------------------------------------------------
 
 const measureCache = new Map<string, number>()
-function measure(ctx: CanvasRenderingContext2D, font: string, text: string): number {
+function measure(ctx: Pick<CanvasRenderingContext2D, 'font'> & { measureText(text: string): { width: number } }, font: string, text: string): number {
   const key = font + '\u0001' + text
   let w = measureCache.get(key)
   if (w === undefined) {
@@ -193,7 +193,7 @@ export function shownInk(color: string, st: DeepReadonly<CellStyle>, wb: Workboo
 }
 
 const wrapCache = new Map<string, string[]>()
-export function wrapLines(ctx: CanvasRenderingContext2D, font: string, text: string, maxW: number): string[] {
+export function wrapLines(ctx: Pick<CanvasRenderingContext2D, 'font'> & { measureText(text: string): { width: number } }, font: string, text: string, maxW: number): string[] {
   const key = `${font}\u0001${Math.round(maxW)}\u0001${text}`
   const hit = wrapCache.get(key)
   if (hit) return hit

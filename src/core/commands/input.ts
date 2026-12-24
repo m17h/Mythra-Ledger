@@ -119,7 +119,7 @@ function isSignFormula(raw: string, opts?: ParseInputOptions): boolean {
 }
 
 /** A number written with the signs of a region, in the US form; null when it has a sign that means nothing there. */
-function usNumber(t: string, r: Region): string | null {
+export function usNumber(t: string, r: Region): string | null {
   if (r.decimal === '.' && r.thousands === ',') return t
   // The space between groups also stands between a number and its fraction or unit.
   const s = /\s/.test(r.thousands) ? t.replace(/(?<=\d)\s(?=\d{3}(?:\s\d{3})*(?!\d|\s*\/))/g, '\u0001') : t.replaceAll(r.thousands, '\u0001').replace(/['’]/g, (c) => (/['’]/.test(r.thousands) ? '\u0001' : c))

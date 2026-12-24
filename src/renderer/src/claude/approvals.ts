@@ -18,7 +18,8 @@ export function needsApproval(tool: string, args: Record<string, unknown>): bool
   if (tool === 'pivot_table' && (args.action === 'delete' || args.overwrite === true)) return true
   if (['advanced_filter', 'consolidate', 'analysis_tool'].includes(tool) && args.overwrite === true) return true
   if (tool === 'protection' && args.action !== 'status') return true
-  if (tool === 'shape' && args.action === 'delete') return true
+  if (tool === 'shape' && (args.action === 'delete' || (args.data as { slicer?: { overwrite?: unknown } } | undefined)?.slicer?.overwrite === true)) return true
+  if (tool === 'sheet_operation' && args.action === 'delete_view') return true
   if (tool === 'comment' && (args.action === 'delete' || args.action === 'convert_note' || ((args.action ?? 'note') === 'note' && !String(args.text ?? '').trim()))) return true
   if (tool === 'apply_operations' && Array.isArray(args.operations)) return args.operations.some(op => needsApproval(op.tool, op.args))
   return false
@@ -28,11 +29,12 @@ function namesOf(args: Record<string, unknown>): string {
   const ids = new Set([args.id, ...(Array.isArray(args.ids) ? args.ids : [])])
   return useDoc.getState().workbook.sheets.flatMap((s) => [...(s.props.shapes ?? []), ...s.props.images, ...s.props.charts].filter((o) => ids.has(o.id)).map((o) => o.name ?? 'object')).join(', ')
 }
-export function requestApproval(request: ToolRequest): Promise<boolean> {
+/** `words`: what is asked, when the tool and its place do not say enough. */
+export function requestApproval(request: ToolRequest, words?: string): Promise<boolean> {
   return new Promise(resolve => {
     const timer = setTimeout(() => resolveApproval(request.requestId, false), Math.max(0, request.deadline - Date.now() - 500))
     waiters.set(request.requestId, { resolve, timer })
     const own = request.tool === 'shape' || request.tool === 'comment', target = (request.tool === 'shape' && namesOf(request.args)) || (request.args.range ?? request.args.sheet ?? '')
-    useApprovals.setState(s => ({ items: [...s.items, { id: request.requestId, description: `${request.tool.replaceAll('_', ' ')}${own ? ` (${String(request.args.action ?? 'delete note').replaceAll('_', ' ')})` : ''}${target ? `: ${target}` : ''}`, expires: request.deadline }] }))
+    useApprovals.setState(s => ({ items: [...s.items, { id: request.requestId, description: words ?? `${request.tool.replaceAll('_', ' ')}${own ? ` (${String(request.args.action ?? 'delete note').replaceAll('_', ' ')})` : ''}${target ? `: ${target}` : ''}`, expires: request.deadline }] }))
   })
 }

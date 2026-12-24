@@ -53,6 +53,8 @@ export interface InsertSlicersInput {
   timeline?: boolean
   /** Top left corner of the first one, px at zoom 1; the others follow a little lower and further right. */
   at?: { x: number; y: number }
+  /** So far from the place beside the data, when there is no `at`. */
+  by?: { x: number; y: number }
   /** Ids of the new objects. */
   ids?: string[]
 }
@@ -63,7 +65,7 @@ export function insertSlicers(wb: Workbook, sheetId: string, input: InsertSlicer
   if (!input.fields.length) throw new Error('Choose at least one field.')
   if (timeline && 'table' in target) throw new Error('Timelines filter PivotTables. Use a slicer for this table.')
   return wb.transact(opts?.label ?? (timeline ? 'Insert Timeline' : 'Insert Slicer'), () => {
-    const at = input.at ?? beside(wb, sheetId, target), size = timeline ? DEFAULT_TIMELINE : DEFAULT_SLICER, used = viewNames(wb)
+    const free = beside(wb, sheetId, target), at = input.at ?? { x: free.x + (input.by?.x ?? 0), y: free.y + (input.by?.y ?? 0) }, size = timeline ? DEFAULT_TIMELINE : DEFAULT_SLICER, used = viewNames(wb)
     return input.fields.map((field, i) => {
       const cache = 'table' in target ? tableCache(wb, target.table, field) : pivotCache(wb, target.pivot, field, !!timeline)
       const title = slicerTitle(wb, cache), view: SlicerView = { cache: cache.id, ...(timeline ? { level: 'months' as const } : {}) }

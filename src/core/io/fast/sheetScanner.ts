@@ -44,7 +44,7 @@ export interface RowAttrs {
   rows: Int32Array
   xf: Int32Array
   ht: Float64Array
-  /** 1 = hidden, 2 = collapsed, 4 = listed (sheets that hide every other row) */
+  /** 1 = hidden, 2 = collapsed, 4 = height of its own; sheets that hide every other row list them all */
   flags: Uint8Array
   outline: Uint8Array
 }
@@ -302,7 +302,7 @@ export class SheetScanner {
     const hidden = a.hidden === '1' || a.hidden === 'true'
     const collapsed = a.collapsed === '1' || a.collapsed === 'true'
     const outline = a.outlineLevel !== undefined ? parseInt(a.outlineLevel, 10) || 0 : 0
-    if (xf >= 0 || !Number.isNaN(ht) || hidden || collapsed || outline || this.zero) this.rowList.push({ r: this.row, xf, ht, flags: (hidden ? 1 : 0) | (collapsed ? 2 : 0) | (this.zero ? 4 : 0), outline })
+    if (xf >= 0 || !Number.isNaN(ht) || hidden || collapsed || outline || this.zero) this.rowList.push({ r: this.row, xf, ht, flags: (hidden ? 1 : 0) | (collapsed ? 2 : 0) | (a.customHeight === '1' || a.customHeight === 'true' ? 4 : 0), outline })
   }
 
   private endRow(): void {

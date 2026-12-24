@@ -4,7 +4,8 @@
  */
 import { MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
-import { Axis } from '@core/model/axis'
+import type { Axis } from '@core/model/axis'
+import { rowHeaderWidth, viewAxes } from '@core/commands/view'
 
 export interface Rect {
   x: number
@@ -24,13 +25,7 @@ export interface SheetGeometry {
   frozenCols: number
 }
 
-const zoomed = (px: number, zoom: number) => Math.max(0, Math.round(px * zoom))
-
-/** Width of the row-header column; grows with the number of digits shown. */
-export function rowHeaderWidth(maxRowShown: number, zoom: number): number {
-  const digits = String(maxRowShown + 1).length
-  return Math.round(Math.max(36, 10 + digits * 8) * zoom)
-}
+export { rowHeaderWidth }
 
 const cache = new WeakMap<Sheet, { key: string; geom: { rows: Axis; cols: Axis } }>()
 
@@ -39,16 +34,7 @@ export function buildAxes(sheet: Sheet, zoom: number, layoutVersion: number): { 
   const key = `${zoom}|${layoutVersion}|${sheet.props.defaultRowHeight}|${sheet.props.defaultColWidth}|${sheet.props.hiddenFrom ?? ''}`
   const hit = cache.get(sheet)
   if (hit && hit.key === key) return hit.geom
-  const rowOv: [number, number][] = []
-  for (const [r, h] of sheet.rowHeights) rowOv.push([r, zoomed(h, zoom)])
-  for (const r of sheet.hiddenRows) rowOv.push([r, 0])
-  const colOv: [number, number][] = []
-  for (const [c, w] of sheet.colWidths) colOv.push([c, zoomed(w, zoom)])
-  for (const c of sheet.hiddenCols) colOv.push([c, 0])
-  const geom = {
-    rows: new Axis(MAX_ROWS, zoomed(sheet.props.defaultRowHeight, zoom), rowOv, sheet.props.hiddenFrom),
-    cols: new Axis(MAX_COLS, zoomed(sheet.props.defaultColWidth, zoom), colOv)
-  }
+  const geom = viewAxes(sheet, zoom)
   cache.set(sheet, { key, geom })
   return geom
 }
@@ -160,6 +146,16 @@ export function visibleSpan(vp: Viewport): { rows: { first: number; last: number
   const rows = g.rows.range(y0, y0 + Math.max(1, vp.height - g.headerH - f.h))
   const cols = g.cols.range(x0, x0 + Math.max(1, vp.width - g.headerW - f.w))
   return { rows, cols }
+}
+
+/**
+ * The scroll position that keeps the first line shown where it is after sizes changed: rows above it
+ * that grew by themselves, in another pane or window or by Claude, must not push the sheet away.
+ */
+export function keepFirst(was: Axis, now: Axis, frozen: number, px: number): number {
+  if (px <= 0 || was === now) return px
+  const at = was.offset(frozen) + px, first = was.indexAt(at), into = Math.max(0, at - was.offset(first))
+  return Math.max(0, now.offset(first) + Math.min(into, Math.max(0, now.size(first) - 1)) - now.offset(frozen))
 }
 
 /**

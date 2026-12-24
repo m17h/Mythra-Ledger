@@ -488,7 +488,7 @@ class XlsSheet {
         const height = r.u16()
         r.skip(4)
         const flags = r.u16(), xf = r.u16() & 0xfff
-        this.out.rows.info(row, { height: height & 0x8000 ? undefined : (height & 0x7fff) / 20, hidden: !!(flags & 0x20), level: flags & 7, collapsed: !!(flags & 0x10), style: flags & 0x80 ? this.book.cellStyle(xf) : undefined })
+        this.out.rows.info(row, { height: height & 0x8000 ? undefined : (height & 0x7fff) / 20, auto: !(flags & 0x40), hidden: !!(flags & 0x20), level: flags & 7, collapsed: !!(flags & 0x10), style: flags & 0x80 ? this.book.cellStyle(xf) : undefined })
         break
       }
       case 0x7d: {

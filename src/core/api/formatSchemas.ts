@@ -27,8 +27,7 @@ export const fontSchema = z.object({
 export const fillSchema = z.object({ color: color.optional().describe('With a pattern: the colour of its lines'), pattern: z.enum(PATTERNS).optional(), patternColor: color.optional().describe('What shows behind the lines of a pattern'), gradient: gradient.optional() })
 export const borderSchema = z.object({ top: edge.optional(), bottom: edge.optional(), left: edge.optional(), right: edge.optional(), diagonal: edge.optional(), diagonalUp: z.boolean().optional(), diagonalDown: z.boolean().optional() })
 
-/** The tools; `style` is the style patch schema of schemas.ts. */
-export const formatRegistry = <S extends z.ZodType>(style: S) => ({
+export const formatRegistry = {
   rich_text: {
     description: 'Formatting of parts of a cell\'s text. set: write runs [{text,font?}] into one cell (a run without font looks like the cell). format: change the font of parts of text already in the cells: by match (the piece of text; every occurrence unless occurrence says which, 1 = first) or start (ONE-based character) and length. clear: back to one look. list: the runs of the cells that have any. Only text constants, not numbers or formulas. Writing a new value drops the runs.',
     schema: z.object({
@@ -41,7 +40,7 @@ export const formatRegistry = <S extends z.ZodType>(style: S) => ({
     description: 'Named cell styles (Good, Bad, Neutral, Input, Heading 1, Total, "20% - Accent1", Currency, ...). list: all names. apply: to range. create: from style, or from the look of the top-left cell of range. update: new style replaces the old definition and the cells that use it follow, except where they were formatted by hand; newName renames. duplicate, delete (its cells go back to Normal). parts limits what the style sets.',
     schema: z.object({
       sheet, action: z.enum(['list', 'apply', 'create', 'update', 'duplicate', 'delete']), range: range.optional(), name: z.string().optional(), newName: z.string().optional(),
-      style: style.optional(), parts: z.array(z.enum(['number', 'alignment', 'font', 'border', 'fill', 'protection'])).min(1).optional()
+      style: z.record(z.string(), z.unknown()).optional().describe('As for format_range'), parts: z.array(z.enum(['number', 'alignment', 'font', 'border', 'fill', 'protection'])).min(1).optional()
     })
   },
   theme: {
@@ -52,4 +51,4 @@ export const formatRegistry = <S extends z.ZodType>(style: S) => ({
       fonts: z.union([z.string(), z.object({ major: z.string().min(1), minor: z.string().min(1) })]).optional()
     })
   }
-})
+}

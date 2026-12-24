@@ -13,6 +13,7 @@ import type { CustomSheetView, CustomView } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { applyAutoFilter } from './filter'
 import { shiftBreaks } from './print'
+import { paneLines, splitAfter, viewAxes, viewPatch, type SheetViewProps, type ViewAxes } from './view'
 
 type Spans = [number, number][]
 
@@ -112,6 +113,32 @@ export function applyCustomView(wb: Workbook, id: string): boolean {
     }
   })
   return all
+}
+
+/** How a window shows a sheet in a view. */
+export function customSheetView(s: Sheet, v: CustomSheetView, axes: ViewAxes = viewAxes(s, v.zoom)): SheetViewProps {
+  const first = v.topLeft ?? { row: v.freeze?.rows ?? 0, col: v.freeze?.cols ?? 0 }, showHeaders = v.showHeaders !== false
+  return { zoom: v.zoom, showGridlines: v.showGridlines !== false, showHeaders, freeze: v.freeze, split: v.split && splitAfter(s, v.split, { zoom: v.zoom, showHeaders }, first, axes) }
+}
+
+/**
+ * Both without a window that knows its scroll positions (Claude, saved actions): keep the workbook as it is set
+ * to be shown, and show a view, all of it in the undo step around.
+ */
+export function keepCustomView(wb: Workbook, v: Omit<NewCustomView, 'sheets'>, active: CustomSheetView['active']): void {
+  addCustomView(wb, { ...v, sheets: Object.fromEntries(wb.sheets.map((s) => { const p = s.props; return [s.id, {
+    zoom: p.zoom, ...(p.showGridlines ? {} : { showGridlines: false }), ...(p.showHeaders ? {} : { showHeaders: false }), ...(p.freeze ? { freeze: p.freeze } : {}),
+    ...(p.split ? { split: paneLines(s, p.split, p) } : {}), ...(active && s.id === v.sheetId ? { active } : {})
+  }] })) })
+}
+export function showCustomView(wb: Workbook, id: string): { all: boolean; sheetId?: string; active?: CustomSheetView['active'] } {
+  const all = applyCustomView(wb, id), view = wb.props.customViews!.find((v) => v.id === id)!
+  for (const s of wb.sheets) {
+    const v = view.sheets[s.id]
+    if (v) for (const [k, now] of Object.entries(viewPatch(customSheetView(s, v)))) if (JSON.stringify(s.props[k as keyof SheetViewProps]) !== JSON.stringify(now)) wb.setSheetProp(s.id, k as keyof SheetViewProps, now as never)
+  }
+  const sheet = view.sheetId === undefined ? undefined : wb.getSheet(view.sheetId)
+  return { all, ...(sheet && !sheet.props.hidden ? { sheetId: sheet.id, active: view.sheets[sheet.id]?.active } : {}) }
 }
 
 const documentPart = ({ print, hiddenRows, hiddenCols, filter }: CustomSheetView): Partial<CustomSheetView> => ({ print, hiddenRows, hiddenCols, filter })

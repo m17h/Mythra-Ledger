@@ -31,6 +31,8 @@ import { registerAuditActions } from './audit/auditActions'
 import { registerWhatIfActions } from './whatif/whatifActions'
 import { QuickAnalysisPanel } from './whatif/QuickAnalysis'
 import { registerDataActions } from './data/dataActions'
+import { registerAutomateActions } from './automate/automateActions'
+import { RecorderBar } from './automate/AutomateTab'
 import { installLinks } from './data/links'
 import { installOnline } from './data/online'
 import { installQueries } from './data/queries'
@@ -70,6 +72,7 @@ registerTableActions()
 registerAuditActions()
 registerWhatIfActions()
 registerDataActions()
+registerAutomateActions()
 registerWindowActions()
 registerProtectionActions()
 installPasswordHash()
@@ -238,6 +241,7 @@ export function App(): React.JSX.Element {
       <TitleBar />
       <Ribbon />
       {showFormulaBar && <FormulaBar />}
+      <RecorderBar />
       <FileNotice />
       <div className="main">
         {!isAttached() && <RecoveryPane />}

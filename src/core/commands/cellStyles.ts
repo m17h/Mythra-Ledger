@@ -4,6 +4,7 @@ import { iterateRange, MAX_COLS, MAX_ROWS, type RangeAddress } from '../model/ad
 import { digitPixels, refitPixels, standardPixels, standardRowPixels } from '../io/colWidths'
 import { builtinStyle, findCellStyle, followStyle, isNormal, NORMAL, overDefaultFont, STYLE_PARTS, withCellStyle } from '../model/cellStyles'
 import type { FrozenStyle } from '../model/styles'
+import { refitRows } from './autoHeight'
 import { THEME_SLOTS, type ThemeColors, type WorkbookTheme } from '../model/theme'
 import type { CellStyle, NamedStyle, StylePart, WorkbookProps } from '../model/types'
 import type { Workbook } from '../model/workbook'
@@ -131,6 +132,7 @@ function refitSheets(wb: Workbook, from: DefaultFont, to: DefaultFont): void {
       }
       if (h0 !== h1 && Math.abs(s.props.defaultRowHeight - h0) <= 1) wb.setSheetProp(s.id, 'defaultRowHeight', h1)
     }
+    if (from.name !== to.name || from.size !== to.size) refitRows(wb)
   })
 }
 
@@ -148,7 +150,6 @@ function changeNormal(wb: Workbook, was: NamedStyle, now: NamedStyle): void {
   if (wb.guards && wb.sheets.some((s) => protectionOf(s)) && JSON.stringify(style.protection ?? {}) !== JSON.stringify(was.style.protection ?? {})) throw new Error(PROTECTED_CELL)
   const rest = others(wb, was.name), list = Object.keys(style).length ? [...rest, normal] : rest
   wb.setWorkbookProps({ ...before, defaultFont: next, cellStyles: list.length ? list : undefined })
-  refitSheets(wb, old, next)
   restyle(wb, (s) => {
     // Cells from a file spell the default font out.
     let out = s as CellStyle
@@ -160,6 +161,7 @@ function changeNormal(wb: Workbook, was: NamedStyle, now: NamedStyle): void {
     if (s.named === undefined) out = followStyle(out as FrozenStyle, was, { ...normal, style }, before)
     return out === s ? null : out
   })
+  refitSheets(wb, old, next)
 }
 
 export function duplicateCellStyle(wb: Workbook, name: string, as?: string, opts?: CmdOpts): string {

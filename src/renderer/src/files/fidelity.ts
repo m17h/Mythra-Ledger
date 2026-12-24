@@ -96,5 +96,5 @@ export const macroPath = (path: string): string => path.replace(/(\.[^./\\]+)?$/
 
 const templates = new WeakMap<Workbook, string>()
 /** Name a new workbook after the template it came from, as Excel does ("Invoice1"). */
-export function nameFromTemplate(wb: Workbook, template: string): void { templates.set(wb, `${template}1`) }
+export function nameFromTemplate(wb: Workbook, template: string, number = '1'): void { templates.set(wb, `${template}${number}`) }
 export const templateName = (wb: Workbook): string | null => templates.get(wb) ?? null

@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createEngine } from '@core/engine'
+import { Axis } from '@core/model/axis'
 import { Workbook } from '@core/model/workbook'
 import type { SplitPanes } from '@core/model/types'
 import { cmd } from '../host/cmd'
 import { activeSheet, useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { gridCtl, paneCtls, type GridController } from './controller'
-import { buildAxes, type Viewport } from './layout'
+import { buildAxes, keepFirst, type Viewport } from './layout'
 import { activePane, activatePane, forgetVisited, frozenFromSplit, joinPanes, lowestScroll, moveSplit, nextPane, paneIds, removeSplit, savedScroll, scrolled, toggleSplit, type PaneId, type PanePlace } from './panes'
 
 /** Columns are 64 px and rows 20 px, headings 36 by 20. */
@@ -111,6 +112,21 @@ describe('split panes', () => {
     expect(lowestScroll(0)).toBe(0)
     expect(savedScroll(activeSheet(), place('br', s), axes)).toEqual({ x: 512, y: 780 })
     expect(savedScroll(activeSheet(), place('tl', s), axes)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('a row that grows above what a pane shows does not push it away', () => {
+    const plain = new Axis(1000, 20, []), grown = new Axis(1000, 20, [[2, 100]])
+    // Row 41 with 5 px of it scrolled away.
+    expect(keepFirst(plain, grown, 0, 805)).toBe(885)
+    expect(keepFirst(grown, plain, 0, 885)).toBe(805)
+    // At the top, and for rows that are shown themselves, nothing moves.
+    expect([keepFirst(plain, grown, 0, 0), keepFirst(plain, grown, 0, 20), keepFirst(plain, new Axis(1000, 20, [[60, 100]]), 0, 805)]).toEqual([0, 20, 805])
+    // A frozen row that grows takes room, but the first row below it stays the first.
+    expect(keepFirst(plain, grown, 3, 100)).toBe(100)
+    expect(keepFirst(plain, new Axis(1000, 20, [[5, 100]]), 3, 100)).toBe(180)
+    // The first row itself is hidden, or gets lower than what was scrolled away of it.
+    expect(keepFirst(plain, new Axis(1000, 20, [[40, 0]]), 0, 805)).toBe(800)
+    expect(keepFirst(plain, new Axis(1000, 20, [[40, 3]]), 0, 815)).toBe(802)
   })
 
   it('a pane that no longer exists is not the active one', () => {

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ArrowUp, Check, ChevronDown, Clock3, ExternalLink, LoaderCircle, Plus, Settings2, Square, Table2, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Clock3, ExternalLink, ListPlus, LoaderCircle, Plus, Settings2, Square, Table2, X } from 'lucide-react'
 import type { ClaudeSettings, ClaudeStatus, SessionSummary } from '@core/api/protocol'
 import { CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_POLICY_NOTICE, CLAUDE_POLICY_URL, DEFAULT_CLAUDE_EFFORT, DEFAULT_CLAUDE_MODEL, type ClaudeEffort, type ClaudeModel } from '@core/api/protocol'
 import { useUi } from '@renderer/state/ui'
 import { useDoc } from '@renderer/state/doc'
 import { isEncrypted } from '@renderer/files/lock'
 import { ClaudeLogo } from './ClaudeLogo'
+import { chatSteps, hasSteps } from '../automate/chatSteps'
+import { freeName } from '../automate/library'
 import { ensureChatBridge, useChat, type ToolCard } from './chat'
 import { jumpToRange, liveContext, liveContextAsync } from './executor'
 import './claude.css'
@@ -18,6 +20,11 @@ import { motionState } from '@renderer/motion/presence'
 const suggestions = ['Build a monthly budget', 'Clean up this data', 'Explain the formulas in my selection', 'Make a chart of my selection']
 const defaultSettings: ClaudeSettings = { model: DEFAULT_CLAUDE_MODEL, effort: DEFAULT_CLAUDE_EFFORT, allowWeb: false, allowLocalTools: false, cliPath: '', hasApiKey: false }
 const short = (value: unknown, limit = 100): string => { const text = typeof value === 'string' ? value : JSON.stringify(value); return text?.length > limit ? text.slice(0, limit) + '…' : text ?? '' }
+
+function saveAsAction(calls: readonly ToolCard[]): void {
+  const { steps, cannot } = chatSteps(calls)
+  useUi.getState().openDialog({ type: 'actionEditor', place: 'workbook', draft: { name: freeName('Action 1', 'workbook'), steps }, ...(cannot.length ? { cannot } : {}) })
+}
 
 function Tool({ call }: { call: ToolCard }): JSX.Element {
   const range = typeof call.result?.range === 'string' ? call.result.range : typeof call.args.range === 'string' ? call.args.range : undefined
@@ -125,7 +132,7 @@ export function ClaudePanel(): JSX.Element {
     <div className="claude-messages" role="log" aria-label="Chat messages" aria-live="polite" aria-busy={chat.busy}>
       {!chat.messages.length && <div className="claude-empty"><div className="claude-empty-grid" aria-hidden="true"><span>ƒx</span><i /><i /><i /><i /><i /></div><h2>Work through it together.</h2><p>Ask Claude to build, explain, or tidy your workbook. Every edit is visible and undoable.</p><div className="claude-suggestions">{suggestions.map(s => <button key={s} disabled={chat.busy || !ready || status?.ready === false} onClick={() => void send(s)}>{s}<ArrowUp size={14} /></button>)}</div></div>}
       {status?.ready === false && <div className="claude-setup"><strong>Connect your assistant</strong><p>{status.message}</p><div className="claude-settings-buttons"><button className="claude-primary" onClick={() => void signIn()}>Sign in with Claude Code</button><button onClick={() => void refreshStatus()}>I’ve signed in — check again</button><button onClick={() => setShowSettings(true)}>Other options</button></div><small>Opens a terminal running <code>claude auth login</code>. Sign-in happens in Claude Code and Anthropic’s own page; Mythra Ledger never sees your credentials.</small></div>}
-      {chat.messages.map(m => <article key={m.id} className={`claude-message claude-message-${m.role}`}><div className="claude-message-author">{m.role === 'user' ? 'You' : 'Claude'}</div>{m.thinking && <details className="claude-thinking"><summary>Thinking</summary><p>{m.thinking}</p></details>}{m.text && <div className="claude-markdown"><Markdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} onClick={e => { e.preventDefault(); openLink(href) }}>{children}</a>, img: ({ alt }) => <span>[Image: {alt ?? 'external image'}]</span> }}>{m.text}</Markdown></div>}{m.tools?.map(t => <Tool key={t.id} call={t} />)}</article>)}
+      {chat.messages.map(m => <article key={m.id} className={`claude-message claude-message-${m.role}`}><div className="claude-message-author">{m.role === 'user' ? 'You' : 'Claude'}</div>{m.thinking && <details className="claude-thinking"><summary>Thinking</summary><p>{m.thinking}</p></details>}{m.text && <div className="claude-markdown"><Markdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} onClick={e => { e.preventDefault(); openLink(href) }}>{children}</a>, img: ({ alt }) => <span>[Image: {alt ?? 'external image'}]</span> }}>{m.text}</Markdown></div>}{m.tools?.map(t => <Tool key={t.id} call={t} />)}{m.tools && !chat.busy && hasSteps(m.tools) && <button className="claude-save-action" title="Keep these steps, to run them again without Claude" onClick={() => saveAsAction(m.tools!)}><ListPlus size={13} /> Save as Action…</button>}</article>)}
       {chat.busy && <div className="claude-working"><LoaderCircle size={13} className="claude-spin" />{editing ? 'Claude is editing…' : 'Claude is working…'}</div>}
       {chat.error && <div className="claude-error" role="alert"><button aria-label="Dismiss error" onClick={() => useChat.setState({ error: '' })}><X size={13} /></button>{chat.error}</div>}<div ref={bottom} />
     </div>

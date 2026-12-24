@@ -361,6 +361,14 @@ export function noteDirtyTransition(wb: Workbook, filePath: string | null): void
   j.fileBase = !j.based && !recovered.has(wb) && filePath && WORKBOOK.test(filePath) && !isForeign(wb) ? filePath : null
 }
 
+/** `wb` is about to be shown with contents that are in no file: its recovery copy cannot start from the file at its path. */
+export function needsFreshCopy(wb: Workbook): void {
+  if (!bridge()?.journal) return
+  journalFor(wb).needSnapshot = true
+  // Clearing the copy of the document before it may still wait, and forgets this.
+  void serial(async () => { if (useDoc.getState().workbook === wb) journalFor(wb).needSnapshot = true })
+}
+
 /** Whether the current document's journal needs a snapshot to continue (tests / status). */
 export const journalNeedsSnapshot = (): boolean => !!journal?.needSnapshot
 

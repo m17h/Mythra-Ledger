@@ -2,7 +2,7 @@
  * Drawing objects go with the cells under them, as in Excel ("Cut, copy, and sort inserted objects
  * with their parent cells", on by default there):
  *  - cut and moved cells take every object along that lies on them, also in part;
- *  - copied cells bring copies of them to every place they are pasted (Paste, not Paste Special) or filled;
+ *  - copied cells bring copies of them to every place they are pasted (Paste; no choice of Paste Special, not even All) or filled;
  *  - sorted lines take those along that lie wholly on one line, within the sorted range.
  * Objects that do not move with cells ("Don't move or size with cells") stay. Those that size with cells
  * keep their corners on the cells, so they take the size of the cells they arrive on.

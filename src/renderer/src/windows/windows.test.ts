@@ -1,5 +1,12 @@
 /** Two windows on one workbook, with the document in the first one's page (DocumentHost off) and in its host (CELLAR_DOCHOST=1). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseAction } from '@core/actions'
+import type { PassedCommand } from '../../../shared/views'
+import { registerAutomateActions } from '../automate/automateActions'
+import { startRecording, stopRecording } from '../automate/record'
+import { actionsIdle, performAction, runKept } from '../automate/run'
+import * as sources from '../data/sourceSteps'
+import { setAttachedForTest } from './attached'
 import { createEngine } from '@core/engine'
 import { formatAddress, parseRange } from '@core/model/address'
 import { Axis } from '@core/model/axis'
@@ -9,12 +16,15 @@ import { importXlsxFast } from '@core/io/fastImport'
 import { exportXlsx } from '@core/io/xlsx'
 import type { OpenWindow, SavedWindow } from '../../../shared/views'
 import { buildAxes } from '../grid/layout'
-import { savedScroll } from '../grid/panes'
+import { paneCtls, type GridController } from '../grid/controller'
+import { keepScroll, savedScroll } from '../grid/panes'
 import { registerActions } from '../commands/actions'
 import { isEnabled, run, setPassing } from '../commands/registry'
 import { cmd } from '../host/cmd'
 import { DocClient } from '../host/client'
 import { hostClient, hostFor } from '../host/current'
+import { HostCore } from '../host/hostCore'
+import { quietly } from '../host/tap'
 import { portTransport } from '../host/views'
 import type { OwnViews, ViewWorkbook } from '../host/viewWorkbook'
 import { useDoc } from '../state/doc'
@@ -141,6 +151,86 @@ describe('a second window on the workbook', () => {
     expect(text(owner(), 'A1')).toBe('')
   })
 
+  it('a recorder hears only what is done in its own window', async () => {
+    const w = await second()
+    startRecording()
+    put(owner(), 'D1', 'mine')
+    // Its client is on this thread here, not in a page of its own: silent, so that only its host could be heard.
+    const theirs = (cell: string, v: string) => quietly(() => w.client.call('cmd', 'setCellInput', [w.wb.sheets[0].id, at(cell).row, at(cell).col, v], false))
+    await theirs('E1', 'theirs')
+    await theirs('E3', '2')
+    quietly(() => w.wb.undo())
+    await until(() => text(owner(), 'E3') === '' && text(owner(), 'E1') === 'theirs')
+    put(owner(), 'D2', 'mine')
+    const r = await stopRecording()
+    expect(r!.cannot).toEqual([])
+    expect(r!.steps).toHaveLength(1)
+    expect(r!.steps[0].args.values).toEqual([['mine'], ['mine']])
+  })
+
+  it('nothing of another window gets into a saved action that runs', async () => {
+    const w = await second(), step = (range: string, v: string) => ({ tool: 'write_range', args: { range, values: [[v]] } })
+    let mid = ''
+    const outside = vi.spyOn(sources, 'askForSources').mockResolvedValue(true)
+    const during = vi.spyOn(sources, 'sourceStep').mockImplementation(async () => {
+      put(w.wb, 'E1', 'in between')
+      await until(() => w.errors.length === 1)
+      await expect(w.client.op('clearContents')).rejects.toThrow(/saved action is running/)
+      w.wb.undo()
+      await until(() => w.errors.length === 2)
+      mid = text(owner(), 'E1')
+      return ''
+    })
+    try {
+      const action = parseAction({ name: 'X', steps: [step('D1', 'a'), { tool: 'data_source', args: { action: 'refresh', name: 'Q' } }, step('D2', 'b')] })
+      await performAction(action, {}, 'user')
+    } finally { outside.mockRestore(); during.mockRestore() }
+    expect([mid, w.errors[0]]).toEqual(['', expect.stringMatching(/saved action is running/)])
+    expect([text(owner(), 'D1'), text(owner(), 'D2'), text(owner(), 'E1')]).toEqual(['a', 'b', ''])
+    // What was typed there is not shown any more either.
+    await until(() => text(w.wb, 'D2') === 'b' && text(w.wb, 'E1') === '')
+    put(w.wb, 'E1', 'after')
+    await until(() => text(owner(), 'E1') === 'after')
+  })
+
+  it('an action started in another window runs in the first one, where the other one is', async () => {
+    const passed: PassedCommand[] = [], action = parseAction({ name: 'X', steps: [{ tool: 'write_range', args: { range: '{selection}', values: [['here']] } }] })
+    vi.stubGlobal('window', { api: { views: { pass: (c: PassedCommand) => passed.push(c) } } })
+    setAttachedForTest(true)
+    try {
+      useDoc.setState({ selection: { active: at('C5'), ranges: [parseRange('C5')!] } })
+      await runKept({ place: 'app', action })
+      expect(text(owner(), 'C5')).toBe('')
+      expect(passed).toEqual([{ command: 'automate.run', arg: { kept: { place: 'app', action }, values: {} }, context: { sheetId: owner().sheets[0].id, selection: { active: at('C5'), ranges: [parseRange('C5')!] } } }])
+    } finally { setAttachedForTest(null); vi.unstubAllGlobals() }
+    registerAutomateActions()
+    run('automate.run', structuredClone(passed[0].arg))
+    await until(() => text(owner(), 'C5') === 'here')
+    await actionsIdle()
+  })
+
+  it('one that is covered or minimised, and draws no frames, keeps its copy current', async () => {
+    const asked = vi.spyOn(HostCore.prototype, 'handle'), tiles = () => asked.mock.calls.filter(([r]) => r.type === 'tiles').length
+    vi.stubGlobal('requestAnimationFrame', () => 1)
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    try {
+      const w = await second(), id = owner().sheets[0].id
+      expect(text(w.wb, 'C1')).toBe('3')
+      const atStart = tiles()
+      // What has arrived and waits is not asked for over and over.
+      expect(atStart).toBeLessThan(4)
+      put(owner(), 'A900', 'far')
+      w.client.setViewport(id, 880, 920, 0, 10)
+      await until(() => text(w.wb, 'A900') === 'far')
+      // Out of its sight now: brought up to date as soon as it is wanted.
+      put(owner(), 'A1', '50')
+      cmd.insertRows(owner(), id, 0, 1)
+      w.client.setViewport(id, 0, 40, 0, 10)
+      await until(() => w.client.viewportReady && text(w.wb, 'C2') === '52' && text(w.wb, 'C1') === '')
+      expect(tiles() - atStart).toBeLessThan(12)
+    } finally { asked.mockRestore(); vi.unstubAllGlobals() }
+  })
+
   it('one that is closed does not stop the others', async () => {
     const a = await second(), b = await second()
     open.find((o) => o.client === a.client)!.port.close()
@@ -262,6 +352,34 @@ describe('where a file was left', () => {
       await noteWindows(owner())
       expect((await importXlsxFast(await bytesNow())).props.windows).toHaveLength(1)
     } finally { vi.unstubAllGlobals(); useViews.setState({ count: 1 }) }
+  })
+
+  it('puts a grid that was there before the file was read to its end where the file says, and leaves one that was scrolled', async () => {
+    const [windows] = file()
+    cmd.setBookWindows(owner(), windows)
+    const [, two] = await reopen(), wb = owner(), a = buildAxes(wb.getSheet(two)!, 1, 0), frames: (() => void)[] = [], next = () => { for (const f of frames.splice(0)) f() }
+    vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => frames.push(f))
+    const at0 = { x: 0, y: 0 }, stands = { ...at0 }, went: { x: number; y: number }[] = []
+    paneCtls.set('tl', { viewport: () => ({ scrollX: stands.x, scrollY: stands.y }), scrollTo: (x: number, y: number) => { went.push({ x, y }) } } as unknown as GridController)
+    try {
+      const want = { x: a.cols.offset(at('H90').col) - a.cols.offset(1), y: a.rows.offset(at('H90').row) - a.rows.offset(2) }
+      // Drawn while the rows were still being read, it wrote down the beginning, and does so again before it is placed.
+      keepScroll(two, undefined, at0)
+      showAsSaved(wb)
+      expect(useUi.getState().scroll[two]).toBeUndefined()
+      keepScroll(two, undefined, at0)
+      next(); next(); vi.runAllTimers()
+      expect(went.splice(0)).toEqual([want])
+      // A window that is hidden gets no frames.
+      showAsSaved(wb)
+      vi.runAllTimers()
+      expect(went.splice(0)).toEqual([want])
+      Object.assign(stands, { x: 64, y: 300 })
+      showAsSaved(wb)
+      vi.runAllTimers()
+      expect(went).toEqual([{ x: 64, y: 300 }])
+    } finally { paneCtls.delete('tl'); vi.unstubAllGlobals(); vi.useRealTimers() }
   })
 
   it('does not take a user who has gone on meanwhile back', async () => {

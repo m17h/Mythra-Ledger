@@ -1,14 +1,13 @@
 /**
  * AutoFit column widths / row heights by measuring rendered text (DOM canvas).
  */
-import { pictureOf } from '@core/model/types'
-import { MAX_COLS } from '@core/model/address'
+import { setAutoHeights } from '@core/commands'
 import { cmd } from '../host/cmd'
 import { useDoc } from '../state/doc'
-import { formatted } from './render'
 import { hostFor } from '../host/current'
+import { docOp } from '../host/route'
 import type { FitText } from '../host/docOps'
-import { measureColumnWidthsWith, textHeight, textWidth } from './measure'
+import { measureColumnWidthsWith, textMeasure, textWidth } from './measure'
 
 let mctx: CanvasRenderingContext2D | null = null
 function measureCtx(): CanvasRenderingContext2D {
@@ -55,42 +54,10 @@ export function autofitColumns(from: number, to: number, sheetId = useDoc.getSta
   }
 }
 
-export function autofitRows(from: number, to: number, sheetId = useDoc.getState().activeSheetId): void {
-  const { workbook: wb } = useDoc.getState()
-  const sheet = wb.getSheet(sheetId)!
-  const ctx = measureCtx()
-  const heights = new Map<number, number>()
-  const add = (row: number, col: number, styleId: number | undefined, text: string | undefined) => {
-    const h = textHeight(ctx, wb, wb.styles.get(styleId), text, sheet.colWidth(col))
-    if (h > (heights.get(row) ?? 0)) heights.set(row, h)
-  }
-  const host = hostFor(wb)
-  if (host) {
-    const doc = useDoc.getState()
-    void host.query<{ row: number; col: number; styleId: number; text?: string }[]>('autofitRows', { from, to }, { sheetId, selection: doc.selection }).then((cells) => {
-      for (const c of cells) add(c.row, c.col, c.styleId, c.text)
-      applyHeights()
-    })
-    return
-  }
-  for (const [key, cell] of sheet.cells) {
-    const row = Math.floor(key / MAX_COLS)
-    if (row < from || row > to) continue
-    const col = key % MAX_COLS
-    const st = wb.styles.get(cell.styleId)
-    const read = (st.alignment?.wrapText || st.rich) && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(row, col)
-    add(row, col, cell.styleId, read && !pictureOf(cell.value) ? formatted(cell, st.numberFormat).text : undefined)
-  }
-  applyHeights()
-  function applyHeights(): void {
-  wb.transact('AutoFit rows', () => {
-    for (let r = from; r <= to; r++) {
-      if (sheet.hiddenRows.has(r)) continue
-      const h = heights.get(r)
-      const def = sheet.props.defaultRowHeight
-      const target = h === undefined || h <= def ? undefined : Math.min(546, h)
-      if (sheet.rowHeights.get(r) !== target) cmd.setRowHeights(wb, sheetId, r, r, target)
-    }
-  })
-  }
+/** Rows become as high as their contents need, and follow them from then on. */
+export function autofitRows(spans: { from: number; to: number }[]): void {
+  void docOp('autofitRows', { spans })
 }
+
+/** The window measures for the document while it lives here; with the DocumentHost on its worker does (documentHost.worker.ts). */
+export const followContents = (): void => setAutoHeights(textMeasure(measureCtx()))

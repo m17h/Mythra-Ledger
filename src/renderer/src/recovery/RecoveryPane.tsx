@@ -9,6 +9,7 @@ import { useUi } from '../state/ui'
 import { MOTION, motionState, usePresence } from '../motion/presence'
 import { loadRecovered, startAutoRecover } from './autorecover'
 import { stripExtension } from '../../../shared/fileTypes'
+import { openPending } from '../versions/versions'
 import '../styles/features.css'
 
 interface Entry { id: string; path: string | null; title: string; savedAt: number; size: number }
@@ -39,6 +40,8 @@ export function RecoveryPane(): React.JSX.Element | null {
 
   useEffect(() => {
     startAutoRecover()
+    // The window was opened to look at an older version (File > Version History).
+    void openPending().catch((e) => void useUi.getState().showMessage('Version History', e instanceof Error ? e.message : String(e)))
     const api = bridge()
     if (!api) return
     void api.pending().then(async (r) => {

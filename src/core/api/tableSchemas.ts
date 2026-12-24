@@ -1,6 +1,5 @@
 /** Schemas of Claude's tools for tables, outlines and subtotals (spread into the registry in schemas.ts). */
 import { z } from 'zod'
-import { filterColumns } from './auditSchemas'
 
 const sheet = z.string().optional().describe('Sheet name; default active sheet')
 const range = z.string().describe('A1 range, optionally Sheet!A1:B2')
@@ -23,13 +22,13 @@ const tableData = z.object({
 
 export const tableRegistry = {
   table: {
-    description: 'Excel tables. Identify a table by id or its name in "table". Actions: list; add (range incl. header row; hasHeaders:false inserts a header row above; data optional); update (data: name, styleName e.g. TableStyleMedium2/TableStyleLight9/TableStyleDark1 or null for none, headerRow, totalsRow, showBandedRows, showBandedColumns, showFirstColumn, showLastColumn, filterButton, columns: one entry per column in order with name/totalsFunction/totalsFormula/calculatedFormula); set_totals (column + totalsFunction, custom needs formula; turns the total row on and writes SUBTOTAL formulas); set_formula (column + formula such as =[@Qty]*[@Price] fills the whole column); rename_column (column, name); resize (range incl. header); insert_rows/delete_rows (at = one-based SHEET row, count); insert_columns (before = column name, omit for the right edge; name); delete_columns (column); filter (columns maps COLUMN NAMES to filter objects and hides other rows; omit to clear); remove = convert to a normal range, cells are kept. Structured references (Table1[Qty], Table1[@Qty], Table1[#Totals]) follow renames. Confirm deletes first.',
+    description: 'Excel tables. Identify a table by id or its name in "table". Actions: list; add (range incl. header row; hasHeaders:false inserts a header row above; data optional); update (data: name, styleName e.g. TableStyleMedium2/TableStyleLight9/TableStyleDark1 or null for none, headerRow, totalsRow, showBandedRows, showBandedColumns, showFirstColumn, showLastColumn, filterButton, columns: one entry per column in order with name/totalsFunction/totalsFormula/calculatedFormula); set_totals (column + totalsFunction, custom needs formula; turns the total row on and writes SUBTOTAL formulas); set_formula (column + formula such as =[@Qty]*[@Price] fills the whole column); rename_column (column, name); resize (range incl. header); insert_rows/delete_rows (at = one-based SHEET row, count); insert_columns (before = column name, omit for the right edge; name); delete_columns (column); filter (columns maps COLUMN NAMES to filter objects, as in set_autofilter, and hides other rows; omit to clear); remove = convert to a normal range, cells are kept. Structured references (Table1[Qty], Table1[@Qty], Table1[#Totals]) follow renames. Confirm deletes first.',
     schema: z.object({
       sheet, action: z.enum(['add', 'update', 'remove', 'list', 'resize', 'rename_column', 'set_totals', 'set_formula', 'insert_rows', 'delete_rows', 'insert_columns', 'delete_columns', 'filter']),
       id: z.string().optional(), table: z.string().optional(), range: range.optional(), hasHeaders: z.boolean().default(true), data: tableData.optional(),
       column: z.string().optional(), name: z.string().optional(), totalsFunction: totals.optional(), formula: z.string().optional(),
       at: z.number().int().positive().optional(), count: z.number().int().positive().max(10000).default(1), before: z.string().optional(),
-      columns: filterColumns.optional()
+      columns: z.record(z.string(), z.record(z.string(), z.unknown())).optional()
     })
   },
   outline: {

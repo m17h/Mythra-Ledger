@@ -23,6 +23,7 @@ import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './sh
 import { isPlainNote } from '../comments'
 import { importLinks } from './linksXml'
 import { readTableStyles } from './tableStylesXml'
+import { importActionsPart } from './actionsXml'
 import { importQueries, savedQueries } from './queriesXml'
 import { importRichValues, richCells, type RichCell } from './richValuesXml'
 import { sheetAxes, type Axes } from '../shapes/place'
@@ -46,9 +47,10 @@ import type { Capture } from './preserve/capture'
 import { hasRuns } from './fast/xmlText'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 import { META_MARKER, dynamicByDefault, fileFormulas, modelFormulas, sidecarStart, type FileFormulas } from './fileFormulas'
+import { heightFromFile, heightInPoints } from '../model/rowHeight'
 import { outlineLevels } from '../model/outline'
 import { advancedFilterFrom, advancedFilterNames, withFilterMode } from './advancedFilterXml'
-import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, hideOtherRows, hideTableFilters, ignoredErrorsFrom, ignoredErrorsXml, outlineToFile, readOutline, sortStateFrom, sortStateXml, spliceSheetState, tableFrom, tableXml, watchesFrom, watchesXml, type AddDxf } from './tableXml'
+import { addDxfs, autoFilterFrom, autoFilterXml, dxfColors, fixCollapsed, fixRowHeights, hideOtherRows, hideTableFilters, ignoredErrorsFrom, ignoredErrorsXml, outlineToFile, readOutline, rowsWithOwnHeight, sortStateFrom, sortStateXml, spliceSheetState, tableFrom, tableXml, watchesFrom, watchesXml, type AddDxf } from './tableXml'
 import { addLoadFormulaGroupHint } from '../engine'
 import { sanitizePivotDef } from '../pivot/validate'
 import { linkPivotCharts } from '../charts/pivotChart'
@@ -468,10 +470,11 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
       // eachRow skips empty rows with height/hidden/style; includeEmpty expands
       // a million rows for a single XFD1048576 cell. Neither is appropriate here.
       if (ZERO_HEIGHT.test(rawXml)) hideOtherRows(wb, sheet, [...rawXml.matchAll(/<(?:[\w.-]+:)?row\b([^>]*)>/g)].map(m => attributes(m[1])).filter(a => a.r && a.hidden !== '1' && a.hidden !== 'true').map(a => Number(a.r) - 1))
+      const ownHeights = rowsWithOwnHeight(rawXml)
       ws._rows.forEach((row: Xml) => {
         if (!row) return
         const n = row.number
-        if (row.height !== undefined) wb.setRowHeight(sheet.id, n - 1, row.height * 4 / 3)
+        if (row.height !== undefined) wb.setRowHeight(sheet.id, n - 1, heightFromFile(row.height, ownHeights.has(n)))
         if (row.hidden) wb.setRowHidden(sheet.id, n - 1, true)
         const sid = hasLook(row.style) ? wb.styles.intern(fromExcelStyle(row.style, base)) : 0; if (sid) wb.setRowStyle(sheet.id, n - 1, sid)
         addGroup(p.rowGroups, n - 1, row.outlineLevel)
@@ -808,6 +811,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   await importRichValues(wb, source.zip, richLists).catch(e => console.warn('Could not read the pictures in cells:', e))
   if (wb.preserved) { readTableStyles(wb); await importLinks(wb) }
   await importQueries(wb, meta?.props?.queries)
+  await importActionsPart(wb)
   // PivotTables of the file: their parts are kept above, these are the live definitions.
   if (wb.preserved || pivotMarks.size) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml), pivotMarks)
   linkPivotCharts(wb, pivotCharts)
@@ -860,11 +864,11 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => wb.sheets.some(s => s.props.hiddenFrom !== undefined || s.props.hideOutline) || wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || !!wb.props.customViews?.length || !!wb.props.windows || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => wb.sheets.some(s => s.props.hiddenFrom !== undefined || s.props.hideOutline) || wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.actions?.length || !!wb.props.cellStyles?.length || !!wb.props.customViews?.length || !!wb.props.windows || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(wb: Workbook): Workbook['props'] {
-  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, tableStyles: _b, defaultStyles: _d, customViews: _v, windows: _w, ...rest } = wb.props
+  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, actions: _a, slicers: _l, slicerStyles: _y, tableStyles: _b, defaultStyles: _d, customViews: _v, windows: _w, ...rest } = wb.props
   return clone(queries ? { ...rest, queries: savedQueries(wb) as typeof queries } : rest)
 }
 
@@ -904,7 +908,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     ws.views = [{ ...(p.split && !p.freeze ? { state: 'split' as const, ...splitForFile(p.split) } : { state: p.freeze ? 'frozen' as const : 'normal' as const, xSplit: p.freeze?.cols, ySplit: p.freeze?.rows }), zoomScale: Math.round(p.zoom * 100), showGridLines: p.showGridlines, showRowColHeaders: p.showHeaders, rightToLeft: p.rightToLeft }]
     for (const i of new Set([...sheet.hiddenCols, ...sheet.colStyles.keys(), ...outlineLevels(p.colGroups).keys()])) ws.getColumn(i + 1).width = pixelsToChars(p.defaultColWidth, digit)
     for (const [i, width] of sheet.colWidths) ws.getColumn(i + 1).width = pixelsToChars(width, digit)
-    for (const [i, height] of sheet.rowHeights) ws.getRow(i + 1).height = height * 3 / 4
+    for (const [i, height] of sheet.rowHeights) ws.getRow(i + 1).height = heightInPoints(height)
     for (const i of sheet.hiddenCols) ws.getColumn(i + 1).hidden = true
     for (const i of sheet.hiddenRows) ws.getRow(i + 1).hidden = true
     for (const [i, sid] of sheet.colStyles) ws.getColumn(i + 1).style = toExcelStyle(wb.styles.get(sid), wb.props)
@@ -1107,7 +1111,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     if (filter) {
       xml = xml.replace(/<autoFilter\b[^>]*(?:\/>|>[\s\S]*?<\/autoFilter>)/, () => filter)
     }
-    xml = fixCollapsed(xml, sheet, pixelsToChars(sheet.props.defaultColWidth, digit))
+    xml = fixRowHeights(fixCollapsed(xml, sheet, pixelsToChars(sheet.props.defaultColWidth, digit)), sheet)
     if (sheet.bestFit.size) xml = xml.replace(/<col\b[^>]*\/>/g, col => {
       const a = attributes(col), out: string[] = []
       for (let i = Number(a.min); i <= Number(a.max); i++) out.push(col.replace(/\bmin="\d+"/, `min="${i}"`).replace(/\bmax="\d+"/, `max="${i}"`).replace('<col', sheet.bestFit.has(i - 1) ? '<col bestFit="1"' : '<col'))

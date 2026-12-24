@@ -1,6 +1,9 @@
 import { executeTool, type ToolContext } from '@core/api'
 import type { ToolRequest } from '@core/api/protocol'
 import { useDoc } from '../state/doc'
+import { isWindowTool } from '@core/api/windowSchemas'
+import { actionsIdle } from '../automate/run'
+import { report, tapped } from '../host/tap'
 import { cancelApprovals, needsApproval, requestApproval, resolveApproval } from './approvals'
 import { hostFor } from '../host/current'
 import { navigationUnchanged } from '../commands/actions'
@@ -47,18 +50,31 @@ export function ensureClaudeExecutor(): void {
     try {
       if (isQuitPending()) throw new Error('Mythra Ledger is waiting for quit confirmation. No changes made.')
       const workbook = useDoc.getState().workbook
-      if (needsApproval(request.tool, request.args) && !await requestApproval(request)) throw new Error('User declined or confirmation expired. No changes made.')
+      const own = isWindowTool(request.tool) ? await import('./windowTools') : null, question = own ? await own.windowApproval(request.tool, request.args) : null
+      if ((question || needsApproval(request.tool, request.args)) && !await requestApproval(request, question ?? undefined)) throw new Error('User declined or confirmation expired. No changes made.')
       if (isQuitPending() || cancelled.has(requestId) || staleSessions.has(request.sessionId) || Date.now() > request.deadline || workbook !== useDoc.getState().workbook) throw new Error('Tool cancelled or document changed before approval. No changes made.')
+      // Nothing comes in between the steps of an action.
+      await actionsIdle()
       const state = useDoc.getState()
+      if (state.workbook !== workbook || Date.now() > request.deadline) throw new Error('Tool cancelled or document changed. No changes made.')
+      if (own) {
+        const result = await own.runWindowTool(request)
+        completed.set(requestId, { result })
+        window.api.claude.respondToTool({ requestId, result })
+        if (completed.size > 200) completed.delete(completed.keys().next().value!)
+        return
+      }
       const host = hostFor(state.workbook)
       if (host) {
         // DocumentHost: the tool runs against the authoritative workbook (one undo step there).
         replacingFromTool = true
         const still = navigationUnchanged()
+        const told = report([['tool', request.tool, request.args]])
         let reply
         try {
           reply = await host.tool(request.tool, request.args, state.dirty, { sheetId: state.activeSheetId, selection: state.selection }, { requestId, deadline: request.deadline })
-        } finally {
+          told(true, reply.value)
+        } catch (e) { told(false); throw e } finally {
           replacingFromTool = false
         }
         const now = useDoc.getState()
@@ -78,7 +94,7 @@ export function ensureClaudeExecutor(): void {
         setActiveSheet: state.setActiveSheet, setSelection: state.setSelection, replaceWorkbook: wb => { replacingFromTool = true; try { state.setWorkbook(wb) } finally { replacingFromTool = false } }
       }
       // Synchronous + transactional: stop cannot interrupt half a committed workbook change.
-      const result = executeTool(ctx, request.tool, request.args)
+      const result = tapped(['tool', request.tool, request.args], () => executeTool(ctx, request.tool, request.args))
       completed.set(requestId, { result })
       window.api.claude.respondToTool({ requestId, result })
     } catch (err) {

@@ -8,7 +8,7 @@ import { cmd } from '../host/cmd'
 import { ViewWorkbook } from '../host/viewWorkbook'
 import { paneCtls, type GridController } from '../grid/controller'
 import { buildAxes } from '../grid/layout'
-import { savedScroll, type PaneId } from '../grid/savedScroll'
+import { savedScroll, type PaneId, type Where } from '../grid/savedScroll'
 import { useDoc, type Selection } from '../state/doc'
 import { useUi, type UiState } from '../state/ui'
 
@@ -60,13 +60,22 @@ export function applyView(v: WindowView): void {
   useDoc.setState({ activeSheetId: id, sheetSelections: selections, ...(selections[id] ? { selection: selections[id] } : {}) })
   placeGrids(id)
 }
-/** A grid that was there before has its own position. */
-export function placeGrids(id: string): void {
+/**
+ * A grid that was there before has its own position. Until it is placed it can write that one down
+ * once more, so what holds is what is known now.
+ */
+export function placeGrids(id: string, where: Where = useUi.getState()): void {
+  const { scroll, places } = where
+  let placed = false
   const place = () => {
-    const { activeSheetId, workbook, layoutVersion } = useDoc.getState(), sheet = workbook.getSheet(id), { scroll, places } = useUi.getState()
-    if (!sheet || activeSheetId !== id || !(scroll[id] || places[id])) return
+    const { activeSheetId, workbook, layoutVersion } = useDoc.getState(), sheet = workbook.getSheet(id)
+    if (placed || !sheet || activeSheetId !== id || !(scroll[id] || places[id])) return
+    placed = true
     const axes = buildAxes(sheet, sheet.props.zoom || 1, layoutVersion), { split } = sheet.props
-    for (const [pane, ctl] of paneCtls as Map<PaneId, GridController>) { const at = savedScroll(sheet, split && { id: pane, right: pane[1] === 'r', bottom: pane[0] === 'b', split }, axes); ctl.scrollTo(at.x, at.y) }
+    for (const [pane, ctl] of paneCtls as Map<PaneId, GridController>) { const at = savedScroll(sheet, split && { id: pane, right: pane[1] === 'r', bottom: pane[0] === 'b', split }, axes, where); ctl.scrollTo(at.x, at.y) }
   }
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(place))
+  if (typeof requestAnimationFrame !== 'function') return
+  requestAnimationFrame(() => requestAnimationFrame(place))
+  // A window that was hidden in the meantime gets no frames.
+  setTimeout(place, 250)
 }
