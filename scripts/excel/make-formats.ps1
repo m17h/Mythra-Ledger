@@ -2,8 +2,9 @@
 # files, and what Excel itself reads from them (<file>.json), to compare Mythra Ledger's readers with.
 # Windows only. Own hidden instance; needs no sign-in and touches neither open workbooks nor the clipboard.
 #   powershell -NoProfile -File scripts/excel/make-formats.ps1 outDir
+#   ... outDir -Read a.ods,b.ods    writes only the .json of these files in outDir, such as ones Mythra Ledger wrote
 # The passwords are throwaway ones: 'test-pass' (open, sheets, structure), 'mod-pass' (modify).
-param([Parameter(Mandatory = $true)][string]$Dir)
+param([Parameter(Mandatory = $true)][string]$Dir, [string]$Read)
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace Win -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);'
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir)
@@ -40,6 +41,7 @@ function Dump($name, $open = $none) {
 
 try {
   $xl.Visible = $false; $xl.DisplayAlerts = $false; $xl.AskToUpdateLinks = $false; $xl.EnableEvents = $false
+  if ($Read) { foreach ($f in $Read.Split(',')) { Step "read $f" { Dump $f } }; return }
   $wb = $xl.Workbooks.Add(); while ($wb.Worksheets.Count -gt 1) { $wb.Worksheets.Item(2).Delete() }
   $wb.RemovePersonalInformation = $true
   $d = $wb.Worksheets.Item(1); $d.Name = 'Data'

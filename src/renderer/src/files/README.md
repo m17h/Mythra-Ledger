@@ -22,8 +22,13 @@ for browser-only previews. Without `window.api`, the hook is inert.
 The hook owns save/discard negotiation, title/dirty synchronization, and saves
 with revision checks so edits during an asynchronous write remain dirty. It
 always saves a workbook (`.xlsx`, or `.xlsm` by the chosen name), prompting for a new path when the
-current document is CSV/TSV. Templates (`.xltx`, `.xltm`) open as new, unsaved workbooks. The types
-are listed in `src/shared/fileTypes.ts`.
+current document is CSV/TSV or came from a format that is only read (`.xls`, `.xlsb`, `.ods`). Templates (`.xltx`,
+`.xltm`, `.xlt`, `.ots`) open as new, unsaved workbooks. The types are listed in `src/shared/fileTypes.ts`.
+
+- `foreign.ts` converts the formats that are only read, in a worker, before the ordinary import.
+- `lock.ts` asks for the password of an encrypted file, for every way to open one, and keeps the id of its lock. Pass
+  `lockArg(wb)` with each request that writes the document; `confirmPlain` asks before an export drops the encryption.
+- `readOnly.ts`: password to modify and "read-only recommended". A read-only file is saved under another name.
 
 `fidelity.ts` compares the document with what a save would write (`fileFacts` in
 `core/io/preserve`, on the DocumentHost when it is on). If something cannot be kept, a notice bar

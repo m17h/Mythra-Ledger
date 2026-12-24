@@ -43,14 +43,38 @@ overwriting a file in that case. Macros are kept byte for byte and never run.
   gone from that object (reported by `saveLosses`).
 - Colours the user picks are RGB. Theme colours stay theme colours on cells that keep them.
 - PNG/JPEG/GIF anchored images are native. EMF/WMF/TIFF pictures are preserved, not shown.
-- Existing SHA-512 protection keeps its salt/hash/algorithm; legacy hashes retain
-  their native attribute. A newly supplied standalone `passwordHash` cannot be
-  turned into a valid salted password without the missing algorithm/salt.
+- Protection passwords are checked and written by `protectionXml.ts` / `core/crypto/passwords.ts`: new ones as salted
+  SHA-512, existing ones untouched, whatever their algorithm. Unprotecting needs an algorithm we know (SHA family or
+  the old 16-bit hash); with another one it is refused and the protection stays in the file.
 - Some model-only details (IDs, chart definitions, note authors/replies, grouping descriptions, table extras, CF rule
   identity) live in a versioned `veryHidden` `_Cellar_Metadata` sheet. Chunked cells respect
   Excel's string length limit. Signatures prevent supported properties from overriding later edits
   in Excel; deletion of the metadata sheet loses only these extra details.
 - Print invokes Electron's native dialog; the renderer owns print CSS/pagination.
+
+## Other formats (`foreign/`)
+
+`.xls` (BIFF8, BIFF5/7), `.xlsb` and `.ods`, and the templates `.xlt` and `.ots`, are converted to an .xlsx package in
+memory, which then goes through the ordinary import, in both document modes: `convertForeign(bytes)` in `index.ts`. So a
+reader only has to produce what `package.ts` can write, and nothing else in the app knows these formats. The result
+lists what was left out (charts, pictures, PivotTables, the macros of an .xls ...), which the app shows once. The source
+is never written: Save asks for a new .xlsx or .xlsm.
+
+- `xlsRecords.ts`, `xls.ts`, `xlsStyles.ts`: BIFF records out of the compound file (`../cfb.ts`). `xlsb.ts`: the binary parts
+  of an .xlsb. `ptg.ts` turns the formula tokens of both into text.
+- `ods.ts`, `odsStyles.ts`, `odsFilter.ts`: OpenDocument; `openFormula.ts` translates formulas both ways.
+- These files are untrusted. Reads are bounds-checked (`bytes.ts`), and unpacked size, cells, repeats, nesting and
+  time have limits. A damaged part costs that part and is mentioned; it does not stop the rest from opening.
+- Encrypted .xls files are decrypted in main (`main/crypto/xls.ts`: RC4 and RC4 CryptoAPI) before they get here. The XOR
+  obfuscation of old files and password-protected .ods files are refused with a message.
+
+`exportOds(wb, { activeSheetId? })` (`odsExport.ts`) writes an .ods and lists what it leaves out. Excel and LibreOffice want some
+things written differently; the file has both where that works (conditional formats, print titles). Leave these as they
+are: Excel takes a filter only from a database range without a name, needs three digits in fractions of seconds,
+and ignores frozen panes, colour scales, data bars and icon sets in any .ods, its own included.
+
+`scripts/excel/make-formats.ps1 outDir` makes the test files in Excel, with a .json of what Excel reads from each.
+`-Read a.ods,b.ods` only writes that .json for files already in the folder, for example ones we wrote.
 
 ## CSV/TSV
 

@@ -24,6 +24,7 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   engine/            Formula engine (parser, evaluator, functions, dependency graph)
   format/            Number-format rendering (Excel format codes)
   io/                xlsx / csv import & export (exceljs; works in browser and node)
+  io/foreign/        reads .xls, .xlsb and .ods, writes .ods (see io/README.md)
   io/preserve/       keeps what a file has and the model does not, and writes it back (README there)
   pivot/             PivotTable model (types.ts, stored in SheetProps.pivots) + pure report computation
   io/pivot/          PivotTables in xlsx files: read.ts, save.ts (one cache per shared source)
@@ -31,12 +32,14 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   api/               Claude tool implementations (JSON in -> commands -> JSON out)
 src/shared/          Types shared by main/preload/renderer (e.g. appCommands.ts menu command ids)
 src/main/            Electron main process (window, menus, dialogs, fs, Claude Agent SDK)
+  crypto/            Office file encryption, encrypted journal, old .xls ciphers
   claude/            Agent SDK session + in-process MCP server whose tools forward to renderer
 src/preload/         contextBridge -> window.api  (one file per namespace)
 src/renderer/src/    React UI
   state/doc.ts       Zustand doc store: workbook, activeSheetId, selection (shared contract)
   claude/            Claude chat panel + renderer-side tool executor
   files/             Renderer side of open/save
+  protection/        Protection dialogs and their actions
 ```
 
 ## Tables and outlines
@@ -80,6 +83,21 @@ src/renderer/src/    React UI
   edits in `commands/sheetState.ts`; a new range-like sheet property belongs there too.
 - In files: `io/tableXml.ts` (filters, sorts, their dxf colours, ignored errors, watches) and
   `io/advancedFilterXml.ts` (Excel keeps an advanced filter as `_FilterDatabase` and `Criteria` names).
+
+## Protection and encrypted files
+- `core/model/protection.ts` decides what a protected sheet, a protected structure or a workbook marked as final
+  allows. `Workbook` asks its `checkMutation` before every change of origin `user` or `claude`, so a new command is
+  covered without doing anything. A command that one of Excel's permissions allows as a whole (insert rows, sort,
+  filter ...) checks that permission first and then runs in `wb.unguarded`. Undo, recalculation and loading pass.
+- Whatever shows a formula asks whether it is hidden there: formula bar, Show Formulas, clipboard, tracing, exports,
+  Claude's read tools.
+- Passwords are hashed in main (`main/passwords.ts`); core only gets the hash, or a proof that the password was right.
+  Claude's tools can neither receive, set nor remove one. Steps that change a password empty the undo history.
+- **Encrypted workbooks:** main keeps the password in memory (`main/locks.ts`); the renderer holds the id of a lock and
+  sends it with each request that writes the document (`files/lock.ts`). Main refuses to write a locked window's document
+  when a request names no lock. Anything new that puts content on disk must take the lock too: saves, AutoRecover
+  snapshots (`main/crypto/office.ts`, as in Excel's own files) and the journal (`main/crypto/journal.ts`) do.
+- `scripts/excel/check-passwords.ps1` lets Excel open and unprotect what we wrote.
 
 ## PivotTables
 - `SheetProps.pivots` holds the definitions; the report's cells are ordinary values written by

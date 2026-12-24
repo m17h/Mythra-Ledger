@@ -56,7 +56,7 @@ for (const part of keptParts(wb, sheet.id, 'pivotTable')) {   // sheet id, or nu
   if (!readPivot(sheet, xml)) continue                        // not one we can model: stays preserved
   claimPart(wb, part)                                         // it, and what only it used, is gone
 }
-claimElement(wb, sheet.id, 'protectedRanges')                 // null instead of the id: <workbook>
+claimElement(wb, sheet.id, 'customSheetViews')                // null instead of the id: <workbook>
 claimExt(wb, sheet.id, '{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}')
 const shapes = claimDrawingObjects(wb, sheet.id, (a) => a.label === 'shape') // give the model a.z
 ```
