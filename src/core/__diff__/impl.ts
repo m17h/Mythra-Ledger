@@ -12,6 +12,7 @@ import * as liveCmd from '../commands'
 import * as liveFill from '../commands/fill'
 import * as liveSpark from '../commands/sparklines'
 import * as liveObj from '../commands/objects'
+import { withCells } from '../commands/cellObjects'
 import { tableUpkeep } from '../commands/tables'
 import * as refModel from '../../reference/v1/core/model'
 import * as refEngine from '../../reference/v1/core/engine'
@@ -25,6 +26,8 @@ import { correctFunctions } from './v1Functions'
 // tables) are newer than the frozen reference, which leaves them alone. They have their own tests
 // (commands/tables.test.ts); here the live core must behave like v1 around tables.
 tableUpkeep.on = false
+// So are objects that go with moved, filled and sorted cells (commands/cellObjects.test.ts, checked against Excel).
+withCells.on = false
 
 correctFunctions()
 
@@ -105,11 +108,25 @@ const refDelete = (axis: 'row' | 'col'): typeof liveCmd.deleteRows => (wb, sheet
   }, opts?.origin ?? 'user')
 }
 
+/**
+ * v1 bug, corrected in the live core: a chart ending exactly where lines were inserted grew by them.
+ * In Excel (checked) it stays as it is. Written apart from the live code; both cores must agree exactly.
+ */
+const refInsert = (axis: 'row' | 'col'): typeof liveCmd.insertRows => (wb, sheetId, at, count = 1, opts) => {
+  const off = axis === 'row' ? 'dy' : 'dx', ends = new Set(wb.getSheet(sheetId)!.props.charts.filter(({ anchor: { from, to } }) => from[axis] < at && to[axis] === at && !to[off]).map((c) => c.id))
+  const run = () => (refCmd as unknown as typeof liveCmd)[axis === 'row' ? 'insertRows' : 'insertCols'](wb, sheetId, at, count, opts)
+  if (!ends.size) return run()
+  return wb.transact(axis === 'row' ? 'Insert rows' : 'Insert columns', () => {
+    run()
+    wb.setSheetProp(sheetId, 'charts', wb.getSheet(sheetId)!.props.charts.map((c) => (ends.has(c.id) ? { ...c, anchor: { ...c.anchor, to: { ...c.anchor.to, [axis]: at } } } : c)))
+  }, opts?.origin ?? 'user')
+}
+
 export const REF: Impl = {
   name: 'ref',
   Workbook: refModel.Workbook,
   createEngine: refEngine.createEngine,
-  cmd: { ...refCmd, duplicateSheet: refDuplicateSheet, deleteRows: refDelete('row'), deleteCols: refDelete('col') },
+  cmd: { ...refCmd, duplicateSheet: refDuplicateSheet, deleteRows: refDelete('row'), deleteCols: refDelete('col'), insertRows: refInsert('row'), insertCols: refInsert('col') },
   fill: refFill,
   spark: refSpark,
   obj: refObj

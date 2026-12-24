@@ -441,7 +441,7 @@ export const DOC_OPS: Record<string, DocOp> = {
   pasteClip: { run: (c, arg) => pasteClipOp(c, arg as PasteClipArg) },
   copyRange: { run: ({ wb, sheetId }, arg) => {
     const a = arg as { source: RangeAddress; target: RangeAddress }
-    cmd.pasteSpecial(wb, sheetId, a.target, cmd.snapshotRange(wb, sheetId, a.source), {}, { label: 'Copy cells' })
+    cmd.pasteSpecial(wb, sheetId, a.target, cmd.withObjects(wb, cmd.snapshotRange(wb, sheetId, a.source)), {}, { label: 'Copy cells' })
   } },
   applyPainter: { run: ({ wb, sheet, sheetId, selection }, arg) => {
     const styles = arg as number[][]

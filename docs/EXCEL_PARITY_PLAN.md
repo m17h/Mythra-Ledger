@@ -88,7 +88,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   saved here could not be seen: under automation it does not show its own either.
 - Map charts are kept in files but not shown. Chart gradients show as their first colour.
 - Shapes: bevels, glow, 3-D and WordArt warps are kept but not drawn; no smart guides; form controls cannot be
-  grouped here. Objects do not go with cut cells or sorted rows. ActiveX controls are only a frame.
+  grouped here. ActiveX controls are only a frame.
 - Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no
   print option for comments (the attribute of the file is kept).
 - A spilled result that was part of a circular reference comes back only in its first cell when the circle is broken

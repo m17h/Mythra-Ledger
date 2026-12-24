@@ -235,7 +235,7 @@ export function UnhideSheetDialog(): React.JSX.Element {
   )
 }
 
-/** Insert / delete cells with shift (implemented via moveRange so references follow). */
+/** Insert / delete cells with shift, or whole rows / columns. */
 export function InsertCellsDialog({ mode }: { mode: 'insert' | 'delete' }): React.JSX.Element {
   const [how, setHow] = useState<'shift' | 'shift2' | 'row' | 'col'>('shift2')
   const labels = mode === 'insert' ? ['Shift cells right', 'Shift cells down'] : ['Shift cells left', 'Shift cells up']
@@ -244,30 +244,14 @@ export function InsertCellsDialog({ mode }: { mode: 'insert' | 'delete' }): Reac
       title={mode === 'insert' ? 'Insert' : 'Delete'}
       width={300}
       onOk={() => {
-        const { wb, sheet, sheetId, sel } = ctx()
+        const { wb, sheetId, sel } = ctx()
         const r = sel.ranges[sel.ranges.length - 1]
         const h = r.end.row - r.start.row + 1
         const w = r.end.col - r.start.col + 1
-        const used = sheet.usedRange()
-        wb.transact(mode === 'insert' ? 'Insert cells' : 'Delete cells', () => {
-          if (how === 'row') return mode === 'insert' ? cmd.insertRows(wb, sheetId, r.start.row, h) : cmd.deleteRows(wb, sheetId, r.start.row, h)
-          if (how === 'col') return mode === 'insert' ? cmd.insertCols(wb, sheetId, r.start.col, w) : cmd.deleteCols(wb, sheetId, r.start.col, w)
-          const right = how === 'shift'
-          if (!used) return
-          if (mode === 'insert') {
-            const block: RangeAddress = right
-              ? { start: r.start, end: { row: r.end.row, col: Math.max(r.end.col, used.end.col) } }
-              : { start: r.start, end: { row: Math.max(r.end.row, used.end.row), col: r.end.col } }
-            const clipped = clipToUsed(block, { start: { row: 0, col: 0 }, end: used.end })
-            if (clipped) cmd.moveRange(wb, sheetId, block, sheetId, right ? { row: r.start.row, col: Math.min(MAX_COLS - 1, r.start.col + w) } : { row: Math.min(MAX_ROWS - 1, r.start.row + h), col: r.start.col })
-          } else {
-            cmd.clearRange(wb, sheetId, r, 'all')
-            const block: RangeAddress = right
-              ? { start: { row: r.start.row, col: r.end.col + 1 }, end: { row: r.end.row, col: Math.max(r.end.col + 1, used.end.col) } }
-              : { start: { row: r.end.row + 1, col: r.start.col }, end: { row: Math.max(r.end.row + 1, used.end.row), col: r.end.col } }
-            cmd.moveRange(wb, sheetId, block, sheetId, r.start)
-          }
-        })
+        if (how === 'row') return mode === 'insert' ? cmd.insertRows(wb, sheetId, r.start.row, h) : cmd.deleteRows(wb, sheetId, r.start.row, h)
+        if (how === 'col') return mode === 'insert' ? cmd.insertCols(wb, sheetId, r.start.col, w) : cmd.deleteCols(wb, sheetId, r.start.col, w)
+        if (mode === 'insert') cmd.insertCells(wb, sheetId, r, how === 'shift' ? 'right' : 'down')
+        else cmd.deleteCells(wb, sheetId, r, how === 'shift' ? 'left' : 'up')
       }}
     >
       {[['shift', labels[0]], ['shift2', labels[1]], ['row', 'Entire row'], ['col', 'Entire column']].map(([id, label]) => (

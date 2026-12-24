@@ -135,6 +135,7 @@ export function pasteSpecial(wb: Workbook, sheetId: string, dest: RangeAddress, 
     if (what === 'comments') return pasteNotes(wb, sheetId, clip, t, skip)
     if (plain && (what === 'allMergingConditionalFormats' || what === 'allAndColumnWidths')) {
       const own = sheet.props.conditionalFormats
+      if (what === 'allMergingConditionalFormats') clip = { ...clip, objects: undefined }
       base('all')
       if (what === 'allAndColumnWidths') pasteWidths(wb, sheetId, clip, t)
       else {

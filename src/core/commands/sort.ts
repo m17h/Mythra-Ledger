@@ -7,6 +7,7 @@ import { findTable, tableAutoFilter, toTableFilter } from '../model/tables'
 import { partOfArrayAt, rangeInside } from './arrays'
 import { assertNoPivots } from './pivotGuard'
 import { applyAutoFilter } from './filter'
+import { sortCellObjects } from './cellObjects'
 import { iconMatches, LookReader, sameColor, themedKeys } from './filterCriteria'
 import { clearRange, collectKeyed, type CmdOpts } from './index'
 import { assertPermitted, assertUnlocked } from '../model/protection'
@@ -163,7 +164,7 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
   const perm = sortOrder(wb, sheet, body, keys, opts)
   assertSortKeepsArrays(sheet, body, perm, axis)
   const engine = wb.engine
-  const notes = collectKeyed(sheet, body)
+  const notes = collectKeyed(sheet, body), guarded = wb.guards
   const destOf = new Map<number, number>()
   for (let i = 0; i < n; i++) destOf.set(top + perm[i], top + i)
   wb.transact(opts?.label ?? 'Sort', () => wb.unguarded(() => {
@@ -178,6 +179,7 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
         if (nt.link) wb.setHyperlink(sheetId, row, col, nt.link)
       }
     }
+    sortCellObjects(wb, sheetId, body, axis, destOf, guarded)
     if (axis === 'col') return permuteCols(wb, sheet, body, perm)
     // the engine may render moved formula-group members from their template (no re-tokenizing)
     const own = engine?.sortTranslator?.(sheetId, top, body.start.col, body.end.col, perm)

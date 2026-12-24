@@ -626,7 +626,7 @@ export class HostCore {
     const { ranges, all } = req.arg as { ranges: RangeAddress[]; all?: boolean }
     const ctx = this.ctxOf(req)
     // `all`: a cut takes every cell, also the filtered ones.
-    const data = all ? commands.snapshotRange(ctx.wb, ctx.sheetId, ranges[0]) : commands.copyRanges(ctx.wb, ctx.sheetId, ranges)
+    const data = all ? commands.snapshotRange(ctx.wb, ctx.sheetId, ranges[0]) : commands.withObjects(ctx.wb, commands.copyRanges(ctx.wb, ctx.sheetId, ranges))
     const payload = copyPayload(ctx.wb, ctx.sheet, data.source, data)
     return { ...payload, ref: keepClip(ctx.wb, data) }
   }

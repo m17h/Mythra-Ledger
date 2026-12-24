@@ -44,6 +44,7 @@ import { serialToParts } from '../model/dates'
 import { mapSheetRefs } from '../shapes/refs'
 import { shiftAnchor } from '../shapes/place'
 import { shiftObjects } from './objects'
+import { deleteCellObjects, lastWithObjects, moveCellObjects, pasteCellObjects, type ClipObjects } from './cellObjects'
 import { duplicateSlicers } from './slicers'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
@@ -75,6 +76,7 @@ export * from './watches'
 export * from './richText'
 export * from './cellStyles'
 export * from './checkboxes'
+export { withObjects } from './cellObjects'
 export * from './comments'
 export * from './dataTable'
 export * from './scenarios'
@@ -1134,6 +1136,8 @@ export interface ClipboardData {
   validations?: ClipRule<DataValidation>[]
   /** Width of each copied column (undefined = standard width). */
   widths?: (number | undefined)[]
+  /** Drawing objects on the copied cells (withObjects). */
+  objects?: ClipObjects
 }
 
 export interface ClipboardNote {
@@ -1330,6 +1334,7 @@ export function pasteRange(
         }
       }
     }
+    if (mode === 'all' && !transpose && clip.objects) pasteCellObjects(wb, sheetId, clip.objects, Array.from({ length: Math.min(1001, tilesR * tilesC) }, (_, k) => ({ row: dest.start.row + Math.floor(k / tilesC) * h, col: dest.start.col + (k % tilesC) * w })))
   }, o(opts))
   return {
     start: dest.start,
@@ -1399,7 +1404,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
   if (fromSheetId !== toSheetId) assertDataTablesStay(wb, fromSheetId, from)
   assertUnlocked(wb, fromSheetId, from)
   assertUnlocked(wb, toSheetId, dest)
-  const notes = collectKeyed(wb.getSheet(fromSheetId)!, from)
+  const notes = collectKeyed(wb.getSheet(fromSheetId)!, from), guarded = wb.guards
   wb.transact(opts?.label ?? 'Move cells', () => wb.unguarded(() => {
     const colStyles = isFullCols(from) ? [...fromSheetStyles(wb, fromSheetId, 'col', from.start.col, from.end.col)] : []
     const rowStyles = isFullRows(from) ? [...fromSheetStyles(wb, fromSheetId, 'row', from.start.row, from.end.row)] : []
@@ -1436,6 +1441,7 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     if (moved.length) wb.setSheetProp(toSheetId, 'merges', [...toSheet.props.merges.filter((m) => !moved.some((n) => rangesIntersect(m, n))), ...moved])
     // Sparklines drawn in the moved cells travel with them.
     moveSparklineLocations(wb, fromSheetId, from, toSheetId, dRow, dCol)
+    moveCellObjects(wb, fromSheetId, from, toSheetId, dRow, dCol, guarded)
     moveTables(wb, fromSheetId, from, toSheetId, dRow, dCol)
     moveWatches(wb, fromSheetId, from, toSheetId, dRow, dCol)
     if (fromSheetId === toSheetId) moveProtectedRanges(wb, fromSheetId, from, dRow, dCol)
@@ -1445,6 +1451,28 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
     adjustAllFormulas(wb, change)
     adjustPivotsForMove(wb, change, pivots)
   }), o(opts))
+}
+
+/** Insert > Cells: the cells of `range` and those behind them move right or down. */
+export function insertCells(wb: Workbook, sheetId: string, range: RangeAddress, shift: 'right' | 'down', opts?: CmdOpts): void {
+  const last = lastWithObjects(wb.getSheet(sheetId)!), { start, end } = range, size = rangeSize(range)
+  if (!last || last.row < start.row || last.col < start.col) return
+  const block: RangeAddress = shift === 'right' ? { start, end: { row: end.row, col: Math.max(end.col, last.col) } } : { start, end: { row: Math.max(end.row, last.row), col: end.col } }
+  moveRange(wb, sheetId, block, sheetId, shift === 'right' ? { row: start.row, col: Math.min(MAX_COLS - 1, start.col + size.cols) } : { row: Math.min(MAX_ROWS - 1, start.row + size.rows), col: start.col }, { label: 'Insert cells', ...opts })
+}
+
+/** Delete > Cells: what is on them goes, and the cells behind them move left or up. */
+export function deleteCells(wb: Workbook, sheetId: string, range: RangeAddress, shift: 'left' | 'up', opts?: CmdOpts): void {
+  const last = lastWithObjects(wb.getSheet(sheetId)!), { start, end } = range
+  if (!last) return
+  wb.transact(opts?.label ?? 'Delete cells', () => {
+    clearRange(wb, sheetId, range, 'all')
+    deleteCellObjects(wb, sheetId, range)
+    const block: RangeAddress = shift === 'left'
+      ? { start: { row: start.row, col: end.col + 1 }, end: { row: end.row, col: Math.max(end.col + 1, last.col) } }
+      : { start: { row: end.row + 1, col: start.col }, end: { row: Math.max(end.row + 1, last.row), col: end.col } }
+    if (block.start.row < MAX_ROWS && block.start.col < MAX_COLS) moveRange(wb, sheetId, block, sheetId, start)
+  }, o(opts))
 }
 
 // ---------------------------------------------------------------------------

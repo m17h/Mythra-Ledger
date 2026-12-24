@@ -165,6 +165,8 @@ export function shiftAnchor(a: ObjectAnchor, axis: 'row' | 'col', at: number, co
   const pt = (q: ObjectAnchor['from']): ObjectAnchor['from'] => {
     const i = q[axis]
     if (i < at) return q
+    // It ends where the new lines begin: they come after it.
+    if (insert && i === at && q === a.to && !q[d] && a.from[axis] < at) return q
     if (insert) return { ...q, [axis]: Math.min(last, i + count) }
     return i < at + count ? { ...q, [axis]: at, ...(q[d] ? { [d]: 0 } : {}) } : { ...q, [axis]: i - count }
   }
