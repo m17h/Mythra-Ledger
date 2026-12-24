@@ -44,7 +44,7 @@ export async function sourceStep(wb: Workbook, args: Record<string, unknown>, op
   const list = targets(wb, args.name)
   if (!list.length) return 'There is nothing to refresh.'
   const r = await refreshQueries(wb, list.map((q) => q.id), opts)
-  if (r.cancelled) throw new Error('It was cancelled.')
+  if (r.cancelled) throw new Error('It was canceled.')
   if (r.failed.length) throw new Error(r.failed.map((n) => { const q = queriesOf(wb).find((x) => x.name === n); return `${n}: ${(q && useQueries.getState().errors[q.id]) ?? 'it could not be refreshed'}` }).join('; '))
   return `Refreshed ${list.map((q) => q.name).join(', ')}.`
 }

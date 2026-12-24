@@ -83,7 +83,7 @@ describe('exportOds', () => {
     expect(r.at('A1').style).toMatchObject(full)
     expect(r.at('A2').style.alignment?.textRotation).toBe(255)
     expect(r.at('A3').style).toMatchObject({ named: 'Good', fill: { color: '#C6EFCE' }, font: { color: '#006100' } })
-    expect([r.at('A4').style.fill, r.at('A5').style.fill?.color, r.lost]).toEqual([undefined, '#FF0000', ['gradient and pattern fills (saved as plain colours)']])
+    expect([r.at('A4').style.fill, r.at('A5').style.fill?.color, r.lost]).toEqual([undefined, '#FF0000', ['gradient and pattern fills (saved as plain colors)']])
   })
   it('keeps the layout of a sheet', async () => {
     const b = new Book().put('A1', 1).put('E9', 2)

@@ -35,7 +35,7 @@ const LOST = {
   charts: ['1 chart', 'charts'], pictures: ['1 picture', 'pictures'], pivots: ['1 PivotTable (its cells are there)', 'PivotTables (their cells are there)'], sparklines: ['sparklines', 'sparklines'], scenarios: ['1 scenario', 'scenarios'],
   tables: ['1 table (its cells and filter buttons are there)', 'tables (their cells are there)'], formulas: ['1 formula (its value is there)', 'formulas (their values are there)'], hidden: ['1 hidden formula (its value is there)', 'hidden formulas (their values are there)'],
   rules: ['1 conditional format', 'conditional formats'], checks: ['1 data validation rule', 'data validation rules'], filters: ['1 filter condition (its rows stay hidden)', 'filter conditions (their rows stay hidden)'],
-  names: ['1 defined name', 'defined names'], fills: ['gradient and pattern fills (saved as plain colours)', 'gradient and pattern fills (saved as plain colours)'], breaks: ['page breaks', 'page breaks'], ranges: ['ranges that may be edited on a protected sheet', 'ranges that may be edited on a protected sheet'],
+  names: ['1 defined name', 'defined names'], fills: ['gradient and pattern fills (saved as plain colors)', 'gradient and pattern fills (saved as plain colors)'], breaks: ['page breaks', 'page breaks'], ranges: ['ranges that may be edited on a protected sheet', 'ranges that may be edited on a protected sheet'],
   passwords: ['1 protection password (the protection is there, without it)', 'protection passwords (the protection is there, without them)']
 } as const
 type LostKind = keyof typeof LOST

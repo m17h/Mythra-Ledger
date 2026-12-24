@@ -200,7 +200,7 @@ function OptionsPage(): React.JSX.Element {
           <input type="text" aria-label="User name" placeholder="Author" maxLength={100} value={settings.userName} onChange={(e) => settings.update({ userName: e.target.value })} />
         </label>
         <label className="bs-option bs-option-row">
-          <span><strong>Office Theme</strong><small>Dark mode darkens the ribbon, menus, dialogs and the sheet background. Cell colours you set are kept; automatic (black) text turns light.</small></span>
+          <span><strong>Office Theme</strong><small>Dark mode darkens the ribbon, menus, dialogs and the sheet background. Cell colors you set are kept; automatic (black) text turns light.</small></span>
           <select aria-label="Office Theme" value={settings.theme} onChange={(e) => settings.update({ theme: e.target.value as Theme })}>
             <option value="system">Use system setting</option>
             <option value="light">Light</option>

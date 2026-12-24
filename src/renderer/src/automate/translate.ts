@@ -150,7 +150,7 @@ function sheetProp(f: Facts, sheetId: string, k: keyof SheetProps, v: unknown): 
     case 'showHeaders': return [step('sheet_operation', { ...here, action: 'view', headings: !!v })]
     case 'freeze': { const z = v as SheetProps['freeze']; return [step('freeze_panes', { ...here, rows: z?.rows ?? 0, cols: z?.cols ?? 0 })] }
     case 'hidden': return [step('sheet_operation', { ...here, action: v ? 'hide' : 'show' })]
-    case 'tabColor': if (!v) return 'removing the colour of a sheet tab'; return [step('sheet_operation', { ...here, action: 'tab_color', color: v })]
+    case 'tabColor': if (!v) return 'removing the color of a sheet tab'; return [step('sheet_operation', { ...here, action: 'tab_color', color: v })]
     case 'conditionalFormats': {
       const now = v as ConditionalFormat[], gone = s.props.conditionalFormats.filter((x) => !now.some((y) => y.id === x.id))
       if (gone.length && now.every((x) => s.props.conditionalFormats.some((y) => y.id === x.id))) {

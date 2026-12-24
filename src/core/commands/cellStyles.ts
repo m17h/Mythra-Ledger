@@ -174,7 +174,7 @@ export function mergeCellStyles(wb: Workbook, from: Pick<WorkbookProps, 'cellSty
 // ---- themes -------------------------------------------------------------------------------------
 
 function putTheme(wb: Workbook, theme: WorkbookTheme, label: string, opts?: CmdOpts): void {
-  for (const slot of THEME_SLOTS) if (!/^#[0-9a-f]{6}$/i.test(theme.colors[slot] ?? '')) throw new Error(`The theme colour ${slot} must be written like #4472C4`)
+  for (const slot of THEME_SLOTS) if (!/^#[0-9a-f]{6}$/i.test(theme.colors[slot] ?? '')) throw new Error(`The theme color ${slot} must be written like #4472C4`)
   if (!theme.major.trim() || !theme.minor.trim()) throw new Error('A theme needs a font for headings and one for the body')
   const font = wb.props.defaultFont
   // One property: colours and fonts that refer to the theme change without touching a cell.

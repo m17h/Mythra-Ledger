@@ -78,6 +78,9 @@ src/renderer/src/    React UI
   `scheme` (`minor` body, `major` headings) go through `fontNameOf`. The theme is `wb.theme`
   (`props.theme`): switching it (`commands/cellStyles.ts setTheme`) changes one property and no cell.
   Pickers: `toolbar/ColorPalette.tsx` (`ColorField` for dialogs). Built-in themes: `model/themes.ts`.
+- Dialogs use `dialogs/Modal.tsx`: labels end with a colon, icon buttons have a `title`. The first field gets the focus,
+  or what has `data-autofocus` (a list). Inputs and selects have a default look in `app.css`; lists with one choice are
+  `whatif/parts.tsx Choices`.
 - **Runs** (parts of a text with their own font) are in the interned style: `CellStyle.rich`, valid only for
   the text they were made for (a fingerprint), so cells without runs cost nothing and a new value drops them.
   Read them with `cmd.cellRuns` / `runsOf`, never from `style.rich`. A run's `font` is its whole font, not a

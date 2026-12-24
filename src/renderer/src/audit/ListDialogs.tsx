@@ -146,7 +146,7 @@ function Order({ k, region, header, leftToRight, onChange }: { k: SortKey; regio
   const list = by === 'cell' ? found.fills : by === 'font' ? found.fonts : found.icons
   const isChosen = (v: (typeof list)[number]) => (v === null ? (by === 'icon' ? !!k.icon && k.icon.id === undefined : k.color === undefined) : typeof v === 'string' ? v === k.color : v.set === k.icon?.set && v.id === k.icon?.id)
   const real = list.filter((v) => v !== null)
-  if (!real.length) return <span className="muted">No {by === 'icon' ? 'icons' : 'colours'} in this {leftToRight ? 'row' : 'column'}</span>
+  if (!real.length) return <span className="muted">No {by === 'icon' ? 'icons' : 'colors'} in this {leftToRight ? 'row' : 'column'}</span>
   return (
     <span className="row gap wrap">
       {list.map((v, i) => (

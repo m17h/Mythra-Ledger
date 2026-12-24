@@ -71,7 +71,7 @@
 .bs-page-wrap { animation: bs-page-in var(--motion-base) var(--ease-out) backwards; }
 .bs-option-row { align-items: center; justify-content: space-between; gap: 16px; cursor: default; }
 .bs-option-row select, .bs-option-row input[type='text'], .bs-inline input { padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
-.bs-inline { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 6px; white-space: nowrap; color: var(--text-muted); }
+.bs-inline { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 6px !important; white-space: nowrap; color: var(--text-muted); }
 .bs-inline input { width: 60px; }
 .bs-option-row input.bs-sign { width: 44px; text-align: center; }
 .bs-region-sample { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 0 2px; color: var(--text-muted); font-size: 12px; }

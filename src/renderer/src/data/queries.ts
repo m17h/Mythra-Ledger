@@ -121,7 +121,7 @@ export async function refreshByHand(ids: string[]): Promise<void> {
     useQueries.setState({ pane: true })
     void useUi.getState().showMessage('Mythra Ledger', `${r.failed.length === 1 ? `“${r.failed[0]}” could not be refreshed.` : `${r.failed.length} queries could not be refreshed: ${r.failed.join(', ')}.`}\n\n${Object.entries(useQueries.getState().errors).filter(([id]) => list.includes(id)).map(([, m]) => m).slice(0, 5).join('\n')}`)
   }
-  useUi.getState().set({ status: r.cancelled ? 'The refresh was cancelled' : `Refreshed ${r.done} ${r.done === 1 ? 'query' : 'queries'}` })
+  useUi.getState().set({ status: r.cancelled ? 'The refresh was canceled' : `Refreshed ${r.done} ${r.done === 1 ? 'query' : 'queries'}` })
 }
 /** Queries whose result is in the workbook. */
 export const loadedQueries = (wb: Workbook): QueryDef[] => queriesOf(wb).filter((q) => core.queryTable(wb, q) && !q.excel?.why)
