@@ -100,7 +100,9 @@ export function fromExcelStyle(s: Xml, base: StyleBase = NO_BASE): CellStyle {
     if (out.border.diagonal) Object.assign(out.border, diagonalFlags(s.border.diagonal.up, s.border.diagonal.down))
   }
   if (s.alignment) out.alignment = { ...s.alignment, textRotation: s.alignment.textRotation === 'vertical' ? 255 : s.alignment.textRotation }
-  if (s.numFmt) out.numberFormat = s.numFmt
+  // (a differential format has it as { id, formatCode })
+  const numFmt = s.numFmt as string | { formatCode?: string } | undefined, code = typeof numFmt === 'object' ? numFmt?.formatCode : numFmt
+  if (code) out.numberFormat = code
   if (s.protection) out.protection = clone(s.protection)
   return out
 }
