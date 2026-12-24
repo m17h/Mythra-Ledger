@@ -230,7 +230,7 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
   const parts: string[] = []
   const merges = sheet.props.merges.filter((m) => m.start.row <= rows[1] && m.end.row >= rows[0] && m.start.col <= cols[1] && m.end.col >= cols[0])
   const mergeAt = (r: number, c: number) => merges.find((m) => r >= m.start.row && r <= m.end.row && c >= m.start.col && c <= m.end.col)
-  const look = tableLook(sheet, { start: { row: rows[0], col: cols[0] }, end: { row: rows[1], col: cols[1] } }, ctx, wb.theme.colors)
+  const look = tableLook(sheet, { start: { row: rows[0], col: cols[0] }, end: { row: rows[1], col: cols[1] } }, ctx, wb.theme.colors, wb.props.tableStyles)
   const styleAt = (r: number, c: number) => {
     const own = wb.shownStyle(sheet.styleIdAt(r, c)) as CellStyle
     const base = look ? overTable(look(r, c), own) : own

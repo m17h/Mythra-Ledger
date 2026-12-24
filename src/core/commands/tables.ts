@@ -224,7 +224,7 @@ export function createTable(wb: Workbook, sheetId: string, target: RangeAddress,
       columns: names.map((name) => ({ name })),
       headerRow: true,
       totalsRow: false,
-      styleName: opts.styleName ?? DEFAULT_TABLE_STYLE,
+      styleName: opts.styleName ?? wb.props.defaultStyles?.table ?? DEFAULT_TABLE_STYLE,
       showBandedRows: true,
       showBandedColumns: false,
       showFirstColumn: false,
@@ -260,7 +260,7 @@ export function convertTableToRange(wb: Workbook, id: string, opts?: CmdOpts): v
     keepPivotData(wb, { table: id })
     showFiltered(wb, sheet, t)
     tableRefsToA1(wb, sheet, t)
-    const def = tableStyle(t.styleName, wb.theme.colors)
+    const def = tableStyle(t.styleName, wb.theme.colors, wb.props.tableStyles)
     const cells = (t.range.end.row - t.range.start.row + 1) * (t.range.end.col - t.range.start.col + 1)
     if (def && cells <= BAKE_LIMIT) {
       for (let r = t.range.start.row; r <= t.range.end.row; r++) for (let c = t.range.start.col; c <= t.range.end.col; c++) {
@@ -269,7 +269,7 @@ export function convertTableToRange(wb: Workbook, id: string, opts?: CmdOpts): v
         const own = wb.styles.get(sid)
         const patch: CellStyle = {}
         if (s.fill && !own.fill?.color && !own.fill?.gradient) patch.fill = { color: s.fill }
-        const font = { ...(s.color && !own.font?.color ? { color: s.color } : {}), ...(s.bold && own.font?.bold === undefined ? { bold: true } : {}) }
+        const font = { ...(s.color && !own.font?.color ? { color: s.color } : {}), ...Object.fromEntries((['bold', 'italic', 'underline', 'strike'] as const).filter((k) => s[k] && own.font?.[k] === undefined).map((k) => [k, s[k]])) }
         if (Object.keys(font).length) patch.font = font
         const border: Record<string, BorderEdge> = {}
         for (const e of ['top', 'right', 'bottom', 'left'] as const) if (s[e] && !own.border?.[e]) border[e] = s[e]

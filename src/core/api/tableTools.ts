@@ -23,7 +23,7 @@ export function tableTool(ctx: ToolContext, a: TableArgs): ToolResult {
     return { message, id, name: table.name, sheet: sheet.name, range: formatRange(table.range) }
   }
   const style = (name: string | null | undefined) => {
-    if (name && !tableStyle(name)) throw new Error(`Unknown table style "${name}". Use TableStyleLight1-21, TableStyleMedium1-28, TableStyleDark1-11 or null.`)
+    if (name && !tableStyle(name, undefined, wb.props.tableStyles)) throw new Error(`Unknown table style "${name}". Use TableStyleLight1-21, TableStyleMedium1-28, TableStyleDark1-11${wb.props.tableStyles?.some((s) => s.table) ? `, ${wb.props.tableStyles.filter((s) => s.table).map((s) => s.name).join(', ')}` : ''} or null.`)
   }
   /** Everything in `data`; the table exists already. */
   const applyData = (id: string, data: NonNullable<TableArgs['data']>) => {

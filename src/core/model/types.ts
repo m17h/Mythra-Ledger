@@ -5,6 +5,7 @@ import type { WorkbookTheme } from './theme'
 import type { ChartOptions, SeriesOptions } from '../charts/types'
 import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeGeom, ShapeLine, ShapeShadow, Turned } from '../shapes/types'
 import type { SlicerCache, SlicerStyle } from '../slicers/types'
+import type { CustomTableStyle } from './tableStyles'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -759,6 +760,10 @@ export interface WorkbookProps {
   slicers?: SlicerCache[]
   /** Custom slicer and timeline styles of the opened file. */
   slicerStyles?: SlicerStyle[]
+  /** Custom table and PivotTable styles of the opened file. */
+  tableStyles?: CustomTableStyle[]
+  /** Styles of the file for new tables and PivotTables, where they are not Excel's own defaults. */
+  defaultStyles?: { table?: string; pivot?: string }
   /** View > Custom Views (commands/customViews.ts), in the order they were made. */
   customViews?: CustomView[]
 }

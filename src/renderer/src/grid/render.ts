@@ -427,7 +427,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
 
   const window: RangeAddress = { start: { row: r0, col: c0 }, end: { row: r1, col: c1 } }
   const useCf = !cf.empty && cf.relevant(window)
-  const look = tableLook(sheet, window, g.rows, wb.theme.colors)
+  const look = tableLook(sheet, window, g.rows, wb.theme.colors, wb.props.tableStyles)
   const cfAt = (r: number, c: number) => (useCf ? cf.evaluate(r, c) : null)
 
   // merges in view

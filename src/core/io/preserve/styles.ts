@@ -91,6 +91,9 @@ const KNOWN_FORMAT = (id: number, custom: Set<number>) => id === 0 || custom.has
 
 const APPLY: Record<StylePart, string> = { number: 'applyNumberFormat', alignment: 'applyAlignment', font: 'applyFont', border: 'applyBorder', fill: 'applyFill', protection: 'applyProtection' }
 
+/** What new tables and PivotTables look like in a workbook nobody changed that in. */
+const PLAIN_DEFAULTS = [['defaultTableStyle', 'TableStyleMedium2'], ['defaultPivotStyle', 'PivotStyleLight16']] as const
+
 /** The parts of styles.xml this layer looks at, split up once. */
 export class StyleSource {
   private root: Record<string, string> = {}
@@ -241,7 +244,7 @@ export class StyleSource {
     const fonts = this.list('fonts'), own = fonts[Number(/\bfontId="(\d+)"/.exec(this.list('cellXfs')[0] ?? '')?.[1] ?? 0)] ?? fonts[0], first = own && parseEl(own)
     if (first && !plainFont(first)) out.font = { raw: serialize(first), was: normalFontXml(props) }
     const table = this.lists.get('tableStyles')
-    if (table && kidsNamed(parseEl(table), 'tableStyle').length) out.tableStyles = table
+    if (table && (kidsNamed(parseEl(table), 'tableStyle').length || !PLAIN_DEFAULTS.every(([k, v]) => { const own = new RegExp(`\\b${k}="([^"]*)"`).exec(table)?.[1]; return own === undefined || own === v }))) out.tableStyles = table
     out.colors = this.lists.get('colors')
     out.ext = this.lists.get('extLst')
     if (this.bag && !this.bag.plain) out.bag = this.bag

@@ -3,14 +3,17 @@
  * table gives one of its cells. The cell's own formatting always wins over the table style, property
  * by property (see grid/render.ts and print/printRender.ts); conditional formats go on top.
  */
-import type { BorderEdge, BorderStyle, TableDef } from './types'
-import { OFFICE_THEME, themeColor, type ThemeColors, type ThemeSlot } from './theme'
+import type { BorderEdge, BorderStyle, FontStyle, TableDef, WorkbookProps } from './types'
+import { OFFICE_THEME, resolveColor, themeColor, type ThemeColors, type ThemeSlot } from './theme'
 
 /** One element of a table style ("wholeTable", "headerRow", ...). Edges are those of the element's block. */
 export interface TableElement {
   fill?: string
   color?: string
   bold?: boolean
+  italic?: boolean
+  underline?: FontStyle['underline']
+  strike?: boolean
   top?: BorderEdge
   bottom?: BorderEdge
   left?: BorderEdge
@@ -27,9 +30,63 @@ export interface TableStyleDef {
   totalRow?: TableElement
   firstColumn?: TableElement
   lastColumn?: TableElement
-  /** Odd stripes (the first data row / column is striped). Even stripes keep the whole-table look. */
+  /** Odd stripes (the first data row / column is striped). Even stripes keep the whole-table look, or that of `…Stripe2`. */
   rowStripe?: TableElement
   columnStripe?: TableElement
+  rowStripe2?: TableElement
+  columnStripe2?: TableElement
+  /** Rows / columns of an odd and an even stripe; absent: one each. */
+  rowBands?: [number, number]
+  columnBands?: [number, number]
+  firstHeaderCell?: TableElement
+  lastHeaderCell?: TableElement
+  firstTotalCell?: TableElement
+  lastTotalCell?: TableElement
+}
+
+/** Elements of a style as files name them, in the order of ST_TableStyleType; pivot/styles.ts numbers them the same way. */
+export const STYLE_ELEMENTS: readonly string[] = [
+  'wholeTable', 'headerRow', 'totalRow', 'firstColumn', 'lastColumn', 'firstRowStripe', 'secondRowStripe', 'firstColumnStripe', 'secondColumnStripe',
+  'firstHeaderCell', 'lastHeaderCell', 'firstTotalCell', 'lastTotalCell', 'firstSubtotalColumn', 'secondSubtotalColumn', 'thirdSubtotalColumn',
+  'firstSubtotalRow', 'secondSubtotalRow', 'thirdSubtotalRow', 'blankRow', 'firstColumnSubheading', 'secondColumnSubheading', 'thirdColumnSubheading',
+  'firstRowSubheading', 'secondRowSubheading', 'thirdRowSubheading', 'pageFieldLabels', 'pageFieldValues'
+]
+
+/** `size`: how many rows or columns a stripe has, when more than one. */
+export type CustomElement = TableElement & { size?: number }
+/** A style somebody made, from the opened file. Its colours may be those of the theme. */
+export interface CustomTableStyle {
+  name: string
+  /** Offered for tables / for PivotTables. */
+  table: boolean
+  pivot: boolean
+  /** By the place in STYLE_ELEMENTS. */
+  elements: Record<number, CustomElement>
+}
+export type CustomTableStyles = WorkbookProps['tableStyles']
+
+const resolved = new WeakMap<CustomTableStyle, { theme: ThemeColors; elements: (CustomElement | undefined)[] }>()
+/** Elements of a custom style in the colours of the theme; undefined: there is no such style. */
+export function customElements(name: string, theme: ThemeColors, custom: CustomTableStyles): (CustomElement | undefined)[] | undefined {
+  const style = custom?.find((s) => s.name.toLowerCase() === name.toLowerCase())
+  if (!style) return undefined
+  const had = resolved.get(style)
+  if (had?.theme === theme) return had.elements
+  const elements: (CustomElement | undefined)[] = []
+  for (const [at, e] of Object.entries(style.elements)) {
+    const out = { ...e }
+    if (e.fill) out.fill = resolveColor(e.fill, theme)
+    if (e.color) out.color = resolveColor(e.color, theme)
+    for (const side of ['top', 'bottom', 'left', 'right', 'horizontal', 'vertical'] as const) if (e[side]?.color) out[side] = { ...e[side], color: resolveColor(e[side].color, theme) }
+    elements[Number(at)] = out
+  }
+  resolved.set(style, { theme, elements })
+  return elements
+}
+/** Custom styles as a group of the gallery. */
+export const customStyleGroup = (custom: CustomTableStyles, kind: 'table' | 'pivot'): { label: string; names: string[] }[] => {
+  const names = (custom ?? []).filter((s) => s[kind]).map((s) => s.name)
+  return names.length ? [{ label: 'Custom', names }] : []
 }
 
 /** What a table style contributes to one cell. */
@@ -37,6 +94,9 @@ export interface TableCellStyle {
   fill?: string
   color?: string
   bold?: boolean
+  italic?: boolean
+  underline?: FontStyle['underline']
+  strike?: boolean
   top?: BorderEdge
   right?: BorderEdge
   bottom?: BorderEdge
@@ -62,9 +122,20 @@ export function tableStyleLabel(name: string | undefined): string {
 
 const caches = new WeakMap<ThemeColors, Map<string, TableStyleDef | null>>()
 
-/** Definition of a built-in style; undefined for "None" and for custom styles we do not know. */
-export function tableStyle(name: string | undefined, theme: ThemeColors = OFFICE_THEME): TableStyleDef | undefined {
+const customDefs = new WeakMap<object, TableStyleDef>()
+/** Definition of a built-in style or of one of `custom`; undefined for "None" and for names nobody knows. */
+export function tableStyle(name: string | undefined, theme: ThemeColors = OFFICE_THEME, custom?: CustomTableStyles): TableStyleDef | undefined {
   if (!name) return undefined
+  const own = customElements(name, theme, custom)
+  if (own) {
+    let def = customDefs.get(own)
+    if (!def) customDefs.set(own, (def = {
+      name, wholeTable: own[0], headerRow: own[1], totalRow: own[2], firstColumn: own[3], lastColumn: own[4],
+      rowStripe: own[5], rowStripe2: own[6], columnStripe: own[7], columnStripe2: own[8], rowBands: [own[5]?.size ?? 1, own[6]?.size ?? 1], columnBands: [own[7]?.size ?? 1, own[8]?.size ?? 1],
+      firstHeaderCell: own[9], lastHeaderCell: own[10], firstTotalCell: own[11], lastTotalCell: own[12]
+    }))
+    return def
+  }
   let cache = caches.get(theme)
   if (!cache) caches.set(theme, (cache = new Map()))
   let def = cache.get(name)
@@ -222,6 +293,21 @@ function build(name: string, theme: ThemeColors): TableStyleDef | null {
   }
 }
 
+/** Which stripe (0 odd, 1 even) line `at` belongs to, and where the stripe begins and ends. */
+export function bandOf(at: number, [a, b]: [number, number] = [1, 1]): { even: 0 | 1; from: number; to: number } {
+  const start = at - (at % (a + b)), even = at - start >= a ? 1 : 0
+  return even ? { even, from: start + a, to: start + a + b - 1 } : { even, from: start, to: start + a - 1 }
+}
+/** Fill and font an element lays over what is there. */
+export function layElement(out: TableCellStyle, e: TableElement): void {
+  if (e.fill) out.fill = e.fill
+  if (e.color) out.color = e.color
+  if (e.bold) out.bold = true
+  if (e.italic) out.italic = true
+  if (e.underline) out.underline = e.underline
+  if (e.strike) out.strike = true
+}
+
 type StyledTable = Pick<TableDef, 'range' | 'headerRow' | 'totalsRow' | 'showBandedRows' | 'showBandedColumns' | 'showFirstColumn' | 'showLastColumn'>
 
 /**
@@ -235,9 +321,7 @@ export function tableCellStyle(def: TableStyleDef, t: StyledTable, row: number, 
   const out: TableCellStyle = {}
   const apply = (e: TableElement | undefined, r1: number, r2: number, c1: number, c2: number) => {
     if (!e) return
-    if (e.fill) out.fill = e.fill
-    if (e.color) out.color = e.color
-    if (e.bold) out.bold = true
+    layElement(out, e)
     const top = row === r1 ? e.top : e.horizontal
     const bottom = row === r2 ? e.bottom : e.horizontal
     const left = col === c1 ? e.left : e.vertical
@@ -253,12 +337,21 @@ export function tableCellStyle(def: TableStyleDef, t: StyledTable, row: number, 
   const dataEnd = end.row - (t.totalsRow ? 1 : 0)
   apply(def.wholeTable, start.row, end.row, start.col, end.col)
   if (!isHeader && !isTotal) {
-    if (t.showBandedColumns && (col - start.col) % 2 === 0) apply(def.columnStripe, dataStart, dataEnd, col, col)
-    if (t.showBandedRows && (stripe ?? row - dataStart) % 2 === 0) apply(def.rowStripe, row, row, start.col, end.col)
+    if (t.showBandedColumns) {
+      const b = bandOf(col - start.col, def.columnBands)
+      apply(b.even ? def.columnStripe2 : def.columnStripe, dataStart, dataEnd, start.col + b.from, Math.min(end.col, start.col + b.to))
+    }
+    if (t.showBandedRows) {
+      const at = stripe ?? row - dataStart, b = bandOf(at, def.rowBands)
+      apply(b.even ? def.rowStripe2 : def.rowStripe, row - (at - b.from), Math.min(dataEnd, row + (b.to - at)), start.col, end.col)
+    }
   }
   if (t.showLastColumn && col === end.col) apply(def.lastColumn, start.row, end.row, col, col)
   if (t.showFirstColumn && col === start.col) apply(def.firstColumn, start.row, end.row, col, col)
   if (isHeader) apply(def.headerRow, row, row, start.col, end.col)
   if (isTotal) apply(def.totalRow, row, row, start.col, end.col)
+  // Corner cells belong to the first and last column as well as to the row, and show only with both.
+  if (t.showLastColumn && col === end.col) apply(isHeader ? def.lastHeaderCell : isTotal ? def.lastTotalCell : undefined, row, row, col, col)
+  if (t.showFirstColumn && col === start.col) apply(isHeader ? def.firstHeaderCell : isTotal ? def.firstTotalCell : undefined, row, row, col, col)
   return out
 }

@@ -22,6 +22,7 @@ import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './shapes/read'
 import { isPlainNote } from '../comments'
 import { importLinks } from './linksXml'
+import { readTableStyles } from './tableStylesXml'
 import { importQueries, savedQueries } from './queriesXml'
 import { importRichValues, richCells, type RichCell } from './richValuesXml'
 import { sheetAxes, type Axes } from '../shapes/place'
@@ -797,7 +798,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
     keep.finish()
   })
   await importRichValues(wb, source.zip, richLists).catch(e => console.warn('Could not read the pictures in cells:', e))
-  if (wb.preserved) await importLinks(wb)
+  if (wb.preserved) { readTableStyles(wb); await importLinks(wb) }
   await importQueries(wb, meta?.props?.queries)
   // PivotTables of the file: their parts are kept above, these are the live definitions.
   if (wb.preserved || pivotMarks.size) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml), pivotMarks)
@@ -855,7 +856,7 @@ const needsLean = (wb: Workbook): boolean => wb.sheets.some(s => s.props.hiddenF
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(wb: Workbook): Workbook['props'] {
-  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, customViews: _v, ...rest } = wb.props
+  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, tableStyles: _b, defaultStyles: _d, customViews: _v, ...rest } = wb.props
   return clone(queries ? { ...rest, queries: savedQueries(wb) as typeof queries } : rest)
 }
 
