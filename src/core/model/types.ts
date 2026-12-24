@@ -1,3 +1,4 @@
+import type { QueryDef } from '../query/types'
 import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
@@ -377,7 +378,7 @@ export interface TableDef {
    * `totalsFunction`: OOXML name (sum, average, count, countNums, max, min, stdDev, var, custom, none);
    * `totalsFormula`: the formula of a 'custom' one; `totalsLabel`: text in the totals cell instead.
    */
-  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string }[]
+  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string; /** The column of the query that fills it; absent for the user's own. */ query?: string }[]
   headerRow: boolean
   totalsRow: boolean
   styleName?: string
@@ -691,6 +692,8 @@ export interface WorkbookProps {
   final?: boolean
   /** When the workbook opens, links to other workbooks are not updated, or without asking. Absent: ask. */
   updateLinks?: 'never' | 'always'
+  /** Get Data: where tables come from and how they are cleaned up (core/query). */
+  queries?: QueryDef[]
 }
 
 /** Kinds of formatting a cell style can include, as in Excel's Style dialog. */

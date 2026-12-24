@@ -191,6 +191,23 @@ export function parseM(src: string): M {
   return x
 }
 
+/** The same text with a query called something else. Fields and texts of that name stay. */
+export function renameIn(src: string, from: string, to: string, written: (name: string) => string = (n) => n): string {
+  let toks: Tok[]
+  try { toks = lex(src) } catch { return src }
+  let out = '', last = 0
+  toks.forEach((t, i) => {
+    if (t.k !== 'name' || t.v !== from) return
+    const before = toks[i - 1]?.v, after = toks[i + 1]
+    // [Name], [Name=…] and a step called that
+    if ((toks[i - 1]?.k === 'op' && (before === '[' || before === ',') && (after.v === ']' || after.v === '=')) || after.v === '=') return
+    const end = src[t.at] === '#' ? t.at + (/^#"(?:[^"]|"")*"/.exec(src.slice(t.at))?.[0].length ?? 0) : t.at + t.v.length
+    out += src.slice(last, t.at) + written(to)
+    last = end
+  })
+  return out + src.slice(last)
+}
+
 /** The queries of a section document ("section Section1; shared Sales = let …;"), with their own text. */
 export function parseSection(src: string): { name: string; m: string; description?: string }[] {
   const toks = lex(src), p = new Parser(toks, src), out: { name: string; m: string; description?: string }[] = []

@@ -80,6 +80,7 @@ export * from './quickAnalysis'
 export * from './whatifForms'
 export * from './protection'
 export * from './links'
+export * from './queries'
 
 export interface CmdOpts {
   origin?: ChangeOrigin

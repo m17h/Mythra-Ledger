@@ -178,7 +178,7 @@ export function compare(a: CellValue, b: CellValue): number {
 export const identity = (v: CellValue): string => (v === null ? '_' : typeof v === 'number' ? `n${v}` : typeof v === 'string' ? `s${v}` : typeof v === 'boolean' ? `b${v}` : `e${v.code}`)
 
 /** The number format a loaded column gets. */
-export const FORMATS: Partial<Record<QueryType, string>> = { date: 'm/d/yyyy', datetime: 'm/d/yyyy h:mm', time: 'h:mm:ss AM/PM', currency: '$#,##0.00_);($#,##0.00)', percent: '0.00%', text: '@' }
+export const FORMATS: Partial<Record<QueryType, string>> = { date: 'm/d/yyyy', datetime: 'm/d/yyyy h:mm', time: 'h:mm:ss AM/PM', currency: '$#,##0.00_);($#,##0.00)', percent: '0.00%' }
 
 /** What type the values of a column have in common, for text that comes without types. */
 export function guessType(values: Iterable<CellValue>, locale?: string): QueryType {

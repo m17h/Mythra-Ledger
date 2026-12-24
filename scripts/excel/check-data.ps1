@@ -33,7 +33,7 @@ try {
       $r.connections = @(foreach ($c in $wb.Connections) { "$($c.Name)|$($c.Type)" })
       $r.queries = @(foreach ($q in $wb.Queries) { @{ name = $q.Name; m = $q.Formula } })
       $r.sheets = [ordered]@{}
-      foreach ($s in $wb.Worksheets) {
+      foreach ($s in $wb.Worksheets) { if ($s.Name -like '_Cellar_Metadata*') { continue }
         $u = $s.UsedRange; $texts = [ordered]@{}; $n = 0
         foreach ($cell in $u.Cells) { if ($n -ge 60) { break }; if ($cell.Formula -ne '') { $texts[$cell.Address($false, $false)] = $cell.Text; $n++ } }
         $r.sheets[$s.Name] = [ordered]@{ used = $u.Address($false, $false); tables = @(foreach ($t in $s.ListObjects) { "$($t.Name) $($t.Range.Address($false, $false)) source $($t.SourceType)" }); queryTables = @(foreach ($q in $s.QueryTables) { "$($q.Name) $($q.Connection)" }); cells = $texts }

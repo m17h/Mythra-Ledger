@@ -47,6 +47,7 @@ import { plainDrawing } from '../shapes/plain'
 import { isThread } from '../../comments'
 import { sheetAxes, type Axes } from '../../shapes/place'
 import { LINK_REL, linkPart } from '../linksXml'
+import { writeQueries, type QueryPackage } from '../queriesXml'
 import { textPrint } from '../../model/richText'
 import { noteAnchor, NOTE_RPR, Persons, REL_PERSON, REL_THREADED, sidecarNotes, threadNote, threadsXml, TYPE_PERSON, TYPE_THREADED } from '../commentsXml'
 import { BAG_PART, BAG_REL, BAG_TYPE, BAG_XML } from '../featureBag'
@@ -288,13 +289,14 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const keep = wb.preserved || !wb.sheets.every(s => plainDrawing(s.props)) ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
   const pivots = wb.sheets.some(s => s.props.pivots?.length) ? await (await import('../pivot/save')).PivotBook.create(wb, { format: code => styleWriter.numFmt(code), keep, losses: opts.losses }) : null
-  const meta: SidecarMetadata = { widths: 1, props: sidecarProps(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
+  const meta: SidecarMetadata = { widths: 1, props: sidecarProps(wb), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   // Pictures and charts own parts in the SAME drawing namespace. A separate range for charts
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).
   const chartCounter = { chart: 0, drawing: 0 }
   const counters = { media: 0, comments: 0, table: 0 }
   const persons = new Persons(wb.preserved?.persons)
   const tableIds = new Set<number>()
+  const tableParts = new Map<string, string>()
   const sheetState: { sheet: Sheet; path: string; head: string; tail: string; rows: Map<number, NativeRow>; dynamic: Set<string>; ranges: Record<string, string> }[] = []
   let hasDynamic = false
   const names = wb.names.map(n => `<definedName name="${escapeXml(n.name)}"${n.scopeSheetId ? ` localSheetId="${wb.sheetIndex(n.scopeSheetId)}"` : ''}${n.comment ? ` comment="${escapeXml(n.comment)}"` : ''}${n.hidden ? ' hidden="1"' : ''}${keep?.nameAttrs(n.name, n.scopeSheetId) ?? ''}>${escapeXml(toFileFormula(n.formula))}</definedName>`).join('')
@@ -417,6 +419,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
           if (merged.rels.length) zip.file(`xl/tables/_rels/table${tn}.xml.rels`, relsXml(merged.rels))
         }
         zip.file(partName, xml)
+        tableParts.set(t.id, partName)
         types.push(`<Override PartName="/${partName}" ContentType="${CT}.table+xml"/>`)
         rels.push({ id: `rIdCellarTable${k + 1}`, type: `${REL}/table`, target: `../tables/table${tn}.xml` })
         ids.push(`<tablePart r:id="rIdCellarTable${k + 1}"/>`)
@@ -506,6 +509,11 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   for (const name of Object.keys(zip.files).filter(f => !zip.files[f].dir && f !== '[Content_Types].xml')) others.push(part(name, /\.(png|jpe?g|gif|bmp)$/i.test(name) ? await zip.file(name)!.async('uint8array') : await zip.file(name)!.async('string')))
   const keptParts: OutPart[] = [...(keep?.out.parts ?? []), ...(pivots?.parts ?? [])]
   for (const k of keptParts) others.push({ name: k.name, data: k.data, ...(k.store ? { store: true } : {}) })
+  if (wb.props.queries || keep) {
+    const pack: QueryPackage = { parts: others as QueryPackage['parts'], workbook, wbRels, types, typed: keptParts, tables: tableParts }
+    await writeQueries(wb, pack)
+    workbook = pack.workbook
+  }
   others.sort((a, b) => natural(a.name, b.name))
   const dec = new TextDecoder()
   const finalTables = others.filter(o => /^xl\/tables\/[^/]+\.xml$/.test(o.name)).map(o => dec.decode(o.data as Uint8Array)).join('')

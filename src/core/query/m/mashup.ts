@@ -62,6 +62,9 @@ export async function readMashup(part: Uint8Array): Promise<Mashup | null> {
 /** The table a query of the file is loaded to, as its metadata says. */
 export const fillTarget = (m: Mashup, name: string): string | undefined => { const e = /Type="FillTarget" Value="s([^"]*)"/.exec(m.entries.get(itemPath(name)) ?? '')?.[1]; return e === undefined ? undefined : unxml(e) }
 
+/** The id Excel gave a query. */
+export const queryId = (m: Mashup, name: string): string | undefined => /Type="QueryID" Value="s([\da-fA-F-]{36})"/.exec(m.entries.get(itemPath(name)) ?? '')?.[1]
+
 const HEAD = '<?xml version="1.0" encoding="utf-8"?>'
 const NS = 'xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
 

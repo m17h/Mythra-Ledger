@@ -323,7 +323,7 @@ class Reader {
   step(x: M): Part {
     if (x.t === 'let' && x.steps[0]?.[0] === 'columnNames') return this.duplicates(x)
     const c = callOf(x)
-    if (!c) return no(show(x))
+    if (!c) { while ((x.t === 'field' || x.t === 'item') && x.of) x = this.at(x.of); return no(show(x)) }
     const [name, a] = c
     // The first argument is the table so far, except where lists of tables stand.
     if (name === 'Table.Combine') {

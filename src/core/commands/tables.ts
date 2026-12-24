@@ -1001,7 +1001,8 @@ export function duplicateTables(wb: Workbook, tables: TableDef[]): { tables: Tab
     const name = uniqueTableName(wb, t.name, used)
     used.add(name.toUpperCase())
     names.set(t.name.toUpperCase(), name)
-    return { ...structuredClone(t), id: newId('table'), name }
+    // a query fills one table: copies are plain ones
+    return { ...structuredClone(t), id: newId('table'), name, columns: t.columns.map(({ query: _q, ...c }) => c) }
   })
   return { tables: copies, names }
 }

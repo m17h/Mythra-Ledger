@@ -20,6 +20,7 @@ import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './shapes/read'
 import { isPlainNote } from '../comments'
 import { importLinks } from './linksXml'
+import { importQueries, savedQueries } from './queriesXml'
 import { sheetAxes, type Axes } from '../shapes/place'
 import { NOTE_FONT, readComments, settleNote, sidecarNotes, type FileNote } from './commentsXml'
 import { plainDrawing } from './shapes/plain'
@@ -760,6 +761,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
     keep.finish()
   })
   if (wb.preserved) await importLinks(wb)
+  await importQueries(wb, meta?.props?.queries)
   // PivotTables of the file: their parts are kept above, these are the live definitions.
   if (wb.preserved || pivotMarks.size) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml), pivotMarks)
   linkPivotCharts(wb, pivotCharts)
@@ -809,12 +811,12 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => !!wb.links.length || !!wb.props.updateLinks || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
-export function sidecarProps(props: Workbook['props']): Workbook['props'] {
-  const { theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, ...rest } = props
-  return clone(rest)
+export function sidecarProps(wb: Workbook): Workbook['props'] {
+  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, ...rest } = wb.props
+  return clone(queries ? { ...rest, queries: savedQueries(wb) as typeof queries } : rest)
 }
 
 const STORED_MEDIA = /.(?:png|jpe?g|gif)$/i
@@ -845,7 +847,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   const exportCo = new Cooperative()
   const tableRefs = new Map<string, SheetProps['tables'][number]>()
   const digit = digitPixels(wb.props.defaultFont)
-  const meta: Metadata = { widths: 1, props: sidecarProps(wb.props), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
+  const meta: Metadata = { widths: 1, props: sidecarProps(wb), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   for (const sheet of wb.sheets) {
     const p = sheet.props
     const ws = x.addWorksheet(sheet.name, { state: p.hidden ? 'hidden' : 'visible', properties: { defaultRowHeight: p.defaultRowHeight * 3 / 4, defaultColWidth: pixelsToChars(p.defaultColWidth, digit), tabColor: excelColor(p.tabColor) } })
