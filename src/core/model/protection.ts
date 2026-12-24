@@ -7,6 +7,7 @@ import { MAX_COLS, MAX_ROWS, rangeContains, type RangeAddress } from './address'
 import type { Sheet } from './sheet'
 import type { PasswordCheck, ProtectedRange, SheetProps, SheetProtection } from './types'
 import type { Workbook } from './workbook'
+import { showLinks } from '../links/text'
 
 export const PROTECTED_CELL = 'The cell or chart you’re trying to change is on a protected sheet. To make a change, unprotect the sheet. You might be requested to enter a password.'
 export const PROTECTED_WORKBOOK = 'Workbook is protected and cannot be changed.'
@@ -79,10 +80,10 @@ export function isFormulaHidden(wb: Workbook, sheet: Sheet, row: number, col: nu
   return !!protectionOf(sheet) && wb.styles.get(sheet.styleIdAt(row, col)).protection?.hidden === true
 }
 
-/** The formula of a cell for showing it to somebody; undefined for values and for hidden formulas. */
+/** The formula of a cell for showing it to somebody (links with their paths); undefined for values and for hidden formulas. */
 export function shownFormula(wb: Workbook, sheet: Sheet | undefined, row: number, col: number): string | undefined {
   const f = sheet?.getCell(row, col)?.formula
-  return f !== undefined && isFormulaHidden(wb, sheet!, row, col) ? undefined : f
+  return f !== undefined && isFormulaHidden(wb, sheet!, row, col) ? undefined : f && showLinks(wb.links, f)
 }
 
 /**
@@ -171,8 +172,19 @@ const FREE: ReadonlySet<keyof SheetProps> = new Set(['zoom', 'showGridlines', 's
 /** ... that belong to the workbook's structure. */
 const STRUCTURE: ReadonlySet<keyof SheetProps> = new Set(['name', 'hidden', 'tabColor'])
 const PROP_PERMISSION: Partial<Record<keyof SheetProps, Permission>> = {
-  charts: 'allowEditObjects', images: 'allowEditObjects', pivots: 'allowPivotTables', scenarios: 'allowEditScenarios',
+  charts: 'allowEditObjects', images: 'allowEditObjects', shapes: 'allowEditObjects', pivots: 'allowPivotTables', scenarios: 'allowEditScenarios',
   conditionalFormats: 'allowFormatCells', defaultRowHeight: 'allowFormatRows', defaultColWidth: 'allowFormatColumns', sortState: 'allowSort'
+}
+
+/** Only objects switched to "not locked" differ between two lists of drawing objects: anybody may change or delete those. */
+function onlyUnlocked(before: unknown, after: unknown): boolean {
+  type Item = { id: string; locked?: boolean }
+  const was = new Map(((before ?? []) as Item[]).map((o) => [o.id, o])), now = new Map(((after ?? []) as Item[]).map((o) => [o.id, o]))
+  for (const id of new Set([...was.keys(), ...now.keys()])) {
+    const a = was.get(id), b = now.get(id)
+    if (a !== b && JSON.stringify(a) !== JSON.stringify(b) && (a?.locked !== false || (b && b.locked !== false))) return false
+  }
+  return true
 }
 
 /** Refuse (throw) a change that protection does not allow. Only called for changes by the user or Claude. */
@@ -214,6 +226,7 @@ export function checkMutation(wb: Workbook, m: Mutation): void {
       if (FREE.has(m.key) || JSON.stringify(m.before) === JSON.stringify(m.after)) return
       const what = PROP_PERMISSION[m.key]
       if (!what) throw new Error(PROTECTED_CELL)
+      if (what === 'allowEditObjects' && onlyUnlocked(m.before, m.after)) return
       return need(what)
     }
     default: throw new Error(PROTECTED_CELL)

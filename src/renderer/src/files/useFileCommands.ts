@@ -18,6 +18,7 @@ import { exportPdf } from '@renderer/print/printJob'
 import type { AppCommand } from '../../../shared/appCommands'
 import { hostFor, isStaleReplica } from '@renderer/host/current'
 import { openInHost } from '@renderer/host/session'
+import { documentOpened, placeWorkbook } from '../data/links'
 import { isQuitPending, withQuitWork } from '../lifecycle/quitGate'
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
@@ -98,6 +99,8 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
           path = next
         }
         if (useDoc.getState().workbook !== wb) return false
+        // Links in or below the folder of the file are written relative to it.
+        if (wb.links?.length) await placeWorkbook(wb, path)
         const format = workbookFormat(path), lock = lockArg(wb)
         // The password was changed while this save was writing: the file still has the old one.
         const relocked = () => { if (lockArg(wb)[0] !== lock[0]) useDoc.getState().markUnsaved() }
@@ -148,7 +151,11 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
         relocked()
         syncTitle()
         return !useDoc.getState().dirty
-      })().finally(() => { saving = null })
+      })().finally(() => {
+        saving = null
+        const s = useDoc.getState()
+        if (s.workbook.links?.length) void placeWorkbook(s.workbook, s.filePath).catch(() => {})
+      })
       return saving
     }
     /** A template opens as a new workbook without a file, named after it. */
@@ -159,6 +166,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     const afterOpen = (wb: Workbook, path: string, lost?: string[]) => {
       if (lost) markForeign(wb)
       void noteOpened(wb, lost)
+      documentOpened(wb, path)
       // A template opens as a new workbook: there is no file to write to.
       if (!TEMPLATE.test(path)) void askReadOnly(wb, filename(path)).catch(report)
     }

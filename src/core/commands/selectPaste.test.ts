@@ -7,6 +7,7 @@ import { rowIsFiltered } from '../model/tables'
 import { isError, type CellValue } from '../model/types'
 import { Workbook } from '../model/workbook'
 import { applyAutoFilter } from './filter'
+import { addShape, groupObjects } from './objects'
 
 const R = (a: string) => parseRange(a)!
 const A = (a: string) => parseAddress(a)!
@@ -200,6 +201,10 @@ describe('Go To Special', () => {
     expect(at([[1]], { kind: 'currentArray' })).toBe('No cells were found.')
     expect(at(GRID, { kind: 'notes' }, 'A1', 'A1', (wb, id) => { wb.setComment(id, 3, 1, { text: 'n' }); wb.setComment(id, 0, 0, { text: 'n' }) })).toBe('A1,B4')
     expect(at(GRID, { kind: 'objects' })).toBe('No objects were found.')
+    const wb = new Workbook(), id = wb.sheets[0].id, shape = (x: number, more = {}) => addShape(wb, id, { kind: 'shape', geom: { preset: 'rect' }, ...more }, { x, y: 10, w: 50, h: 50 }), a = shape(0), b = shape(100), c = shape(200)
+    shape(300, { hidden: true })
+    const g = groupObjects(wb, id, [a, b])
+    expect(cmd.goToSpecial(wb, wb.sheets[0], A('A1'), [], { kind: 'objects' }).objects).toEqual([g, c])
   })
   it('visible cells', () => {
     const hide = (wb: Workbook, id: string) => { cmd.setHidden(wb, id, 'row', 1, 2, true); cmd.setHidden(wb, id, 'col', 1, 1, true) }

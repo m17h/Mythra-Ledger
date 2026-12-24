@@ -14,7 +14,6 @@ import type { ErrorValue } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import type { CellRef, FormulaEngine } from './engine'
 import { Ctx, evalNode, finalizeResult, type EngineHost, type TableHit } from './evaluator'
-import { isExternalFormula } from './fileformat'
 import { FALLBACK, kernelOf, type Kernel } from './kernel'
 import { parseFormula, type Node } from './parser'
 import type { CritKey } from './rangecache'
@@ -284,7 +283,7 @@ export class Substitution implements EngineHost {
     const text = this.engine.getFormula(sheetId, row, col) ?? ''
     const shape = scanShape(text)
     const template = shape && shapeTemplate(text, shape)
-    const c: Compiled = { external: isExternalFormula(text), kernel: template ? kernelOf(template) : null, pos: [], ast: undefined, shape, template, text }
+    const c: Compiled = { external: this.engine.unreadLinks(text), kernel: template ? kernelOf(template) : null, pos: [], ast: undefined, shape, template, text }
     if (c.kernel) for (const r of shape!.refs) c.pos.push(r.r1, r.c1, r.r2, r.c2)
     this.code.set(k, c)
     return c

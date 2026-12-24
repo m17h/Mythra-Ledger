@@ -19,6 +19,7 @@ import { isClipRef } from './modules'
 import { HostCore } from './hostCore'
 import { loadingStatus, setLoadingStatusSink, setOpenState } from '../files/loadingState'
 import { carryLock } from '../files/lock'
+import { carryAccess } from '../data/access'
 import { setOpenCanceller } from '../files/openWorkbook'
 
 export { hostClient, hostFor } from './current'
@@ -48,8 +49,8 @@ export function startHost(getStore: Store): Workbook {
       const p = pendingReset
       pendingReset = null
       // A cancelled open brings the old document back as a new replica: still encrypted.
-      if (p) carryLock(p.from, view)
-      else if (!info.replaced) carryLock(doc.workbook, view)
+      const from = p?.from ?? (info.replaced ? null : doc.workbook)
+      if (from) { carryLock(from, view); carryAccess(from, view) }
       if (p) doc.setWorkbook(view, p.filePath, p.opts)
       else doc.setWorkbook(view, info.filePath !== undefined ? info.filePath : info.replaced ? null : doc.filePath)
     },

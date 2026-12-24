@@ -4,7 +4,6 @@ import { absoluteRef } from '@core/commands'
 import type { RangeAddress } from '@core/model/address'
 import { closeDialog, useDialogClosing } from '../dialogs/Modal'
 import { docCall } from '../host/route'
-import { revealCell } from '../grid/controller'
 import { errorText } from '../audit/parts'
 import { useDoc } from '../state/doc'
 import './whatif.css'
@@ -68,13 +67,7 @@ export function useTask(): Task {
 
 export const Problem = ({ text }: { text: string }): React.JSX.Element | null => (text ? <div className="error-text" role="alert">{text}</div> : null)
 
-/** Show a sheet or a place in it. */
-export function showSheet(sheetId: string, range?: RangeAddress): void {
-  useDoc.getState().setActiveSheet(sheetId)
-  if (!range) return
-  useDoc.getState().setSelection({ active: range.start, ranges: [range] })
-  revealCell(range.start)
-}
+export { showSheet } from '../state/helpers'
 
 export function Check({ label, checked, onChange, disabled, title }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }): React.JSX.Element {
   return <label className="check" title={title}><input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /> {label}</label>

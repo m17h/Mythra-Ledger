@@ -2,31 +2,88 @@
    variables are styled in charts/charts.css. */
 .objects-layer { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
 .obj-pane { position: absolute; overflow: hidden; pointer-events: none; }
+.obj-shift { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
 .obj { position: absolute; pointer-events: auto; cursor: default; touch-action: none; }
-.obj.dragging { opacity: 0.85; cursor: move; }
-.obj-image img { display: block; width: 100%; height: 100%; object-fit: fill; user-select: none; -webkit-user-drag: none; }
+/* Dark text and lines straight on the dark sheet are light, like those of cells. */
+[data-theme='dark'] .obj.open { --shape-ink: var(--grid-text); --shape-paper: var(--grid-bg); }
+.obj.dragging { opacity: 0.85; }
+.obj.linked { cursor: pointer; }
+.obj-body { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.obj-drawn { position: absolute; inset: 0; }
+/* The colours of a drawing are its own, whatever the theme of the app. */
+.obj-drawn { color: #000; color-scheme: light; user-select: none; }
+/* Shapes are hit where they are drawn: on their area, their line and their text. */
+.obj-shape, .obj-line, .ctl-groupBox { pointer-events: none; }
+.obj-shape .obj-drawn > svg path, .obj-shape .obj-drawn > svg ellipse, .obj-line .obj-drawn > svg path { pointer-events: visiblePainted; }
+.obj-shape .obj-drawn > div > div, .ctl-groupBox .obj-drawn > div:last-child { pointer-events: auto; }
+/* Every ref of a shape has .obj-shape: a control answers everywhere, except inside a group box. */
+.obj-control:not(.ctl-groupBox) { pointer-events: auto; }
+.obj-shape.selected { cursor: move; }
+.obj-shape.selected .obj-drawn > div > div { cursor: text; }
+.obj-line.selected, .obj-image.selected, .obj-control.selected, .obj-other.selected { cursor: move; }
+.obj-hit { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.obj-hit path { fill: none; stroke: transparent; pointer-events: stroke; }
+.obj-control:not(.selected) [data-part]:not([data-part='track']):active { filter: brightness(0.94); }
 .obj-chart { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
+.shape-text-editor, .shape-text-editor:focus-visible { outline: none !important; cursor: text; user-select: text; caret-color: currentColor; }
 .chart-svg { display: block; overflow: hidden; font-family: Calibri, Carlito, 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif; user-select: none; }
 .chart-svg text { white-space: pre; }
 
 .obj-sel-pane { position: absolute; overflow: hidden; pointer-events: none; }
 .obj-frame { position: absolute; outline: 1px solid var(--accent); pointer-events: none; }
-/* Keyboard focus target for the selected object (keys: Delete, arrows, Ctrl+C/X/V/D, Tab, Esc). */
+.obj-frame.line { outline: none; }
+.obj-frame.quiet { outline: 1px dashed color-mix(in srgb, var(--accent) 65%, transparent); }
+/* Keyboard focus target for the selected objects (keys: Delete, arrows, Ctrl+C/X/V/D, Tab, Esc). */
 .obj-focus { position: absolute; width: 1px; height: 1px; left: 0; top: 0; opacity: 0; outline: none; pointer-events: none; }
 .obj-handle {
   position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%;
   background: var(--grid-bg, #fff); border: 1px solid var(--accent); pointer-events: auto; touch-action: none;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--grid-bg, #fff) 70%, transparent);
 }
-.h-nw { left: 0; top: 0; cursor: nwse-resize; }
-.h-n { left: 50%; top: 0; cursor: ns-resize; }
-.h-ne { left: 100%; top: 0; cursor: nesw-resize; }
-.h-e { left: 100%; top: 50%; cursor: ew-resize; }
-.h-se { left: 100%; top: 100%; cursor: nwse-resize; }
-.h-s { left: 50%; top: 100%; cursor: ns-resize; }
-.h-sw { left: 0; top: 100%; cursor: nesw-resize; }
-.h-w { left: 0; top: 50%; cursor: ew-resize; }
+.h-end { cursor: crosshair; }
+.h-adjust { background: #f5c518; border-color: #8a6d00; cursor: pointer; }
+.h-turn { width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; cursor: grab; }
+.h-turn::after { content: ''; position: absolute; left: 50%; top: 12px; height: 9px; border-left: 1px solid var(--accent); }
+.h-turn::before { content: ''; position: absolute; inset: 2.5px; border: 1.25px solid var(--accent); border-right-color: transparent; border-radius: 50%; }
+.obj-site { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #6b6b6b; box-shadow: 0 0 0 1px #fff; }
+.obj-site.hit { background: var(--accent); transform: scale(1.4); }
 .obj:not(.selected):hover { outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.obj-shape:hover, .obj-line:hover, .obj-control:hover, .obj-other:hover { outline: none !important; }
+.obj-draw { position: absolute; inset: 0; pointer-events: auto; cursor: crosshair; touch-action: none; }
+.obj-draw svg { position: absolute; inset: 0; pointer-events: none; }
+.obj-combo { position: absolute; overflow: auto; box-sizing: border-box; background: #fff; color: #000; border: 1px solid #ababab; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); pointer-events: auto; font-family: 'Segoe UI', sans-serif; white-space: pre; }
+.obj-combo > div { padding: 0 4px; overflow: hidden; text-overflow: ellipsis; }
+.obj-combo > div:hover { background: #e8f1fb; }
+.obj-combo > div.active { background: #0f6cbd; color: #fff; }
+.obj-combo .none { padding: 3px 4px; color: #595959; }
+
+.shape-gallery, .wordart-gallery, .shape-looks { overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.shape-gallery { padding: 8px 10px 10px; width: 330px; box-sizing: border-box; }
+.shape-gallery h4 { margin: 8px 0 3px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.shape-gallery h4:first-child { margin-top: 0; }
+.shape-gallery .tiles { display: grid; grid-template-columns: repeat(12, 26px); }
+.shape-gallery button { width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--text); display: grid; place-items: center; }
+.shape-gallery button:hover, .shape-gallery button:focus-visible { background: var(--hover); border-color: var(--border); }
+.shape-gallery svg { overflow: visible; }
+.wordart-gallery { display: grid; grid-template-columns: repeat(5, 46px); gap: 4px; padding: 8px; }
+.wordart-gallery button { height: 44px; border: 1px solid var(--border); border-radius: 4px; background: #fff; font: 700 26px/1 Calibri, Carlito, sans-serif; }
+.wordart-gallery button:hover, .wordart-gallery button:focus-visible { border-color: var(--accent); }
+.shape-looks { display: grid; grid-template-columns: repeat(7, 44px); gap: 4px; padding: 8px; }
+.shape-looks button { height: 30px; border-radius: 4px; font-size: 11px; padding: 0; }
+.shape-size { display: grid; grid-template-columns: auto 74px; gap: 3px 6px; align-items: center; font-size: 11px; }
+.shape-size input { width: 74px; box-sizing: border-box; }
+
+.sel-pane-list { list-style: none; margin: 0; padding: 4px 0; overflow: auto; flex: 1; min-height: 0; }
+.sel-pane-list li { display: flex; align-items: center; gap: 4px; padding: 0 8px; height: 26px; border-top: 2px solid transparent; border-bottom: 2px solid transparent; }
+.sel-pane-list li:hover { background: var(--hover); }
+.sel-pane-list li.active { background: var(--selected, color-mix(in srgb, var(--accent) 16%, transparent)); }
+.sel-pane-list li.over-front { border-top-color: var(--accent); }
+.sel-pane-list li.over-behind { border-bottom-color: var(--accent); }
+.sel-pane-list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; color: inherit; font: inherit; padding: 2px; }
+.sel-pane-list li.off .name { opacity: 0.55; }
+.sel-pane-list input { flex: 1; min-width: 0; }
+.sel-pane-list .icon-btn { flex: none; }
+.sel-pane-foot { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); }
 
 .spark-dialog { display: flex; flex-direction: column; gap: 10px; }
 .ribbon-tab.contextual { color: var(--accent-strong); font-weight: 600; position: relative; }

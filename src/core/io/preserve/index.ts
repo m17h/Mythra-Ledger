@@ -5,11 +5,11 @@
 import type { Workbook } from '../../model/workbook'
 import { CLAIMED, relKind } from './claims'
 import { inflateRaw } from './parts'
-import type { PreservedAnchor, PreservedPackage, PreservedRel } from './types'
+import type { PreservedPackage, PreservedRel } from './types'
 
 export { saveLosses, fileFacts, lossText, type SaveLoss, type FileFacts } from './losses'
 export type { FileFormat } from './save'
-export type { PreservedPackage, PreservedSheet, PreservedAnchor, PreservedPart, PreservedRel } from './types'
+export type { PreservedPackage, PreservedSheet, PreservedObject, PreservedPart, PreservedRel } from './types'
 export { CLAIMED, relKind }
 
 /** Parts below a sheet (or, with no sheet, the workbook) of a relationship kind such as 'pivotTable'. */
@@ -60,25 +60,8 @@ export function claimExt(wb: Workbook, sheetId: string, uri: string): void {
   if (s) s.ext = s.ext.filter((x) => x.uri.toUpperCase() !== uri.toUpperCase())
 }
 
-/**
- * Drawing objects now in the model. Returns them; give the model object the anchor's `z`, which is
- * its place among pictures, charts and what stays preserved.
- */
-export function claimDrawingObjects(wb: Workbook, sheetId: string, test: (a: Extract<PreservedAnchor, { kind: 'opaque' }>) => boolean): Extract<PreservedAnchor, { kind: 'opaque' }>[] {
-  const d = wb.preserved?.sheets.get(sheetId)?.drawing
-  if (!d) return []
-  const taken = d.anchors.filter((a): a is Extract<PreservedAnchor, { kind: 'opaque' }> => a.kind === 'opaque' && test(a))
-  d.anchors = d.anchors.filter((a) => !taken.includes(a as never))
-  // Relationships only the taken objects used go with them.
-  const left = d.anchors.map((a) => a.xml).join('\n')
-  d.rels = d.rels.filter((r) => left.includes(`"${r.id}"`))
-  prune(wb.preserved!)
-  return taken
-}
-
-/** Where kept objects of a sheet's drawing are in the stacking order (`z`): ours go around them. */
-export const keptObjectLayers = (wb: Workbook, sheetId: string): number[] =>
-  wb.preserved?.sheets.get(sheetId)?.drawing?.anchors.flatMap((a) => (a.kind === 'opaque' ? [a.z] : [])) ?? []
+/** The XML of a drawing object of the opened file (SheetProps.shapes, images and charts have all of them). */
+export const keptObject = (wb: Workbook, sheetId: string, id: string): string | undefined => wb.preserved?.sheets.get(sheetId)?.drawing?.objects.find((o) => o.id === id)?.xml
 
 function relLists(p: PreservedPackage): PreservedRel[][] {
   return [p.rootRels, p.book.rels, ...[...p.sheets.values()].flatMap((s) => [s.rels, s.drawing?.rels ?? [], s.vml?.rels ?? [], ...s.tables.map((t) => t.rels)])]

@@ -7,6 +7,7 @@ import type { CellStyle, NamedStyle, NativePart, NativeStyle, StylePart, Workboo
 import type { DeepReadonly } from '../../model/styles'
 import { builtinStyle, partKey, STYLE_PARTS } from '../../model/cellStyles'
 import type { PreservedStyles } from './types'
+import { readBag, XF_EXT, xfComplement, type FeatureBag } from '../featureBag'
 import { BUILTIN_FORMATS } from '../../format'
 import { unescapeXml, unprefixMain } from '../ooxml'
 import { decodeXString } from '../strings'
@@ -55,8 +56,10 @@ export function alignmentOf(s: Style, now: string): string {
   const out = merged({ raw: n.raw, was: n.was || empty }, now || empty)
   return out === empty ? '' : out
 }
-export function extensionOf(s: Style): { attrs: string; numFmtId: number } {
-  return { attrs: s.native?.xf ? ` ${s.native.xf}` : '', numFmtId: s.native?.numFmtId ?? 0 }
+/** `checkbox`: the complement of the feature property bag that means one. */
+export function extensionOf(s: Style, checkbox = 0): { attrs: string; numFmtId: number; ext: string } {
+  const ext = `${s.checkbox ? xfComplement(checkbox) : ''}${s.checkbox && s.native?.ext?.includes(XF_EXT) ? '' : s.native?.ext ?? ''}`
+  return { attrs: s.native?.xf ? ` ${s.native.xf}` : '', numFmtId: s.native?.numFmtId ?? 0, ext: ext && `<extLst>${ext}</extLst>` }
 }
 export function defaultFontOf(now: string, keep: PreservedStyles | undefined): string {
   return keep?.font && keep.font.was === now ? keep.font.raw : now
@@ -94,15 +97,18 @@ export class StyleSource {
   private lists = new Map<string, string>()
   private items = new Map<string, string[]>()
 
-  constructor(stylesXml: string) {
+  readonly bag: FeatureBag | undefined
+
+  constructor(stylesXml: string, bagXml = '') {
+    this.bag = readBag(bagXml)
     if (!stylesXml) return
     const s = sliceKids(unprefixMain(stylesXml))
     for (const [k, v] of Object.entries(s.open.attrs)) if (k !== 'xmlns') this.root[k] = v
     for (const k of s.kids) this.lists.set(k.tag, k.xml)
   }
   /** For a style sheet that may be broken: preserving nothing beats failing the open. */
-  static of(stylesXml: string): StyleSource {
-    try { return new StyleSource(stylesXml) } catch { return new StyleSource('') }
+  static of(stylesXml: string, bagXml?: string): StyleSource {
+    try { return new StyleSource(stylesXml, bagXml) } catch { return new StyleSource('') }
   }
 
   /** Source text of every entry of a list (fonts, fills, cellXfs …). */
@@ -119,18 +125,24 @@ export class StyleSource {
   special(): boolean {
     const odd = (tag: string, plain: (el: El) => boolean) => this.list(tag).some((xml) => { try { return !plain(parseEl(xml)) } catch { return false } })
     return odd('fonts', plainFont) || odd('fills', plainFill) || odd('borders', plainBorder) || this.list('fills').some((xml) => xml.includes('gradientFill')) ||
-      this.list('cellXfs').some((xml) => /\b(quotePrefix|pivotButton|readingOrder|relativeIndent|justifyLastLine)=/.test(xml) || /\bxfId="[1-9]/.test(xml)) ||
+      this.list('cellXfs').some((xml) => /\b(quotePrefix|pivotButton|readingOrder|relativeIndent|justifyLastLine)=/.test(xml) || /\bxfId="[1-9]/.test(xml) || xml.includes('extLst')) ||
       this.list('cellXfs').some((xml) => !KNOWN_FORMAT(Number(/\bnumFmtId="(\d+)"/.exec(xml)?.[1] ?? 0), new Set(this.customFormats().keys())))
   }
 
   /** Per cellXfs entry: what the library does not tell although the model has it (gradients, the name of the cell style). */
-  extras(): (Pick<CellStyle, 'fill' | 'named'> | undefined)[] {
+  extras(): (Pick<CellStyle, 'fill' | 'named' | 'checkbox'> | undefined)[] {
     const names = this.styleNames(), fills = this.list('fills')
     return this.list('cellXfs').map((xml) => {
       const a = sliceKids(xml).open.attrs, named = names.get(Number(a.xfId ?? 0)), src = fills[Number(a.fillId ?? 0)]
       const fill = src?.includes('gradientFill') ? readFill(parseEl(src)) : undefined
-      return named !== undefined || fill ? { ...(named === undefined ? {} : { named }), ...(fill ? { fill } : {}) } : undefined
+      const checkbox = this.isCheckbox(xml)
+      return named !== undefined || fill || checkbox ? { ...(checkbox ? { checkbox } : {}), ...(named === undefined ? {} : { named }), ...(fill ? { fill } : {}) } : undefined
     })
+  }
+  /** Does an <xf> show TRUE and FALSE as a checkbox? */
+  private isCheckbox(xf: string): true | undefined {
+    const i = this.bag?.checkbox === undefined ? undefined : /<[\w.-]*:?xfComplement\b[^>]*\bi="(\d+)"/.exec(xf)?.[1]
+    return i !== undefined && Number(i) === this.bag!.checkbox ? true : undefined
   }
   /** cellStyleXfs index -> name, without Normal. */
   private styleNames(): Map<number, string> {
@@ -205,6 +217,8 @@ export class StyleSource {
       if (al && Object.keys(al.attrs).some((k) => !ALIGN_MODEL.has(k))) n.align = { raw: serialize(al), was: s.alignment ? alignmentXml(s.alignment) : '' }
       const extra = ['quotePrefix', 'pivotButton'].filter((k) => a[k] === '1' || a[k] === 'true').map((k) => `${k}="1"`)
       if (extra.length) n.xf = extra.join(' ')
+      const ext = elementsOf(kid(xf, 'extLst')).filter((e) => e.attrs.uri !== XF_EXT || (this.bag && !this.isCheckbox(xml))).map(serialize).join('')
+      if (ext) n.ext = ext
       if (!KNOWN_FORMAT(num('numFmtId'), custom)) n.numFmtId = num('numFmtId')
       return Object.keys(n).length ? n : undefined
     })
@@ -220,6 +234,7 @@ export class StyleSource {
     if (table && kidsNamed(parseEl(table), 'tableStyle').length) out.tableStyles = table
     out.colors = this.lists.get('colors')
     out.ext = this.lists.get('extLst')
-    return out.font || out.dxfs.length || out.tableStyles || out.colors || out.ext ? out : undefined
+    if (this.bag && !this.bag.plain) out.bag = this.bag
+    return out.bag || out.font || out.dxfs.length || out.tableStyles || out.colors || out.ext ? out : undefined
   }
 }

@@ -1,6 +1,7 @@
 /**
  * AutoFit column widths / row heights by measuring rendered text (DOM canvas).
  */
+import { pictureOf } from '@core/model/types'
 import { MAX_COLS } from '@core/model/address'
 import { cmd } from '../host/cmd'
 import { useDoc } from '../state/doc'
@@ -78,7 +79,7 @@ export function autofitRows(from: number, to: number, sheetId = useDoc.getState(
     const col = key % MAX_COLS
     const st = wb.styles.get(cell.styleId)
     const read = (st.alignment?.wrapText || st.rich) && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(row, col)
-    add(row, col, cell.styleId, read ? formatted(cell, st.numberFormat).text : undefined)
+    add(row, col, cell.styleId, read && !pictureOf(cell.value) ? formatted(cell, st.numberFormat).text : undefined)
   }
   applyHeights()
   function applyHeights(): void {

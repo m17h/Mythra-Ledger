@@ -23,7 +23,7 @@ export const APP_COMMANDS = [
   'data.showDetail', 'data.hideDetail', 'data.subtotal',
   'edit.goToSpecial', 'data.advancedFilter', 'formulas.defineName', 'formulas.createNames', 'formulas.tracePrecedents', 'formulas.traceDependents',
   'formulas.removeArrows', 'formulas.errorChecking', 'formulas.evaluate', 'formulas.watchWindow',
-  'file.encrypt', 'file.exportOds', 'review.protectWorkbook', 'review.editRanges',
+  'file.encrypt', 'file.exportOds', 'review.protectWorkbook', 'review.editRanges', 'review.newNote',
   'data.scenarios', 'data.goalSeek', 'data.dataTable', 'data.forecastSheet', 'data.consolidate', 'data.analysis', 'data.solver', 'data.quickAnalysis'
 ] as const
 

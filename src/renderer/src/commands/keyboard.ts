@@ -86,6 +86,7 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'F3', command: 'formulas.pasteName', inEdit: true },
   { key: 'F3', mod: true, shift: true, command: 'formulas.createNames' },
   { key: 'F9', command: 'formulas.recalc' },
+  { key: 'F9', mod: true, alt: true, command: 'formulas.recalcAll' },
   { key: 'e', mod: true, command: 'data.flashFill' },
   { key: 'q', ctrl: true, command: 'data.quickAnalysis' },
   { key: 'F5', mod: true, alt: true, command: 'data.refreshAll' },
@@ -95,7 +96,10 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'F11', shift: true, command: 'insert.sheet' },
   { key: 'F11', command: 'insert.chartSheet' },
   { key: 'F1', alt: true, command: 'insert.recommendedChart' },
-  { key: 'F2', shift: true, command: 'insert.comment' },
+  { key: 'F10', alt: true, command: 'object.selectionPane' },
+  { key: 'F2', shift: true, command: 'notes.edit' },
+  { key: 'm', mod: true, shift: true, command: 'comments.new' },
+  { key: 'F2', mod: true, shift: true, command: 'comments.new' },
   { key: 'PageDown', mod: true, command: 'sheet.next' },
   { key: 'PageUp', mod: true, command: 'sheet.prev' },
   { key: 'F1', mod: true, command: 'view.toggleRibbon' }
@@ -207,6 +211,11 @@ export function gridKeyDown(e: KeyboardEvent): void {
       if (mod && shift) {
         e.preventDefault()
         run('edit.selectAll')
+        return
+      }
+      if (isEnabled('edit.toggleCheckbox')) {
+        e.preventDefault()
+        run('edit.toggleCheckbox')
         return
       }
       break

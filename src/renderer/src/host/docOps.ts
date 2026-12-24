@@ -8,7 +8,7 @@ import * as cmd from '@core/commands'
 import { findAll, type FindOptions } from '@core/commands/findReplace'
 import { fillDown as fillDownImpl, fillRight as fillRightImpl } from '@core/commands/fill'
 import type { Sheet } from '@core/model/sheet'
-import type { CellValue } from '@core/model/types'
+import { pictureOf, type CellValue } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import { executeTool } from '@core/api'
 import { exportCsv } from '@core/io/csv'
@@ -20,6 +20,7 @@ import { formatCellValue } from '@core/format'
 import { runsToHtml, styleToCss, toHTML, toTSV, type HtmlCell } from '../clipboard/format'
 import { runsOf } from '@core/model/richText'
 import { resolveChartData } from '@core/charts/data'
+import { liveData } from '@core/shapes/live'
 import { chartFromRange, recommendType, type SeriesLayout } from '@core/charts/fromRange'
 import { measureColumnWidthsWith, offscreenMeasure } from '../grid/measure'
 import type { ChartDef, ChartType } from '@core/model/types'
@@ -312,6 +313,7 @@ export function autofitColumnTexts(wb: Workbook, sheet: Sheet, from: number, to:
       if (sheet.mergeAt(row, col)) return
       const st = wb.styles.get(cell.styleId)
       let text: string
+      if (pictureOf(cell.value)) return
       try { text = formatCellValue(cell.value, st.numberFormat).text } catch { text = String(cell.value ?? '') }
       if (!text) return
       const key = col + ':' + (cell.styleId ?? 0)
@@ -338,7 +340,7 @@ export function autofitRowCells(wb: Workbook, sheet: Sheet, from: number, to: nu
   for (const [a, cell] of sheet.cellsInRange({ start: { row: from, col: used.start.col }, end: { row: to, col: used.end.col } })) {
     const st = wb.styles.get(cell.styleId)
     const e: { row: number; col: number; styleId: number; text?: string } = { row: a.row, col: a.col, styleId: cell.styleId ?? 0 }
-    if ((st.alignment?.wrapText || st.rich) && (cell.value !== null || cell.formula !== undefined) && !sheet.mergeAt(a.row, a.col)) {
+    if ((st.alignment?.wrapText || st.rich) && (cell.value !== null || cell.formula !== undefined) && !pictureOf(cell.value) && !sheet.mergeAt(a.row, a.col)) {
       try { e.text = formatCellValue(cell.value, st.numberFormat).text } catch { e.text = String(cell.value ?? '') }
     }
     out.push(e)
@@ -489,6 +491,7 @@ export const DOC_QUERIES: Record<string, (ctx: OpContext, arg: unknown) => unkno
     const a = arg as { sheetId?: string; chart: ChartDef }
     return resolveChartData(wb, a.sheetId ?? sheetId, a.chart)
   },
+  objectData: ({ wb, sheet }, arg) => liveData(wb, wb.getSheet((arg as { sheetId: string }).sheetId) ?? sheet),
   chartFromRange: ({ wb, sheet }, arg) => {
     const a = arg as { sheetId?: string; range: RangeAddress; type?: ChartType; opts?: Partial<SeriesLayout> }
     const src = (a.sheetId && wb.getSheet(a.sheetId)) || sheet

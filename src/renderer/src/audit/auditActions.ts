@@ -35,8 +35,8 @@ export function goToSpecial(arg: GoToSpecialArg, onNothing: (message: string) =>
     if (found.message) return onNothing(found.message)
     if (found.objects?.length) {
       const { wb, sheetId } = ctx()
-      const o = findObject(wb, sheetId, found.objects[0])
-      if (o) useObjects.getState().select({ sheetId, id: found.objects[0], kind: o.kind })
+      const o = findObject(wb, sheetId, found.objects.at(-1)!)
+      if (o) useObjects.getState().select({ sheetId, id: o.obj.id, kind: o.kind }, found.objects)
       return
     }
     if (found.ranges.length) selectAreas(found.ranges)

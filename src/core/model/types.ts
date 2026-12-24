@@ -1,7 +1,9 @@
+import type { QueryDef } from '../query/types'
 import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
 import type { ChartOptions, SeriesOptions } from '../charts/types'
+import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeGeom, ShapeLine, ShapeShadow, Turned } from '../shapes/types'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -27,6 +29,23 @@ export interface ErrorValue {
   type: 'error'
   code: ErrorCode
   message?: string
+  /**
+   * The cell holds a picture (IMAGE). In a file such a cell is the error #VALUE! with a rich value
+   * beside it, and anything that calculates with it gets that error: so it is one here, but for
+   * what knows about pictures (`pictureOf`).
+   */
+  picture?: CellPicture
+}
+
+/** How IMAGE fits a picture into its cell: 0 whole picture, 1 fill the cell, 2 its own size, 3 the given size. */
+export interface CellPicture {
+  /** Its address; the bytes are in `Workbook.online.pictures`. */
+  src: string
+  alt?: string
+  sizing: 0 | 1 | 2 | 3
+  /** In pixels, for sizing 3 (one of them may be missing). */
+  height?: number
+  width?: number
 }
 
 /**
@@ -38,6 +57,21 @@ export type CellValue = number | string | boolean | null | ErrorValue
 export function isError(v: unknown): v is ErrorValue {
   return typeof v === 'object' && v !== null && (v as ErrorValue).type === 'error'
 }
+
+export const pictureOf = (v: unknown): CellPicture | undefined => (isError(v) ? v.picture : undefined)
+
+export const pictureValue = (picture: CellPicture): ErrorValue => ({ type: 'error', code: '#VALUE!', picture })
+
+/** What stands for a picture where only text can: its alternative text, as in Excel's CSV files. */
+export const pictureText = (p: CellPicture): string => p.alt || 'Picture'
+
+/** An error or picture as one string (tiles, blocks of a save), and back. */
+export const errorText = (v: ErrorValue): string => (v.picture ? `${v.code}\u0001${JSON.stringify(v.picture)}` : v.code)
+export function errorFromText(text: string): ErrorValue {
+  const at = text.indexOf('\u0001')
+  return at < 0 ? { type: 'error', code: text as ErrorCode } : { type: 'error', code: text.slice(0, at) as ErrorCode, picture: JSON.parse(text.slice(at + 1)) as CellPicture }
+}
+export const sameError = (a: ErrorValue, b: ErrorValue): boolean => a.code === b.code && (a.picture === b.picture || (!!a.picture && !!b.picture && errorText(a) === errorText(b)))
 
 export function makeError(code: ErrorCode, message?: string): ErrorValue {
   return message ? { type: 'error', code, message } : { type: 'error', code }
@@ -157,6 +191,8 @@ export interface CellStyle {
   named?: string
   /** Formatting of parts of the cell's text; see model/richText.ts. */
   rich?: RichText
+  /** TRUE and FALSE show as a checkbox that a click or the space bar turns (Insert > Checkbox). */
+  checkbox?: true
   /**
    * What the opened file says about this formatting beyond the fields above (character sets, indexed
    * colours, reading order ...). Written back for every part above that still has the value it had at
@@ -196,6 +232,8 @@ export interface NativeStyle {
   xf?: string
   /** Built-in number format we have no code for. */
   numFmtId?: number
+  /** <ext> elements of the <xf> (XML), without a checkbox's. */
+  ext?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -253,11 +291,30 @@ export interface DataValidation {
   prompt?: string
 }
 
-export interface Comment {
+export interface CommentPost {
   author?: string
   text: string
-  /** Threaded replies (modern comments). */
-  replies?: { author?: string; text: string; date?: string }[]
+  /** When it was written (ISO 8601, UTC). */
+  date?: string
+  /** GUID in braces. */
+  id?: string
+  /** Id of the author among the persons of the opened file. */
+  person?: string
+  /** What the file says beyond this, such as who is mentioned (XML); goes when the text is changed. */
+  extra?: string
+}
+/** A note's box in px at zoom 1: `dx` from the right edge of its cell, `dy` from the top. */
+export interface NoteBox { dx: number; dy: number; w: number; h: number }
+/** With an `id`: a comment people reply to and resolve. Without one: a note. See core/comments. */
+export interface Comment extends CommentPost {
+  replies?: CommentPost[]
+  /** Comments: resolved. */
+  done?: true
+  /** Notes: formatting inside the text, box (default: beside the cell), always shown, colour (#RRGGBB). */
+  rich?: RichText
+  box?: NoteBox
+  visible?: true
+  fill?: string
 }
 
 export interface Hyperlink {
@@ -353,7 +410,7 @@ export interface TableDef {
    * `totalsFunction`: OOXML name (sum, average, count, countNums, max, min, stdDev, var, custom, none);
    * `totalsFormula`: the formula of a 'custom' one; `totalsLabel`: text in the totals cell instead.
    */
-  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string }[]
+  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string; /** The column of the query that fills it; absent for the user's own. */ query?: string }[]
   headerRow: boolean
   totalsRow: boolean
   styleName?: string
@@ -403,20 +460,18 @@ export interface ChartSeries extends SeriesOptions {
   secondaryAxis?: boolean
 }
 
-export interface ChartDef extends ChartOptions {
+export interface ChartDef extends ChartOptions, ObjectProps {
   id: string
   type: ChartType
   title?: string
   series: ChartSeries[]
   /** Anchor in cell coordinates (top-left & bottom-right cell plus pixel offsets). */
-  anchor: { from: CellAddress & { dx?: number; dy?: number }; to: CellAddress & { dx?: number; dy?: number } }
+  anchor: ObjectAnchor
   stacked?: 'none' | 'stacked' | 'percent'
   legend?: 'right' | 'left' | 'top' | 'bottom' | 'none'
   xAxisTitle?: string
   yAxisTitle?: string
   style?: Record<string, unknown>
-  /** Stacking order among the sheet's charts and pictures (higher = in front). */
-  z?: number
   /** Show value labels on points/bars/slices. */
   dataLabels?: boolean
   /** Major gridlines on the value axis (default on). */
@@ -425,16 +480,20 @@ export interface ChartDef extends ChartOptions {
   palette?: string
 }
 
-export interface ImageDef {
+export interface ImageDef extends ObjectProps, Turned {
   id: string
   /** data URL */
   src: string
-  anchor: ChartDef['anchor']
-  name?: string
-  /** Stacking order among the sheet's charts and pictures (higher = in front). */
-  z?: number
-  /** Accessible description (alt text). */
-  alt?: string
+  anchor: ObjectAnchor
+  /** Parts cut off at the left, top, right and bottom, as shares of the whole picture. */
+  crop?: [number, number, number, number]
+  /** Outline the picture is cut to; absent = its rectangle. */
+  geom?: ShapeGeom
+  line?: ShapeLine
+  shadow?: ShapeShadow
+  transparency?: number
+  /** A linked picture: it shows these cells ("Sheet1!$A$1:$C$5") as they are now. */
+  source?: string
 }
 
 export type SparklineType = 'line' | 'column' | 'winLoss'
@@ -594,6 +653,8 @@ export interface SheetProps {
   /** A chart sheet: the tab shows its (only) chart and has no cells. */
   chartSheet?: boolean
   images: ImageDef[]
+  /** Shapes, text boxes, lines, groups and form controls (core/shapes/types.ts). Absent = none. */
+  shapes?: ShapeDef[]
   /** In-cell sparklines (Insert › Sparklines). Absent = none. */
   sparklines?: SparklineGroup[]
   protection?: SheetProtection
@@ -661,6 +722,10 @@ export interface WorkbookProps {
   fileSharing?: FileSharing
   /** Marked as final: editing starts with "Edit Anyway" (the _MarkAsFinal property of the file). */
   final?: boolean
+  /** When the workbook opens, links to other workbooks are not updated, or without asking. Absent: ask. */
+  updateLinks?: 'never' | 'always'
+  /** Get Data: where tables come from and how they are cleaned up (core/query). */
+  queries?: QueryDef[]
 }
 
 /** Kinds of formatting a cell style can include, as in Excel's Style dialog. */

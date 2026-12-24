@@ -1,4 +1,5 @@
 /** .ods workbooks (OpenDocument), as LibreOffice, Excel and Google Sheets write them. */
+import { pixelsToChars } from '../colWidths'
 import { MAX_COLS, MAX_ROWS } from '../../model/address'
 import { unescapeXml } from '../ooxml'
 import { barXml, COMPARE, ICON_SETS, iconsXml, ruleXml, scaleXml, validationXml, VALID_OPS, type CfRule, type Point } from './look'
@@ -149,7 +150,7 @@ class OdsBook {
       switch (p.name) {
         case 'table:table-column': {
           const c = p.attrs(), n = Math.min(times(c['table:number-columns-repeated'], MAX_COLS), MAX_COLS - col), w = points(this.styles.props('table-column', c['table:style-name'])['style:column-width'])
-          if (n > 0) cols.push({ at: col, n, width: w === undefined ? undefined : Math.max(0, (Math.round(w / 0.75) - 5) / 7), hidden: hides(c), level: Math.min(7, Math.max(0, colLevel)), style: c['table:default-cell-style-name'] })
+          if (n > 0) cols.push({ at: col, n, width: w === undefined ? undefined : pixelsToChars(Math.round(w / 0.75)), hidden: hides(c), level: Math.min(7, Math.max(0, colLevel)), style: c['table:default-cell-style-name'] })
           col += Math.max(0, n)
           if (!p.empty) p.skip()
           break

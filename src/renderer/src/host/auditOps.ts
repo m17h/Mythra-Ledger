@@ -37,7 +37,7 @@ export function errorDetails(wb: Workbook, sheetId: string, m: cmd.CellCheck): E
   const cell = sheet.getCell(m.row, m.col)
   return {
     ...m, title: cmd.checkTitle(sheet, m.row, m.col, m.check), message: cmd.checkInfo(m.check).message,
-    content: isFormulaHidden(wb, sheet, m.row, m.col) ? '' : cmd.editText(cell, wb.styles.get(sheet.styleIdAt(m.row, m.col)).numberFormat),
+    content: isFormulaHidden(wb, sheet, m.row, m.col) ? '' : cmd.editText(cell, wb.styles.get(sheet.styleIdAt(m.row, m.col)).numberFormat, wb.links),
     fixes: cmd.errorFixes(wb, sheet, m.row, m.col, m.check)
   }
 }

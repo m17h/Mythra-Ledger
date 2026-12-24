@@ -3,6 +3,7 @@ import { formatAddress, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, quote
 import type { DefinedName } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import type { CmdOpts } from './index'
+import { typedFormula } from './links'
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
@@ -69,6 +70,7 @@ export function defineName(wb: Workbook, input: NameInput, replace?: { name: str
   if (bad) throw new Error(bad)
   const next: DefinedName = { name, formula, ...(input.scopeSheetId ? { scopeSheetId: input.scopeSheetId } : {}), ...(input.comment?.trim() ? { comment: input.comment.trim() } : {}) }
   wb.transact(opts?.label ?? (old ? 'Edit name' : 'Define name'), () => {
+    next.formula = typedFormula(wb, next.formula)
     wb.setNames(old ? wb.names.map((n) => (n === old ? next : n)) : [...wb.names, next])
   }, opts?.origin ?? 'user')
 }

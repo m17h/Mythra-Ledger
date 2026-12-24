@@ -29,7 +29,7 @@
 import { MAX_COLS as MAX_COLS_, MAX_ROWS as MAX_ROWS_, type CellAddress, type RangeAddress } from '../model/address'
 import { nowSerial } from '../model/dates'
 import { isFormulaHidden } from '../model/protection'
-import type { Cell, CellValue, DefinedName, ErrorValue, StructuralChange } from '../model/types'
+import { isError, sameError, type Cell, type CellValue, type DefinedName, type ErrorValue, type StructuralChange } from '../model/types'
 import type { ChangeSet, Workbook, WorkbookEngine } from '../model/workbook'
 import { OBJ_SLOT as OBJ_SLOT_, type Sheet } from '../model/sheet'
 import { BlockKeySet } from '../model/blockKeys'
@@ -37,8 +37,12 @@ import { isTableFormula } from '../model/dataTable'
 import { RangeGroup as RangeGroup_, RangeIndex, type TarjanFields } from './depindex'
 import { Ctx, evalNode, finalizeResult, resolveStructured, type EngineHost, type TableHit } from './evaluator'
 import { isExternalFormula } from './fileformat'
-import { FormulaSyntaxError, parseFormula, type Node } from './parser'
-import { ERR as ERR_, isErr as isErr_, Matrix as Matrix_, type Area, type Scalar } from './values'
+import { FormulaSyntaxError, parseFormula, tryParse, type Node } from './parser'
+import { isBookLink, sameName } from '../links/model'
+import { linkRefs, nameFormula, readLinks } from '../links/text'
+import { shadowSheet } from '../links/cache'
+import type { OnlineAnswer, OnlineKey } from '../online'
+import { ERR as ERR_, errorOf, isErr as isErr_, Matrix as Matrix_, type Area, type Scalar } from './values'
 import { getFunction } from './functions/registry'
 import { adjustFormulaText, translateFormulaText } from './adjust'
 import { RangeCache, type CritKey } from './rangecache'
@@ -130,6 +134,7 @@ interface DepPlan {
   usesHidden: boolean
   positional: boolean
   errRef: boolean
+  online: boolean
 }
 const depPlans = new WeakMap<Node, DepPlan | null>()
 
@@ -139,7 +144,7 @@ const DYNAMIC_REF = new Set(['OFFSET', 'INDIRECT'])
 function depPlan(t: Node): DepPlan | null {
   let p = depPlans.get(t)
   if (p !== undefined) return p
-  const plan: DepPlan = { refs: [], volatile: false, dynamicRef: false, usesHidden: false, positional: false, errRef: false }
+  const plan: DepPlan = { refs: [], volatile: false, dynamicRef: false, usesHidden: false, positional: false, errRef: false, online: false }
   let idx = 0
   const walk = (node: Node): boolean => {
     switch (node.type) {
@@ -152,6 +157,7 @@ function depPlan(t: Node): DepPlan | null {
         if (def.volatile) plan.volatile = true
         if (DYNAMIC_REF.has(def.name)) plan.dynamicRef = true
         if (def.usesHidden) plan.usesHidden = true
+        if (def.online) plan.online = true
         if (def.refOnly) plan.positional = true
         for (const a of node.args) {
           if (def.refOnly && a.type === 'ref') {
@@ -236,6 +242,8 @@ export class FNode implements TarjanFields {
   /** Reads cells through a computed reference (OFFSET / INDIRECT): not in the static graph. */
   dynamicRef = false
   usesHidden = false
+  /** Uses a function that reads the web. */
+  online = false
   /** Uses a function whose result depends on reference geometry, not values (ROW, ROWS, FORMULATEXT, ...). */
   positional = false
   /** Reads a defined name / LET variable / user LAMBDA. */
@@ -669,6 +677,12 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   private trackedExtent = false
   /** The formula being evaluated used a name that refers to another workbook. */
   private usedExternal = false
+  /** Formulas that read the web, and what each asked for when it was last calculated. */
+  private onlineNodes = new Set<FNode>()
+  private askedBy = new WeakMap<FNode, string>()
+  /** What the formula being calculated asked for, and whether answers are missing (1: not allowed, 2: not there yet). */
+  private asked: Set<OnlineKey> | null = null
+  private missing = 0
   /** Anchors to re-evaluate in the next round (spills displaced or unblocked this round). */
   private lateSeeds: FNode[] = []
   /**
@@ -1667,7 +1681,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       const t = shape && shapeTemplate(h.formula, shape)
       const plan = t ? depPlan(t) : null
       const kernel = t ? kernelOf(t) : null
-      if (!shape || !t || !plan || !kernel || plan.volatile || plan.positional || plan.dynamicRef || plan.usesHidden) continue
+      if (!shape || !t || !plan || !kernel || plan.volatile || plan.positional || plan.dynamicRef || plan.usesHidden || plan.online) continue
       const sheet = ss.sheet
       const cells = sheet.cells
       // every member must be a formula cell (stop at the first that is not)
@@ -1785,7 +1799,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     if (!shape) return null
     const t = shapeTemplate(text, shape)
     const plan = t ? depPlan(t) : null
-    if (!t || !plan || plan.volatile || plan.positional || plan.dynamicRef || plan.usesHidden || plan.errRef) return null
+    if (!t || !plan || plan.volatile || plan.positional || plan.dynamicRef || plan.usesHidden || plan.errRef || plan.online) return null
     let tid = this.templateIds.get(t)
     if (tid === undefined) this.templateIds.set(t, (tid = this.nextTemplateId++))
     let s = String(tid)
@@ -2053,8 +2067,8 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           comp = t - s - y
           s = t
         } else if (kd === 2) {
-          const v = c.others[i]
-          if (isErr(v)) return v
+          const v = errorOf(c.others[i])
+          if (v) return v
         }
       }
     }
@@ -2169,7 +2183,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         const cell = objs[r - lo]
         if (cell === undefined || cell.formula === undefined) continue
         const old = cell.value
-        if (old === val || (typeof old === 'object' && old !== null && typeof val === 'object' && val !== null && old.code === val.code)) same++
+        if (old === val || (isError(old) && isError(val) && sameError(old, val))) same++
         else {
           same = 0
           cell.value = val
@@ -2358,7 +2372,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         const cell = objs[r - lo]
         if (cell === undefined || cell.formula === undefined) continue
         const old = cell.value
-        if (old === val || (typeof old === 'object' && old !== null && typeof val === 'object' && val !== null && old.code === val.code)) same++
+        if (old === val || (isError(old) && isError(val) && sameError(old, val))) same++
         else {
           same = 0
           cell.value = val
@@ -2988,6 +3002,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     this.stepStarts = []
     this.stepFallback = false
     this.volatile.clear()
+    this.onlineNodes.clear()
     this.textRefNodes.clear()
     this.blocked.clear()
     this.circular.clear()
@@ -3052,6 +3067,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     for (const g of this.groupSet) g.removed = true
     this.groupSet.clear()
     this.dirtyGroups.clear()
+    this.buildLinks()
     this.buildNames()
     this.buildTables()
     // Hinted groups (importer: shared formulas): their members get no FNode of their own.
@@ -3679,7 +3695,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   validate(formula: string): string | null {
     const f = formula.startsWith('=') ? formula.slice(1) : formula
     try {
-      parseFormula(f)
+      parseFormula(readLinks([], f, () => false).formula)
       return null
     } catch (e) {
       if (e instanceof FormulaSyntaxError) return `${e.message} (at character ${e.position + 1})`
@@ -3755,6 +3771,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   /** Direct precedents of a formula cell (for trace-precedents arrows). */
   getPrecedents(sheetId: string, row: number, col: number): PrecedentRef[] {
+    // (cells of other workbooks are nowhere to go to)
+    return this.precedentsOf(sheetId, row, col).filter((p) => this.workbook.getSheet(p.sheetId))
+  }
+  private precedentsOf(sheetId: string, row: number, col: number): PrecedentRef[] {
     const host = this.states.get(sheetId)
     const n = host?.nodeAt(row, col)
     if (!n) {
@@ -4058,7 +4078,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   /** lookupName without noting the use of another workbook for the formula being calculated. */
   lookupNameQuietly(name: string, sheetId: string): { ast: Node | null; external?: boolean } | undefined {
     const u = name.toUpperCase()
-    return this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(`|${u}`)
+    return this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(sheetId.startsWith('ext') ? `${sheetId.split('_')[0]}|${u}` : `|${u}`)
   }
 
   /** Syntax error message for a formula cell that failed to parse. */
@@ -4151,6 +4171,13 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   }
 
   sheetIdsBetween(a: string, b: string): string[] | undefined {
+    const link = /^\[(\d+)\](.*)$/s.exec(a)
+    if (link) {
+      const all = this.workbook.links[Number(link[1]) - 1]?.sheets ?? []
+      const at = [link[2], b].map((name) => all.findIndex((s) => sameName(s.name, name)))
+      if (at.includes(-1)) return undefined
+      return all.slice(Math.min(...at), Math.max(...at) + 1).flatMap((s) => this.sheetByName.get(`${link[0].slice(0, link[0].length - link[2].length)}${s.name}`.toLowerCase()) ?? [])
+    }
     const ia = this.workbook.sheets.findIndex((s) => s.name.toLowerCase() === a.toLowerCase())
     const ib = this.workbook.sheets.findIndex((s) => s.name.toLowerCase() === b.toLowerCase())
     if (ia < 0 || ib < 0) return undefined
@@ -4178,7 +4205,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   lookupName(name: string, sheetId: string): { ast: Node | null } | undefined {
     const u = name.toUpperCase()
-    const hit = this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(`|${u}`)
+    const hit = this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(sheetId.startsWith('ext') ? `${sheetId.split('_')[0]}|${u}` : `|${u}`)
     if (hit?.external) this.usedExternal = true
     return hit
   }
@@ -4355,6 +4382,38 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     return `${sheet.name}\u0001${JSON.stringify(tables)}\u0001${JSON.stringify(sheet.props.merges)}`
   }
 
+  /** The values kept of other workbooks become sheets that references resolve to; they have no formulas. */
+  private buildLinks(): void {
+    this.workbook.links.forEach((l, i) => {
+      if (l.other) return
+      for (const [j, s] of l.sheets.entries()) {
+        if (!s.cells || s.missing) continue
+        const id = `ext${i + 1}_${j}`
+        const ss = new SheetState(shadowSheet(s.cells, id, `[${i + 1}]${s.name}`, s.asked))
+        for (const k of ss.sheet.cells.keys()) {
+          const r = Math.floor(k / MAX_COLS)
+          ss.added(r, k - r * MAX_COLS)
+        }
+        this.states.set(id, ss)
+        this.sheetByName.set(ss.sheet.name.toLowerCase(), id)
+      }
+      this.sheetByName.set(`[${i + 1}]`, `ext${i + 1}`)
+    })
+  }
+
+  /** Does a formula refer to another workbook whose values were never read? Its own last value is all there is. */
+  unreadLinks(formula: string): boolean {
+    if (!isExternalFormula(formula)) return false
+    const refs = linkRefs(formula)
+    if (!refs.length) return true
+    return refs.some(({ link, sheets }) => {
+      const l = this.workbook.links[link - 1]
+      if (!isBookLink(l)) return true
+      if (!sheets) return !l.names.length
+      return sheets.split(':').some((name) => { const s = l.sheets.find((x) => sameName(x.name, name)); return !s?.cells })
+    })
+  }
+
   private buildNames(): void {
     this.nameMap.clear()
     for (const def of this.workbook.names) {
@@ -4365,8 +4424,19 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       } catch {
         ast = null
       }
-      this.nameMap.set(`${def.scopeSheetId ?? ''}|${def.name.toUpperCase()}`, { def, ast, external: isExternalFormula(def.formula) })
+      this.nameMap.set(`${def.scopeSheetId ?? ''}|${def.name.toUpperCase()}`, { def, ast, external: this.unreadLinks(def.formula) })
     }
+    this.workbook.links.forEach((l, i) => {
+      if (l.other) return
+      for (const n of l.names) {
+        const at = n.sheet === undefined ? -1 : l.sheets.findIndex((s) => sameName(s.name, n.sheet!))
+        const formula = nameFormula(n.refersTo ?? '#REF!', i + 1)
+        const hit = { def: { name: n.name, formula } as DefinedName, ast: tryParse(formula).ast ?? null, external: this.unreadLinks(formula) }
+        const u = n.name.toUpperCase()
+        if (n.sheet === undefined || !this.nameMap.has(`ext${i + 1}|${u}`)) this.nameMap.set(`ext${i + 1}|${u}`, hit)
+        if (at >= 0) this.nameMap.set(`ext${i + 1}_${at}|${u}`, hit)
+      }
+    })
   }
 
   private buildTables(): void {
@@ -4381,7 +4451,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const n = new FNode(ss, sheet.rows.id(row), sheet.cols.id(col), cell.formula!)
     n.srcTok = this.tok
     n.astTok = this.tok
-    n.external = isExternalFormula(n.formula)
+    n.external = this.unreadLinks(n.formula)
     if (cell.arrayRange) n.arrayRange = cell.arrayRange
     // Fast path: one parse and one dependency walk per formula shape.
     const shape = scanShape(n.formula)
@@ -4413,6 +4483,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       n.volatile = plan.volatile
       n.dynamicRef = plan.dynamicRef
       n.usesHidden = plan.usesHidden
+      n.online = plan.online
       n.positional = plan.positional
       n.errRef = plan.errRef
       for (const i of plan.refs) this.addRefDep(n, ss, shape!.refs[i])
@@ -4433,6 +4504,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   /** Add a node to the engine-wide sets its flags call for. */
   private flag(n: FNode): void {
     if (n.volatile) this.volatile.add(n)
+    if (n.online) this.onlineNodes.add(n)
     if (n.positional || n.parseError !== null || n.arrayRange || n.reversedText) this.textRefNodes.add(n)
     if (n.positional || n.dynamicRef) this.positionalNodes.add(n)
     if (n.errRef) this.errRefNodes.add(n)
@@ -4470,6 +4542,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     if (gs) for (let i = 0; i < gs.length; i += 2) (gs[i] as SheetState).ranges.remove(gs[i + 1] as RangeGroup<FNode>, n)
     if (n.ss.nodes.get(n.pk) === n) n.ss.nodes.delete(n.pk)
     this.volatile.delete(n)
+    this.onlineNodes.delete(n)
     this.textRefNodes.delete(n)
     this.blocked.delete(n)
     this.circular.delete(n)
@@ -4639,6 +4712,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           if (def.volatile) n.volatile = true
           if (DYNAMIC_REF.has(def.name)) n.dynamicRef = true
           if (def.usesHidden) n.usesHidden = true
+          if (def.online) n.online = true
           if (def.refOnly) n.positional = true
           for (const a of node.args) {
             if (def.refOnly && a.type === 'ref') continue
@@ -5200,6 +5274,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     this.trackedExtent = false
     const prevX = this.usedExternal
     this.usedExternal = n.external
+    const prevA = this.asked
+    const prevM = this.missing
+    this.asked = null
+    this.missing = 0
     this.tracked = n
     this.trackedRow = row
     this.trackedCol = col
@@ -5234,6 +5312,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     // Values in other workbooks are only known to Excel: keep the last one, #REF! if there is none.
     if (this.usedExternal) result = n.ss.sheet.getCell(row, col)?.value ?? ERR.REF
     this.usedExternal = prevX
+    const waits = (this.asked !== null || n.online) && this.settleOnline(n)
+    this.asked = prevA
+    this.missing = prevM
+    if (waits) result = waits
     this.computeStack.pop()
     this.computeVia.pop()
     const reads = this.trackedReads as Map<number, number> | null // (set by readCell during evaluation)
@@ -5246,6 +5328,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     this.trackedCol = prevCol
     n.computing = false
     n.dirty = false
+    if (waits === true) return
     if ((reads !== null || n.groups !== null) && result instanceof Matrix && !n.arrayRange && (result.rows > 1 || result.cols > 1)) {
       // The result would spill onto a cell this evaluation read, or into one of its own open-ended
       // precedent ranges (whose extent its spill would change): a circular reference (Excel: 0).
@@ -5441,6 +5524,74 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       }
     }
     return false
+  }
+
+  // ----- answers from the web (core/online) -----------------------------------
+
+  /** A function asks for something on the web. */
+  answer(key: OnlineKey): OnlineAnswer | undefined {
+    const a = this.workbook.online.answers.get(key)
+    if (this.computeStack.length || this.asked) {
+      ;(this.asked ??= new Set()).add(key)
+      this.missing = Math.max(this.missing, !a ? 2 : 'blocked' in a ? 1 : 0)
+    }
+    return a
+  }
+
+  /**
+   * A formula that reads the web was evaluated. While an answer is missing it keeps the value it
+   * had for the same addresses (true: leave the cell alone), else it shows that it waits, or that
+   * the user has not allowed it.
+   */
+  private settleOnline(n: FNode): boolean | ErrorValue {
+    const keys = this.asked ? [...this.asked].sort().join('\n') : ''
+    const before = this.askedBy.get(n)
+    this.askedBy.set(n, keys)
+    if (this.asked) this.onlineNodes.add(n)
+    if (!this.missing) return false
+    if (this.missing === 2) this.workbook.online.want([...this.asked!].filter((k) => !this.workbook.online.answers.has(k)))
+    const v = this.cellValue(n)
+    const waited = isErr(v) && (v.code === '#BUSY!' || v.code === '#BLOCKED!' || v.code === '#GETTING_DATA')
+    if (v !== null && !waited && (before === undefined || before === keys)) return true
+    return this.missing === 2 ? ERR.BUSY : ERR.BLOCKED
+  }
+
+  /** The cells that read addresses, also those whose value came with the file and was not calculated. */
+  onlineCells(): { keys: OnlineKey[]; value: CellValue }[] {
+    const out: { keys: OnlineKey[]; value: CellValue }[] = []
+    for (const n of this.onlineNodes) {
+      if (n.removed || n.parked || n.row < 0) continue
+      if (!this.askedBy.has(n)) {
+        this.asked = new Set()
+        try {
+          const ast = this.freshAst(n)
+          const ctx = new Ctx(this, n.ss.id, n.row, n.col)
+          if (ast) finalizeResult(evalNode(ast, ctx), ctx)
+        } catch { /* what it asked for before it failed counts */ }
+        this.askedBy.set(n, [...this.asked].sort().join('\n'))
+        this.asked = null
+        this.missing = 0
+      }
+      const keys = this.askedBy.get(n)!
+      if (keys) out.push({ keys: keys.split('\n'), value: this.cellValue(n) })
+    }
+    return out
+  }
+
+  /** Calculate the formulas that asked for these, and what depends on them. */
+  recalculateAsking(keys: ReadonlySet<OnlineKey>): void {
+    if (this.building) {
+      void this.whenReady.then(() => this.recalculateAsking(keys))
+      return
+    }
+    const seeds = [...this.onlineNodes].filter((n) => !n.removed && !n.parked && this.askedBy.get(n)?.split('\n').some((k) => keys.has(k)))
+    if (!seeds.length) return
+    this.workbook.beforeMutation()
+    try {
+      this.recalcFrom(seeds, [])
+    } finally {
+      this.flushValues()
+    }
   }
 
   private cellValue(n: FNode): CellValue {
@@ -5803,7 +5954,7 @@ function sameValues(a: CellValue[] | null, b: CellValue[] | null): boolean {
 }
 
 function sameValue(a: CellValue, b: CellValue): boolean {
-  return a === b || (isErr(a) && isErr(b) && a.code === b.code)
+  return a === b || (isError(a) && isError(b) && sameError(a, b))
 }
 
 function isArrayMember(cell: Cell, row: number, col: number): boolean {

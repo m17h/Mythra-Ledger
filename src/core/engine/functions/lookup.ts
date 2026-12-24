@@ -6,6 +6,7 @@ import type { Ctx } from '../evaluator'
 import { colLetters } from '../tokenizer'
 import { define } from './registry'
 import { compileRegex } from './regex'
+import { showLinks } from '../../links/text'
 import { pivotAt, pivotLookup } from '../../pivot/getPivotData'
 import {
   ERR,
@@ -398,6 +399,8 @@ define(C, [
       }
       const p = tryParse(text)
       if (!p.ast || !isRefNode(p.ast)) throw ERR.REF
+      // Text cannot reach into another workbook (Excel: only while that one is open).
+      if (/'?\[[^\]]*\][^\[\]]*!/.test(text)) throw ERR.REF
       const v = ctx.eval(p.ast)
       if (v instanceof RefValue) return v
       if (isErr(v)) return v.code === '#NAME?' ? ERR.REF : v

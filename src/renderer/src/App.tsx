@@ -19,6 +19,8 @@ import { PivotMenu } from './analysis/PivotMenu'
 import { Dialogs } from './dialogs/Dialogs'
 import { useUi } from './state/ui'
 import { registerActions } from './commands/actions'
+import { registerCommentActions } from './comments/actions'
+import { CommentsPane } from './comments/CommentsPane'
 import { registerObjectActions } from './objects/objectActions'
 import { installObjectSelectionTracking } from './objects/state'
 import { registerFeatureActions } from './commands/featureActions'
@@ -27,9 +29,16 @@ import { registerTableActions } from './tables/tableActions'
 import { registerAuditActions } from './audit/auditActions'
 import { registerWhatIfActions } from './whatif/whatifActions'
 import { QuickAnalysisPanel } from './whatif/QuickAnalysis'
+import { registerDataActions } from './data/dataActions'
+import { installLinks } from './data/links'
+import { installOnline } from './data/online'
+import { installQueries } from './data/queries'
+import { QueriesPane } from './data/QueriesPane'
+import { GetDataWindow } from './data/GetDataWindow'
 import { installAuditTracking } from './audit/state'
 import { WatchWindow } from './audit/WatchWindow'
 import { ChartFormatPane } from './charts/FormatPane'
+import { ObjectPane } from './objects/ShapePane'
 import { PivotFieldsPane } from './analysis/PivotPane'
 import { RecoveryPane } from './recovery/RecoveryPane'
 import { getCommand, run, setErrorReporter } from './commands/registry'
@@ -47,16 +56,21 @@ const ClaudePanel = lazy(() => import('./claude/ClaudePanel').then(m => ({ defau
 
 registerActions()
 registerObjectActions()
+registerCommentActions()
 installObjectSelectionTracking()
 registerFeatureActions()
 registerAnalysisActions()
 registerTableActions()
 registerAuditActions()
 registerWhatIfActions()
+registerDataActions()
 registerProtectionActions()
 installPasswordHash()
 showRefusals()
 installAuditTracking()
+installLinks()
+installOnline()
+installQueries()
 installFlashTracking()
 answerStyleRequests()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))
@@ -219,6 +233,9 @@ export function App(): React.JSX.Element {
           <WatchWindow />
         </div>
         <ChartFormatPane />
+        <ObjectPane />
+        <CommentsPane />
+        <QueriesPane />
         <PivotFieldsPane />
         {claudeMounted && <ClaudeDock open={showClaude} />}
       </div>
@@ -227,6 +244,7 @@ export function App(): React.JSX.Element {
       <FilterMenu />
       <PivotMenu />
       <QuickAnalysisPanel />
+      <GetDataWindow />
       <Dialogs />
       <Backstage />
     </div>

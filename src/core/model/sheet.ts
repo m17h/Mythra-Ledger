@@ -1,6 +1,6 @@
 import { MAX_COLS, MAX_ROWS, cellKey, keyToAddress, type CellAddress, type RangeAddress } from './address'
 import { Order } from './order'
-import type { Cell, CellValue, Comment, ErrorCode, Hyperlink, SheetProps } from './types'
+import { errorFromText, errorText, type Cell, type CellValue, type Comment, type Hyperlink, type SheetProps } from './types'
 
 export { Order, IdSpaceError } from './order'
 
@@ -892,7 +892,7 @@ export class CellMap implements Map<number, Cell> {
           else if (v === true) tags.push(SNAP_TRUE), nums.push(1)
           else if (v === false) tags.push(SNAP_FALSE), nums.push(0)
           else if (v === null) tags.push(SNAP_NULL), nums.push(0)
-          else tags.push(SNAP_ERR), nums.push(str(v.code))
+          else tags.push(SNAP_ERR), nums.push(str(errorText(v)))
           formulas.push(formula)
           flags.push(fl)
         }
@@ -940,7 +940,7 @@ export class CellMap implements Map<number, Cell> {
       else if (t === SNAP_STR) value = strs![i] ?? ''
       else if (t === SNAP_TRUE) value = true
       else if (t === SNAP_FALSE) value = false
-      else if (t === SNAP_ERR) value = { type: 'error', code: (strs?.[i] ?? '#VALUE!') as ErrorCode }
+      else if (t === SNAP_ERR) value = errorFromText(strs?.[i] ?? '#VALUE!')
       else value = null
       const cell: Cell = { value }
       const f = formulas?.[i]

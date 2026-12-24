@@ -82,7 +82,7 @@ function Frame({ f }: { f: EvalFrame }): React.JSX.Element {
       <div className="ev-ref mono">{f.reference}</div>
       <div className="ev-eq">=</div>
       <div className="ev-text mono" aria-live="polite">
-        {framePieces(f).map((p, i) => (p.kind === 'next' ? <u key={i}>{p.text}</u> : p.kind === 'last' ? <i key={i}>{p.text}</i> : <span key={i}>{p.text}</span>))}
+        {framePieces(f, useDoc.getState().workbook.links).map((p, i) => (p.kind === 'next' ? <u key={i}>{p.text}</u> : p.kind === 'last' ? <i key={i}>{p.text}</i> : <span key={i}>{p.text}</span>))}
       </div>
     </div>
   )

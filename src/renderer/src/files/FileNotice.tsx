@@ -3,6 +3,7 @@ import { Info, X } from 'lucide-react'
 import { useUi } from '../state/ui'
 import { useDoc } from '../state/doc'
 import { run } from '../commands/registry'
+import { DataBars } from '../data/DataBars'
 import { focusGrid } from '../grid/controller'
 import '../styles/features.css'
 
@@ -20,7 +21,7 @@ function FinalBar(): React.JSX.Element | null {
 }
 
 export function FileNotice(): React.JSX.Element | null {
-  return <><FinalBar /><Notice /></>
+  return <><FinalBar /><DataBars /><Notice /></>
 }
 
 function Notice(): React.JSX.Element | null {

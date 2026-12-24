@@ -2,7 +2,7 @@
  * Helpers shared by function implementations. Coercion helpers THROW error
  * values (caught by the dispatcher), which keeps function bodies short.
  */
-import type { ErrorValue } from '../../model/types'
+import { errorText, type ErrorValue } from '../../model/types'
 import type { Ctx } from '../evaluator'
 import type { CritKey } from '../rangecache'
 import { quoteSheetName } from '../../model/address'
@@ -14,6 +14,7 @@ import {
   MISSING,
   RefValue,
   compareText,
+  errorOf,
   lookupEquals,
   numEq,
   parseNumber,
@@ -155,14 +156,14 @@ export function collectNumbers(args: Value[], ctx: Ctx, opts: CollectOpts = {}):
           out.push(0)
           return
         }
-        if (isErr(v)) {
+        if (errorOf(v)) {
           if (opts.ignoreErrors) return
-          throw v
+          throw errorOf(v)
         }
         if (typeof v === 'number') out.push(v)
         else if (typeof v === 'boolean') out.push(v ? 1 : 0)
         else {
-          const n = parseNumber(v)
+          const n = parseNumber(v as string)
           if (n === null) throw ERR.VALUE
           out.push(n)
         }
@@ -174,8 +175,8 @@ export function collectNumbers(args: Value[], ctx: Ctx, opts: CollectOpts = {}):
 
 function pushRefValue(v: Scalar, out: number[], opts: CollectOpts): void {
   if (typeof v === 'number') out.push(v)
-  else if (isErr(v)) {
-    if (!opts.ignoreErrors) throw v
+  else if (errorOf(v)) {
+    if (!opts.ignoreErrors) throw errorOf(v)
   } else if (opts.aMode) {
     if (typeof v === 'boolean') out.push(v ? 1 : 0)
     else if (typeof v === 'string') out.push(0)
@@ -260,9 +261,10 @@ function indexed(p: (v: Scalar) => boolean, idx: CritKey): Predicate {
 
 /** Compile an Excel criteria value ("&gt;5", "a*", 3, "&lt;&gt;", TRUE ...) into a predicate. */
 export function compileCriteria(crit: Scalar): Predicate {
-  if (isErr(crit)) {
-    const code = crit.code
-    return indexed((v) => isErr(v) && v.code === code, { kind: 'key', k: 'e' + code })
+  if (typeof crit === 'object' && crit) {
+    // (an error, or a picture in a cell)
+    const code = errorText(crit)
+    return indexed((v) => typeof v === 'object' && v !== null && errorText(v) === code, { kind: 'key', k: 'e' + code })
   }
   if (typeof crit === 'number') {
     return indexed((v) => (typeof v === 'number' ? numEq(v, crit) : typeof v === 'string' ? numericTextEq(v, crit) : false), { kind: 'num', n: crit })

@@ -59,7 +59,8 @@ export type DialogState =
   | { type: 'pasteSpecial' }
   | { type: 'insertFunction'; initial?: string }
   | { type: 'hyperlink' }
-  | { type: 'comment' }
+  | { type: 'objectLink' }
+  | { type: 'control'; sheetId: string; id: string }
   | { type: 'renameSheet'; sheetId: string }
   | { type: 'tabColor'; sheetId: string }
   | { type: 'unhideSheet' }
@@ -85,6 +86,12 @@ export type DialogState =
   | { type: 'solver' }
   | { type: 'forecastSheet' }
   | { type: 'consolidate' }
+  | { type: 'editLinks' }
+  | { type: 'queryWeb' }
+  | { type: 'queryRange' }
+  | { type: 'loadQuery'; id: string }
+  | { type: 'queryProperties'; id: string }
+  | { type: 'queryText'; id: string }
   | { type: 'dataAnalysis' }
   | { type: 'createTable'; styleName?: string }
   | { type: 'resizeTable'; tableId: string }
@@ -165,7 +172,7 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
   /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
   hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */

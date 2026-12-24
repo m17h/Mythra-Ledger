@@ -21,6 +21,7 @@ import { hostFor } from '../host/session'
 import { shownText } from '../tables/tableModel'
 import { pointText } from '../tables/structuredEdit'
 import { useSettings } from '../state/settings'
+import { noteTyped } from '../data/links'
 import { growTables } from '../tables/growTables'
 
 export function isCellLocked(sheetId: string, row: number, col: number): boolean {
@@ -49,7 +50,7 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
     void ui.showMessage('Mythra Ledger', MARKED_FINAL)
     return false
   }
-  const original = isFormulaHidden(doc.workbook, sheet, row, col) ? '' : shownText(sheet, row, col, cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat))
+  const original = isFormulaHidden(doc.workbook, sheet, row, col) ? '' : shownText(sheet, row, col, cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat, doc.workbook.links))
   const text = opts.text ?? original
   // Formatting inside the text; an apostrophe shown in front of the text is not part of it.
   const own = opts.text === undefined ? cmd.cellRuns(doc.workbook, sheet.id, row, col) : undefined
@@ -162,6 +163,7 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
     }
   }
   const sel = doc.selection
+  if (isFormula) noteTyped(wb, text, e.original)
   try {
     wb.transact('Typing', () => {
       if (opts.fill) fillSelectionInput(wb, e.sheetId, sel.ranges, { row: e.row, col: e.col }, text, undefined, runs)

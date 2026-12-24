@@ -4,6 +4,7 @@
 import { useShallow } from 'zustand/react/shallow'
 import { ribbonFormat, selectedSheet } from '../state/selectors'
 import { editingFont } from '../editing/editState'
+import { useShapeFormat } from '../objects/textCommands'
 import { mainColor } from '../grid/fills'
 import { familyOf, FONT_SIZES, fontLabel, fontOptions } from './fonts'
 import {
@@ -24,11 +25,11 @@ import { focusGrid } from '../grid/controller'
 import { ClaudeLogo } from '../claude/ClaudeLogo'
 import { PageLayoutTab, ReviewTab } from './FeatureTabs'
 import { ContextualTabBody, ContextualTabs, InsertObjectGroups, type RibbonTabId } from '../objects/ObjectTabs'
-import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
+import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, GetDataGroup, QueriesGroup } from '../analysis/AnalysisTabs'
 import { filterButtonsOn } from '../grid/tableLook'
 import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
-import { Combine, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
+import { Combine, Globe, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 
@@ -156,13 +157,14 @@ function HomeTab(): React.JSX.Element {
   const painter = useUi((s) => !!s.painter)
   // While text is edited, the font controls are about the characters selected there.
   const edited = useUi(useShallow((s) => editingFont(s.editing)))
-  const f = edited ?? st.font ?? {}
-  const al = st.alignment ?? {}
+  const shape = useShapeFormat()
+  const f = edited ?? shape?.font ?? st.font ?? {}
+  const al = shape ? { horizontal: shape.horizontal, vertical: shape.vertical, wrapText: shape.wrap } : st.alignment ?? {}
   const preset = presetFor(st.numberFormat)
   return (
     <>
       <RGroup label="Clipboard" icon={ClipboardPaste} priority={-1}>
-        <RSplit icon={ClipboardPaste} label="Paste" command="edit.paste" large items={() => [m('Paste', 'edit.paste'), m('Paste Values', 'edit.pasteValues'), m('Paste Formulas', 'edit.pasteFormulas'), m('Paste Formatting', 'edit.pasteFormats'), m('Transpose', 'edit.pasteTranspose'), sep, m('Formulas & Number Formatting', 'edit.pasteAs', { mode: 'formulasAndNumberFormats' }), m('Values & Number Formatting', 'edit.pasteAs', { mode: 'valuesAndNumberFormats' }), m('Values & Source Formatting', 'edit.pasteAs', { mode: 'valuesAndFormats' }), m('No Borders', 'edit.pasteAs', { mode: 'noBorders' }), m('Keep Source Column Widths', 'edit.pasteAs', { mode: 'allAndColumnWidths' }), m('Paste Link', 'edit.pasteAs', { link: true }), sep, m('Paste Special…', 'edit.pasteSpecial')]} />
+        <RSplit icon={ClipboardPaste} label="Paste" command="edit.paste" large items={() => [m('Paste', 'edit.paste'), m('Paste Values', 'edit.pasteValues'), m('Paste Formulas', 'edit.pasteFormulas'), m('Paste Formatting', 'edit.pasteFormats'), m('Transpose', 'edit.pasteTranspose'), sep, m('Formulas & Number Formatting', 'edit.pasteAs', { mode: 'formulasAndNumberFormats' }), m('Values & Number Formatting', 'edit.pasteAs', { mode: 'valuesAndNumberFormats' }), m('Values & Source Formatting', 'edit.pasteAs', { mode: 'valuesAndFormats' }), m('No Borders', 'edit.pasteAs', { mode: 'noBorders' }), m('Keep Source Column Widths', 'edit.pasteAs', { mode: 'allAndColumnWidths' }), m('Paste Link', 'edit.pasteAs', { link: true }), sep, m('Picture', 'edit.pastePicture'), m('Linked Picture', 'edit.pasteLinkedPicture'), sep, m('Paste Special…', 'edit.pasteSpecial')]} />
         <RStack>
           <RButton icon={Scissors} label="Cut" command="edit.cut" showLabel />
           <RButton icon={Copy} label="Copy" command="edit.copy" showLabel />
@@ -249,7 +251,7 @@ function HomeTab(): React.JSX.Element {
         </RStack>
         <RStack>
           <RDropdown icon={ArrowDownAZ} label="Sort & Filter" showLabel items={sortMenu} />
-          <RDropdown icon={Search} label="Find & Select" showLabel items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo'), m('Go To Special…', 'edit.goToSpecial'), sep, m('Formulas', 'edit.selectSpecial', { kind: 'formulas' }), m('Notes', 'edit.selectSpecial', { kind: 'notes' }), m('Conditional Formatting', 'edit.selectSpecial', { kind: 'conditionalFormats' }), m('Constants', 'edit.selectSpecial', { kind: 'constants' }), m('Data Validation', 'edit.selectSpecial', { kind: 'validation' }), m('Visible Cells Only', 'edit.selectVisible')]} />
+          <RDropdown icon={Search} label="Find & Select" showLabel items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo'), m('Go To Special…', 'edit.goToSpecial'), m('Selection Pane…', 'object.selectionPane'), sep, m('Formulas', 'edit.selectSpecial', { kind: 'formulas' }), m('Notes', 'edit.selectSpecial', { kind: 'notes' }), m('Conditional Formatting', 'edit.selectSpecial', { kind: 'conditionalFormats' }), m('Constants', 'edit.selectSpecial', { kind: 'constants' }), m('Data Validation', 'edit.selectSpecial', { kind: 'validation' }), m('Visible Cells Only', 'edit.selectVisible')]} />
         </RStack>
       </RGroup>
     </>
@@ -307,7 +309,10 @@ function FormulasTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Calculation" icon={Calculator} compact>
         <RDropdown icon={Calculator} label={`Calculation: ${calcMode === 'manual' ? 'Manual' : calcMode === 'autoNoTable' ? 'No Tables' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: calcMode === 'automatic' }), m('Automatic Except for Data Tables', 'formulas.calcMode', 'autoNoTable', { checked: calcMode === 'autoNoTable' }), m('Manual', 'formulas.calcMode', 'manual', { checked: calcMode === 'manual' })]} />
-        <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" large />
+        <RStack>
+          <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" showLabel />
+          <RButton icon={Globe} label="Calculate Everything" title="Calculate every formula and read web addresses again" command="formulas.recalcAll" showLabel />
+        </RStack>
       </RGroup>
     </>
   )
@@ -317,6 +322,7 @@ function DataTab(): React.JSX.Element {
   const af = useDoc((s) => filterButtonsOn(selectedSheet(s), s.selection.active))
   return (
     <>
+      <GetDataGroup />
       <QueriesGroup />
       <RGroup label="Sort & Filter" icon={Filter}>
         <RStack>

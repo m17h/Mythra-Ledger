@@ -151,6 +151,8 @@ export class SheetScanner {
   private shared = new Map<string, { formula: string; row: number; col: number }>()
   /** Addresses of cells with a `cm` attribute (dynamic arrays) and their formula refs. */
   readonly dynamic: { address: string; ref?: string }[] = []
+  /** Cells with a `vm` attribute (pictures and other rich values). */
+  readonly rich: { address: string; vm: number }[] = []
   /** Shared-formula masters (`<f t="shared" ref=…>`): anchor, ref range and model formula. */
   readonly sharedMasters: { row: number; col: number; ref: string; formula: string }[] = []
   /** Data tables (`<f t="dataTable">`): their cells come through as values. */
@@ -325,6 +327,7 @@ export class SheetScanner {
     let flags = 0
     const t = a.t
     if (a.cm !== undefined) flags |= F_CM
+    if (a.vm !== undefined) this.rich.push({ address: letters(col) + (row + 1), vm: Number(a.vm) })
     this.counters.cells++
     // body: <f>, <v>, <is>
     let v: string | undefined

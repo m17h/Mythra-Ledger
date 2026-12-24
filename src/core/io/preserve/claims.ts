@@ -6,7 +6,7 @@
  *  2. write it in save/leanPackage.ts,
  *  3. add its relationship type / element / ext uri to the lists below.
  * If the model only covers part of the files (say, PivotTables but not OLAP ones), leave the lists
- * alone and call claimPart / claimExt / claimElement / claimDrawingObjects (index.ts) at the end of
+ * alone and call claimPart / claimExt / claimElement (index.ts) at the end of
  * the import for each one that was read; the rest keeps being preserved.
  */
 
@@ -21,7 +21,6 @@ export const REL = {
   table: `${OFFICE}/table`,
   pivotTable: `${OFFICE}/pivotTable`,
   pivotCache: `${OFFICE}/pivotCacheDefinition`,
-  threaded: 'http://schemas.microsoft.com/office/2017/10/relationships/threadedComment',
   slicer: 'http://schemas.microsoft.com/office/2007/relationships/slicer',
   slicerCache: 'http://schemas.microsoft.com/office/2007/relationships/slicerCache',
   timeline: 'http://schemas.microsoft.com/office/2011/relationships/timeline',
@@ -36,11 +35,11 @@ export const CLAIMED = {
   /** Relationship kinds of the package root. */
   root: new Set(['officeDocument', 'core-properties', 'extended-properties', 'origin']),
   /** Relationship kinds of the workbook: in the model, or derived data that Excel rebuilds. */
-  workbook: new Set(['worksheet', 'styles', 'sharedStrings', 'calcChain', 'sheetMetadata', 'volatileDependencies', 'revisionHeaders', 'usernames', 'theme']),
+  workbook: new Set(['worksheet', 'styles', 'sharedStrings', 'calcChain', 'sheetMetadata', 'volatileDependencies', 'revisionHeaders', 'usernames', 'theme', 'person']),
   /** Children of <workbook>. Those marked in PARTIAL below are merged. */
   workbookElements: new Set(['fileVersion', 'sheets', 'definedNames', 'fileSharing', 'workbookProtection', 'fileRecoveryPr', 'revisionPtr', 'AlternateContent']),
   /** Relationship kinds of a worksheet (`drawing` and `vmlDrawing` contents are handled one by one). */
-  sheet: new Set(['hyperlink', 'drawing', 'comments', 'table']),
+  sheet: new Set(['hyperlink', 'drawing', 'comments', 'threadedComment', 'table']),
   /** Children of <worksheet> that always come from the model. */
   sheetElements: new Set(['dimension', 'cols', 'sheetData', 'sheetProtection', 'protectedRanges', 'scenarios', 'sortState', 'mergeCells', 'dataValidations', 'hyperlinks', 'rowBreaks', 'colBreaks', 'cellWatches', 'ignoredErrors', 'drawing', 'legacyDrawing', 'tableParts']),
   /** Worksheet extensions in the model: sparklines, data validations with references to other sheets. */

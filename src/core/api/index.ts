@@ -2,13 +2,15 @@ import * as cmd from '../commands'
 import { Workbook, newId } from '../model/workbook'
 import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import type { CellValue } from '../model/types'
+import { pictureText, type CellValue } from '../model/types'
 import { formatCellValue } from '../format'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { ruleSchema, validationSchema } from './definitions'
 import { chartTool } from './chartTool'
+import { readLinks, showLinks } from '../links'
 import { hasPassword, isFormulaHidden, shownFormula } from '../model/protection'
 import { HIDDEN_FORMULA, lockInfo, protectionTool, shownTables } from './protectionTool'
+import { checkboxTool, commentTool, shapeTool } from './objectTools'
 import { pivotTool } from './pivotTool'
 import { applyAutoFilter } from '../commands/filter'
 import { analysisTool, consolidateTool, dataTableTool, forecastTool, goalSeekTool, scenarioTool, solverTool } from './whatifTools'
@@ -67,7 +69,7 @@ function listSource(f: string): string {
 function valueText(v: CellValue): string | null {
   if (v === null) return null
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-  if (typeof v === 'object') return v.code
+  if (typeof v === 'object') return v.picture ? pictureText(v.picture) : v.code
   return String(v)
 }
 function selection(ctx: ToolContext): ToolResult {
@@ -109,7 +111,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
   // Each branch parses a concrete schema, preserving precise inferred types.
   switch (name) {
     case 'get_selection': return selection(ctx)
-    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names.filter((n) => !n.hidden), ...(wb.props.protection?.structure ? { structureProtected: hasPassword(wb.props.protection) ? 'with a password' : true } : {}), ...(wb.props.final ? { markedAsFinal: true } : {}), sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, ...lockInfo(s), tables: shownTables(wb, s), charts: s.props.charts, ...(s.props.chartSheet ? { chartSheet: true } : {}), pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
+    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names.filter((n) => !n.hidden), ...(wb.props.protection?.structure ? { structureProtected: hasPassword(wb.props.protection) ? 'with a password' : true } : {}), ...(wb.props.final ? { markedAsFinal: true } : {}), sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, ...lockInfo(s), tables: shownTables(wb, s), charts: s.props.charts, ...(s.props.images.length ? { pictures: s.props.images.length } : {}), ...(s.props.shapes?.length ? { shapes: s.props.shapes.length } : {}), ...(s.comments.size ? { comments: s.comments.size } : {}), ...(s.props.chartSheet ? { chartSheet: true } : {}), pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
     case 'read_range': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet)
       const { rows, cols } = rangeSize(r); const total = rows * cols; const end = Math.min(total, a.offset + a.limit)
@@ -120,7 +122,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         const row = r.start.row + Math.floor(n / cols); const col = r.start.col + n % cols; const cell = s.getCell(row, col)
         if (row !== currentRow) { data.push([]); currentRow = row }
         const clip = <T,>(value: T, field: string): T | string => { if (typeof value === 'string' && value.length > a.textLimit) { truncated.push({ address: formatAddress({ row, col }), field, length: value.length }); return value.slice(0, a.textLimit) } return value }
-        const v = clip(cell?.value ?? null, 'value'); const f = cell?.formula === undefined ? null : isFormulaHidden(wb, s, row, col) ? HIDDEN_FORMULA : clip('=' + cell.formula, 'formula')
+        const v = clip(cell?.value ?? null, 'value'); const f = cell?.formula === undefined ? null : isFormulaHidden(wb, s, row, col) ? HIDDEN_FORMULA : clip('=' + showLinks(wb.links, cell.formula), 'formula')
         const entry = a.formats ? { value: a.mode === 'formulas' ? f : v, ...(a.mode === 'both' ? { formula: f } : {}), style: readableStyle(wb.styles.get(s.styleIdAt(row, col)), cell?.value ?? null, cell?.formula), display: clip(formatCellValue(cell?.value ?? null, wb.styles.get(s.styleIdAt(row, col)).numberFormat).text, 'display') } : a.mode === 'values' ? v : a.mode === 'formulas' ? f : f === null ? v : { v, f }
         data[data.length - 1].push(entry); chars += JSON.stringify(entry).length; processed = n + 1
       }
@@ -212,7 +214,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
           if (a.in === 'formulas') { validateFormula(wb, next); cmd.setRangeInputs(wb, s.id, pos, [[{ formula: next }]], opts) }
           // Text that only looked like a number/date (e.g. '007) stays text after the replacement.
           // (Replaced down to nothing, the cell is cleared: "'" alone would be an empty-text cell.)
-          else cmd.setCellInput(wb, s.id, pos.row, pos.col, next !== '' && typeof cell.value === 'string' && cmd.editText(cell).startsWith("'") ? "'" + next : next, opts)
+          else cmd.setCellInput(wb, s.id, pos.row, pos.col, next !== '' && typeof cell.value === 'string' && cmd.editText(cell, undefined, wb.links).startsWith("'") ? "'" + next : next, opts)
         }
         else if (total >= a.offset && hits.length < a.limit) hits.push({ address: formatAddress(pos), value: cell.value, formula: cell.formula === undefined ? undefined : shownFormula(wb, s, pos.row, pos.col) ?? HIDDEN_FORMULA })
         total++
@@ -262,7 +264,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     }
     case 'defined_name': {
       const a = toolRegistry[name].schema.parse(raw); const scopeSheetId = a.sheetScoped ? sheetFor(ctx, a.sheet).id : undefined
-      if (a.action === 'list') return { items: wb.names.filter((n) => !n.hidden) }
+      if (a.action === 'list') return { items: wb.names.filter((n) => !n.hidden).map((n) => ({ ...n, formula: showLinks(wb.links, n.formula) })) }
       if (a.action === 'create_from_selection') {
         const { s, r } = target(ctx, need(a.range, 'range'), a.sheet)
         const from = a.from ? Object.fromEntries(a.from.map(e => [e, true])) : cmd.guessNameEdges(wb, s.id, r)
@@ -279,12 +281,14 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       cmd.defineName(wb, { name: n, formula: validateFormula(wb, need(a.formula, 'formula')), scopeSheetId, comment: a.comment ?? existing?.comment }, undefined, opts)
       return { message: `${a.action}: ${n}` }
     }
-    case 'comment': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); wb.setComment(s.id, r.start.row, r.start.col, a.text === undefined ? undefined : { text: a.text, author: a.author ?? 'Claude' }); return { message: 'Updated comment' } }
+    case 'shape': return shapeTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'checkbox': return checkboxTool(ctx, toolRegistry[name].schema.parse(raw))
+    case 'comment': return commentTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'hyperlink': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (a.target && !/^(https?:|mailto:|#)/i.test(a.target)) throw new Error('Only http(s), mailto or internal links are supported.'); wb.setHyperlink(s.id, r.start.row, r.start.col, a.target ? { target: a.target, tooltip: a.tooltip } : undefined); return { message: 'Updated hyperlink' } }
-    case 'evaluate_formula': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); const at = a.at ? parseAddress(a.at) : ctx.selection.active; if (!at) throw new Error('Invalid at address.'); if (!wb.engine) throw new Error('Formula engine is not ready.'); return { value: wb.engine.evaluate(validateFormula(wb, a.formula), s.id, at) } }
+    case 'evaluate_formula': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); const at = a.at ? parseAddress(a.at) : ctx.selection.active; if (!at) throw new Error('Invalid at address.'); if (!wb.engine) throw new Error('Formula engine is not ready.'); return { value: wb.engine.evaluate(readLinks(wb.links, validateFormula(wb, a.formula), (n) => !!wb.getSheetByName(n), wb.folder).formula, s.id, at) } }
     case 'recalculate': { const a = toolRegistry[name].schema.parse(raw); if (!wb.engine) throw new Error('Formula engine is not ready.'); wb.engine.recalculate(a.full); return { message: 'Recalculated workbook' } }
     case 'undo': case 'redo': { const label = name === 'undo' ? wb.undoLabel : wb.redoLabel; if (!label || !labels.get(wb)?.has(label)) throw new Error(`Cannot ${name}: the next step is not a Claude tool change. Use the app's history controls.`); return { message: name === 'undo' ? wb.undo() ? 'Undid Claude change' : 'Nothing to undo' : wb.redo() ? 'Redid Claude change' : 'Nothing to redo' } }
-    case 'create_new_workbook': { toolRegistry[name].schema.parse(raw); if (ctx.dirty !== false && (wb.canUndo || wb.names.length || wb.sheets.length > 1 || wb.sheets.some(s => s.cells.size || s.props.tables.length || s.props.charts.length || s.comments.size || s.hyperlinks.size))) throw new Error('Save the current workbook first; unsaved content will not be discarded.'); const next = new Workbook(); ctx.replaceWorkbook(next); return { message: 'Created empty workbook' } }
+    case 'create_new_workbook': { toolRegistry[name].schema.parse(raw); if (ctx.dirty !== false && (wb.canUndo || wb.names.length || wb.sheets.length > 1 || wb.sheets.some(s => s.cells.size || s.props.tables.length || s.props.charts.length || s.props.images.length || s.props.shapes?.length || s.comments.size || s.hyperlinks.size))) throw new Error('Save the current workbook first; unsaved content will not be discarded.'); const next = new Workbook(); ctx.replaceWorkbook(next); return { message: 'Created empty workbook' } }
     case 'pivot_table': return pivotTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'apply_operations': { const a = toolRegistry[name].schema.parse(raw); return { message: `Applied ${a.operations.length} operations in one undo step`, results: a.operations.map(x => dispatch(ctx, x.tool as ToolName, x.args)) } }
   }

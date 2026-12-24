@@ -3,6 +3,7 @@
  * Values always come from the formula's own text (never from the text shown in between), so the last
  * step equals the cell. The state is plain data: it travels between the document host and the dialog.
  */
+import { showLinks, type WorkbookLink } from '../links'
 import { isFormulaHidden } from '../model/protection'
 import { formatAddress, quoteSheetName, type CellAddress } from '../model/address'
 import { isError, type CellValue } from '../model/types'
@@ -216,7 +217,7 @@ export function evaluateStepOut(wb: Workbook, s: EvalState): EvalState {
 }
 
 /** The text of a frame in pieces: what comes next is underlined, what came last is in italics. */
-export function framePieces(f: EvalFrame): { text: string; kind: 'plain' | 'next' | 'last' }[] {
+export function framePieces(f: EvalFrame, links?: readonly WorkbookLink[]): { text: string; kind: 'plain' | 'next' | 'last' }[] {
   if (f.formula === null || f.result !== undefined) return [{ text: f.result ?? '', kind: 'last' }]
   const out: { text: string; kind: 'plain' | 'next' | 'last' }[] = []
   const put = (text: string, kind: 'plain' | 'next' | 'last') => {
@@ -232,7 +233,7 @@ export function framePieces(f: EvalFrame): { text: string; kind: 'plain' | 'next
       const k = kindAtPos(i)
       let j = i + 1
       while (j < to && kindAtPos(j) === k) j++
-      put(f.formula!.slice(i, j), k)
+      put(showLinks(links, f.formula!.slice(i, j)), k)
       i = j
     }
   }

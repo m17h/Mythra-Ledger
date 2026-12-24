@@ -14,6 +14,8 @@ import { assertWholeArrays } from './arrays'
 import { shiftSparklineLocations } from './sparklines'
 import { setIgnoredErrors, setProtectedRanges } from './sheetState'
 import { movedScenarios } from './scenarios'
+import { shiftObjects } from './objects'
+import { cornersNow, sheetAxes, shiftAnchor } from '../shapes/place'
 
 export const TABLE_SHIFT_ERROR = 'This operation is not allowed. The operation is attempting to shift cells in a table on your worksheet.'
 
@@ -157,6 +159,15 @@ export function shiftCells(wb: Workbook, sheetId: string, s: CellShift, own?: Ta
         return { ...g, sparklines: [...g.sparklines.filter((sp) => !on.includes(sp)), ...(m?.sparklines ?? [])] }
       }).filter((g) => g.sparklines.length)
       if (JSON.stringify(groups) !== JSON.stringify(p.sparklines)) wb.setSheetProp(sheetId, 'sparklines', groups)
+    }
+    // Objects lying on the moved lines go along; what reaches beyond them stays.
+    if (p.charts.length || p.images.length || p.shapes?.length) {
+      const axes = sheetAxes(sheet), edge = x === 'col' ? 'dx' : 'dy'
+      shiftObjects(wb, sheetId, (o) => {
+        if (o.anchor.at) return o.anchor
+        const { from, to } = cornersNow(o.anchor, axes), end = to[x] - (to[edge] ? 0 : 1)
+        return from[x] < s.from || end > s.to ? o.anchor : shiftAnchor(o.anchor, axis, s.at, s.count, s.insert)
+      })
     }
     const change: StructuralChange = { kind: 'shiftCells', sheetId, axis, at: s.at, count: s.count, insert: s.insert, from: s.from, to: s.to }
     wb.noteStructural(change)

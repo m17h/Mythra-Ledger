@@ -40,6 +40,8 @@ export interface FnDef {
   refOnly?: boolean
   /** Reads hidden-row state (SUBTOTAL/AGGREGATE). */
   usesHidden?: boolean
+  /** Reads the web (WEBSERVICE, IMAGE); see core/online. */
+  online?: boolean
 }
 
 export interface FnSpec {
@@ -51,6 +53,7 @@ export interface FnSpec {
   volatile?: boolean
   refOnly?: boolean
   usesHidden?: boolean
+  online?: boolean
   min?: number
   max?: number
 }
@@ -113,7 +116,8 @@ export function define(category: string, specs: FnSpec[]): void {
       fn: s.fn,
       volatile: s.volatile,
       refOnly: s.refOnly,
-      usesHidden: s.usesHidden
+      usesHidden: s.usesHidden,
+      online: s.online
     }
     REGISTRY.set(s.name.toUpperCase(), def)
   }

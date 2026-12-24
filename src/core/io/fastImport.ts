@@ -21,6 +21,7 @@ import { MAX_COLS, parseRange, type RangeAddress } from '../model/address'
 import { applyFileTables } from '../model/dataTable'
 import { jsDateToSerial } from '../model/dates'
 import type { Cell, CellStyle, CellValue, ErrorCode } from '../model/types'
+import { readComments } from './commentsXml'
 import { hideTableFilters } from './tableXml'
 import { addGroup, buildImportedWorkbook, cellarWritten, declareBuiltinNumFmts, fromExcelStyle, importContext, setImportTrust, styleBase, type SheetCellSource } from './xlsx'
 import { escapeXml, forExcelJS, elements, openXml, unprefixMain } from './ooxml'
@@ -117,28 +118,6 @@ export async function probeStyles(wb: Workbook, pkg: Pick<PackageMessage, 'workb
     if (isDateFormat(styleAt(i)?.numFmt)) isDate[i] = 1
   }
   return { styleOf, isDate, native }
-}
-
-/** Cell comments of a worksheet (Excel "notes"), from its comments part. */
-export async function readComments(zip: JSZip, sheetPath: string): Promise<{ row: number; col: number; text: string; author?: string }[]> {
-  const relsXml = await zip.file(relsPathOf(sheetPath))?.async('string')
-  if (!relsXml) return []
-  const rel = [...relationships(relsXml).values()].find(r => r.type.endsWith('/comments'))
-  if (!rel) return []
-  const xml = await zip.file(resolveTarget(sheetPath, rel.target))?.async('string')
-  if (!xml) return []
-  const authors = elements(elements(xml, 'authors')[0]?.body ?? '', 'author').map(a => decodeXString(runText(`<t>${a.body}</t>`)))
-  const out: { row: number; col: number; text: string; author?: string }[] = []
-  for (let i = findTag(xml, 'comment'), gt = 0; i >= 0; i = findTag(xml, 'comment', gt + 1)) {
-    gt = xml.indexOf('>', i)
-    if (gt < 0) break
-    const attrs = startTags(xml.slice(i, gt + 1), 'comment')[0] ?? {}
-    const close = xml.charCodeAt(gt - 1) === 47 ? gt : findClose(xml, 'comment', gt)
-    const body = close > gt ? xml.slice(gt + 1, close) : ''
-    const a = parseRange(attrs.ref ?? '')?.start
-    if (a) out.push({ row: a.row, col: a.col, text: decodeXString(runText(body)), author: authors[Number(attrs.authorId)] || undefined })
-  }
-  return out
 }
 
 /** Hyperlink relationship targets of a worksheet (r:id -> URL). */
@@ -293,7 +272,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
           firstSheet = m.activeTab
           estimate = m.sst.length * 2
           base = styleBase(m.themeXml, m.stylesXml, m.workbookXml)
-          styleSource = StyleSource.of(m.stylesXml)
+          styleSource = StyleSource.of(m.stylesXml, m.bagXml)
           styles = await probeStyles(wb, m, base, styleSource)
         } else if (m.type === 'slab') applySlab(m.slab)
         else if (m.type === 'sheetEnd') {
@@ -385,8 +364,10 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
         rawXml: raw,
         markedRows,
         dynamic: end?.dynamic ?? [],
+        rich: end?.rich,
         rowSignature: ws.state === 'veryHidden' ? undefined : end?.rowSignature,
         merges: merges.get(i),
+        notes: comments.get(i),
         linkTarget: ref => { const id = linkIds.get(ref); return id ? sheetLinks.get(id) : undefined },
         loadCells: (s: Sheet) => {
           const { styleOf } = styles!
@@ -415,7 +396,6 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
           }
           emptyDefaults.delete(i)
           applyFileTables(end?.tables ?? [], s)
-          for (const n of comments.get(i) ?? []) wb.setComment(s.id, n.row, n.col, { text: n.text, author: n.author })
           // Shared formulas: group hints for the engine's first rebuild (cells keep expanded text).
           for (const m of end?.shared ?? []) {
             const range = parseRange(m.ref)

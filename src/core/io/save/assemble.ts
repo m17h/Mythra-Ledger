@@ -10,7 +10,7 @@
 import { formatRange } from '../../model/address'
 import type { HostSheet } from '../xlsx'
 import type { NativeRow } from '../sheetWriter'
-import { BLOCK_ROWS, blockStrings, blockXml, nativeRowsInBlock, type EncodedBlock } from './blocks'
+import { BLOCK_ROWS, V_ERR, blockStrings, blockXml, nativeRowsInBlock, type EncodedBlock } from './blocks'
 import type { LongStringCell } from '../longStrings'
 import { richLookup, type RichTexts } from './richTexts'
 
@@ -79,6 +79,7 @@ export interface RenderJob {
   dynamic: string[]
   dynamicRanges: Record<string, string>
   rich?: RichTexts
+  pictures?: [string, number][]
 }
 export interface RenderResult { key: string; xml: Uint8Array; bounds: BlockBounds }
 /** Renders jobs (inline, or on a worker pool); results may come back in any order. */
@@ -90,7 +91,7 @@ const emptyBlock = (bi: number): EncodedBlock => ({ key: '', block: bi, n: 0, ro
 export function renderJob(job: RenderJob, formulaToFile: (f: string) => string): RenderResult {
   const nativeRows = new Map<number, NativeRow>(job.native.map(([r, attrs]) => [r, { attrs }]))
   const xfMap = new Map(job.xf)
-  const out = blockXml(job.block, blockStrings(job.block), job.native.map(n => n[0]), { xf: id => xfMap.get(id) ?? 0, nativeRows, formulaToFile, dynamic: new Set(job.dynamic), dynamicRanges: job.dynamicRanges, rich: richLookup(job.rich) })
+  const out = blockXml(job.block, blockStrings(job.block), job.native.map(n => n[0]), { xf: id => xfMap.get(id) ?? 0, nativeRows, formulaToFile, dynamic: new Set(job.dynamic), dynamicRanges: job.dynamicRanges, rich: richLookup(job.rich), pictures: job.pictures && new Map(job.pictures) })
   return { key: job.key, xml: new TextEncoder().encode(out.xml), bounds: { minR: out.minR, maxR: out.maxR, minC: out.minC, maxC: out.maxC, hasDynamic: out.hasDynamic, ...(out.longStringCount ? { longStringCount: out.longStringCount, longStrings: out.longStrings } : {}) } }
 }
 
@@ -115,6 +116,9 @@ export async function streamSheet(hs: HostSheet, refs: BlockRef[], cache: HostCa
   const richStyles = new Set(hs.rich?.styles.map(([id]) => id))
   const richHash = hs.rich ? '|' + (fnv(2166136261, JSON.stringify(hs.rich)) >>> 0).toString(36) : ''
   const hasRich = (b: EncodedBlock | undefined) => !!b && richStyles.size > 0 && b.style.some((s) => richStyles.has(s))
+  // Likewise only blocks with errors (which pictures in cells are) depend on the numbers of the pictures.
+  const pictureHash = hs.pictures ? '|p' + (fnv(2166136261, JSON.stringify(hs.pictures)) >>> 0).toString(36) : ''
+  const hasPictures = (b: EncodedBlock | undefined) => !!b && !!hs.pictures && b.vkind.includes(V_ERR)
   // Dynamic anchors by block.
   const dynByBlock = new Map<number, string[]>()
   for (const a of [...hs.dynamic].sort()) {
@@ -147,11 +151,11 @@ export async function streamSheet(hs: HostSheet, refs: BlockRef[], cache: HostCa
     for (const [r, attrs] of native) nh = fnv(nh, `${r}${attrs};`)
     const dyn = dynByBlock.get(bi) ?? []
     const dh = fnv(2166136261, dyn.map(a => `${a}>${hs.dynamicRanges[a] ?? ''};`).join(''))
-    const key = `${b ? b.key : `${hs.sheetId}:native:${bi}`}|${(xfHash >>> 0).toString(36)}|${(nh >>> 0).toString(36)}|${(dh >>> 0).toString(36)}${hasRich(b) ? richHash : ''}`
+    const key = `${b ? b.key : `${hs.sheetId}:native:${bi}`}|${(xfHash >>> 0).toString(36)}|${(nh >>> 0).toString(36)}|${(dh >>> 0).toString(36)}${hasRich(b) ? richHash : ''}${hasPictures(b) ? pictureHash : ''}`
     keys.push(key)
     const bounds = cache.bounds.get(key)
     if (bounds && compressedHas(key)) { inFlightBounds.set(key, bounds); placeholder.add(key); reused++; continue }
-    jobs.push({ key, block: b ?? emptyBlock(bi), native, xf: hs.xf, dynamic: dyn, dynamicRanges: Object.fromEntries(dyn.map(a => [a, hs.dynamicRanges[a]])) as Record<string, string>, ...(hasRich(b) ? { rich: hs.rich } : {}) })
+    jobs.push({ key, block: b ?? emptyBlock(bi), native, xf: hs.xf, dynamic: dyn, dynamicRanges: Object.fromEntries(dyn.map(a => [a, hs.dynamicRanges[a]])) as Record<string, string>, ...(hasRich(b) ? { rich: hs.rich } : {}), ...(hasPictures(b) ? { pictures: hs.pictures } : {}) })
   }
   const jobByKey = new Map(jobs.map(j => [j.key, j]))
   let minR = Infinity, maxR = -1, minC = Infinity, maxC = -1

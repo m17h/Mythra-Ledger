@@ -1,6 +1,6 @@
 /** Trace Precedents / Dependents / Error and the list of circular references. Read-only. */
 import { cellKey, MAX_COLS, type CellAddress, type RangeAddress } from '../model/address'
-import { isError } from '../model/types'
+import { isErr } from '../engine/values'
 import { isFormulaHidden } from '../model/protection'
 import type { Workbook } from '../model/workbook'
 import type { Sheet } from '../model/sheet'
@@ -32,7 +32,7 @@ function hasError(sheet: Sheet | undefined, r: RangeAddress): boolean {
   const rows = Math.min(r.end.row, used.end.row) - r.start.row + 1
   const cols = Math.min(r.end.col, used.end.col) - r.start.col + 1
   if (rows <= 0 || cols <= 0 || rows * cols > 200_000) return false
-  for (let row = r.start.row; row < r.start.row + rows; row++) for (let col = r.start.col; col < r.start.col + cols; col++) if (isError(sheet.getValue(row, col))) return true
+  for (let row = r.start.row; row < r.start.row + rows; row++) for (let col = r.start.col; col < r.start.col + cols; col++) if (isErr(sheet.getValue(row, col))) return true
   return false
 }
 
@@ -104,7 +104,7 @@ export function traceArrows(wb: Workbook, sheetId: string, at: CellAddress, kind
 /** Trace Error: from a cell with an error back to where it comes from, and (as Excel) what that cell reads. */
 export function traceError(wb: Workbook, sheetId: string, at: CellAddress): TraceArrow[] {
   const engine = getEngine(wb)
-  if (!engine || !isError(wb.getSheet(sheetId)?.getValue(at.row, at.col))) return []
+  if (!engine || !isErr(wb.getSheet(sheetId)?.getValue(at.row, at.col))) return []
   const arrows: TraceArrow[] = []
   const seen = new Set([`${sheetId}:${cellKey(at.row, at.col)}`])
   let front: { sheetId: string; at: CellAddress }[] = [{ sheetId, at }]
@@ -118,7 +118,7 @@ export function traceError(wb: Workbook, sheetId: string, at: CellAddress): Trac
         const s = wb.getSheet(p.sheetId)!
         const used = s.usedRange()!
         for (let row = p.range.start.row; row <= Math.min(p.range.end.row, used.end.row); row++) for (let col = p.range.start.col; col <= Math.min(p.range.end.col, used.end.col); col++) {
-          if (!isError(s.getValue(row, col))) continue
+          if (!isErr(s.getValue(row, col))) continue
           arrows.push({ from: { sheetId: p.sheetId, range: one({ row, col }) }, to: { sheetId: n.sheetId, ...n.at }, error: true, level })
           const key = `${p.sheetId}:${row * MAX_COLS + col}`
           // One error is enough to follow: Excel shows one trail.

@@ -26,7 +26,7 @@ interface Db {
 function table(v: Value, ctx: Ctx): Db {
   const m = ctx.matrix(v)
   if (m.rows < 1) throw ERR.VALUE
-  const header = m.rowAt(0).map((h) => (h === null ? '' : String(isErr(h) ? h.code : h)))
+  const header = m.rowAt(0).map((h) => (h === null ? '' : String(typeof h === 'object' ? h.code : h)))
   const rows: Scalar[][] = []
   for (let r = 1; r < m.rows; r++) rows.push(m.rowAt(r))
   return { header, rows }

@@ -5,7 +5,7 @@ import { claudeFlash, pruneFlash } from '../state/flash'
 import { drawFlash } from './flashOverlay'
 import { buildAxes, panes, type Viewport } from './layout'
 import { sameViewport } from './controller'
-import { Axis } from './axis'
+import { Axis } from '@core/model/axis'
 
 const wb = new Workbook(), sheet = wb.sheets[0]
 const axes = buildAxes(sheet, 1, 0)

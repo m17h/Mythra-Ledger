@@ -25,11 +25,12 @@ export interface SheetGeometry {
   colWidth(col: number): number
 }
 
-interface Anchored { anchor: { from: { row: number; col: number }; to: { row: number; col: number } } }
+interface Corner { row: number; col: number; dx?: number; dy?: number }
+interface Anchored { anchor: { from: Corner; to: Corner; ext?: { w: number; h: number }; at?: { x: number; y: number } }; hidden?: boolean; noPrint?: boolean; group?: string }
 /** What the sheet contains, for the default print area. */
 export interface SheetExtent extends SheetGeometry {
   usedRange(): RangeAddress | null
-  props: { merges: RangeAddress[]; images?: Anchored[]; charts?: Anchored[] }
+  props: { merges: RangeAddress[]; images?: Anchored[]; charts?: Anchored[]; shapes?: Anchored[] }
 }
 
 export type Band = [number, number]
@@ -77,7 +78,7 @@ export interface PaginateOptions {
   paperFallback?: number
 }
 
-/** The default print area: used cells plus merged ranges, pictures and charts (whole anchor rects). */
+/** The default print area: used cells plus merged ranges and drawing objects (whole anchor rects). */
 export function usedPrintRange(sheet: SheetExtent): RangeAddress | null {
   const used = sheet.usedRange()
   let r = used ? { start: { ...used.start }, end: { ...used.end } } : null
@@ -87,8 +88,13 @@ export function usedPrintRange(sheet: SheetExtent): RangeAddress | null {
     r.end.row = Math.max(r.end.row, a.end.row); r.end.col = Math.max(r.end.col, a.end.col)
   }
   for (const m of sheet.props.merges) if (r && m.start.row <= r.end.row && m.start.col <= r.end.col && m.end.row >= r.start.row && m.end.col >= r.start.col) grow(m)
-  for (const o of [...(sheet.props.images ?? []), ...(sheet.props.charts ?? [])]) {
-    const a = o.anchor
+  // An object that keeps its size ends where that takes it on the lines as they are now.
+  const reach = (from: number, inside: number, size: number, of: (i: number) => number) => { let left = inside + size - of(from); while (left > 0.01 && from < MAX_ROWS) left -= of(++from); return from }
+  for (const o of [...(sheet.props.images ?? []), ...(sheet.props.charts ?? []), ...(sheet.props.shapes ?? [])]) {
+    if (o.hidden || o.noPrint || o.group !== undefined) continue
+    const { from, ext, at } = o.anchor, rh = (i: number) => sheet.rowHeight(i), cw = (i: number) => sheet.colWidth(i)
+    const start = at ? { row: reach(0, 0, at.y, rh), col: reach(0, 0, at.x, cw) } : from
+    const a = ext ? { from: start, to: at ? { row: reach(0, 0, at.y + ext.h, rh), col: reach(0, 0, at.x + ext.w, cw) } : { row: reach(from.row, from.dy ?? 0, ext.h, rh), col: reach(from.col, from.dx ?? 0, ext.w, cw) } } : o.anchor
     grow({ start: { row: Math.min(a.from.row, a.to.row), col: Math.min(a.from.col, a.to.col) }, end: { row: Math.max(a.from.row, a.to.row), col: Math.max(a.from.col, a.to.col) } })
   }
   return r

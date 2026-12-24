@@ -7,9 +7,9 @@ import { createEngine } from '../../engine'
 import * as cmd from '../../commands'
 import * as obj from '../../commands/objects'
 import { Workbook } from '../../model/workbook'
-import { parseRange } from '../../model/address'
-import { everythingFile, Package, THREAD, VBA_BYTES, X14_RULE, zipFiles, type FixtureOptions } from './fixture'
-import { claimDrawingObjects, claimElement, claimExt, claimPart, keptParts, keptText, lossText, saveLosses } from '.'
+import { cellKey, parseRange } from '../../model/address'
+import { everythingFile, Package, PERSON, THREAD, VBA_BYTES, X14_RULE, zipFiles, type FixtureOptions } from './fixture'
+import { keptObject, claimElement, claimExt, claimPart, keptParts, keptText, lossText, saveLosses } from '.'
 
 const concat = (d: Uint8Array | Uint8Array[]) => { const l = Array.isArray(d) ? d : [d]; const out = new Uint8Array(l.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of l) { out.set(x, at); at += x.length } return out }
 const bytesOf = async (wb: Workbook, format?: 'xlsx' | 'xlsm') => zipFiles(Object.fromEntries((await exportLeanPackage(wb, undefined, format)).map((p) => [p.name, concat(p.data)])))
@@ -243,8 +243,8 @@ describe('preserved content and other edits', { timeout: 60_000 }, () => {
     obj.reorderObject(wb, s.id, s.props.images[0].id, 'back')
     expect((await order())[0]).toBe('Logo')
     obj.reorderObject(wb, s.id, s.props.images[0].id, 'forward')
-    // One step forward passes the next object the grid shows (the chart), staying below the text box.
-    expect((await order()).slice(0, 4)).toEqual(['Sales Chart', 'Back Shape', 'Logo', 'Text Box 1'])
+    // One step forward passes the next object, which is a shape of the file.
+    expect((await order()).slice(0, 4)).toEqual(['Back Shape', 'Logo', 'Sales Chart', 'Text Box 1'])
     obj.addImage(wb, s.id, { src: s.props.images[0].src, anchor: s.props.images[0].anchor })
     expect((await order()).at(-1)).toMatch(/^Picture/)
   })
@@ -255,12 +255,16 @@ describe('preserved content and other edits', { timeout: 60_000 }, () => {
     expect(wb.getSheetByName('Data')!.getCell(6, 2)?.value).toBe(43)
   })
 
-  it('turns an edited thread note into a plain note, and says so', async () => {
+  it('writes an edited thread, with what older programs show of it', async () => {
     const wb = await open(), s = wb.getSheetByName('Data')!
-    const note = s.comments.get([...s.comments.keys()].find((k) => s.comments.get(k)!.author?.startsWith('tc='))!)!
-    wb.transact('note', () => wb.setComment(s.id, 3, 2, { ...note, text: 'something else' }))
-    expect((await saveLosses(wb)).map((l) => l.kind)).toEqual(['thread'])
-    expect((await saved(wb)).names(/threadedComments\/[^/]+\.xml$/)).toEqual([])
+    expect(s.comments.get(cellKey(3, 2))).toMatchObject({ id: THREAD, person: PERSON, author: 'Ann', text: 'hello', date: '2024-01-01T00:00:00.00Z', replies: [{ author: 'Ann', text: 'reply' }] })
+    cmd.editComment(wb, s.id, { row: 3, col: 2 }, THREAD, 'something else')
+    cmd.resolveComment(wb, s.id, { row: 3, col: 2 }, true)
+    expect(await saveLosses(wb)).toEqual([])
+    const p = await saved(wb)
+    expect(p.find(/threadedComments/)).toContain(`<threadedComment ref="C4" dT="2024-01-01T00:00:00.00" personId="${PERSON}" id="${THREAD}" done="1"><text>something else</text>`)
+    expect(p.find(/comments\d*\.xml$/)).toContain('Comment:\n    something else\nReply:\n    reply</t>')
+    expect(p.find(/persons/)).toContain(`<person displayName="Ann" id="${PERSON}" userId="ann" providerId="None"/>`)
   })
 })
 
@@ -413,11 +417,13 @@ describe('claiming preserved content', { timeout: 60_000 }, () => {
     claimPart(wb, keptParts(wb, null, 'pivotCacheDefinition')[0])
     claimPart(wb, keptParts(wb, null, 'slicerCache')[0])
     claimPart(wb, keptParts(wb, data, 'slicer')[0])
-    expect(claimDrawingObjects(wb, data, (a) => a.label === 'slicer' || a.label === 'SmartArt graphic').map((a) => a.z)).toEqual([4, 5])
+    expect((wb.getSheet(data)!.props.shapes ?? []).filter((s) => s.kind === 'other').map((s) => s.z)).toEqual([4, 5, 6, 7])
     claimElement(wb, data, 'customProperties')
     claimElement(wb, null, 'customWorkbookViews')
     claimExt(wb, data, '{78C0D931-6437-407D-A8EE-F0AAD7539E65}')
-    expect([...wb.preserved!.parts.keys()].filter((n) => /pivot|slicer|diagram/.test(n))).toEqual([])
+    expect([...wb.preserved!.parts.keys()].filter((n) => /pivot|slicer/.test(n))).toEqual([])
+    // SmartArt is an object of the sheet: it goes when it is deleted.
+    obj.deleteObjects(wb, data, wb.getSheet(data)!.props.shapes!.filter((s) => s.other?.what === 'SmartArt').map((s) => s.id))
     const p = await saved(wb)
     expect(p.names(/pivot|slicer|diagram/)).toEqual([])
     for (const s of ['customProperties', 'slicerList', `id="${X14_RULE}"`]) expect(p.sheet('Data')).not.toContain(s)

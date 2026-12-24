@@ -4,7 +4,7 @@
  */
 import { MAX_COLS, MAX_ROWS } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
-import type { Cell, CellValue } from '@core/model/types'
+import { errorFromText, errorText, type Cell, type CellValue } from '@core/model/types'
 import type { CfEvaluator } from '../grid/cf'
 import type { Workbook } from '@core/model/workbook'
 import { sparklineIndex } from '../grid/sparklines'
@@ -50,7 +50,7 @@ export function encodeTile(sheet: Sheet, tr: number, tc: number, rev: number, cf
         else if (typeof v === 'string') { tags.push(TT_STR); nums.push(str(v)) }
         else if (v === true) { tags.push(TT_TRUE); nums.push(0) }
         else if (v === false) { tags.push(TT_FALSE); nums.push(0) }
-        else if (v && typeof v === 'object') { tags.push(TT_ERR); nums.push(str(v.code)) }
+        else if (v && typeof v === 'object') { tags.push(TT_ERR); nums.push(str(errorText(v))) }
         else { tags.push(TT_NULL); nums.push(0) }
         if (cell.formula !== undefined) (formulas ??= []).push([i, cell.formula])
         if (cell.arrayRange) (arrays ??= []).push([i, cell.arrayRange])
@@ -101,7 +101,7 @@ function valueOf(tile: Tile, i: number): CellValue {
     case TT_STR: return tile.strs[tile.nums[i]]
     case TT_TRUE: return true
     case TT_FALSE: return false
-    case TT_ERR: return { type: 'error', code: tile.strs[tile.nums[i]] } as CellValue
+    case TT_ERR: return errorFromText(tile.strs[tile.nums[i]])
     default: return null
   }
 }

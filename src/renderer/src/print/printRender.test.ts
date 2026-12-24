@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Workbook } from '@core/model/workbook'
-import { setRangeInputs, formatRange, mergeCells, addSheet } from '@core/commands'
+import { setRangeInputs, formatRange, mergeCells, addSheet, insertCheckboxes } from '@core/commands'
+import { addShape } from '@core/commands/objects'
+import { newShape } from '@core/shapes/make'
 import { setPrintSettings } from '@core/commands/print'
 import { parseRange } from '@core/model/address'
 import { buildJob, jobPage, pageSizes, pagesInRange, rangeCount, renderPage } from './printRender'
@@ -57,6 +59,22 @@ describe('print rendering', () => {
     expect(html).not.toContain('<b>')
     expect(html.match(/pp-cell/g)?.length).toBe(1)
   })
+  it('prints checkboxes with their ticks, and shapes with text; not those marked as not printed', () => {
+    const wb = new Workbook(), s = wb.sheets[0]
+    setRangeInputs(wb, s.id, { row: 0, col: 0 }, [[true], [false]])
+    insertCheckboxes(wb, s.id, [parseRange('A1:A2')!])
+    formatRange(wb, s.id, parseRange('A1')!, { font: { color: '#C00000' } })
+    addShape(wb, s.id, { ...newShape('star5')!, text: { paras: [{ runs: [{ text: 'On <paper>' }] }] } }, { x: 100, y: 60, w: 90, h: 90 })
+    addShape(wb, s.id, { ...newShape('rect')!, noPrint: true, text: { paras: [{ runs: [{ text: 'Only here' }] }] } }, { x: 200, y: 60, w: 90, h: 90 })
+    const html = all(buildJob(wb, s.id, [], { what: 'active' })).map((p) => renderPage(p, { wb, fileName: 'Book1', filePath: null, total: 1 })).join('')
+    expect(html.match(/aria-label="(Checked|Unchecked)"/g)).toEqual(['aria-label="Checked"', 'aria-label="Unchecked"'])
+    expect(html).toContain('stroke="#ffffff" stroke-width="10"')
+    expect(html).toContain('On &lt;paper&gt;')
+    expect(html).not.toContain('Only here')
+    // Ink for a dark sheet is for the screen.
+    expect(html).not.toMatch(/\$\{|undefined|NaN|--shape-ink,#000000/)
+  })
+
   it('prints only the selection when asked', () => {
     const { wb, s } = book()
     const job = buildJob(wb, s.id, [parseRange('A5:B6')!], { what: 'selection' })

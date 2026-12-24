@@ -32,7 +32,7 @@ export interface FindMatch {
 
 function cellText(wb: Workbook, sheetId: string, cell: Cell, lookIn: 'formulas' | 'values'): string {
   // Match text constants without the "'" prefix editText adds to number-like text (Excel matches '007 as 007).
-  if (lookIn === 'formulas') return cell.formula === undefined && typeof cell.value === 'string' ? cell.value : editText(cell)
+  if (lookIn === 'formulas') return cell.formula === undefined && typeof cell.value === 'string' ? cell.value : editText(cell, undefined, wb.links)
   const sheet = wb.getSheet(sheetId)
   const fmt = sheet ? wb.styles.get(cell.styleId).numberFormat : undefined
   return formatCellValue(cell.value, fmt).text
@@ -126,8 +126,8 @@ export function replaceInText(text: string, query: string, replacement: string, 
 export function replaceOne(wb: Workbook, m: FindMatch, query: string, replacement: string, opts: FindOptions, cmdOpts?: CmdOpts): boolean {
   const cell = wb.getSheet(m.sheetId)?.getCell(m.row, m.col)
   if (!cell) return false
-  const forcedText = cell.formula === undefined && typeof cell.value === 'string' && editText(cell).startsWith("'")
-  const source = cell.formula === undefined && typeof cell.value === 'string' ? cell.value : editText(cell)
+  const forcedText = cell.formula === undefined && typeof cell.value === 'string' && editText(cell, undefined, wb.links).startsWith("'")
+  const source = cell.formula === undefined && typeof cell.value === 'string' ? cell.value : editText(cell, undefined, wb.links)
   const runs = cellRuns(wb, m.sheetId, m.row, m.col), edits: Parameters<typeof runsAfterEdits>[2] = []
   const next = replaceInText(source, query, replacement, opts.matchCase, opts.entireCell, edits)
   if (next === null) return false

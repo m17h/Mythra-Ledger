@@ -8,6 +8,8 @@ import { checkMutation, hasPassword, MARKED_FINAL, NEEDS_PASSWORD, type Mutation
 import { DEFAULT_THEME, resolveColor, resolveStyle, type WorkbookTheme } from './theme'
 import type { StructuralLogEntry } from './structuralLog'
 import type { PreservedPackage } from '../io/preserve/types'
+import { linkBytes, type WorkbookLink } from '../links/model'
+import { Online } from '../online'
 import type {
   Cell,
   CellData,
@@ -43,6 +45,8 @@ export interface ChangeSet {
   sheetList: boolean
   /** Defined names or workbook props changed. */
   names: boolean
+  /** Links to other workbooks changed (their list, paths or values read from them); `names` is set too. */
+  links?: boolean
   /** Structural operations, in order (insert/delete rows etc.). */
   structural: StructuralChange[]
   /**
@@ -184,6 +188,12 @@ export class Workbook {
   readonly styles = new StyleTable()
   sheets: Sheet[] = []
   names: DefinedName[] = []
+  /** Other workbooks formulas refer to, by number ('[1]Sheet1'!A1 is the first); see links/. */
+  links: readonly WorkbookLink[] = []
+  /** Folder of the file, once there is one: what relative paths typed in formulas are relative to. */
+  folder?: string
+  /** What the web answered to WEBSERVICE and IMAGE, and the pictures in cells. */
+  online = new Online()
   props: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11, scheme: 'minor' } }
   engine: WorkbookEngine | null = null
   /**
@@ -1107,6 +1117,13 @@ export class Workbook {
     const before = this.names
     if (this.props.final && this.guards) throw new Error(MARKED_FINAL)
     this.record({ redo: () => (this.names = names), undo: () => (this.names = before), mark: (cs) => (cs.names = true), bytes: () => OP_BYTES + approxBytes(before) + approxBytes(names) })
+  }
+
+  setLinks(links: readonly WorkbookLink[]): void {
+    const before = this.links
+    if (this.props.final && this.guards) throw new Error(MARKED_FINAL)
+    // `names`: every formula that uses them is compiled and calculated again.
+    this.record({ redo: () => (this.links = links), undo: () => (this.links = before), mark: (cs) => { cs.links = true; cs.names = true }, bytes: () => OP_BYTES + linkBytes(before) + linkBytes(links) })
   }
 
   /** The theme colours and theme fonts refer to. */

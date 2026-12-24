@@ -5,7 +5,8 @@
 import { printCmd as printCmd } from '../host/cmd'
 import { MARGIN_PRESETS } from '@core/print/paper'
 import type { PrintSettings } from '@core/model/types'
-import { cellKey } from '@core/model/address'
+import { isThread } from '@core/comments'
+import { hereNow } from '../comments/state'
 import { register, run } from './registry'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
@@ -65,11 +66,9 @@ export function registerFeatureActions(): void {
     D('layout.printHeadings', 'Print Headings', () => setPrint({ headings: !ctx().sheet.props.print?.headings || undefined })),
     D('view.pageBreaks', 'Page Break Preview', () => useUi.getState().set({ showPageBreaks: !useUi.getState().showPageBreaks })),
     D('review.spelling', 'Spelling…', () => startSpelling(), 'F7', notEditing),
-    D('review.newComment', 'New Note', () => { run('insert.comment') }),
-    D('review.deleteComment', 'Delete Note', () => { run('edit.deleteComment') }, undefined, () => {
-      const { sheet, sel } = ctx()
-      return sheet.comments.has(cellKey(sel.active.row, sel.active.col))
-    }),
+    D('review.newComment', 'New Comment', () => { run('comments.new') }, undefined, notEditing),
+    D('review.newNote', 'New Note', () => { run('notes.edit') }, undefined, notEditing),
+    D('review.deleteComment', 'Delete Comment or Note', () => { run(isThread(hereNow().comment) ? 'comments.delete' : 'notes.delete') }, undefined, () => !!hereNow().comment),
     D('app.options', 'Options', () => useUi.getState().set({ backstage: 'options', menu: null }))
   ])
 }

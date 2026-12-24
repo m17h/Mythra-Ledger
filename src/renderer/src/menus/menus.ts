@@ -8,6 +8,8 @@ import { isEnabled } from '../commands/registry'
 import { refusal } from '../protection/guard'
 import { filterState } from '../tables/tableActions'
 import { tableAt } from '@core/model/tables'
+import { isThread } from '@core/comments'
+import { hereNow } from '../comments/state'
 import { insertItems, tableItems } from '../tables/tableMenu'
 import { pivotCellMenu } from '../analysis/pivotGrid'
 
@@ -23,6 +25,8 @@ function pasteItems(): MenuItem[] {
     { label: 'Transpose', command: 'edit.pasteTranspose' },
     { label: 'Paste Link', command: 'edit.pasteAs', arg: { link: true }, disabled: !hasClip },
     { label: 'Keep Source Column Widths', command: 'edit.pasteAs', arg: { mode: 'allAndColumnWidths' }, disabled: !hasClip },
+    { label: 'Picture', command: 'edit.pastePicture', disabled: !hasClip },
+    { label: 'Linked Picture', command: 'edit.pasteLinkedPicture', disabled: !hasClip },
     { label: 'Paste Special…', command: 'edit.pasteSpecial', shortcut: 'Mod+Alt+V' }
   ]
 }
@@ -35,7 +39,7 @@ export function cellMenu(): MenuItem[] {
   const sheet = activeSheet()
   const a = useDoc.getState().selection.active
   const key = a.row * 16384 + a.col
-  const hasComment = sheet.comments.has(key)
+  const { comment } = hereNow()
   const hasLink = sheet.hyperlinks.has(key)
   const table = tableAt(sheet, a.row, a.col)
   const filter = filterState()
@@ -74,8 +78,9 @@ export function cellMenu(): MenuItem[] {
     },
     ...(table ? [{ label: 'Table', submenu: tableItems(table) }] : []),
     sep,
-    hasComment ? { label: 'Edit Comment', command: 'insert.comment' } : { label: 'New Comment', command: 'insert.comment' },
-    ...(hasComment ? [{ label: 'Delete Comment', command: 'edit.deleteComment' }] : []),
+    ...(!comment ? [{ label: 'New Comment', command: 'comments.new' }, { label: 'New Note', command: 'notes.edit' }]
+      : isThread(comment) ? [{ label: 'Reply to Comment', command: 'comments.reply' }, { label: comment.done ? 'Reopen Comment' : 'Resolve Comment', command: 'comments.resolve' }, { label: 'Delete Comment', command: 'comments.delete' }]
+      : [{ label: 'Edit Note', command: 'notes.edit' }, { label: 'Delete Note', command: 'notes.delete' }, { label: comment.visible ? 'Hide Note' : 'Show Note', command: 'notes.toggle' }, { label: 'Convert to Comment', command: 'notes.convert' }]),
     sep,
     { label: 'Format Cells…', command: 'format.cells', shortcut: 'Mod+1' },
     { label: 'Pick From Drop-down List…', command: 'data.validation' },

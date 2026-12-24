@@ -9,7 +9,7 @@
  * [$€-407] currency / locale tags, and dates/times (y m d h s, AM/PM, A/P,
  * [h]:mm:ss elapsed, .000 sub-seconds, month/minute disambiguation).
  */
-import type { CellValue } from '../model/types'
+import { pictureText, type CellValue } from '../model/types'
 import { serialToParts } from '../model/dates'
 
 export interface FormattedValue {
@@ -1019,7 +1019,7 @@ export function isTimeFormat(fmt: string | undefined): boolean {
 export function formatValue(value: CellValue, fmt: string): string {
   if (value === null) value = 0
   if (typeof value === 'boolean') return formatText(value ? 'TRUE' : 'FALSE', fmt).text
-  if (typeof value === 'object') return value.code
+  if (typeof value === 'object') return value.picture ? pictureText(value.picture) : value.code
   if (typeof value === 'string') return formatText(value, fmt).text
   if (!fmt || /^general$/i.test(fmt)) return formatGeneral(value)
   return formatNumber(value, fmt).text
@@ -1029,7 +1029,7 @@ export function formatValue(value: CellValue, fmt: string): string {
 export function formatCellValue(value: CellValue, numberFormat?: string): FormattedValue {
   if (value === null) return { text: '', align: 'left' }
   if (typeof value === 'boolean') return { text: value ? 'TRUE' : 'FALSE', align: 'center' }
-  if (typeof value === 'object') return { text: value.code, align: 'center' }
+  if (typeof value === 'object') return { text: value.picture ? pictureText(value.picture) : value.code, align: 'center' }
   const fmt = numberFormat && numberFormat !== 'General' ? numberFormat : ''
   if (typeof value === 'string') {
     if (!fmt) return { text: value, align: 'left' }

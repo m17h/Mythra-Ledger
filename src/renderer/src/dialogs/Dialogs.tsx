@@ -15,7 +15,7 @@ const ConditionalDialog = lazy(() => import('./ConditionalDialog').then(m => ({ 
 const ValidationDialog = lazy(() => import('./ValidationDialog').then(m => ({ default: m.ValidationDialog })))
 const PageSetupDialog = lazy(() => import('./PageSetupDialog').then(m => ({ default: m.PageSetupDialog })))
 const SpellingDialog = lazy(() => import('./SpellingDialog').then(m => ({ default: m.SpellingDialog })))
-const CommentDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.CommentDialog })))
+const ObjectLinkDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.ObjectLinkDialog })))
 const HyperlinkDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.HyperlinkDialog })))
 const InsertCellsDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.InsertCellsDialog })))
 const MessageDialog = lazy(() => import('./MiscDialogs').then(m => ({ default: m.MessageDialog })))
@@ -60,10 +60,18 @@ const NamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.NamesDialog
 const DefineNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.DefineNameDialog })))
 const CreateNamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.CreateNamesDialog })))
 const PasteNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.PasteNameDialog })))
+const ControlDialog = lazy(() => import('../objects/ControlDialog').then(m => ({ default: m.ControlDialog })))
 const whatIfDialogs = () => import('../whatif/WhatIfDialogs')
 const DataTableDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.DataTableDialog })))
 const ScenarioDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ScenarioDialog })))
 const ConsolidateDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ConsolidateDialog })))
+const queryDialogs = () => import('../data/QueryDialogs')
+const WebDialog = lazy(() => queryDialogs().then(m => ({ default: m.WebDialog })))
+const RangeDialog = lazy(() => queryDialogs().then(m => ({ default: m.RangeDialog })))
+const LoadDialog = lazy(() => queryDialogs().then(m => ({ default: m.LoadDialog })))
+const QueryPropertiesDialog = lazy(() => queryDialogs().then(m => ({ default: m.QueryPropertiesDialog })))
+const QueryTextDialog = lazy(() => queryDialogs().then(m => ({ default: m.QueryTextDialog })))
+const LinksDialog = lazy(() => import('../data/LinksDialog').then(m => ({ default: m.LinksDialog })))
 const SolverDialog = lazy(() => import('../whatif/SolverDialog').then(m => ({ default: m.SolverDialog })))
 const ForecastDialog = lazy(() => import('../whatif/ForecastDialog').then(m => ({ default: m.ForecastDialog })))
 const AnalysisDialog = lazy(() => import('../whatif/AnalysisDialog').then(m => ({ default: m.AnalysisDialog })))
@@ -89,7 +97,8 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'pasteSpecial': return <PasteSpecialDialog />
     case 'insertFunction': return <InsertFunctionDialog initial={d.initial} />
     case 'hyperlink': return <HyperlinkDialog />
-    case 'comment': return <CommentDialog />
+    case 'objectLink': return <ObjectLinkDialog />
+    case 'control': return <ControlDialog sheetId={d.sheetId} id={d.id} />
     case 'unhideSheet': return <UnhideSheetDialog />
     case 'message': return <MessageDialog d={d} />
     case 'insertCells': return <InsertCellsDialog mode={d.mode} />
@@ -106,6 +115,12 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'solver': return <SolverDialog />
     case 'forecastSheet': return <ForecastDialog />
     case 'consolidate': return <ConsolidateDialog />
+    case 'editLinks': return <LinksDialog />
+    case 'queryWeb': return <WebDialog />
+    case 'queryRange': return <RangeDialog />
+    case 'loadQuery': return <LoadDialog id={d.id} />
+    case 'queryProperties': return <QueryPropertiesDialog id={d.id} />
+    case 'queryText': return <QueryTextDialog id={d.id} />
     case 'dataAnalysis': return <AnalysisDialog />
     case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} chart={d.chart} />
     case 'pivot': return <PivotDialog d={d} />

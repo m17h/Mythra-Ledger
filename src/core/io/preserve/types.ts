@@ -3,6 +3,10 @@
  * afterwards: edits live in the model and in Workbook.structuralLog, and save.ts combines the
  * three. See README.md in this folder for how a later feature takes ("claims") something over.
  */
+import type { Workbook } from '../../model/workbook'
+import type { FeatureBag } from '../featureBag'
+import type { Person } from '../commentsXml'
+import type { RawControl } from '../shapes/controls'
 
 /** A relationship of a preserved part (or of the workbook / a sheet / a drawing). */
 export interface PreservedRel {
@@ -26,25 +30,34 @@ export interface PreservedPart {
   rels: PreservedRel[]
 }
 
-/** A drawing object in file order (back to front). */
-export type PreservedAnchor =
-  /** Something the model does not have: shape, text box, SmartArt, slicer, group, ink, chartex … */
-  | { kind: 'opaque'; z: number; xml: string; label: string }
-  /** A picture the model has (`id` = ImageDef.id). `embed` is the relationship of its bitmap. */
-  | { kind: 'image'; z: number; xml: string; id: string; embed: string; was: string }
-  /** A chart the model has (`id` = ChartDef.id). `was` is the definition read from its part. */
-  | { kind: 'chart'; z: number; xml: string; id: string; rel: string; was: string; anchor: string }
+/** An object of a sheet's drawing, by the id its model object has (io/shapes/read.ts). */
+export interface PreservedObject {
+  id: string
+  type: 'shape' | 'image' | 'chart'
+  /** Its element, a group's without the members. Empty: a chart of our own writer, made afresh. */
+  xml: string
+  /** The model object at import (`objectKey`); of a chart only what the drawing says (`objectProps`). */
+  was: string
+  /** Charts: relationship of the part, and the definition read from it. */
+  rel?: string
+  chart?: string
+  /** Form controls: what the worksheet, the properties part and the legacy drawing say. */
+  control?: RawControl
+}
+/** The anchor of an object that is in no group; <object/> stands where the object goes. */
+export interface PreservedFrame { id: string; xml: string; anchor: string; locked: boolean; print: boolean }
 
 export interface PreservedNote {
   row: number
   col: number
+  /** Its text and formatting at import, the <text> element they came from, and the rest (`noteLookKey`). */
   text: string
   author?: string
-  /** The <comment> element and the VML shape drawn for it. */
+  rich?: string
   xml: string
+  look: string
+  /** The VML shape drawn for it. */
   shape?: string
-  /** The GUID of the comment thread this note stands in for. */
-  thread?: string
 }
 
 export interface PreservedSheet {
@@ -61,7 +74,7 @@ export interface PreservedSheet {
   /** Conditional formats whose file version says more than the model does. */
   cf: { id: string; xml: string; was: string; rules: number[] }[]
   tables: { id: string; xml: string; was: string; rels: PreservedRel[] }[]
-  drawing?: { root: Record<string, string>; anchors: PreservedAnchor[]; rels: PreservedRel[] }
+  drawing?: { root: Record<string, string>; objects: PreservedObject[]; frames: PreservedFrame[]; rels: PreservedRel[] }
   /** Legacy (VML) drawing: everything in it that is not a cell note. */
   vml?: { root: string; shapes: string[]; idmaps: number[]; rels: PreservedRel[] }
   notes: PreservedNote[]
@@ -97,6 +110,8 @@ export interface PreservedBook {
 }
 
 export interface PreservedStyles {
+  /** The feature property bag of the file, when it is kept: its complements of cell formats. */
+  bag?: FeatureBag
   root: Record<string, string>
   /** Font 0 (what "Normal" text uses), and what our writer makes of it. */
   font?: { raw: string; was: string }
@@ -129,8 +144,16 @@ export interface PreservedPackage {
   theme?: string
   /** The file has a VBA project (or Excel 4 macro sheets). */
   macros: boolean
+  /** The people of the workbook's comments, when there are others than their authors. */
+  persons?: Person[]
   /** PivotTable parts the model has definitions for (SheetProps.pivots): io/pivot/save.ts writes those. */
   livePivots?: Set<string>
   /** Things that cannot be written back at all. */
   lost: PreservedLoss[]
 }
+
+/** A package with nothing in it: what is only in the model is written the same way as what came from a file. */
+export const emptyPackage = (wb: Workbook): PreservedPackage => ({
+  parts: new Map(), rootRels: [], order: wb.sheets.map((s) => ({ id: s.id, name: s.name })), sheets: new Map(), core: [], app: [], macros: false, lost: [],
+  book: { root: {}, rels: [], elements: [], sheetIds: {}, foreign: [], nameAttrs: {}, builtinNames: [] }
+})

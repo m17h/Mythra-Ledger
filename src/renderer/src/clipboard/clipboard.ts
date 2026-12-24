@@ -97,15 +97,18 @@ export interface PasteOptions {
   dest?: RangeAddress
 }
 
-async function readSystemClipboard(): Promise<{ text: string; html: string }> {
+async function readSystemClipboard(): Promise<{ text: string; html: string; picture?: Blob }> {
   let text = ''
   let html = ''
+  let picture: Blob | undefined
   try {
     if (navigator.clipboard?.read) {
       const items = await navigator.clipboard.read()
       for (const item of items) {
         if (item.types.includes('text/html')) html = await (await item.getType('text/html')).text()
         if (item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text()
+        const type = item.types.find((t) => t.startsWith('image/'))
+        if (type) picture = await item.getType(type)
       }
     } else text = await navigator.clipboard.readText()
   } catch {
@@ -115,7 +118,7 @@ async function readSystemClipboard(): Promise<{ text: string; html: string }> {
       /* no access */
     }
   }
-  return { text, html }
+  return { text, html, picture }
 }
 
 /** Paste into the selection. Pass a native paste event when available. */
@@ -123,11 +126,14 @@ export async function pasteClipboard(opts: PasteOptions = {}, event?: ClipboardE
   if (blockIfLoading()) { event?.preventDefault(); return }
   let text = ''
   let html = ''
+  let picture: Blob | undefined
   if (event?.clipboardData) {
     text = event.clipboardData.getData('text/plain')
     html = event.clipboardData.getData('text/html')
+    picture = [...(event.clipboardData.files ?? [])].find((f) => f.type.startsWith('image/'))
     event.preventDefault()
-  } else ({ text, html } = await readSystemClipboard())
+  } else ({ text, html, picture } = await readSystemClipboard())
+  if (picture && !text.trim() && !parseHTMLTable(html)) return (await import('../objects/objectActions')).pastePictureFile(picture)
   const ui = useUi.getState()
   const clip = ui.clip
   const internal = clip && (normalize(text) === normalize(clip.text) || (!text && !html))
