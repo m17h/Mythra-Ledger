@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeftRight, Brain, CalendarRange, ChartNoAxesCombined, ChartSpline, Columns3, Database, Eraser, Files, Grid2x2, Group, Heading, LayoutList, ListMinus, ListPlus, ListTree, MousePointerClick, Move, Palette,
+  ArrowLeftRight, Brain, CalendarRange, ChartNoAxesCombined, ChartSpline, Columns3, Database, Eraser, Files, Grid2x2, Group, Heading, LayoutList, Link2, ListMinus, ListPlus, ListTree, MousePointerClick, Move, Palette,
   RefreshCw, Rows3, Settings2, Sigma, SquareFunction, SquarePen, SquarePlus, Table2, Target, Ungroup, Zap
 } from 'lucide-react'
 import { PIVOT_STYLE_GROUPS, pivotCellStyle, pivotStyle, pivotStyleLabel } from '@core/pivot/styles'
@@ -32,6 +32,7 @@ export function QueriesGroup(): React.JSX.Element {
   return (
     <RGroup label="Queries & Connections" icon={RefreshCw}>
       <RButton icon={RefreshCw} label="Refresh All" command="data.refreshAll" large title="Refresh All (Ctrl+Alt+F5): update every PivotTable in the workbook" />
+      <RButton icon={Link2} label="Workbook Links" command="data.editLinks" large title="Workbook Links: other workbooks that formulas refer to; update, change or break them" />
     </RGroup>
   )
 }

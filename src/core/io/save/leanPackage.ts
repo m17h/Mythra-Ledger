@@ -486,7 +486,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     wbRels.push({ id: `rIdCellarLink${i + 1}`, type: LINK_REL, target: name.slice(3) })
     return { rid: `rIdCellarLink${i + 1}` }
   })
-  let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${externals.length ? `<externalReferences>${externals.map(e => `<externalReference r:id="${e.rid}"/>`).join('')}</externalReferences>` : ''}${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
+  let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr${wb.props.updateLinks ? ` updateLinks="${wb.props.updateLinks}"` : ''} defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${externals.length ? `<externalReferences>${externals.map(e => `<externalReference r:id="${e.rid}"/>`).join('')}</externalReferences>` : ''}${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
   let theme: { xml: string | Uint8Array; rels: typeof wbRels } = { xml: themeToXml(wb.theme), rels: [] }
   if (keep) {
     const book = await keep.workbook({ sheets: tabs, names: allNames, calc, rels: wbRels, pivotCaches: pivots?.bookEntries(), externals })

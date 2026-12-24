@@ -809,11 +809,11 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => !!wb.links.length || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => !!wb.links.length || !!wb.props.updateLinks || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(props: Workbook['props']): Workbook['props'] {
-  const { theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, ...rest } = props
+  const { theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, ...rest } = props
   return clone(rest)
 }
 

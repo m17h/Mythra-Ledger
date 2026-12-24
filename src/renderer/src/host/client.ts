@@ -871,7 +871,7 @@ export class DocClient implements HostLink {
         origin: p.origin, label: p.label,
         cells: new Map((ch?.cells ?? []).map(([id, keys]) => [id, new Set(keys)])),
         layout: new Set(ch?.layout ?? []), sheetProps: new Set(ch?.sheetProps ?? []),
-        sheetList: ch?.sheetList ?? false, names: ch?.names ?? false, structural: ch?.structural ?? [], rolledBack: p.rolledBack
+        sheetList: ch?.sheetList ?? false, names: ch?.names ?? false, links: ch?.links, structural: ch?.structural ?? [], rolledBack: p.rolledBack
       }
       if (p.journal !== undefined) setJournalText(cs, p.journal, p.journalGen)
       view.publish(cs)

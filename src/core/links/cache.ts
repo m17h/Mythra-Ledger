@@ -7,13 +7,24 @@ import { tokenize } from '../engine/tokenizer'
 import { sameName, type LinkCells, type LinkName, type LinkSheet, type WorkbookLink } from './model'
 
 const sheets = new WeakMap<LinkCells, Sheet>()
+/** Asked areas bigger than this stay blank rather than #REF!. */
+const MAX_ASKED = 10_000
 
 /** The cached values as a sheet of its own (never part of Workbook.sheets). */
-export function shadowSheet(cells: LinkCells, id: string, name: string): Sheet {
+export function shadowSheet(cells: LinkCells, id: string, name: string, asked?: string[]): Sheet {
   let s = sheets.get(cells)
-  if (s?.id === id) return s
+  if (s?.id === id && !asked) return s
   s = new Sheet(id, name)
   for (let i = 0; i < cells.values.length; i++) s.cells.set(cells.rows[i] * MAX_COLS + cells.cols[i], { value: cells.values[i], styleId: 0 })
+  if (asked) {
+    let left = MAX_ASKED
+    for (const key of asked) {
+      const [r1, c1, r2, c2] = key.split(',').map(Number)
+      if ((left -= (r2 - r1 + 1) * (c2 - c1 + 1)) < 0) break
+      for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (!s.cells.has(r * MAX_COLS + c)) s.cells.set(r * MAX_COLS + c, { value: { type: 'error', code: '#REF!' }, styleId: 0 })
+    }
+    return s
+  }
   sheets.set(cells, s)
   return s
 }
@@ -28,10 +39,12 @@ export function* linkFormulas(wb: Workbook): Generator<string> {
 }
 
 /** What this workbook reads from each link, by link number - 1. */
-export function linkUses(wb: Workbook): LinkUse[] {
+export const linkUses = (wb: Workbook): LinkUse[] => usesOf(wb, linkFormulas(wb))
+
+function usesOf(wb: Workbook, formulas: Iterable<string>): LinkUse[] {
   const areas = wb.links.map(() => new Map<string, LinkArea>())
   const names = wb.links.map(() => new Set<string>())
-  for (const f of linkFormulas(wb)) {
+  for (const f of formulas) {
     for (const t of tokenize(f)) {
       const m = /^\[(\d+)\](.*)$/s.exec(t.ref?.sheet ?? t.sheet ?? '')
       const i = m ? Number(m[1]) - 1 : -1
@@ -44,6 +57,56 @@ export function linkUses(wb: Workbook): LinkUse[] {
     }
   }
   return areas.map((a, i) => ({ areas: [...a.values()], names: [...names[i]] }))
+}
+
+const areaKey = (a: LinkArea): string => `${a.r1},${a.c1},${a.r2},${a.c2}`
+
+/**
+ * Formulas were entered in these cells. Where they refer to cells of a linked workbook that were
+ * never read (its other values were), the links with those areas marked; null when there are none.
+ */
+export function askedLinks(wb: Workbook, changed: Map<string, Set<number>>, names = false): WorkbookLink[] | null {
+  const mine: string[] = names ? wb.names.map((n) => n.formula).filter((f) => f.includes("'[")) : []
+  for (const [id, keys] of changed) {
+    const cells = wb.getSheet(id)?.cells
+    if (cells) for (const k of keys) { const f = cells.peek(k)?.formula; if (f !== undefined && f.includes("'[")) mine.push(f) }
+  }
+  if (!mine.length) return null
+  const found: { link: number; sheet: number; area: LinkArea }[] = []
+  usesOf(wb, new Set(mine)).forEach((use, i) => {
+    const l = wb.links[i]
+    const areas = [...use.areas]
+    for (const n of use.names) {
+      const at = n.lastIndexOf('!'), hit = l.names.find((x) => sameName(x.name, n.slice(at + 1)))
+      if (hit?.refersTo) for (const t of tokenize(hit.refersTo)) if (t.ref?.sheet && t.ref.kind !== 'error') areas.push({ sheet: t.ref.sheet, r1: t.ref.r1, c1: t.ref.c1, r2: t.ref.r2, c2: t.ref.c2 })
+    }
+    for (const a of areas) {
+      const sheet = l.sheets.findIndex((s) => sameName(s.name, a.sheet)), cells = l.sheets[sheet]?.cells
+      if (!cells || l.sheets[sheet].missing || (a.r2 - a.r1 + 1) * (a.c2 - a.c1 + 1) > MAX_ASKED) continue
+      const s = shadowSheet(cells, `ext${i + 1}_${sheet}`, `[${i + 1}]${l.sheets[sheet].name}`)
+      let all = true
+      for (let r = a.r1; r <= a.r2 && all; r++) for (let c = a.c1; c <= a.c2 && all; c++) all = s.cells.has(r * MAX_COLS + c)
+      if (!all) found.push({ link: i, sheet, area: a })
+    }
+  })
+  if (!found.length) return null
+  // Blank in the other workbook: other formulas read those cells before.
+  const known = usesOutside(wb, changed, names)
+  const asked = found.filter(({ link, area: a }) => !known[link].areas.some((b) => sameName(a.sheet, b.sheet) && b.r1 <= a.r1 && b.c1 <= a.c1 && b.r2 >= a.r2 && b.c2 >= a.c2))
+  if (!asked.length) return null
+  return wb.links.map((l, i) => {
+    const own = asked.filter((x) => x.link === i)
+    if (!own.length) return l
+    return { ...l, sheets: l.sheets.map((s, j) => { const more = own.filter((x) => x.sheet === j).map((x) => areaKey(x.area)); return more.length ? { ...s, asked: [...new Set([...(s.asked ?? []), ...more])] } : s }) }
+  })
+}
+
+/** What the formulas outside `without` read. */
+function usesOutside(wb: Workbook, without: Map<string, Set<number>>, names: boolean): LinkUse[] {
+  const list = new Set<string>()
+  for (const s of wb.sheets) { const not = without.get(s.id); for (const [k, c] of s.cells) if (c.formula !== undefined && c.formula.includes("'[") && !not?.has(k)) list.add(c.formula) }
+  if (!names) for (const n of wb.names) if (n.formula.includes("'[")) list.add(n.formula)
+  return usesOf(wb, list)
 }
 
 /** No more than this many values are kept of one link. */

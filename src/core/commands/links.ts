@@ -5,9 +5,9 @@
  */
 import { MAX_COLS, type RangeAddress } from '../model/address'
 import type { CellData, CellValue } from '../model/types'
-import type { Workbook } from '../model/workbook'
+import { commitHooks, type Workbook } from '../model/workbook'
 import { tokenize } from '../engine/tokenizer'
-import { collectLink, isBookLink, linkRefs, linkUses, readLinks, renumberLinks, resolvePath, samePath, type LinkUse, type WorkbookLink } from '../links'
+import { askedLinks, collectLink, isBookLink, linkOutline, linkRefs, linkUses, readLinks, renumberLinks, resolvePath, sameName, samePath, setFolder, type LinkUse, type WorkbookLink } from '../links'
 import type { CmdOpts } from './index'
 import { rewriteFormulas } from './tableRefs'
 
@@ -17,6 +17,32 @@ export function typedFormula(wb: Workbook, formula: string): string {
   if (r.links !== wb.links) wb.setLinks(r.links)
   return r.formula
 }
+
+/**
+ * The workbook is in `folder` now (opened from there, or about to be saved there). Not a change of
+ * the document; the window with a replica takes over what this returns.
+ */
+export function placeWorkbook(wb: Workbook, folder: string | null): { list: readonly WorkbookLink[]; folder?: string } {
+  setFolder(wb, folder ?? undefined)
+  return { list: linkOutline(wb.links), ...(wb.folder === undefined ? {} : { folder: wb.folder }) }
+}
+
+/** What happens with the links when the workbook opens. */
+export function setLinkUpdates(wb: Workbook, when: 'ask' | 'never' | 'always', opts?: CmdOpts): void {
+  if ((wb.props.updateLinks ?? 'ask') !== when) wb.transact(opts?.label ?? 'Startup prompt', () => wb.setWorkbookProps({ ...wb.props, updateLinks: when === 'ask' ? undefined : when }), opts?.origin ?? 'user')
+}
+
+// Formulas that were typed, filled or pasted may need cells of a linked workbook that nobody read yet.
+commitHooks.push((wb, cs) => {
+  const names = cs.names && !cs.links
+  if (!wb.links.length || !(cs.cells.size || names)) return
+  const links = askedLinks(wb, cs.cells, names)
+  if (links) wb.setLinks(links)
+})
+
+/** The workbooks a typed text refers to. */
+export const readTypedLinks = (wb: Workbook, text: string): { links: readonly WorkbookLink[] } =>
+  readLinks([], text.replace(/^=/, ''), (name) => !!wb.getSheetByName(name), wb.folder)
 
 export interface LinkInfo {
   index: number
@@ -39,7 +65,7 @@ export function linkList(wb: Workbook): LinkInfo[] {
 
 function unreadPart(l: WorkbookLink, use: LinkUse): boolean {
   if (!isBookLink(l)) return false
-  return (use.names.length > 0 && !l.names.length) || use.areas.some((a) => !l.sheets.find((s) => s.name.toLowerCase() === a.sheet.toLowerCase())?.cells)
+  return (use.names.length > 0 && !l.names.length) || use.areas.some((a) => { const s = l.sheets.find((x) => sameName(x.name, a.sheet)); return !s?.cells || !!s.asked }) || l.sheets.some((s) => s.asked)
 }
 
 export { linkUses }

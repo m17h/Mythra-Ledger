@@ -1,0 +1,17 @@
+/* Data from outside the workbook: links, queries, connections. */
+.data-warning { background: #fff4ce; }
+.data-warning > svg { color: #8a6100; }
+[data-theme='dark'] .data-warning { background: #433519; }
+[data-theme='dark'] .data-warning > svg { color: #f2c661; }
+.data-bar-text { overflow: hidden; text-overflow: ellipsis; }
+.data-bar-text > span { overflow-wrap: anywhere; }
+
+/* Workbook Links */
+.links-body { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 12px; align-items: start; }
+.links-list { height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+.links-list th { position: sticky; top: 0; background: var(--surface); }
+.links-list td { cursor: default; vertical-align: top; }
+.links-list td:first-child { overflow-wrap: anywhere; }
+.links-folder { color: var(--text-muted); font-size: 11px; }
+.links-buttons { display: flex; flex-direction: column; gap: 6px; }
+.links-buttons .btn { width: 100%; min-width: 0; }

@@ -86,6 +86,7 @@ export type DialogState =
   | { type: 'solver' }
   | { type: 'forecastSheet' }
   | { type: 'consolidate' }
+  | { type: 'editLinks' }
   | { type: 'dataAnalysis' }
   | { type: 'createTable'; styleName?: string }
   | { type: 'resizeTable'; tableId: string }

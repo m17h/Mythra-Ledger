@@ -63,6 +63,8 @@ export function readLink(xml: string, target: (id: string | undefined) => string
 
 /** Take the links of an opened file over into the model. Those that are no workbook (DDE, OLE) stay in the file's own form. */
 export async function importLinks(wb: Workbook): Promise<void> {
+  const pr = wb.preserved?.book.elements.find((e) => e.tag === 'workbookPr'), update = pr && attr(parseEl(pr.xml), 'updateLinks')
+  if (update === 'never' || update === 'always') wb.props.updateLinks = update
   const refs = wb.preserved?.book.elements.find((e) => e.tag === 'externalReferences')
   if (!refs || !wb.preserved) return
   const rels = new Map(wb.preserved.book.rels.map((r) => [r.id, r]))

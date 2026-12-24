@@ -11,6 +11,8 @@ export interface LinkSheet {
   name: string
   /** Missing: this sheet's values were never read. An empty list: read, and blank. */
   cells?: LinkCells
+  /** Areas new formulas refer to that were not read with the rest (as in `areaKey`): #REF! until they are. */
+  asked?: string[]
   /** The last update did not find this sheet. */
   missing?: true
 }

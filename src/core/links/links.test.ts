@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import * as cmd from '../commands'
+import { fillDown } from '../commands/fill'
 import { createEngine } from '../engine'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
 import { exportXlsx, importXlsx } from '../io'
@@ -141,6 +142,20 @@ describe('calculating with linked workbooks', () => {
     cmd.setCellInput(wb, id, 10, 0, '=[source.xlsx]Prices!B2')
     cmd.setRangeInputs(wb, id, at(11), [[{ formula: wb.engine!.translateFormula("'[1]Prices'!B2", at(10), at(11)) }]])
     expect(wb.sheets[0].getValue(11, 0)).toBe(2.25)
+  })
+  it('does not take cells nobody read for blank ones', () => {
+    const wb = linked(['=[source.xlsx]Prices!B2', '=SUM([source.xlsx]Prices!E1:E9)'])
+    const id = wb.sheets[0].id
+    cmd.setCellInput(wb, id, 0, 1, '=[source.xlsx]Prices!C2')
+    cmd.setCellInput(wb, id, 1, 1, '=[source.xlsx]Prices!E3') // blank there, as the range showed
+    expect(values(wb, 2, 1)).toEqual(['#REF!', 0])
+    expect(cmd.linkList(wb)[0].unread).toBe(true)
+    fillDown(wb, id, { start: at(0), end: at(2) })
+    expect(values(wb, 3)).toEqual([1.5, '#REF!', '#REF!'])
+    cmd.applyLinks(wb, [cmd.linkFrom(wb, 0, source(), PATH)], true)
+    expect(values(wb, 3)).toEqual([1.5, 2.25, 4])
+    expect(values(wb, 2, 1)).toEqual([10, 0])
+    expect(cmd.linkList(wb)[0].unread).toBe(false)
   })
   it('takes new values and tells other formulas', () => {
     const wb = linked(['=[source.xlsx]Prices!B2', '=A1*10'])

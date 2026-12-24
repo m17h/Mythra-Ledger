@@ -486,11 +486,13 @@ export class Keeper {
     for (const e of book.elements) {
       const el = parseEl(e.xml)
       if (e.tag === 'calcPr') { parts.find((p) => p.tag === 'calcPr')!.xml = w.calc.replace('/>', `${attrText(el.attrs)}/>`); continue }
+      if (e.tag === 'workbookPr') setAttr(el, 'updateLinks', this.wb.props.updateLinks)
       if (e.tag === 'bookViews') for (const v of elementsOf(el)) { setAttr(v, 'activeTab', position(this.activeSheet()) || undefined); delete v.attrs.firstSheet }
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
       if (!this.linkIds(el, ids, relPrefix)) continue
       parts.push({ tag: e.tag, xml: serialize(el) })
     }
+    if (this.wb.props.updateLinks && !parts.some((p) => p.tag === 'workbookPr')) parts.push({ tag: 'workbookPr', xml: `<workbookPr updateLinks="${this.wb.props.updateLinks}"/>` })
     if (w.externals?.length) {
       const refs = w.externals.map((e) => e.rid ?? ids.get(book.rels.find((r) => r.part === e.part)?.id ?? '')).filter(Boolean)
       parts.push({ tag: 'externalReferences', xml: `<externalReferences>${refs.map((id) => `<externalReference xmlns:r="${REL.office}" r:id="${id}"/>`).join('')}</externalReferences>` })

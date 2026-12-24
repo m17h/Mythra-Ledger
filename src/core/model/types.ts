@@ -689,6 +689,8 @@ export interface WorkbookProps {
   fileSharing?: FileSharing
   /** Marked as final: editing starts with "Edit Anyway" (the _MarkAsFinal property of the file). */
   final?: boolean
+  /** When the workbook opens, links to other workbooks are not updated, or without asking. Absent: ask. */
+  updateLinks?: 'never' | 'always'
 }
 
 /** Kinds of formatting a cell style can include, as in Excel's Style dialog. */

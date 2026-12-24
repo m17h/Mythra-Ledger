@@ -4374,7 +4374,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       for (const [j, s] of l.sheets.entries()) {
         if (!s.cells || s.missing) continue
         const id = `ext${i + 1}_${j}`
-        const ss = new SheetState(shadowSheet(s.cells, id, `[${i + 1}]${s.name}`))
+        const ss = new SheetState(shadowSheet(s.cells, id, `[${i + 1}]${s.name}`, s.asked))
         for (const k of ss.sheet.cells.keys()) {
           const r = Math.floor(k / MAX_COLS)
           ss.added(r, k - r * MAX_COLS)

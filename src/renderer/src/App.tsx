@@ -29,6 +29,8 @@ import { registerTableActions } from './tables/tableActions'
 import { registerAuditActions } from './audit/auditActions'
 import { registerWhatIfActions } from './whatif/whatifActions'
 import { QuickAnalysisPanel } from './whatif/QuickAnalysis'
+import { registerDataActions } from './data/dataActions'
+import { installLinks } from './data/links'
 import { installAuditTracking } from './audit/state'
 import { WatchWindow } from './audit/WatchWindow'
 import { ChartFormatPane } from './charts/FormatPane'
@@ -57,10 +59,12 @@ registerAnalysisActions()
 registerTableActions()
 registerAuditActions()
 registerWhatIfActions()
+registerDataActions()
 registerProtectionActions()
 installPasswordHash()
 showRefusals()
 installAuditTracking()
+installLinks()
 installFlashTracking()
 answerStyleRequests()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))

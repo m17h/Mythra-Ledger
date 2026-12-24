@@ -9,7 +9,9 @@ import { average, product, sum } from '../engine/functions/stats'
 import { assertWholeArrays } from './arrays'
 import type { CmdOpts } from './index'
 import { outlineGroups, setGroupCollapsed, setOutlineLevels } from './outline'
-import { parsePlaces, type Place } from './places'
+import { bookPlaces, parsePlaces, type Place } from './places'
+import { typedFormula } from './links'
+import { showLinks, type WorkbookLink } from '../links'
 import { Report } from './report'
 import { SUBTOTAL_FUNCTIONS } from './subtotal'
 
@@ -22,6 +24,8 @@ export interface ConsolidateOptions {
   leftLabels?: boolean
   /** Formulas that point at the sources, in outline groups, instead of values. */
   link?: boolean
+  /** Other workbooks the references name ('C:\\data\\[Book.xlsx]Sheet1'!A1:B9), with the values read from them. */
+  books?: WorkbookLink[]
   /** Fail rather than write over cells that hold something. */
   onlyEmpty?: boolean
 }
@@ -51,6 +55,9 @@ function total(fn: string, all: CellValue[]): CellValue {
 
 interface Source {
   sheet: Sheet
+  /** Sheet part of a reference to it, with its exclamation mark. */
+  prefix: string
+  label: string
   data: RangeAddress
   /** Label (or position) of every data row and column. */
   rows: string[]
@@ -64,9 +71,9 @@ export function consolidate(wb: Workbook, sheetId: string, at: CellAddress, o: C
   const sheet = wb.getSheet(sheetId)
   if (!sheet) throw new Error('That sheet no longer exists.')
   if (!FORMULA[o.fn] || !SUBTOTAL_FUNCTIONS.some((f) => f.id === o.fn)) throw new Error('Choose a function.')
-  const places: Place[] = []
+  const places: (Place & { sheet?: Sheet; prefix?: string })[] = []
   for (const text of o.refs) {
-    const p = parsePlaces(wb, sheetId, text)
+    const p = parsePlaces(wb, sheetId, text) ?? bookPlaces(wb, text, o.books ?? [])
     if (!p) throw new Error(`"${text}" is not a valid reference.`)
     places.push(...p)
   }
@@ -78,7 +85,7 @@ export function consolidate(wb: Workbook, sheetId: string, at: CellAddress, o: C
   const left = !!o.leftLabels, top = !!o.topLabels
   let cells = 0
   const sources = places.map((p): Source => {
-    const s = wb.getSheet(p.sheetId)!, used = s.cells.bounds()
+    const s = p.sheet ?? wb.getSheet(p.sheetId)!, used = s.cells.bounds()
     const r = { start: { ...p.range.start }, end: { row: Math.min(p.range.end.row, Math.max(p.range.start.row, used?.end.row ?? 0)), col: Math.min(p.range.end.col, Math.max(p.range.start.col, used?.end.col ?? 0)) } }
     const data = { start: { row: r.start.row + (top ? 1 : 0), col: r.start.col + (left ? 1 : 0) }, end: r.end }
     if (data.start.row > data.end.row || data.start.col > data.end.col) throw new Error('A reference is too small: it needs data next to its labels.')
@@ -91,7 +98,7 @@ export function consolidate(wb: Workbook, sheetId: string, at: CellAddress, o: C
       return key
     }
     return {
-      sheet: s, data,
+      sheet: s, data, prefix: p.prefix ? showLinks(o.books, p.prefix) : `${quoteSheetName(s.name)}!`, label: s.name.replace(/^\[\d+\]/, ''),
       rows: Array.from({ length: size.rows }, (_, i) => take(labels.rows, left ? s.getValue(data.start.row + i, r.start.col) : undefined, i)),
       cols: Array.from({ length: size.cols }, (_, i) => take(labels.cols, top ? s.getValue(r.start.row, data.start.col + i) : undefined, i))
     }
@@ -137,11 +144,11 @@ export function consolidate(wb: Workbook, sheetId: string, at: CellAddress, o: C
     rowKeys.forEach((rk, i) => {
       const first = row
       for (const d of details[i] ?? []) {
-        if (left) w.put(row, 1, d.src.sheet.name)
+        if (left) w.put(row, 1, d.src.label)
         colKeys.forEach((ck, j) => {
-          const cols = d.src.cols.flatMap((k, c) => (k === ck ? [d.src.data.start.col + c] : [])), name = quoteSheetName(d.src.sheet.name)
+          const cols = d.src.cols.flatMap((k, c) => (k === ck ? [d.src.data.start.col + c] : []))
           const f = formats.get(ck)
-          if (cols.length) w.put(row, lead + j, { formula: cols.map((c) => `${name}!${formatAddress({ row: d.row, col: c }, true, true)}`).join('+') }, f ? { numberFormat: f } : undefined, false)
+          if (cols.length) w.put(row, lead + j, { formula: typedFormula(wb, cols.map((c) => `${d.src.prefix}${formatAddress({ row: d.row, col: c }, true, true)}`).join('+')) }, f ? { numberFormat: f } : undefined, false)
         })
         levels.set(at.row + row, (levels.get(at.row + row) ?? 0) + 1)
         row++

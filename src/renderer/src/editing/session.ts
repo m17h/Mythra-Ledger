@@ -21,6 +21,7 @@ import { hostFor } from '../host/session'
 import { shownText } from '../tables/tableModel'
 import { pointText } from '../tables/structuredEdit'
 import { useSettings } from '../state/settings'
+import { noteTyped } from '../data/links'
 import { growTables } from '../tables/growTables'
 
 export function isCellLocked(sheetId: string, row: number, col: number): boolean {
@@ -162,6 +163,7 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
     }
   }
   const sel = doc.selection
+  if (isFormula) noteTyped(wb, text, e.original)
   try {
     wb.transact('Typing', () => {
       if (opts.fill) fillSelectionInput(wb, e.sheetId, sel.ranges, { row: e.row, col: e.col }, text, undefined, runs)

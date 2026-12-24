@@ -65,6 +65,7 @@ const whatIfDialogs = () => import('../whatif/WhatIfDialogs')
 const DataTableDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.DataTableDialog })))
 const ScenarioDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ScenarioDialog })))
 const ConsolidateDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.ConsolidateDialog })))
+const LinksDialog = lazy(() => import('../data/LinksDialog').then(m => ({ default: m.LinksDialog })))
 const SolverDialog = lazy(() => import('../whatif/SolverDialog').then(m => ({ default: m.SolverDialog })))
 const ForecastDialog = lazy(() => import('../whatif/ForecastDialog').then(m => ({ default: m.ForecastDialog })))
 const AnalysisDialog = lazy(() => import('../whatif/AnalysisDialog').then(m => ({ default: m.AnalysisDialog })))
@@ -108,6 +109,7 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'solver': return <SolverDialog />
     case 'forecastSheet': return <ForecastDialog />
     case 'consolidate': return <ConsolidateDialog />
+    case 'editLinks': return <LinksDialog />
     case 'dataAnalysis': return <AnalysisDialog />
     case 'pivotCreate': return <PivotCreateDialog pivotId={d.pivotId} chart={d.chart} />
     case 'pivot': return <PivotDialog d={d} />
