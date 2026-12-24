@@ -1,7 +1,6 @@
 /** Small shared pieces of reading and writing PivotTable parts. */
 import type { CellValue, ErrorCode } from '../../model/types'
 import { dateToSerial, serialToParts } from '../../model/dates'
-import { unescapeXml } from '../ooxml'
 import { attr, local, type El } from '../preserve/xml'
 import { decodeXString } from '../strings'
 import type { PivotAggregation, PivotShowAs } from '../../pivot/types'
@@ -25,7 +24,7 @@ export const EXT = {
 /** Decoded attribute text. */
 export const str = (el: El | undefined, name: string): string | undefined => {
   const v = attr(el, name)
-  return v === undefined ? undefined : decodeXString(unescapeXml(v))
+  return v === undefined ? undefined : decodeXString(v)
 }
 export const num = (el: El | undefined, name: string): number | undefined => {
   const v = attr(el, name)

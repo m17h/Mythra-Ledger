@@ -37,8 +37,8 @@ export function slicerCacheName(wb: Workbook, kind: SlicerCache['kind'], field: 
   const used = new Set([...slicerCaches(wb).map((c) => c.name.toLowerCase()), ...wb.names.map((n) => n.name.toLowerCase())])
   for (let i = 0; ; i++) { const name = i ? `${base}${i}` : base; if (!used.has(name.toLowerCase())) return name }
 }
-/** Names of all slicers and timelines; they are unique in the workbook. */
-export const viewNames = (wb: Workbook): Set<string> => new Set(wb.sheets.flatMap((s) => (s.props.shapes ?? []).flatMap((x) => (x.slicer ? [(x.slicer.name ?? x.name ?? '').toLowerCase()] : []))))
+/** Names of all slicers and timelines, also of those that are only kept; they are unique in the workbook. */
+export const viewNames = (wb: Workbook): Set<string> => new Set(wb.sheets.flatMap((s) => (s.props.shapes ?? []).flatMap((x) => (x.slicer ? [(x.slicer.name ?? x.name ?? '').toLowerCase()] : x.other && /^(Slicer|Timeline): /.test(x.other.what) ? [x.other.what.slice(x.other.what.indexOf(':') + 2).toLowerCase()] : []))))
 /** "Region 1": a name for a further one. */
 export function freeViewName(used: Set<string>, base: string): string {
   for (let i = 0; ; i++) { const name = i ? `${base} ${i}` : base; if (!used.has(name.toLowerCase())) { used.add(name.toLowerCase()); return name } }

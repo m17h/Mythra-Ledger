@@ -17,7 +17,8 @@ export const areaOf = (def: Pick<PivotDef, 'rows' | 'cols' | 'filters'>, field: 
 
 /** The grouping replaced the dates themselves (older Excel versions): a range of dates is then a filter of its own. */
 const ownDates = (def: Pick<PivotDef, 'groups'>, field: string) => !!def.groups?.some((g) => sameName(g.name, field) && sameName(g.base, field) && g.by !== 'number' && g.by !== 'items')
-const rangeApart = (def: PivotDef, field: string) => { const a = areaOf(def, field); return (a !== 'rows' && a !== 'cols') || ownDates(def, field) }
+/** Is a filter by dates kept in `offReport` although the field is in an area? */
+export const rangeApart = (def: Pick<PivotDef, 'rows' | 'cols' | 'filters' | 'groups'>, field: string): boolean => { const a = areaOf(def, field); return (a !== 'rows' && a !== 'cols') || ownDates(def, field) }
 
 /** `labels`: all items of the field; only asked for when a report filter lists what it selects. */
 export function fieldFilter(def: PivotDef, field: string, labels: () => string[]): FieldFilter {

@@ -35,7 +35,7 @@ try {
   $lo = $d.ListObjects.Add(1, $d.Range("A1:F$($n + 1)"), $none, 1); $lo.Name = 'Sales'
   Step 'table slicer, filtered' { $c = $wb.SlicerCaches.Add2($lo, 'Region'); $s = $c.Slicers.Add($d, $none, 'Region', 'Region', 10, 420, 144, 190); $c.SlicerItems('West').Selected = $false; $c.SlicerItems('East').Selected = $false }
   Step 'table slicer, two columns' { $c = $wb.SlicerCaches.Add2($lo, 'Qty'); $s = $c.Slicers.Add($d, $none, 'Qty', 'How many', 10, 580, 200, 190); $s.NumberOfColumns = 3; $s.Style = 'SlicerStyleDark2'; $s.RowHeight = 18; $c.CrossFilterType = 3 }
-  Step 'table slicer, dates' { $c = $wb.SlicerCaches.Add2($lo, 'Date'); $s = $c.Slicers.Add($d, $none, 'Date', 'Date', 220, 420, 144, 190); $s.DisplayHeader = $false; $s.Locked = $false; $c.SortItems = 2 }
+  Step 'table slicer, dates' { $c = $wb.SlicerCaches.Add2($lo, 'Date'); $s = $c.Slicers.Add($d, $none, 'Date', 'Date', 220, 420, 144, 190); $s.DisplayHeader = $false; $s.Locked = $false; $c.SortItems = 3 }
   $cache = $wb.PivotCaches().Create(1, 'Sales')
   $p = AddSheet $wb 'Pivots'
   $pt1 = $cache.CreatePivotTable($p.Range('A3'), 'PT1'); $pt1.PivotFields('Region').Orientation = 1; $pt1.PivotFields('Product').Orientation = 2; [void]$pt1.AddDataField($pt1.PivotFields('Qty'), 'Units', -4157)
@@ -59,16 +59,19 @@ try {
   Step 'grouped dates' {
     $t = AddSheet $wb 'Grouped'
     $pt = $wb.PivotCaches().Create(1, 'Sales').CreatePivotTable($t.Range('A3'), 'PT_Grouped'); $pt.PivotFields('Date').Orientation = 1; [void]$pt.AddDataField($pt.PivotFields('Qty'), 'Units', -4157)
+    # Excel finds the fields by name only before it groups them.
+    $c = $wb.SlicerCaches.Add2($pt, 'Date', 'TL_Grouped', 2); [void]$c.Slicers.Add($t, $none, 'Grouped dates', 'Date', 130, 260, 262, 108)
     [void]$pt.PivotFields('Date').DataRange.Cells(1, 1).Group($true, $true, $none, @($false, $false, $false, $false, $true, $true, $true))
-    $c = $wb.SlicerCaches.Add2($pt, 'Years'); [void]$c.Slicers.Add($t, $none, 'Years', 'Years', 10, 200, 144, 100)
-    $c = $wb.SlicerCaches.Add2($pt, 'Date', 'TL_Grouped', 2); [void]$c.Slicers.Add($t, $none, 'Grouped dates', 'Date', 130, 200, 262, 108); [void]$c.TimelineState.SetFilterDateRange('2023-04-01', '2024-06-30')
+    [void]$c.TimelineState.SetFilterDateRange('2023-04-01', '2024-06-30')
   }
   Step 'report filter' {
     $t = AddSheet $wb 'Page'
     $pt = $wb.PivotCaches().Create(1, 'Sales').CreatePivotTable($t.Range('A3'), 'PT_Page'); $pt.PivotFields('Region').Orientation = 3; $pt.PivotFields('Rep').Orientation = 1; [void]$pt.AddDataField($pt.PivotFields('Qty'), 'Units', -4157)
     $c = $wb.SlicerCaches.Add2($pt, 'Region'); [void]$c.Slicers.Add($t, $none, 'Region 2', 'Region', 10, 200, 144, 190); $c.SlicerItems('West').Selected = $false; $c.SlicerItems('East').Selected = $false
-    $c = $wb.SlicerCaches.Add2($pt, 'Online'); [void]$c.Slicers.Add($t, $none, 'Online', 'Online', 10, 360, 144, 100)
+    $c = $wb.SlicerCaches.Add2($pt, 'Online'); [void]$c.Slicers.Add($t, $none, 'Online', 'Online', 10, 360, 144, 100); $c.CrossFilterType = 4
   }
+  Step 'in a group' { $g = $wb.Worksheets.Item('Page'); $b = $g.Shapes.AddShape(1, 360, 130, 144, 30); $b.Name = 'Box'; $g.Shapes.Range(@('Online', 'Box')).Group().Name = 'Both' }
+  Step 'without a PivotTable' { $t = AddSheet $wb 'Alone'; $pt = $wb.PivotCaches().Create(1, 'Sales').CreatePivotTable($t.Range('A3'), 'PT_Alone'); $c = $wb.SlicerCaches.Add2($pt, 'Product'); [void]$c.Slicers.Add($t, $none, 'Product', 'Product', 10, 260, 144, 190); $c.PivotTables.RemovePivotTable($pt) }
   Step 'own style' { $st = $wb.TableStyles.Add('My slicers'); $st.ShowAsAvailableSlicerStyle = $true; $st.TableStyleElements(1).Interior.Color = 0x99CCFF; $st.TableStyleElements(28).Interior.Color = 0x3366CC; $wb.SlicerCaches.Item(1).Slicers.Item(1).Style = 'My slicers' }
   Save $wb 'slicers.xlsx'
 

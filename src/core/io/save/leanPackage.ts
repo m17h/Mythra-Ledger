@@ -294,6 +294,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const keep = wb.preserved || !wb.sheets.every(s => plainDrawing(s.props)) ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
   const pivots = wb.sheets.some(s => s.props.pivots?.length) ? await (await import('../pivot/save')).PivotBook.create(wb, { format: code => styleWriter.numFmt(code), keep, losses: opts.losses }) : null
+  if (keep && (wb.props.slicers?.length || wb.preserved?.slicers)) keep.slicers = new (await import('../slicers/save')).SlicerBook(keep, pivots)
   const meta: SidecarMetadata = { widths: 1, props: sidecarProps(wb), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   // Pictures and charts own parts in the SAME drawing namespace. A separate range for charts
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).

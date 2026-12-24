@@ -148,6 +148,11 @@ export interface PreservedPackage {
   persons?: Person[]
   /** PivotTable parts the model has definitions for (SheetProps.pivots): io/pivot/save.ts writes those. */
   livePivots?: Set<string>
+  /**
+   * Slicers and timelines the model has: caches by part, as they were at import; views by the id of their object.
+   * io/slicers/save.ts writes those.
+   */
+  slicers?: { caches: Map<string, string>; views: Map<string, { part: string; attrs: string }> }
   /** Things that cannot be written back at all. */
   lost: PreservedLoss[]
 }

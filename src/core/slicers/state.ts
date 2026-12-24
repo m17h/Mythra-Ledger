@@ -123,13 +123,15 @@ function pivotData(wb: Workbook, c: SlicerCache, sources: Sources): SlicerData {
   if (!list.length) return { title, ...GONE, off: c.kind === 'timeline' ? 'This timeline is not connected to a PivotTable.' : 'This slicer is not connected to a PivotTable.' }
   let first: { def: PivotDef; fields: PivotFields } | undefined
   const withData = new Set<string>()
-  let why = ''
+  let why = '', known = false
   for (const { pivot } of list) {
     try {
       const source = sources.of(pivot), fields = new PivotFields(pivot, source)
       const data = fields.get(field)
       first ??= { def: pivot, fields }
-      if (c.kind === 'slicer') itemsWithData(pivot, fields, field).forEach((v, i) => { if (v) withData.add(data.items[i].label.toLowerCase()) })
+      if (c.kind !== 'slicer') continue
+      itemsWithData(pivot, fields, field).forEach((v, i) => { if (v) withData.add(data.items[i].label.toLowerCase()) })
+      known = true
     } catch (e) { why ||= e instanceof Error ? e.message : String(e) }
   }
   if (!first) return { title, ...GONE, off: why }
@@ -145,7 +147,7 @@ function pivotData(wb: Workbook, c: SlicerCache, sources: Sources): SlicerData {
   }
   const hidden = new Set((filter.hidden ?? []).map((x) => x.toLowerCase()))
   const items = orderedItems(data, { sort: c.descending ? 'desc' : 'asc' }, c.customLists !== false).filter((i) => data.items[i].calc === undefined)
-    .map((i): SlicerItem => { const x = data.items[i], low = x.label.toLowerCase(), text = pivotItemText(x.value, data.format); return { label: x.label, text, on: !hidden.has(low) && !hidden.has(text.toLowerCase()), data: withData.has(low) } })
+    .map((i): SlicerItem => { const x = data.items[i], low = x.label.toLowerCase(), text = pivotItemText(x.value, data.format); return { label: x.label, text, on: !hidden.has(low) && !hidden.has(text.toLowerCase()), data: !known || withData.has(low) } })
   return { title, filtered: !!filter.hidden || !!filter.label, items: arrange(items, c), ...(filter.label ? { other: true as const } : {}) }
 }
 

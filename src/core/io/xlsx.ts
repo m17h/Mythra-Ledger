@@ -772,6 +772,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   // PivotTables of the file: their parts are kept above, these are the live definitions.
   if (wb.preserved || pivotMarks.size) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml), pivotMarks)
   linkPivotCharts(wb, pivotCharts)
+  if (wb.preserved) await (await import('./slicers/read')).addNativeSlicers(wb)
 }
 
 /** One OOXML package part, uncompressed (big sheet data stays split into chunks). */
@@ -824,7 +825,7 @@ const needsLean = (wb: Workbook): boolean => wb.online.pictures.size > 0 || !!wb
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(wb: Workbook): Workbook['props'] {
-  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, ...rest } = wb.props
+  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, ...rest } = wb.props
   return clone(queries ? { ...rest, queries: savedQueries(wb) as typeof queries } : rest)
 }
 

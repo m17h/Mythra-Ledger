@@ -15,6 +15,7 @@ import { compilePivotFormula } from '../../pivot/formula'
 import { calcFieldNames, type PivotAxisInfo, type PivotLine } from '../../pivot/compute'
 import { orderedItems, type PivotFieldData, type PivotItem } from '../../pivot/fields'
 import { resolvePivotSource } from '../../pivot/source'
+import { rangeApart } from '../../pivot/fieldFilter'
 import { DATE_PERIODS } from '../../pivot/filters'
 import { pivotCellKey, PivotError, pivotPathKey, valueFieldName } from '../../pivot/items'
 import type { PivotAxisField, PivotDef, PivotFilterOp, PivotLabelFilter, PivotLayout, PivotOptions, PivotReportMap, PivotValueField, PivotValueFilter } from '../../pivot/types'
@@ -256,7 +257,10 @@ export function readPivot(ctx: ReadContext, sheetId: string, part: string, cache
   for (const f of kidsNamed(kid(el, 'filters'), 'filter')) {
     const target = settings(num(f, 'fld') ?? 0)
     const { label, value } = readFilter(f, unsupported)
-    if (label) target.labelFilter = label
+    if (label?.date && placed.has(num(f, 'fld') ?? 0) && rangeApart({ rows, cols, filters: pages, groups: cache.fields.flatMap((x) => (x.group ? [x.group] : [])) }, target.field)) {
+      const i = num(f, 'fld') ?? 0
+      offReport.set(i, { ...(offReport.get(i) ?? { field: target.field }), labelFilter: label })
+    } else if (label) target.labelFilter = label
     if (value) target.valueFilter = value
   }
 

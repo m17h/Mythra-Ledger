@@ -173,8 +173,10 @@ export function pivotTableXml(def: PivotDef, m: CacheModel, o: TableWriteOptions
 
   // -- Filters ---------------------------------------------------------------------
   let id = 0
+  // Of a report filter, and of dates that are grouped themselves, the range stands apart.
+  const apart = new Map((def.offReport ?? []).filter((f) => f.labelFilter).map((f) => [at(f.field), f.labelFilter!]))
   const filters = [...placed].flatMap(([i, p]) => [
-    ...(p.field.labelFilter ? [labelFilterXml(i, p.field.labelFilter, ++id)] : []),
+    ...(apart.has(i) || p.field.labelFilter ? [labelFilterXml(i, apart.get(i) ?? p.field.labelFilter!, ++id, p.field.name ?? m.columns[i].name)] : []),
     ...(p.field.valueFilter && nv ? [valueFilterXml(i, p.field.valueFilter, ++id)] : [])
   ])
 
@@ -253,12 +255,15 @@ function customFilters(op: PivotFilterOp, a: string | number, b: string | number
   if (op === 'notBetween') return `<customFilters>${custom('lessThan', a)}${custom('greaterThan', b ?? a)}</customFilters>`
   return `<customFilters>${custom(OPERATORS[op], a)}</customFilters>`
 }
-const filterXml = (attrs: string, criteria: string) => `<filter${attrs}><autoFilter ref="A1"><filterColumn colId="0">${criteria}</filterColumn></autoFilter></filter>`
+const filterXml = (attrs: string, criteria: string, more = '') => `<filter${attrs}><autoFilter ref="A1"><filterColumn colId="0">${criteria}</filterColumn></autoFilter>${more}</filter>`
+const WHOLE_DAYS = '<extLst><ext uri="{0605FD5F-26C8-4aeb-8148-2DB25E43C511}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:pivotFilter useWholeDay="1"/></ext></extLst>'
 
-function labelFilterXml(fld: number, f: PivotLabelFilter, id: number): string {
+function labelFilterXml(fld: number, f: PivotLabelFilter, id: number, name: string): string {
   const type = LABEL_FILTER_TYPES(f)
   const head = ` fld="${fld}" type="${type}" evalOrder="-1" id="${id}"`
   if (f.op === 'period') return filterXml(head, `<dynamicFilter type="${String(f.value) in DATE_PERIODS ? f.value : 'today'}"/>`)
+  // Ranges of whole days, as timelines set them.
+  if (f.date && f.op === 'between') return filterXml(`${head}${val('name', name)}`, customFilters('between', Number(f.value), Number(f.value2 ?? f.value)), WHOLE_DAYS)
   if (f.date) return filterXml(head, customFilters(f.op as PivotFilterOp, Number(f.value), f.value2 === undefined ? undefined : Number(f.value2)))
   const v = String(f.value)
   const strings = `${val('stringValue1', v)}${f.value2 === undefined ? '' : val('stringValue2', String(f.value2))}`
