@@ -16,7 +16,7 @@ export const readBook = (bytes: Uint8Array): Promise<Workbook> => importXlsxFast
 const beside = new WeakMap<Workbook, { key: string; book: Workbook }>()
 const version = (wb: Workbook, key: string): Workbook => { const b = beside.get(wb); if (b?.key !== key) throw new Error('This version is no longer open. Choose it again.'); return b.book }
 
-export interface PickedCells { sheet: string; was?: string; cells: { row: number; col: number }[] }
+export interface PickedCells { sheet: string; was?: string; cells: { row: number; col: number; from?: { row: number; col: number } }[] }
 
 export const VERSION_QUERIES: Record<string, (c: OpContext, arg: unknown) => unknown> = {
   versionOpen: async ({ wb }, arg) => { const { key, bytes } = arg as { key: string; bytes: Uint8Array }; beside.set(wb, { key, book: await readBook(bytes) }) },

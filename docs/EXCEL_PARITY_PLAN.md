@@ -67,8 +67,8 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   recorded (the recorder says so). In Excel a button that runs an action reports a missing macro. Actions kept in the app stay on this computer.
   Outside the US the recorder refuses Text to Columns with other separators than the region's own, Replace All of a lone
   separator, and filters for a part of a number. A custom view saved by an action or Claude has no scroll positions.
-- Version history compares cells by address, so an inserted row shows as many changes; charts, sizes and settings are
-  not compared. Restoring a sheet or cells goes by the contents of the file, so what a file cannot say is not in it.
+- Version history: single inserted or deleted rows cannot be taken back, only the whole sheet. Restoring a sheet or cells
+  goes by the contents of the file, so what a file cannot say is not in it.
 - `FORECAST.ETS*` picks another season than Excel in about 1 of 17 series; the rest agrees (see the engine README).
 - 3 Stars, 3 Triangles and 5 Boxes: sorting by icon is stored as a sort by value.
 - Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.

@@ -44,5 +44,7 @@
 .vh-diff th:nth-last-child(3) { width: 90px; }
 .vh-diff td i { color: var(--text-muted); }
 .vh-diff td input { accent-color: var(--accent); }
+.vh-things { margin: 0; padding: 4px 10px 6px 26px; overflow-wrap: anywhere; }
+.vh-diff .vh-things { border-top: 1px solid var(--border); font-size: 12.5px; }
 .vh-was { color: var(--text-muted); }
 @media (max-width: 1000px) { .vh-cols { grid-template-columns: 220px minmax(0, 1fr); gap: 14px; } }

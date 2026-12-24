@@ -5,6 +5,7 @@
  */
 import { create } from 'zustand'
 import { clockText, countText, momentText } from '@core/format'
+import { colToLetters } from '@core/model/address'
 import type { Workbook } from '@core/model/workbook'
 import type { BookDiff } from '@core/versions'
 import { cachedValuesTrusted, exportXlsx, importXlsx } from '@core/io/xlsx'
@@ -64,11 +65,21 @@ export const titleOf = (v: VersionInfo): string => v.name ?? when(v.savedAt)
 const count = (n: number, one: string): string => `${countText(n)} ${n === 1 ? one : `${one}s`}`
 export function summaryText(s: VersionSummary): string {
   if (s.against === null) return 'The oldest version'
-  if (!s.sheets.length) return 'No cells changed'
+  const parts = [...(s.cells ? [`${count(s.cells, 'cell')} changed`] : []), ...linesText(s), ...(s.other ? [count(s.other, 'other change')] : [])]
+  if (!s.sheets.length) return parts.length ? parts.join(', ') : 'No changes'
   const names = s.sheets.map((x) => (x.change === 'changed' ? x.name : `${x.name} ${x.change}`)).join(', ')
-  return `${count(s.cells, 'cell')} changed: ${names}${s.more ? ` and ${count(s.more, 'more sheet')}` : ''}`
+  return `${parts.length ? `${parts.join(', ')}: ` : ''}${names}${s.more ? ` and ${count(s.more, 'more sheet')}` : ''}`
 }
-export const summaryOf = (d: BookDiff, against: string): VersionSummary => ({ against, cells: d.cells, sheets: d.sheets.slice(0, 12).map(({ name, change, cells }) => ({ name, change, cells })), ...(d.sheets.length > 12 ? { more: d.sheets.length - 12 } : {}) })
+/** "5", "5–8", "C": lines as the headings show them, the inserted ones now and the deleted ones then. */
+export function lineRange(l: { axis: 'row' | 'col'; at: number; count: number }): string {
+  const name = (i: number) => (l.axis === 'row' ? String(i + 1) : colToLetters(i))
+  return l.count === 1 ? name(l.at) : `${name(l.at)}–${name(l.at + l.count - 1)}`
+}
+/** "1 row inserted", "2 columns deleted". */
+export const linesText = (d: Pick<VersionSummary, 'inserted' | 'deleted'>): string[] => ([['inserted', d.inserted], ['deleted', d.deleted]] as const).flatMap(([what, n]) => [...(n?.rows ? [`${count(n.rows, 'row')} ${what}`] : []), ...(n?.cols ? [`${count(n.cols, 'column')} ${what}`] : [])])
+const total = (list: { rows: number; cols: number }[]) => list.reduce((t, l) => ({ rows: t.rows + l.rows, cols: t.cols + l.cols }), { rows: 0, cols: 0 })
+export const inAll = (d: BookDiff) => ({ inserted: total(d.sheets.map((s) => s.inserted)), deleted: total(d.sheets.map((s) => s.deleted)), other: d.names.length + d.other.length + d.sheets.reduce((t, s) => t + s.other.length, 0) })
+export const summaryOf = (d: BookDiff, against: string): VersionSummary => ({ against, cells: d.cells, sheets: d.sheets.slice(0, 12).map(({ name, change, cells }) => ({ name, change, cells })), ...(d.sheets.length > 12 ? { more: d.sheets.length - 12 } : {}), ...inAll(d) })
 
 /** What two stored files differ in. */
 async function diffFiles(older: Uint8Array, newer: Uint8Array, limit: number): Promise<BookDiff> {
@@ -152,7 +163,12 @@ export const CHANGES_LISTED = 2000
 /** What is different in the workbook now. Null: no password was given. `plain`: texts in the US form, for Claude. */
 export async function compareWithNow(v: VersionInfo, limit = CHANGES_LISTED, plain = false): Promise<{ diff: BookDiff; sheets: string[] } | null> {
   const key = await beside(v)
-  return key === null ? null : { diff: await docQuery<BookDiff>('versionCompare', { key, limit, plain }), sheets: await docQuery<string[]>('versionSheets', key) }
+  if (key === null) return null
+  try { return { diff: await docQuery<BookDiff>('versionCompare', { key, limit, plain }), sheets: await docQuery<string[]>('versionSheets', key) } } catch (e) {
+    // Another version was chosen meanwhile, and took its place.
+    if (opened?.key !== key) return null
+    throw e
+  }
 }
 /** What changed in this version since the one before it. */
 export async function compareWithOlder(v: VersionInfo, older: VersionInfo, limit = CHANGES_LISTED): Promise<BookDiff | null> {

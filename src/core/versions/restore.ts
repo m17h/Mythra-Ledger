@@ -13,7 +13,7 @@ import type { Cell, CellData, DefinedName, SheetProps } from '../model/types'
 import { newId, type Workbook } from '../model/workbook'
 import { mapSheetRefs } from '../shapes/refs'
 import { tokenize } from '../engine/tokenizer'
-import { followRenames } from './compare'
+import { carry, followRenames } from './compare'
 
 /** Stay as they are now: they belong to the sheet of today, or to the user's view of it. */
 const KEEP: readonly (keyof SheetProps)[] = ['name', 'hidden', 'protection', 'protectedRanges', 'watches', 'chartSheet']
@@ -128,17 +128,20 @@ function missingSheets(wb: Workbook, from: Workbook, src: Sheet, follow?: (f: st
   return [...out]
 }
 
-/** Contents and formats of some cells as they were then. */
-export function restoreCells(wb: Workbook, from: Workbook, picked: { sheet: string; was?: string; cells: { row: number; col: number }[] }[], opts?: CmdOpts): number {
-  const style = styleMap(from, wb), follow = followRenames(from, wb)
+/** An array formula that goes elsewhere fills cells there. */
+const moved = (d: CellData | undefined, dRow: number, dCol: number): CellData | undefined => (d?.arrayRange && (dRow || dCol) ? { ...d, arrayRange: { start: { row: d.arrayRange.start.row + dRow, col: d.arrayRange.start.col + dCol }, end: { row: d.arrayRange.end.row + dRow, col: d.arrayRange.end.col + dCol } } } : d)
+/** Contents and formats of some cells as they were then. `from`: where a cell was, when rows or columns before it came or went since. */
+export function restoreCells(wb: Workbook, from: Workbook, picked: { sheet: string; was?: string; cells: { row: number; col: number; from?: { row: number; col: number } }[] }[], opts?: CmdOpts): number {
+  const style = styleMap(from, wb), carried = carry(from, wb)
   let n = 0
   wb.transact(opts?.label ?? 'Restore cells', () => {
     for (const p of picked) {
       const src = from.getSheetByName(p.was ?? p.sheet), to = wb.getSheetByName(p.sheet)
       if (!to) throw new Error(`There is no sheet “${p.sheet}” to put the cells on. Restore the whole sheet.`)
-      for (const { row, col } of p.cells) {
-        const c = src?.cells.peek(cellKey(row, col))
-        wb.setCell(to.id, row, col, c && !(tableBox(c) && c.formula === undefined) ? dataOf(from, wb, c, style, follow) : undefined)
+      const follow = src && ((f: string) => carried.formula(f, src))
+      for (const { row, col, from: was } of p.cells) {
+        const c = src?.cells.peek(cellKey(was?.row ?? row, was?.col ?? col))
+        wb.setCell(to.id, row, col, c && !(tableBox(c) && c.formula === undefined) ? moved(dataOf(from, wb, c, style, follow), row - (was?.row ?? row), col - (was?.col ?? col)) : undefined)
         n++
       }
     }

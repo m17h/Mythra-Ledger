@@ -4,7 +4,12 @@
 export type VersionKind = 'save' | 'original' | 'current'
 export type SheetChange = 'added' | 'removed' | 'changed'
 /** What changed since the version before it (`against`; null: the oldest one, so everything is new). */
-export interface VersionSummary { against: string | null; cells: number; sheets: { name: string; change: SheetChange; cells: number }[]; more?: number }
+export interface VersionSummary {
+  against: string | null; cells: number; sheets: { name: string; change: SheetChange; cells: number }[]; more?: number
+  /** Rows and columns that came or went, and how many other things (charts, sizes, settings) are different. */
+  inserted?: LineCount; deleted?: LineCount; other?: number
+}
+export interface LineCount { rows: number; cols: number }
 export interface VersionInfo {
   id: string
   savedAt: number
@@ -55,5 +60,7 @@ export function readSummary(v: unknown): VersionSummary | undefined {
   const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
   if (!o || typeof o !== 'object' || !(o.against === null || typeof o.against === 'string') || !count(o.cells) || !Array.isArray(o.sheets)) return undefined
   const sheets = o.sheets.filter((s) => s && typeof s === 'object' && typeof s.name === 'string' && ['added', 'removed', 'changed'].includes(s.change) && count(s.cells)).slice(0, 12).map((s) => ({ name: s.name.slice(0, 31), change: s.change, cells: s.cells }))
-  return { against: o.against?.slice(0, 64) ?? null, cells: o.cells, sheets, ...(count(o.more) && o.more ? { more: o.more } : {}) }
+  const lines = (l: unknown): LineCount | undefined => { const { rows, cols } = (l ?? {}) as Partial<LineCount>; return count(rows) && count(cols) && rows + cols ? { rows, cols } : undefined }
+  const inserted = lines(o.inserted), deleted = lines(o.deleted)
+  return { against: o.against?.slice(0, 64) ?? null, cells: o.cells, sheets, ...(count(o.more) && o.more ? { more: o.more } : {}), ...(inserted ? { inserted } : {}), ...(deleted ? { deleted } : {}), ...(count(o.other) && o.other ? { other: o.other } : {}) }
 }

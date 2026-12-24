@@ -1,11 +1,14 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { parseAction, runAction } from '../actions'
 import * as cmd from '../commands'
+import { updateChart } from '../commands/objects'
 import { createEngine } from '../engine'
 import { exportXlsx, importXlsx } from '../io/xlsx'
 import { cellKey } from '../model/address'
 import { Workbook } from '../model/workbook'
+import { formatAddress, parseRange } from '../model/address'
 import { compareBooks, restoreCells, restoreSheet } from '.'
+import { LineMove } from './lines'
 
 const at = (row: number, col: number) => ({ row, col })
 const book = () => { const wb = new Workbook(); createEngine(wb); return wb }
@@ -41,7 +44,7 @@ beforeAll(async () => { file = await exportXlsx(rich()) })
 describe('comparing versions', () => {
   it('finds nothing between a workbook and the file it was saved to', async () => {
     const wb = rich(), saved = await importXlsx(file)
-    const none = { cells: 0, formats: 0, sheets: [], names: [], more: 0 }
+    const none = { cells: 0, formats: 0, sheets: [], names: [], more: 0, other: [] }
     expect(compareBooks(saved, wb)).toEqual(none)
     expect(compareBooks(saved, await reopen(saved))).toEqual(none)
   })
@@ -72,6 +75,125 @@ describe('comparing versions', () => {
     const t = performance.now()
     expect(compareBooks(a, b).cells).toBe(1)
     expect(performance.now() - t).toBeLessThan(3000)
+  })
+})
+
+describe('inserted and deleted rows and columns', () => {
+  const data = (rows: number) => Array.from({ length: rows }, (_, r) => [`n${r + 1}`, r * 7 + 3, `=B${r + 1}*2`, r % 3 ? 'open' : 'done'])
+  const pair = async (rows = 40) => {
+    const wb = book()
+    cmd.setRangeInputs(wb, wb.sheets[0].id, at(0, 0), data(rows))
+    cmd.addSheet(wb, 'Sum')
+    type(wb, 'Sum', { A1: `=SUM(Sheet1!B1:B${rows})`, A2: '=Sheet1!C20', A3: '=SUM(Sheet1!D:D)' })
+    return { wb, old: await reopen(wb), id: wb.sheets[0].id }
+  }
+  const lines = (d: ReturnType<typeof compareBooks>, i = 0) => d.sheets[i]?.lines.map((l) => [l.axis, l.change, l.at, l.count, l.cells])
+
+  it('one inserted row is one change, and formulas that moved with it are none', async () => {
+    const { wb, old, id } = await pair()
+    cmd.insertRows(wb, id, 9, 1)
+    type(wb, 'Sheet1', { A10: 'extra', B10: '5' })
+    const d = compareBooks(old, wb)
+    expect(d).toMatchObject({ cells: 0, more: 0, formats: 0, other: [] })
+    expect(d.sheets).toHaveLength(1)
+    expect(lines(d)).toEqual([['row', 'inserted', 9, 1, 2]])
+    expect(d.sheets[0]).toMatchObject({ inserted: { rows: 1, cols: 0 }, deleted: { rows: 0, cols: 0 }, lines: [{ text: 'extra, 5' }] })
+    // An empty one too, and one at the top.
+    cmd.insertRows(wb, id, 0, 2)
+    expect(lines(compareBooks(old, wb))).toEqual([['row', 'inserted', 0, 2, 0], ['row', 'inserted', 11, 1, 2]])
+  })
+  it('finds deleted rows and columns, also several, and what else was changed', async () => {
+    const { wb, old, id } = await pair()
+    cmd.deleteRows(wb, id, 4, 3)
+    cmd.insertRows(wb, id, 20, 2)
+    cmd.insertCols(wb, id, 1, 1)
+    type(wb, 'Sheet1', { A3: 'other', E31: 'late' })
+    const d = compareBooks(old, wb)
+    expect(lines(d)).toEqual([['row', 'deleted', 4, 3, 12], ['row', 'inserted', 20, 2, 0], ['col', 'inserted', 1, 1, 0]])
+    expect(d.cells).toBe(2)
+    expect(d.sheets[0].changes).toEqual([{ row: 2, col: 0, was: 'n3', now: 'other' }, { row: 30, col: 4, was: 'open', now: 'late', from: { row: 31, col: 3 } }])
+    expect(d.sheets[0].lines[0].text).toBe('n5, 31, =B5*2, open')
+    // The other way round it says the opposite.
+    expect(lines(compareBooks(wb, old))).toEqual([['row', 'inserted', 4, 3, 12], ['row', 'deleted', 20, 2, 0], ['col', 'deleted', 1, 1, 0]])
+  })
+  it('a formula that was changed as well is still a change, shown as it would read now', async () => {
+    const { wb, old, id } = await pair()
+    cmd.insertRows(wb, id, 2, 1)
+    type(wb, 'Sheet1', { C30: '=B30*3' })
+    type(wb, 'Sum', { A2: '=Sheet1!C22' })
+    const d = compareBooks(old, wb)
+    expect(d.sheets.map((s) => [s.name, s.changes])).toEqual([
+      ['Sheet1', [{ row: 29, col: 2, was: '=B30*2', now: '=B30*3', from: { row: 28, col: 2 } }]],
+      ['Sum', [{ row: 1, col: 0, was: '=Sheet1!C21', now: '=Sheet1!C22' }]]
+    ])
+    expect(restoreCells(wb, old, d.sheets.map((s) => ({ sheet: s.name, cells: s.changes })))).toBe(2)
+    expect(compareBooks(old, wb)).toMatchObject({ cells: 0, sheets: [{ lines: { length: 1 } }] })
+    expect(wb.sheets[0].cells.get(cellKey(29, 2))!.value).toBe((28 * 7 + 3) * 2)
+  })
+  it('restores an array formula at the place it has now', async () => {
+    const wb = book()
+    cmd.setRangeInputs(wb, wb.sheets[0].id, at(0, 0), data(20))
+    wb.transact('Array', () => wb.setCell(wb.sheets[0].id, 4, 5, { value: null, formula: 'B5:B7*2', arrayRange: parseRange('F5:F7')! }))
+    const old = await reopen(wb)
+    cmd.insertRows(wb, wb.sheets[0].id, 1, 1)
+    cmd.clearRange(wb, wb.sheets[0].id, parseRange('F6:F8')!, 'contents')
+    const [s] = compareBooks(old, wb).sheets
+    expect(s.changes.map((c) => [formatAddress(c), c.was, c.now])).toEqual([['F6', '=B6:B8*2', undefined]])
+    restoreCells(wb, old, [{ sheet: 'Sheet1', cells: s.changes }])
+    expect([5, 6, 7].map((r) => wb.sheets[0].cells.get(cellKey(r, 5))?.value)).toEqual([62, 76, 90])
+  })
+  it('rows typed below the data, and a sorted sheet, are not called inserted', async () => {
+    const { wb, old, id } = await pair()
+    cmd.setRangeInputs(wb, id, at(40, 0), [['new', 1], ['newer', 2]])
+    expect(compareBooks(old, wb)).toMatchObject({ cells: 4, sheets: [{ lines: [] }] })
+    const mixed = book()
+    cmd.setRangeInputs(mixed, mixed.sheets[0].id, at(0, 0), data(40).map(([a, b, , d], i, all) => [all[(i * 17) % 40][0], all[(i * 17) % 40][1], `=B${i + 1}*2`, d === a ? b : all[(i * 17) % 40][3]]))
+    const [s] = compareBooks(old, mixed).sheets
+    expect(s.lines).toEqual([])
+  })
+  it('things on the sheet that moved along are not different', async () => {
+    const wb = rich(), saved = await importXlsx(file), id = wb.sheets[0].id
+    cmd.insertRows(wb, id, 0, 1)
+    cmd.insertCols(wb, id, 0, 1)
+    const d = compareBooks(saved, wb)
+    expect(d).toMatchObject({ cells: 0, names: [], other: [], sheets: [{ name: 'Sheet1', other: [], inserted: { rows: 1, cols: 1 } }] })
+    expect(d.sheets).toHaveLength(1)
+  })
+  it('maps ranges over deleted lines as Excel does', () => {
+    // Lines 3 to 5 deleted, two inserted before what was line 8.
+    const m = new LineMove([{ from: 0, to: 0, count: 3 }, { from: 6, to: 3, count: 2 }, { from: 8, to: 7, count: 100 }])
+    expect([2, 3, 6, 8].map((i) => m.now(i))).toEqual([2, -1, 3, 7])
+    expect([2, 3, 4, 5, 6, 7].map((i) => m.was(i))).toEqual([2, 6, 7, -1, -1, 8])
+    expect([m.span(3, 5), m.span(1, 4), m.span(4, 7), m.span(4, 9), m.span(7, 7)]).toEqual([null, [1, 2], [3, 4], [3, 8], [4, 4]])
+    expect(m.changes('row')).toEqual([{ axis: 'row', change: 'deleted', at: 3, count: 3 }, { axis: 'row', change: 'inserted', at: 5, count: 2 }])
+  })
+  it('of large sheets is found quickly', () => {
+    const a = new Workbook(), b = new Workbook(), rows = Array.from({ length: 30_000 }, (_, r) => [r, `t${r % 50}`, `=A${r + 1}*2`, r % 2 === 0])
+    for (const wb of [a, b]) cmd.setRangeInputs(wb, wb.sheets[0].id, at(0, 0), rows)
+    for (const r of [25_000, 14_000, 3]) cmd.insertRows(b, b.sheets[0].id, r, 1)
+    cmd.deleteRows(b, b.sheets[0].id, 9000, 2)
+    const t = performance.now(), d = compareBooks(a, b)
+    expect(d.cells).toBe(0)
+    expect(lines(d)).toEqual([['row', 'inserted', 3, 1, 0], ['row', 'deleted', 8999, 2, 8], ['row', 'inserted', 13_999, 1, 0], ['row', 'inserted', 25_000, 1, 0]])
+    expect(performance.now() - t).toBeLessThan(5000)
+  })
+})
+
+describe('what else is different', () => {
+  const other = async (list: [string, Record<string, unknown>][], more?: (wb: Workbook) => void) => { const wb = rich(), saved = await importXlsx(file); if (list.length) steps(wb, list); more?.(wb); const d = compareBooks(saved, wb); expect(d.cells).toBe(0); return [...d.other, ...d.sheets.flatMap((s) => s.other)] }
+  it('sizes, charts, tables, rules and settings, in a line each', async () => {
+    expect(await other([['resize', { axis: 'col', from: 'B', to: 'D', size: 200 }], ['resize', { axis: 'row', from: '7', to: '7', size: 50 }]])).toEqual(['Height of row 7 changed', 'Width of columns B–D changed'])
+    expect(await other([['chart', { action: 'add', variant: 'line', dataRange: 'A1:B4', data: { title: 'Units' } }], ['freeze_panes', { rows: 2 }]])).toEqual(['Chart “Units” added', 'Frozen or split panes changed'])
+    const chart = await other([], (wb) => { const s = wb.sheets[0]; updateChart(wb, s.id, s.props.charts[0].id, { legend: 'top' }) })
+    expect(chart).toHaveLength(1); expect(chart[0]).toMatch(/^Chart .*changed$/)
+    expect(await other([['comment', { action: 'add', range: 'B3', text: 'More' }], ['hyperlink', { range: 'A3', target: 'https://example.org/' }]])).toEqual(['Comments and notes: 1 added', 'Links: 1 changed'])
+    expect(await other([], (wb) => {
+      const id = wb.sheets[0].id
+      cmd.setHidden(wb, id, 'col', 7, 8, true)
+      cmd.setSheetProps(wb, id, { print: { orientation: 'landscape', header: '&CTitle' }, conditionalFormats: [], tabColor: '#FF0000', protection: { enabled: true } })
+      wb.setWorkbookProps({ ...wb.props, calcMode: 'manual' })
+      cmd.setSheetProps(wb, wb.sheets[1].id, { hidden: true })
+    })).toEqual(['Calculation options changed', 'Columns hidden: H–I', 'Conditional formatting rules: 1 removed', 'Page setup changed: header or footer, orientation', 'Tab color changed', 'Protection changed', 'Sheet hidden'])
   })
 })
 

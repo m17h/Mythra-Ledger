@@ -338,7 +338,10 @@ step in words, `fill.ts` puts inputs in (escaped in formulas), `refs.ts` moves r
 - `renderer/versions/versions.ts` compares and takes back. An older version is opened beside the document, where the
   document lives (`host/versionOps.ts`). Restoring keeps the current state as a version first, writes no file, and calls
   `needsFreshCopy`: the recovery copy must start from a snapshot, since the contents are not those of the file.
-- Cells are compared by address and by what was entered, not by results (`core/versions/compare.ts`).
+- Cells are compared by what was entered, not by results (`core/versions/compare.ts`). `lines.ts` first works out which rows
+  and columns came or went, from the contents alone, and only uses that when it leaves fewer differences than comparing by
+  address; formulas of the older state are then read as Excel would have moved them (`adjustFormulaLines`). `settings.ts`
+  lists what else is different. A new property is compared without being named there; ids and the like go into `SILENT`.
 - With several windows only the first one shows the history: it acts on the document they share. Restoring the whole
   workbook closes the others. A version opened from the list is a document of its own, read-only and without a file.
 

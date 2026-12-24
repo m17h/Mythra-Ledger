@@ -10,7 +10,7 @@ import { Workbook } from '@core/model/workbook'
 import { decryptPackage, DecryptError, encryptPackage, isEncryptedFile } from '../../../main/crypto/office'
 import { DocumentLocks } from '../../../main/locks'
 import { VersionStore } from '../../../main/versions/store'
-import { DEFAULT_LIMITS, type VersionInfo } from '../../../shared/versions'
+import { DEFAULT_LIMITS, readSummary, type VersionInfo } from '../../../shared/versions'
 import { isEncrypted, lockArg, setLock } from '../files/lock'
 import { isReadOnly, openReadOnly } from '../files/readOnly'
 import { cmd } from '../host/cmd'
@@ -117,6 +117,29 @@ describe('version history in the window', { timeout: 60_000 }, () => {
     expect(plan.changes.map((c) => [c.row, c.col, c.was, c.now])).toEqual([[0, 0, 'one', 'two'], [1, 1, '=B1*2', '=B1*3'], [4, 0, undefined, 'typed']])
     expect(r.diff.sheets.map((s) => [s.name, s.change])).toEqual(expect.arrayContaining([['Notes', 'removed'], ['Extra', 'added']]))
     expect((await compareWithOlder(newer, older))!.sheets.find((s) => s.name === 'Plan')!.cells).toBe(2)
+  })
+  it('shows an inserted row as one, and takes back a cell that has moved since', async () => {
+    const [, older] = await two()
+    const more = await book({ Plan: { A1: 'one', B1: '10', B2: '=B1*2' }, Notes: { A1: 'keep' } })
+    await show(more)
+    cmd.insertRows(wb(), wb().getSheetByName('Plan')!.id, 0, 2)
+    cmd.setCellInput(wb(), wb().getSheetByName('Plan')!.id, 0, 0, 'Title')
+    cmd.setCellInput(wb(), wb().getSheetByName('Plan')!.id, 3, 1, '=B3*4')
+    const [plan] = (await compareWithNow(older))!.diff.sheets
+    expect(plan).toMatchObject({ cells: 1, inserted: { rows: 2, cols: 0 }, lines: [{ axis: 'row', change: 'inserted', at: 0, count: 2, text: 'Title' }], changes: [{ row: 3, col: 1, was: '=B3*2', now: '=B3*4', from: { row: 1, col: 1 } }] })
+    expect(await takeCells(older, [{ sheet: 'Plan', cells: plan.changes }])).toBe(true)
+    await until(() => input('Plan', 3, 1) === '=B3*2')
+    expect((await compareWithNow(older))!.diff).toMatchObject({ cells: 0, sheets: [{ name: 'Plan' }] })
+  })
+  it('says it in short', () => {
+    const s = { against: 'x', cells: 0, sheets: [{ name: 'Plan', change: 'changed' as const, cells: 0 }] }
+    expect(summaryText({ ...s, inserted: { rows: 1, cols: 0 }, deleted: { rows: 0, cols: 2 }, other: 1 })).toBe('1 row inserted, 2 columns deleted, 1 other change: Plan')
+    expect(summaryText({ ...s, cells: 3 })).toBe('3 cells changed: Plan')
+    expect(summaryText({ ...s, sheets: [], other: 2 })).toBe('2 other changes')
+    expect(summaryText({ ...s, sheets: [] })).toBe('No changes')
+    // From an earlier version of the app, or not to be trusted.
+    expect(readSummary({ ...s, inserted: { rows: -1, cols: 0 }, deleted: 'x', other: 1.5 })).toEqual(s)
+    expect(readSummary({ ...s, inserted: { rows: 2, cols: 0, more: 1 }, other: 4 })).toEqual({ ...s, inserted: { rows: 2, cols: 0 }, other: 4 })
   })
   it('with several windows on the workbook, acts on its document: all of them show what is taken back', async () => {
     const [, older] = await two(), { port1, port2 } = new MessageChannel(), gone: string[] = [], errors: string[] = []

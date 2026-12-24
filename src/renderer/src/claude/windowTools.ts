@@ -22,7 +22,7 @@ import type { Preview } from '../data/queryServe'
 import { queryNamed, sourceStep } from '../data/sourceSteps'
 import { docCall, docQuery } from '../host/route'
 import { useDoc } from '../state/doc'
-import { askRestore, compareWithNow, keepNow, loadVersions, summaryText, versionPath } from '../versions/versions'
+import { askRestore, compareWithNow, keepNow, lineRange, loadVersions, summaryText, versionPath } from '../versions/versions'
 import { needsApproval } from './approvals'
 
 type Args<K extends keyof typeof windowRegistry> = z.infer<(typeof windowRegistry)[K]['schema']>
@@ -136,9 +136,9 @@ async function versionTool(a: Args<'version_history'>, deadline: number): Promis
   if (!r) throw new Error('This version is encrypted, and the user did not give its password.')
   const sheets = r.diff.sheets.filter((s) => a.sheet === undefined || s.name.toLowerCase() === a.sheet.toLowerCase())
   return {
-    cells: r.diff.cells, ...(r.diff.formats ? { formatsOnly: r.diff.formats } : {}), ...(r.diff.names.length ? { definedNames: r.diff.names.slice(0, 50) } : {}), sheetsThen: r.sheets.slice(0, 100),
-    sheets: sheets.slice(0, 50).map((s) => ({ name: s.name, ...(s.was ? { nameThen: s.was } : {}), change: s.change === 'added' ? 'not in the version' : s.change === 'removed' ? 'only in the version' : 'changed', cells: s.cells, ...(s.changes.length ? { changes: s.changes.map((c) => ({ cell: formatAddress(c), then: clip(c.was), now: clip(c.now) })) } : {}) })),
-    ...(r.diff.more ? { cellsNotListed: r.diff.more } : {}), notCompared: 'charts, sizes, sheet settings'
+    cells: r.diff.cells, ...(r.diff.formats ? { formatsOnly: r.diff.formats } : {}), ...(r.diff.names.length ? { definedNames: r.diff.names.slice(0, 50) } : {}), ...(r.diff.other.length ? { workbook: r.diff.other } : {}), sheetsThen: r.sheets.slice(0, 100),
+    sheets: sheets.slice(0, 50).map((s) => ({ name: s.name, ...(s.was ? { nameThen: s.was } : {}), change: s.change === 'added' ? 'not in the version' : s.change === 'removed' ? 'only in the version' : 'changed', cells: s.cells, ...(s.lines.length ? { lines: s.lines.slice(0, 50).map((l) => `${l.change} ${l.axis === 'row' ? 'row' : 'column'} ${lineRange(l)}${l.text ? `: ${l.text}` : ''}`) } : {}), ...(s.other.length ? { other: s.other } : {}), ...(s.changes.length ? { changes: s.changes.map((c) => ({ cell: formatAddress(c), ...(c.from ? { cellThen: formatAddress(c.from) } : {}), then: clip(c.was), now: clip(c.now) })) } : {}) })),
+    ...(r.diff.more ? { cellsNotListed: r.diff.more } : {})
   }
 }
 

@@ -10,7 +10,7 @@ import type { PickedCells } from '../host/versionOps'
 import { useDoc } from '../state/doc'
 import { errorText } from '../state/helpers'
 import { useUi } from '../state/ui'
-import { askRestore, closeBeside, compareWithNow, compareWithOlder, keepNow, loadVersions, summarise, summaryText, takeCells, takeSheet, titleOf, useVersions, versionPath, versionsApi, when } from './versions'
+import { askRestore, closeBeside, compareWithNow, compareWithOlder, inAll, keepNow, lineRange, linesText, loadVersions, summarise, summaryText, takeCells, takeSheet, titleOf, useVersions, versionPath, versionsApi, when } from './versions'
 import './versions.css'
 
 /** Small enough to be compared as soon as it is chosen. */
@@ -107,7 +107,7 @@ function Details({ v, older, path, busy, run, change, say }: { v: VersionInfo; o
         {busy && <span className="muted small vh-busy" role="status"><LoaderCircle size={13} className="vh-spin" /> {busy}</span>}
       </div>
       {old && diff?.with === 'now' && !busy && <p className="vh-note" role="status"><TriangleAlert size={14} /><span>The workbook has changed since. <button type="button" className="link" onClick={() => void compare('now')}>Compare again</button></span></p>}
-      {diff ? <Diff key={`${diff.with}${diff.d.cells}`} {...diff} busy={!!busy} onSheet={sheet} onCells={cells} /> : !busy && <p className="muted vh-empty"><FileClock size={16} /> See which cells are different.</p>}
+      {diff ? <Diff key={`${diff.with}${diff.d.cells}`} {...diff} busy={!!busy} onSheet={sheet} onCells={cells} /> : !busy && <p className="muted vh-empty"><FileClock size={16} /> See what is different.</p>}
     </section>
   )
 }
@@ -116,28 +116,35 @@ const cellId = (s: SheetDiff, c: { row: number; col: number }): string => `${s.n
 function Diff({ with: base, d, sheets, busy, onSheet, onCells }: { with: 'now' | 'older'; d: BookDiff; sheets?: string[]; busy: boolean; onSheet(name: string): void; onCells(picked: PickedCells[]): void }): React.JSX.Element {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set()), [name, setName] = useState(''), now = base === 'now'
   const toggle = (ids: string[], on: boolean) => { const next = new Set(picked); for (const id of ids) if (on) next.add(id); else next.delete(id); setPicked(next) }
-  const changed = d.sheets.filter((s) => s.cells || s.formats || s.change !== 'changed' || s.was)
+  const changed = d.sheets, all = inAll(d), lines = linesText(all), things = [...d.other, ...(d.names.length ? [`Defined names: ${d.names.slice(0, 8).join(', ')}${d.names.length > 8 ? '…' : ''}`] : [])]
   return (
     <>
       {now && sheets && (
         <div className="row vh-take">
           <select aria-label="Sheet to restore" value={name} disabled={busy} onChange={(e) => setName(e.target.value)}><option value="">Restore one sheet…</option>{sheets.map((s) => <option key={s}>{s}</option>)}</select>
           <button type="button" className="btn" disabled={busy || !name} onClick={() => onSheet(name)}>Restore Sheet</button>
-          <button type="button" className="btn" disabled={busy || !picked.size} onClick={() => onCells(d.sheets.flatMap((s) => { const cells = s.changes.filter((c) => picked.has(cellId(s, c))).map(({ row, col }) => ({ row, col })); return cells.length ? [{ sheet: s.name, ...(s.was ? { was: s.was } : {}), cells }] : [] }))}>Restore Selected Cells{picked.size ? ` (${picked.size})` : ''}</button>
+          <button type="button" className="btn" disabled={busy || !picked.size} onClick={() => onCells(d.sheets.flatMap((s) => { const cells = s.changes.filter((c) => picked.has(cellId(s, c))).map(({ row, col, from }) => ({ row, col, ...(from ? { from } : {}) })); return cells.length ? [{ sheet: s.name, ...(s.was ? { was: s.was } : {}), cells }] : [] }))}>Restore Selected Cells{picked.size ? ` (${picked.size})` : ''}</button>
         </div>
       )}
-      <p className="vh-sum">{d.cells || changed.length ? <><strong>{countText(d.cells)} {d.cells === 1 ? 'cell' : 'cells'}</strong> with other contents{d.formats ? `, ${countText(d.formats)} with another format` : ''}.</> : 'The cells are the same.'}{d.names.length ? ` Defined names: ${d.names.slice(0, 8).join(', ')}${d.names.length > 8 ? '…' : ''}.` : ''} <span className="muted">Charts, sizes and other settings are not compared.</span></p>
+      <p className="vh-sum">{!changed.length && !things.length ? 'Nothing is different.' : <>{d.cells || d.formats || lines.length || changed.some((s) => s.change !== 'changed') ? <><strong>{countText(d.cells)} {d.cells === 1 ? 'cell' : 'cells'}</strong> with other contents{d.formats ? `, ${countText(d.formats)} with another format` : ''}{lines.map((l) => `, ${l}`).join('')}.</> : 'The cells are the same.'}</>}</p>
+      {things.length > 0 && <ul className="vh-things">{things.map((t) => <li key={t}>{t}</li>)}</ul>}
       <div className="vh-diff">
         {changed.map((s) => {
           const ids = s.changes.map((c) => cellId(s, c)), can = now && s.change === 'changed'
           return (
             <details key={s.name} open={changed.length <= 5}>
-              <summary>{can && ids.length > 0 && <input type="checkbox" aria-label={`All cells of ${s.name}`} checked={ids.every((i) => picked.has(i))} onClick={(e) => e.stopPropagation()} onChange={(e) => toggle(ids, e.target.checked)} />}<strong>{s.name}</strong>{s.was && <span className="muted"> was “{s.was}”</span>}<span className="muted"> · {s.change === 'added' ? (now ? 'only in the workbook now' : 'added') : s.change === 'removed' ? (now ? 'only in this version' : 'removed') : `${countText(s.cells)} ${s.cells === 1 ? 'cell' : 'cells'}${s.formats ? `, ${countText(s.formats)} ${s.formats === 1 ? 'format' : 'formats'}` : ''}`}</span></summary>
+              <summary>{can && ids.length > 0 && <input type="checkbox" aria-label={`All cells of ${s.name}`} checked={ids.every((i) => picked.has(i))} onClick={(e) => e.stopPropagation()} onChange={(e) => toggle(ids, e.target.checked)} />}<strong>{s.name}</strong>{s.was && <span className="muted"> was “{s.was}”</span>}<span className="muted"> · {s.change === 'added' ? (now ? 'only in the workbook now' : 'added') : s.change === 'removed' ? (now ? 'only in this version' : 'removed') : [...(s.cells ? [`${countText(s.cells)} ${s.cells === 1 ? 'cell' : 'cells'}`] : []), ...(s.formats ? [`${countText(s.formats)} ${s.formats === 1 ? 'format' : 'formats'}`] : []), ...linesText(s), ...(s.other.length ? [`${countText(s.other.length)} other`] : [])].join(', ') || 'renamed'}</span></summary>
+              {(s.lines.length > 0 || s.other.length > 0) && (
+                <ul className="vh-things">
+                  {s.lines.map((l) => <li key={`${l.axis}${l.change}${l.at}`}>{l.axis === 'row' ? (l.count === 1 ? 'Row' : 'Rows') : l.count === 1 ? 'Column' : 'Columns'} {lineRange(l)} {l.change}{l.text && <span className="muted">: {l.text}{l.count > 1 ? '…' : ''}</span>}</li>)}
+                  {s.other.map((t) => <li key={t}>{t}</li>)}
+                </ul>
+              )}
               {s.changes.length > 0 && (
                 <table>
                   <thead><tr>{can && <th />}<th>Cell</th><th>{now ? 'This version' : 'Before'}</th><th>{now ? 'Now' : 'This version'}</th></tr></thead>
                   <tbody>{s.changes.map((c, i) => (
-                    <tr key={ids[i]}>{can && <td><input type="checkbox" aria-label={formatAddress(c)} checked={picked.has(ids[i])} onChange={(e) => toggle([ids[i]], e.target.checked)} /></td>}<td>{formatAddress(c)}</td><td className="vh-was">{c.was ?? <i>empty</i>}</td><td className="vh-now">{c.now ?? <i>empty</i>}</td></tr>
+                    <tr key={ids[i]}>{can && <td><input type="checkbox" aria-label={formatAddress(c)} checked={picked.has(ids[i])} onChange={(e) => toggle([ids[i]], e.target.checked)} /></td>}<td title={c.from ? `Was ${formatAddress(c.from)}` : undefined}>{formatAddress(c)}</td><td className="vh-was">{c.was ?? <i>empty</i>}</td><td className="vh-now">{c.now ?? <i>empty</i>}</td></tr>
                   ))}</tbody>
                 </table>
               )}

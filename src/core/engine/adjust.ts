@@ -309,3 +309,20 @@ export function adjustFormulaSteps(formula: string, formulaSheetId: string, chan
   }
   return changed ? parts.join('') : formula
 }
+
+/** Where lines went in one step: `span` like a range moves, null when all of it was deleted. */
+export interface LineMap { span(start: number, end: number): [number, number] | null }
+/** adjustFormulaText for any number of inserted and deleted lines at once; `of`: those of the sheet a reference names (undefined: the formula's own). */
+export function adjustFormulaLines(formula: string, of: (sheet: string | undefined) => { rows?: LineMap; cols?: LineMap } | undefined): string {
+  let changed = false
+  const text = tokenize(formula).map((t) => {
+    if (t.type !== 'ref' || !t.ref || t.ref.kind === 'error' || t.ref.sheet2 !== undefined) return t.text
+    const i = t.ref, m = of(i.sheet)
+    if (!m) return t.text
+    const r = m.rows && i.kind !== 'cols' ? m.rows.span(i.r1, i.r2) : [i.r1, i.r2], c = m.cols && i.kind !== 'rows' ? m.cols.span(i.c1, i.c2) : [i.c1, i.c2]
+    if (r && c && r[0] === i.r1 && r[1] === i.r2 && c[0] === i.c1 && c[1] === i.c2) return t.text
+    changed = true
+    return r && c ? render({ ...i, r1: r[0], r2: r[1], c1: c[0], c2: c[1] }) : prefixOf(i) + REF_ERR
+  }).join('')
+  return changed ? text : formula
+}

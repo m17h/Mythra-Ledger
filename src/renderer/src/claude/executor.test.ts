@@ -18,7 +18,7 @@ describe('renderer tool executor document lifetime', () => {
     ensureClaudeExecutor()
     event({ type: 'session', id: 'chat' })
     const previous = mock.state
-    mock.state = { workbook: { id: 'second' } }
+    mock.state = { workbook: { id: 'second', endTrial: () => {} } }
     mock.subscribe(mock.state, previous)
     const tool = { requestId: 'old', sessionId: 'chat', tool: 'read_range', args: {}, deadline: Date.now() + 10000 }
     await request(tool)
