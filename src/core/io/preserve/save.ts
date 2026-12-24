@@ -7,7 +7,7 @@
 import { cellKey, formatAddress, keyToAddress, quoteSheetName, formatRange, parseRange, parseSheetRange, type RangeAddress } from '../../model/address'
 import type { Sheet } from '../../model/sheet'
 import type { Workbook } from '../../model/workbook'
-import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
+import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, CustomView, ImageDef } from '../../model/types'
 import { mapChartRefs } from '../../charts/refs'
 import { boxOf, cornersNow, flatten, objectTree, placeInGroup, sheetAxes, type Axes, type ObjectNode, type ObjectRef, type Place } from '../../shapes/place'
 import type { ObjectAnchor, ShapeDef } from '../../shapes/types'
@@ -34,6 +34,10 @@ import { Adjuster, History } from './changes'
 import { chartKey, idAttr } from './capture'
 import { MERGED_SHEET_ELEMENTS, REL, relKind, SHEET_ORDER, WORKBOOK_ORDER } from './claims'
 import { PartWriter, type OutRel, type PartContext, type PartHandler } from './parts'
+import { encodeXString } from '../strings'
+import type { SlicerBook } from '../slicers/save'
+import { extUri, inExtOrder } from '../slicers/xml'
+import { customSheetViewXml, customViewKey, customWorkbookViewXml } from '../customViewsXml'
 import { emptyPackage, type PreservedFrame, type PreservedLoss, type PreservedNote, type PreservedObject, type PreservedPackage, type PreservedRel, type PreservedSheet } from './types'
 import { attr, clone, elementsOf, isEl, kid, kidsNamed, local, merge3, parseEl, prefixesOf, serialize, setAttr, setText, sliceKids, textOf, walk, type El } from './xml'
 
@@ -70,6 +74,13 @@ export class Keeper {
   private livePivots = new Map<string, { tabId: number; name: string; cache: string }>()
   /** Items of cache fields that were written anew, per cache part (slicers list them all). */
   private cacheItems = new Map<string, { name: string; items: number; gone: Set<number>; hidden: Set<number> | null }[]>()
+  /** Slicers and timelines of the model; set once the PivotTables are written. */
+  slicers?: SlicerBook
+  /** Names of those the model does not have. */
+  private otherSlicers: string[] = []
+  foreignSlicers(): string[] { return this.otherSlicers }
+  /** The numbers tables and their columns have in the file being written, for the slicers of them. */
+  readonly tableNumbers = new Map<string, { id: number; columns: number[] }>()
   /** Id of the generated VML drawing clusters: above every one in the file. */
   private idmap: number
 
@@ -117,6 +128,11 @@ export class Keeper {
     }
     for (const [part, c] of caches) if (part && !c.kept) this.deadCaches.add(part)
     await this.pruneSlicers(alive)
+    if (this.wb.props.slicers?.length) {
+      const mine = new Set([...(this.kept.slicers?.views.values() ?? [])].map((v) => (JSON.parse(v.attrs) as { name: string }).name.toLowerCase()))
+      for (const raw of this.kept.sheets.values()) for (const r of raw.rels) if (/^(slicer|timeline)$/.test(relKind(r.type)) && r.part)
+        for (const e of elementsOf(parseEl(await this.out.text(r.part)))) { const name = (attr(e, 'name') ?? '').toLowerCase(); if (!mine.has(name)) this.otherSlicers.push(name) }
+    }
     for (const id of this.kept.sheets.keys()) for (const t of this.kept.sheets.get(id)!.tables) this.tableIds.add(Number(attr(parseEl(t.xml), 'id')) || 0)
   }
 
@@ -135,7 +151,9 @@ export class Keeper {
       const dead = table !== undefined
         ? ![...this.sheets.values()].some((s) => s.sheet.props.tables.some((x) => x.id === tableOf.get(table!)))
         : pivots.length > 0 && !pivots.some((p) => alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`))
-      if (dead) { this.deadParts.add(rel.part); deadNames.add(attr(root, 'name') ?? '') }
+      if (dead) this.deadParts.add(rel.part)
+      // What became of those in the model, the model says.
+      if (dead && !(table === undefined && this.kept.slicers?.caches.has(rel.part))) deadNames.add(attr(root, 'name') ?? '')
       for (const p of pivots) { const now = this.livePivots.get(`${attr(p, 'tabId')}|${attr(p, 'name')}`); if (now) this.slicerSources.push({ cache: now.cache, field: attr(root, 'sourceName') ?? '' }) }
       if (!dead) for (const p of pivots) if (!alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`)) this.deadParts.add(`${rel.part}#${attr(p, 'tabId')}|${attr(p, 'name')}`)
     }
@@ -255,8 +273,9 @@ export class Keeper {
     }
     const chart: PartHandler = (xml, p, ctx) => this.charts.get(`${p.name}@${ctx.sheetId}`) ?? refs(xml, p, ctx)
     const chartsheet: PartHandler = (xml, p, ctx) => tab(this.tabs.get(ctx.sheetId) ?? xml, p, ctx)
-    const slicers: PartHandler = (xml, _p, ctx) => {
+    const slicers: PartHandler = (xml, p, ctx) => {
       if (ctx.copy) return undefined
+      if (this.slicers) return this.slicers.list(xml, p, ctx)
       if (!this.deadSlicers.size) return xml
       const root = parseEl(xml)
       const before = root.kids.length
@@ -264,6 +283,7 @@ export class Keeper {
       return root.kids.length === before ? xml : elementsOf(root).length ? prolog(root) : undefined
     }
     const slicerCache: PartHandler = (xml, p) => {
+      if (this.slicers?.owns(p.name)) return this.slicers.cache(xml, p.name)
       if (this.deadParts.has(p.name)) return undefined
       const root = parseEl(xml)
       let changed = false
@@ -487,10 +507,25 @@ export class Keeper {
       const el = parseEl(e.xml)
       if (e.tag === 'calcPr') { parts.find((p) => p.tag === 'calcPr')!.xml = w.calc.replace('/>', `${attrText(el.attrs)}/>`); continue }
       if (e.tag === 'workbookPr') setAttr(el, 'updateLinks', this.wb.props.updateLinks)
-      if (e.tag === 'bookViews') for (const v of elementsOf(el)) { setAttr(v, 'activeTab', position(this.activeSheet()) || undefined); delete v.attrs.firstSheet }
+      if (e.tag === 'bookViews') elementsOf(el).forEach((v, i) => { setAttr(v, 'activeTab', Math.max(0, position(this.activeSheet(i))) || undefined); delete v.attrs.firstSheet })
+      if (e.tag === 'customWorkbookViews') el.kids = elementsOf(el).filter((v) => !this.staleView(v, undefined))
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
-      if (!this.linkIds(el, ids, relPrefix)) continue
+      if (!this.linkIds(el, ids, relPrefix) || (e.tag === 'customWorkbookViews' && !elementsOf(el).length)) continue
       parts.push({ tag: e.tag, xml: serialize(el) })
+    }
+    const views = (this.wb.props.customViews ?? []).filter((v) => !this.keptView(v, undefined)).map((v) => customWorkbookViewXml(v, this.sheetId(v.sheetId && this.wb.getSheet(v.sheetId) ? v.sheetId : this.activeSheet()))).join('')
+    if (views) {
+      const had = parts.find((p) => p.tag === 'customWorkbookViews')
+      if (had) had.xml = had.xml.replace(/<\/[^>]*>$/, (end) => views + end)
+      else parts.push({ tag: 'customWorkbookViews', xml: `<customWorkbookViews>${views}</customWorkbookViews>` })
+    }
+    if (this.slicers) {
+      const ext = parts.find((p) => p.tag === 'extLst'), added = this.slicers.workbook(ext?.xml, rels)
+      if (ext && added.extLst) ext.xml = added.extLst
+      else if (added.extLst) parts.push({ tag: 'extLst', xml: added.extLst })
+      const named = parts.find((p) => p.tag === 'definedNames')
+      if (named) named.xml = named.xml.replace('</definedNames>', () => `${added.names}</definedNames>`)
+      else if (added.names) parts.push({ tag: 'definedNames', xml: `<definedNames>${added.names}</definedNames>` })
     }
     if (this.wb.props.updateLinks && !parts.some((p) => p.tag === 'workbookPr')) parts.push({ tag: 'workbookPr', xml: `<workbookPr updateLinks="${this.wb.props.updateLinks}"/>` })
     if (w.externals?.length) {
@@ -509,9 +544,29 @@ export class Keeper {
     return { xml: `<workbook xmlns="${MAIN}" ${rootAttrs(book.root)}>${parts.map((p) => p.xml).join('')}</workbook>`, rels, root }
   }
 
-  /** The sheet shown when the file opens: as in the file, while it is there and visible. */
-  activeSheet(): string {
-    const id = this.kept.book.activeSheet
+  /** Is the file's own text of a custom view (its part in a sheet, or its entry in the workbook) still right? */
+  keptView(v: CustomView, sheetId: string | undefined): boolean {
+    const was = this.kept.book.customViews?.[v.id]
+    return !!was && (sheetId === undefined ? was.name === v.name : was.sheets[sheetId] === customViewKey(v, sheetId))
+  }
+  /** An element of the file that belongs to a custom view which is gone or has changed. */
+  staleView(el: El, sheetId: string | undefined): boolean {
+    const id = (attr(el, 'guid') ?? '').replace(/[{}]/g, '').toUpperCase()
+    if (!this.kept.book.customViews?.[id]) return false
+    const v = this.wb.props.customViews?.find((x) => x.id === id)
+    return !v || !this.keptView(v, sheetId)
+  }
+  /** Parts of the custom views in a sheet, those the file has no text for. */
+  sheetViews(sheet: Sheet): string {
+    return (this.wb.props.customViews ?? []).filter((v) => v.sheets[sheet.id] && !this.keptView(v, sheet.id)).map((v) => customSheetViewXml(v, v.sheets[sheet.id], (d) => -1 - this.opts.dxf(d))).join('')
+  }
+
+  /** Windows the file has besides the first. */
+  get windows(): number { return this.kept.book.windowSheets?.length ?? 0 }
+
+  /** The sheet shown when the file opens (in its nth window): as in the file, while it is there and visible. */
+  activeSheet(window = 0): string {
+    const { activeSheet, windowSheets } = this.kept.book, id = window ? windowSheets?.[window - 1] : activeSheet
     const s = id === undefined ? undefined : this.wb.getSheet(id)
     return s && !s.props.hidden ? s.id : (this.wb.sheets.find((x) => !x.props.hidden) ?? this.wb.sheets[0]).id
   }
@@ -700,7 +755,12 @@ export class SheetKeeper {
   async table(id: string, generated: string, taken: Set<number>, part: string): Promise<{ xml: string; rels: OutRel[] }> {
     // By id alone: a table can have been moved to another sheet. Copies have ids of their own.
     const e = [...this.k.kept.sheets.values()].flatMap((s) => s.tables).find((t) => t.id === id)
-    if (!e) return { xml: generated.replace(/(<table\b[^>]*?\bid=")\d+"/, (_m, a: string) => `${a}${this.k.tableId(undefined, taken)}"`), rels: [] }
+    const number = (table: El) => this.k.tableNumbers.set(id, { id: Number(attr(table, 'id')), columns: kidsNamed(kid(table, 'tableColumns'), 'tableColumn').map((c) => Number(attr(c, 'id'))) })
+    if (!e) {
+      const xml = generated.replace(/(<table\b[^>]*?\bid=")\d+"/, (_m, a: string) => `${a}${this.k.tableId(undefined, taken)}"`)
+      if (this.k.slicers) number(parseEl(xml))
+      return { xml, rels: [] }
+    }
     const raw = this.moved(parseEl(e.xml)), was = this.moved(parseEl(e.was)), now = parseEl(generated)
     const cols = (t: El) => kidsNamed(kid(t, 'tableColumns'), 'tableColumn')
     const place = pairColumns(cols(was).map((c) => c.attrs.name), cols(now).map((c) => c.attrs.name))
@@ -735,6 +795,7 @@ export class SheetKeeper {
     sortFilterColumns(filter)
     setAttr(merged, 'id', this.k.tableId(Number(attr(raw, 'id')) || undefined, taken))
     this.k.fixDxfs(merged)
+    number(merged)
     const rels: OutRel[] = []
     for (const r of e.rels) { const o = await this.k.out.relate(r, r.id, part, { ...this.ctx, table: merged }); if (o) rels.push(o) }
     return { xml: prolog(merged), rels }
@@ -799,10 +860,9 @@ export class SheetKeeper {
   async worksheet(xml: string, rels: OutRel[], part: string): Promise<string> {
     const { open, kids } = sliceKids(xml)
     const raw = this.raw
-    const active = this.k.activeSheet() === this.sheet.id
     const selected = (x: string) => {
       const el = parseEl(x)
-      elementsOf(el).forEach((v, i) => { setAttr(v, 'tabSelected', active && i === 0 ? 1 : undefined) })
+      for (const v of elementsOf(el)) setAttr(v, 'tabSelected', this.k.activeSheet(Number(attr(v, 'workbookViewId') ?? 0)) === this.sheet.id ? 1 : undefined)
       return serialize(el)
     }
     rels.push(...this.controls.map((c) => c.rel))
@@ -812,6 +872,11 @@ export class SheetKeeper {
     if (!raw) {
       const all = kids.map((k) => ({ tag: k.tag, xml: k.tag === 'sheetViews' ? selected(k.xml) : k.xml }))
       if (controls) { const at = all.findIndex((k) => rank(k.tag) > rank('controls')); all.splice(at < 0 ? all.length : at, 0, { tag: 'controls', xml: list(controls) }) }
+      const ext = this.k.slicers?.rest(this.sheet.id, part, rels) ?? [], had = all.find((k) => k.tag === 'extLst')
+      if (had && ext.length) had.xml = `<extLst>${inExtOrder([...sliceKids(had.xml).kids.map((k) => k.xml), ...ext], extUri).join('')}</extLst>`
+      else if (ext.length) all.push({ tag: 'extLst', xml: `<extLst>${ext.join('')}</extLst>` })
+      const views = this.k.sheetViews(this.sheet)
+      if (views) { const at = all.findIndex((k) => rank(k.tag) > rank('customSheetViews')); all.splice(at < 0 ? all.length : at, 0, { tag: 'customSheetViews', xml: `<customSheetViews>${views}</customSheetViews>` }) }
       return `${HEAD}${startTag({ xmlns: MAIN, ...open.attrs })}${all.map((k) => k.xml).join('')}</worksheet>`
     }
     const prefixes = new Set(['r', ...Object.entries(raw.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
@@ -843,6 +908,7 @@ export class SheetKeeper {
     for (const o of raw.opaque) {
       if (this.origin.copy && o.tag === 'customSheetViews') continue // views are identified by GUID
       const el = parseEl(o.xml)
+      if (o.tag === 'customSheetViews') { el.kids = elementsOf(el).filter((v) => !this.k.staleView(v, this.sheet.id)); this.k.fixDxfs(el); if (!el.kids.length) continue }
       if (!this.adjust(el)) continue
       if (o.tag === 'phoneticPr') setAttr(el, 'fontId', 0)
       if (this.k.dropsMacros) walk(el, (e) => { delete e.attrs.macro })
@@ -856,19 +922,24 @@ export class SheetKeeper {
       }
       out.push({ tag, xml: serialize(el) })
     }
+    const views = this.k.sheetViews(this.sheet), hadViews = out.find((k) => k.tag === 'customSheetViews')
+    if (views && hadViews) hadViews.xml = hadViews.xml.replace(/<\/[^>]*>$/, (end) => views + end)
+    else if (views) out.push({ tag: 'customSheetViews', xml: `<customSheetViews>${views}</customSheetViews>` })
     if (controls && !listed) out.push({ tag: 'controls', xml: list(controls) })
     const ext: string[] = []
     for (const x of raw.ext) {
       const uri = x.uri.toUpperCase()
       if (this.origin.copy && SLICER_EXT.has(uri)) continue
       const el = parseEl(x.xml)
+      this.k.slicers?.enter(uri)
       if (uri === X14_CF) { this.extendedFormats(el); if (!elementsOf(elementsOf(el)[0]).length) continue }
       if (!this.adjust(el) || !(await linked(el)) || !elementsOf(el).length) continue
       ext.push(serialize(el))
     }
     const own = kids.find((k) => k.tag === 'extLst')
     if (own) ext.push(...sliceKids(own.xml).kids.map((k) => k.xml))
-    if (ext.length) out.push({ tag: 'extLst', xml: `<extLst>${ext.join('')}</extLst>` })
+    ext.push(...(this.k.slicers?.rest(this.sheet.id, part, rels) ?? []))
+    if (ext.length) out.push({ tag: 'extLst', xml: `<extLst>${inExtOrder(ext, extUri).join('')}</extLst>` })
     const sorted = out.map((k, i) => ({ k, i })).sort((a, b) => rank(a.k.tag) - rank(b.k.tag) || a.i - b.i)
     return `${HEAD}${startTag({ xmlns: MAIN, ...raw.root, ...open.attrs })}${sorted.map((s) => s.k.xml).join('')}</worksheet>`
   }
@@ -900,7 +971,10 @@ export class SheetKeeper {
       const view = merge3(r, w, { ...n, kids: [] })
       view.kids = r.kids
       setAttr(view, 'workbookViewId', 0)
-      return { ...raw, kids: [view] }
+      // The sheet in the file's other windows stays as it was there.
+      const seen = new Set(['0'])
+      const others = elementsOf(raw).slice(1).filter((v) => { const id = attr(v, 'workbookViewId') ?? '0'; return Number(id) <= this.k.windows && !seen.has(id) && !!seen.add(id) })
+      return { ...raw, kids: [view, ...others] }
     }
     const merged = merge3(raw, was, now, { ...FILTER_MERGE, key: filterKey })
     if (tag === 'autoFilter') sortFilterColumns(merged)
@@ -996,6 +1070,7 @@ export class SheetKeeper {
       const opts: WriteOptions = { id: fileIds.get(obj.id)!, fileId: (id) => fileIds.get(id), base, picture, box: base ? undefined : place, linked: (obj as ShapeDef).textLink ? this.linkedText((obj as ShapeDef).textLink!) : undefined }
       let el: El | undefined
       if (kind === 'image' && !pictures.writable(obj.src)) return undefined
+      if (kind === 'shape' && obj.kind === 'slicer' && !(opts.slicer = this.k.slicers?.view(this.sheet.id, obj))) return undefined
       if (kind === 'chart') {
         el = await this.chartObject(obj, had && raw, had, part, { number: chartNumber, name: (n) => obj.name ?? freeName('Chart', n), rels, d: d.rels, charts, opts })
       } else if (had && raw) {
@@ -1003,13 +1078,14 @@ export class SheetKeeper {
         el = clone(had)
         if (kind === 'image') { (was as ImageDef).src = ''; (now as ImageDef).src = '' }
         if (raw.was !== JSON.stringify(JSON.parse(objectKey(obj)))) {
-          if (kind === 'shape' && obj.kind === 'other') mergeProps(el, was, now, opts)
+          if (kind === 'shape' && (obj.kind === 'other' || obj.kind === 'slicer')) mergeProps(el, was, now, opts)
           else el = alternates(el, (e) => mergeObject(e, was, now, opts))
         }
         if (twin && !(kind === 'shape' && obj.kind === 'control')) {
           const own = findName(el)
           if (own) { setAttr(own, 'id', String(opts.id)); own.kids = own.kids.filter((k) => !isEl(k) || local(k.name) !== 'extLst') }
         }
+        if (opts.slicer) walk(el, (e) => { if (/^(slicer|timeslicer)$/.test(local(e.name)) && e.attrs.name !== undefined) setAttr(e, 'name', encodeXString(opts.slicer!.name)) })
         if (kind === 'shape' && obj.kind === 'other') {
           if (!this.keepsObject(el)) return undefined
           walk(el, (e) => { if (e.attrs.textlink) setAttr(e, 'textlink', this.adj.formula(attr(e, 'textlink')!)) })
@@ -1058,7 +1134,7 @@ export class SheetKeeper {
       if (f) {
         let holder = root
         walk(root, (e, parent) => { if (e.name === 'object' && parent) holder = parent })
-        if (f.anchor !== JSON.stringify(obj.anchor)) { placeAnchor(holder, cornersNow(obj.anchor, axes)); if (!control) alternates(el, (e) => { setBox(e, place); return e }) }
+        if (f.anchor !== JSON.stringify(obj.anchor) || outgrown(holder, obj.anchor, axes)) { placeAnchor(holder, cornersNow(obj.anchor, axes)); if (!control) alternates(el, (e) => { setBox(e, place); return e }) ; if (turn.kind === 'slicer') setFallback(el, place) }
         const data = kid(holder, 'clientData')
         if (data && f.locked !== (obj.locked !== false)) setAttr(data, 'fLocksWithSheet', obj.locked === false ? 0 : undefined)
         if (data && f.print !== !obj.noPrint) setAttr(data, 'fPrintsWithSheet', obj.noPrint ? 0 : undefined)
@@ -1255,6 +1331,23 @@ function alternates(el: El, change: (e: El) => El): El {
   const kind = local(elementsOf(elementsOf(el)[0])[0]?.name ?? '')
   for (const branch of elementsOf(el)) branch.kids = branch.kids.map((k) => (isEl(k) && local(k.name) === kind ? change(k) : k))
   return el
+}
+
+/** What programs without slicers show in the place of one. */
+function setFallback(el: El, box: Place): void {
+  const old = elementsOf(el).find((b) => local(b.name) === 'Fallback')
+  for (const sp of elementsOf(old)) setBox(sp, box)
+}
+
+/** An object that keeps its size, while lines below it got another size or were hidden: its second corner is elsewhere now. */
+function outgrown(el: El, a: ObjectAnchor, axes: Axes): boolean {
+  if (!a.ext || local(el.name) !== 'twoCellAnchor') return false
+  const now = cornersNow(a, axes)
+  return (['from', 'to'] as const).some((c) => {
+    const e = kid(el, c), n = (t: string) => Number(textOf(kid(e, t))) || 0
+    const off = (v: number) => v / 9525
+    return Math.abs(axes.cols.offset(n('col')) + off(n('colOff')) - axes.cols.offset(now[c].col) - (now[c].dx ?? 0)) > 2 || Math.abs(axes.rows.offset(n('row')) + off(n('rowOff')) - axes.rows.offset(now[c].row) - (now[c].dy ?? 0)) > 2
+  })
 }
 
 /** Put an anchor where the object is now. `a` has its corners as they are. */

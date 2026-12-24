@@ -25,6 +25,8 @@ import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
 import { pictureText, type BorderEdge, type Cell, type CellData, type CellStyle, type CellValue, type Comment, type ConditionalFormat, type DataValidation, type Hyperlink, type SheetProps, type StructuralChange, type TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
+import { localFormula } from '../locale/formulaText'
+import { region, US } from '../locale/region'
 import { parseInput, type ParseInputOptions } from './input'
 import { assertBandAllowed, assertPermitted, assertStructure, assertUnlocked, assertUnprotected, isFormulaHidden, permits, protectionOf } from '../model/protection'
 import { adjustPivotsForBand, adjustPivotsForMove, breakPivotSources, dropPivotsIn, duplicatePivots } from './pivot'
@@ -32,6 +34,7 @@ import { assertBandKeepsPivots } from './pivotGuard'
 import { renamePivotCell } from './pivotActions'
 import { isModern, pivotAt } from '../pivot/getPivotData'
 import { releasePivotCharts } from './charts'
+import { formatNumber } from '../format'
 import { isDateFormat } from './fill'
 import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere, partOfArrayAt, rangeInside } from './arrays'
 import { shiftBreaks } from './print'
@@ -40,8 +43,10 @@ import { serialToParts } from '../model/dates'
 import { mapSheetRefs } from '../shapes/refs'
 import { shiftAnchor } from '../shapes/place'
 import { shiftObjects } from './objects'
+import { duplicateSlicers } from './slicers'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
+import { adjustCustomViews } from './customViews'
 import { adjustSheetState, moveProtectedRanges, moveWatches } from './sheetState'
 import { moveScenarios } from './scenarios'
 import { assertDataTablesStay } from './dataTable'
@@ -86,6 +91,9 @@ export * from './protection'
 export * from './links'
 export * from './online'
 export * from './queries'
+export * from './slicers'
+export * from './view'
+export * from './customViews'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -502,6 +510,7 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     wb.setSheetProp(sheet.id, 'autoFilter', next)
   }
   adjustSheetState(wb, sheet, axis, adj, (i) => shiftIndex(i, at, count, insert))
+  adjustCustomViews(wb, sheet, axis, adj, (i) => shiftIndex(i, at, count, insert), { at, count, insert })
   // Charts, pictures and shapes move with the cells they are anchored to.
   shiftObjects(wb, sheet.id, (x) => shiftAnchor(x.anchor, axis, at, count, insert))
   // Sparklines live in cells: they shift with their rows/columns (and go when deleted).
@@ -1070,6 +1079,7 @@ export function duplicateSheet(wb: Workbook, sheetId: string, opts?: CmdOpts): S
     wb.insertSheet(copy, wb.sheetIndex(sheetId) + 1)
     wb.noteCopy(sheetId, copy.id)
     retargetTables(wb, copy, tableNames)
+    duplicateSlicers(wb, copy, new Map([...pivotIds, ...src.props.tables.flatMap((t, i) => (tables[i] ? [[t.id, tables[i].id] as const] : []))]))
     // Charts, linked pictures, texts and controls of the sheet's own cells show the copy's.
     if (wb.engine) {
       const engine = wb.engine, to: StructuralChange = { kind: 'renameSheet', sheetId: copy.id, oldName: src.name, newName: copy.name }
@@ -1434,13 +1444,14 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
 // ---------------------------------------------------------------------------
 
 /**
- * The text shown in the formula bar / in-cell editor for a cell. Pass the cell's effective
+ * The text shown in the formula bar / in-cell editor for a cell, written as the region does (formulas too). Pass the cell's effective
  * number format so dates, times and percentages are shown the way Excel's formula bar does
  * ("1/2/2024", "1:30:00 PM", "5%") instead of raw serials; the text re-parses to the same value.
  */
 export function editText(cell: Cell | undefined, numberFormat?: string, links?: readonly WorkbookLink[]): string {
   if (!cell) return ''
-  if (cell.formula !== undefined) return '=' + showLinks(links, cell.formula)
+  const r = region()
+  if (cell.formula !== undefined) return localFormula('=' + showLinks(links, cell.formula), r)
   const v = cell.value
   if (v === null) return ''
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
@@ -1451,7 +1462,15 @@ export function editText(cell: Cell | undefined, numberFormat?: string, links?: 
   }
   if (!Number.isFinite(v)) return String(v)
   const kind = formatKind(numberFormat)
+  const num15 = (n: number) => { const s = String(parseFloat(n.toPrecision(15))); return r.decimal === '.' ? s : s.replace('.', r.decimal) }
   if (kind === 'percent') return num15(v * 100) + '%'
+  if (r !== US && (kind === 'date' || kind === 'time') && v >= 0 && v < 2958466) {
+    // Written so that it reads as the same value: the whole year, and a colon where the dot also separates dates.
+    const typed = { ...r, shortDate: r.shortDate.replace(/y+/, 'yyyy'), timeSep: r.timeSep === r.dateSep ? ':' : r.timeSep }
+    const time = () => formatNumber(v, /AM/.test(r.longTime) ? 'h:mm:ss AM/PM' : r.longTime, typed).text
+    if (kind === 'time' && v < 1) return time()
+    if (v >= 1) return formatNumber(Math.floor(v), 'm/d/yyyy', typed).text + (Math.round((v % 1) * 86400) ? ' ' + time() : '')
+  }
   if ((kind === 'date' || kind === 'time') && v >= 0 && v < 2958466) {
     const p = serialToParts(v)
     const h12 = p.hour % 12 || 12
@@ -1463,8 +1482,6 @@ export function editText(cell: Cell | undefined, numberFormat?: string, links?: 
   // Like Excel's formula bar: at most 15 significant digits (0.1+0.2 shows as 0.3).
   return num15(v)
 }
-
-const num15 = (n: number) => String(parseFloat(n.toPrecision(15)))
 
 function formatKind(fmt: string | undefined): 'date' | 'time' | 'percent' | null {
   if (!fmt || fmt === 'General') return null

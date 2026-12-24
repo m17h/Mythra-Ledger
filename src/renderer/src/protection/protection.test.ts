@@ -11,6 +11,7 @@ import { registerFeatureActions } from '../commands/featureActions'
 import { registerObjectActions } from '../objects/objectActions'
 import { registerCommentActions } from '../comments/actions'
 import { registerAnalysisActions } from '../analysis/analysisActions'
+import { registerSlicerActions } from '../slicers/slicerActions'
 import { registerTableActions } from '../tables/tableActions'
 import { registerAuditActions } from '../audit/auditActions'
 import { registerWhatIfActions } from '../whatif/whatifActions'
@@ -31,7 +32,7 @@ vi.stubGlobal('document', { querySelector: () => null })
 const said: string[] = []
 beforeAll(() => {
   registerActions(); registerFeatureActions(); registerProtectionActions()
-  registerObjectActions(); registerCommentActions(); registerAnalysisActions(); registerTableActions(); registerAuditActions(); registerWhatIfActions(); registerDataActions(); registerAutomateActions()
+  registerObjectActions(); registerCommentActions(); registerAnalysisActions(); registerTableActions(); registerSlicerActions(); registerAuditActions(); registerWhatIfActions(); registerDataActions(); registerAutomateActions()
   setErrorReporter((_id, m) => said.push(m))
   useSpinHash(spinHash)
 })

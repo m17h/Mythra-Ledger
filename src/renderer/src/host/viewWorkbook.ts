@@ -16,6 +16,7 @@ import { StyleTable } from '@core/model/styles'
 import { Workbook, type ChangeListener, type ChangeOrigin, type ChangeSet } from '@core/model/workbook'
 import type { CellStyle, CellValue } from '@core/model/types'
 import { readLinks } from '@core/links'
+import { sheetView, type SheetViewProps } from '@core/commands/view'
 import { translateFormulaText } from '@core/engine/adjust'
 import { FormulaSyntaxError, parseFormula } from '@core/engine/parser'
 import { encodeArg } from './modules'
@@ -35,6 +36,9 @@ export class HostRoutingError extends Error {
 
 /** Thrown inside a probe when the probed command reaches its first mutation. */
 export const PROBE: { readonly probe: true } = Object.freeze({ probe: true })
+
+/** By sheet: how a second window shows it. */
+export type OwnViews = Map<string, Partial<SheetViewProps>>
 
 export interface RecordedBatch {
   /** '' = a lone command call: the host runs it as-is (its own label/origin). */
@@ -160,6 +164,17 @@ export class ViewWorkbook extends Workbook {
   /** The host decides what protection refuses: the cells it has to look at may not be here. */
   override get guards(): boolean { return false }
 
+  /** A second window on the document keeps its own zoom, gridlines, headings and panes (null: the document's). */
+  ownViews: OwnViews | null = null
+  setOwnView(sheetId: string, patch: Partial<SheetViewProps>): void {
+    const sheet = this.getSheet(sheetId)
+    if (!sheet || !this.ownViews) return
+    const own = { ...this.ownViews.get(sheetId), ...patch }
+    this.ownViews.set(sheetId, own)
+    sheet.props = { ...sheet.props, ...own }
+    this.publish({ origin: 'system', cells: new Map(), layout: new Set(), sheetProps: new Set([sheetId]), sheetList: false, names: false, structural: [] })
+  }
+
   // ----- mirroring (client only) ---------------------------------------------
 
   applyMeta(meta: MetaDelta, order?: string[]): void {
@@ -171,7 +186,13 @@ export class ViewWorkbook extends Workbook {
     }
     for (const m of meta.sheets ?? []) {
       const sheet = this.getSheet(m.id) as ViewSheet | undefined
-      if (sheet) applySheetMeta(sheet, m)
+      if (!sheet) continue
+      applySheetMeta(sheet, m)
+      if (!m.props || !this.ownViews) continue
+      const own = this.ownViews.get(m.id)
+      // A sheet this window has not seen before starts as the document has it.
+      if (own) sheet.props = { ...sheet.props, ...own }
+      else this.ownViews.set(m.id, sheetView(sheet.props))
     }
     if (meta.names) this.names = meta.names
     if (meta.props) this.props = meta.props

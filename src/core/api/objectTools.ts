@@ -4,6 +4,9 @@ import * as objects from '../commands/objects'
 import { commentsOf, isThread, newGuid } from '../comments'
 import { cellKey, formatAddress, formatRange, parseSheetRange, quoteSheetName, rangeContains, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
+import { findTable } from '../model/tables'
+import { serialToIso } from '../io/pivot/xml'
+import type { Workbook } from '../model/workbook'
 import type { Comment } from '../model/types'
 import { controlState, linkedCell, newControl } from '../shapes/controls'
 import { sitesOf, siteAt } from '../shapes/connect'
@@ -31,7 +34,19 @@ const given = (o: Json): Json => Object.fromEntries(Object.entries(o).filter(([,
 const kindOf = (r: ObjectRef): string => (r.kind !== 'shape' ? (r.kind === 'image' ? 'picture' : 'chart') : r.obj.kind === 'control' ? `control ${r.obj.control!.type}` : r.obj.kind === 'other' ? `${r.obj.other?.what ?? 'Object'} (shown only)` : r.obj.textBox ? 'textBox' : r.obj.kind)
 const px = (v: number) => Math.round(v * 10) / 10
 
-function brief(wb: ToolContext['wb'], p: Placed, s: Sheet, axes: Axes, live: ReturnType<typeof liveData>): Json {
+/** What a slicer or timeline filters and what is chosen in it. */
+function slicerBrief(wb: Workbook, shape: ShapeDef): Json {
+  const c = cmd.slicerCache(wb, shape.slicer!.cache), d = c && cmd.slicerData(wb, [c.id])[c.id]
+  if (!c || !d) return {}
+  const on = d.items.filter((x) => x.on), hit = c.table !== undefined ? findTable(wb, c.table) : null
+  return given({
+    field: d.title, table: hit?.table.name, pivots: c.pivots && cmd.connectedPivots(wb, c).map((x) => x.pivot.name), filtered: d.filtered, off: d.off,
+    items: d.items.length || undefined, chosen: c.kind === 'slicer' && d.filtered ? on.slice(0, 50).map((x) => x.text) : undefined,
+    from: d.line?.from === undefined ? undefined : serialToIso(d.line.from).slice(0, 10), to: d.line?.to === undefined ? undefined : serialToIso(d.line.to).slice(0, 10)
+  })
+}
+
+function brief(wb: Workbook, p: Placed, s: Sheet, axes: Axes, live: ReturnType<typeof liveData>): Json {
   const { obj } = p.ref, shape = p.ref.kind === 'shape' ? p.ref.obj : undefined, { x, y, w, h, rot } = p.place
   const cell = (cx: number, cy: number) => formatAddress({ row: axes.rows.indexAt(Math.max(0, cy)), col: axes.cols.indexAt(Math.max(0, cx)) })
   const text = shape?.textLink ? live.texts[shape.textLink] : plainText(shape?.text)
@@ -39,7 +54,8 @@ function brief(wb: ToolContext['wb'], p: Placed, s: Sheet, axes: Axes, live: Ret
     id: obj.id, name: obj.name, kind: kindOf(p.ref), preset: shape?.geom?.preset, text: text ? (text.length > 500 ? text.slice(0, 500) + '… [truncated]' : text) : undefined, textLink: shape?.textLink,
     range: `${cell(x, y)}:${cell(Math.max(x, x + w - 1), Math.max(y, y + h - 1))}`, width: px(w), height: px(h), rotation: rot || undefined, group: obj.group, hidden: obj.hidden || undefined, alt: obj.alt, link: obj.link?.target,
     ends: shape?.ends, source: p.ref.kind === 'image' ? p.ref.obj.source : undefined,
-    control: shape?.control && given({ cell: linkedCell(shape, live), range: shape.control.range, ...controlState(shape, live) }), ...(obj.macro ? { runs: wb.props.actions?.find((x) => runsAction(obj.macro, x.id))?.name ?? `macro ${obj.macro}` } : {})
+    control: shape?.control && given({ cell: linkedCell(shape, live), range: shape.control.range, ...controlState(shape, live) }), slicer: shape?.slicer && slicerBrief(wb, shape),
+    ...(obj.macro ? { runs: wb.props.actions?.find((x) => runsAction(obj.macro, x.id))?.name ?? `macro ${obj.macro}` } : {})
   })
 }
 /** Data URLs say nothing to a reader. */

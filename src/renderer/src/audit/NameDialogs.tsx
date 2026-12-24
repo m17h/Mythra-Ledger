@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { showLinks } from '@core/links'
 import type { CreateNamesFrom } from '@core/commands'
 import type { DefinedName } from '@core/model/types'
+import type { Workbook } from '@core/model/workbook'
+import { region, US } from '@core/locale/region'
 import { cmd } from '../host/cmd'
 import { after, docOp, docQuery, isPromise } from '../host/route'
 import { useDocValue } from '../host/useDocValue'
@@ -10,6 +12,8 @@ import { Field, Modal, closeDialog } from '../dialogs/Modal'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { insertIntoFormula } from './auditActions'
+import { foreignSigns, localFormula } from '@core/locale/formulaText'
+import { storedValue } from '@core/commands/boxText'
 import { errorText, parsePlace, qualifyRefs, rangeText, useRangePicker } from './parts'
 
 type NameId = { name: string; scopeSheetId?: string }
@@ -25,11 +29,11 @@ export function NamesDialog(): React.JSX.Element {
   const picked = names.find((n) => same(idOf(n), sel))
   const [refers, setRefers] = useState('')
   const [err, setErr] = useState('')
-  const pick = (n: DefinedName) => { setSel(idOf(n)); setRefers('=' + showLinks(wb.links, n.formula)); setErr('') }
+  const pick = (n: DefinedName) => { setSel(idOf(n)); setRefers(shownRefers(wb, n)); setErr('') }
   const edit = (n?: DefinedName) => useUi.getState().openDialog({ type: 'defineName', ...(n ? { edit: idOf(n) } : {}) })
   const saveRef = () => {
     if (!picked) return
-    const r = attemptDefine({ ...picked, formula: qualifyRefs(refers) }, idOf(picked), setErr)
+    const r = attemptDefine({ ...picked, formula: refers }, idOf(picked), setErr)
     if (r) setErr('')
   }
   const remove = async () => {
@@ -53,7 +57,7 @@ export function NamesDialog(): React.JSX.Element {
             {names.map((n) => (
               <tr key={n.name + (n.scopeSheetId ?? '')} className={same(idOf(n), sel) ? 'active' : ''} onClick={() => pick(n)} onDoubleClick={() => edit(n)}>
                 <td>{n.name}</td>
-                <td className="mono">={showLinks(wb.links, n.formula)}</td>
+                <td className="mono">{shownRefers(wb, n)}</td>
                 <td>{n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name ?? '?' : 'Workbook'}</td>
                 <td>{n.comment}</td>
               </tr>
@@ -64,7 +68,7 @@ export function NamesDialog(): React.JSX.Element {
       <Field label="Refers to:">
         <span className="row gap">
           <input className="mono flex" disabled={!picked} value={refers} onChange={(e) => setRefers(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); saveRef() } }} />
-          <button className="btn" disabled={!picked || refers === '=' + showLinks(wb.links, picked.formula)} onClick={saveRef}>Apply</button>
+          <button className="btn" disabled={!picked || refers === shownRefers(wb, picked)} onClick={saveRef}>Apply</button>
         </span>
       </Field>
       {err && <div className="error-text" role="alert">{err}</div>}
@@ -72,8 +76,14 @@ export function NamesDialog(): React.JSX.Element {
   )
 }
 
-/** Define through the document (its engine checks the formula). True when it worked at once; async refusals call `onError`. */
-function attemptDefine(input: DefinedName, replace: NameId | undefined, onError: (m: string) => void, onDone?: () => void): boolean {
+const shownRefers = (wb: Workbook, n: DefinedName) => localFormula('=' + showLinks(wb.links, n.formula))
+
+/** Define through the document (its engine checks the formula), with the formula as it was typed. True when it worked at once; async refusals call `onError`. */
+function attemptDefine(typed: DefinedName, replace: NameId | undefined, onError: (m: string) => void, onDone?: () => void): boolean {
+  const foreign = foreignSigns(typed.formula)
+  if (foreign) { onError(foreign); return false }
+  const formula = qualifyRefs(typed.formula)
+  const input = { ...typed, formula: region() === US ? formula : storedValue(formula) }
   try {
     const r = after(docOp('defineName', { input, replace }), () => { onDone?.() })
     if (isPromise(r)) r.catch((e: unknown) => onError(errorText(e)))
@@ -90,14 +100,14 @@ export function DefineNameDialog({ edit }: { edit?: NameId }): React.JSX.Element
   const [name, setName] = useState(old?.name ?? '')
   const [scope, setScope] = useState(old?.scopeSheetId ?? '')
   const [comment, setComment] = useState(old?.comment ?? '')
-  const [refers, setRefers] = useState(() => (old ? '=' + showLinks(wb.links, old.formula) : qualifyRefs('=' + rangeText(lastRange()))))
+  const [refers, setRefers] = useState(() => (old ? shownRefers(wb, old) : qualifyRefs('=' + rangeText(lastRange()))))
   const [err, setErr] = useState('')
   const pick = useRangePicker()
   const back = () => { if (edit) useUi.getState().openDialog({ type: 'names' }); else closeDialog() }
-  const box = pick(refers, (v) => { setRefers(/^[=']|^".*"$|^-?[\d.]+$/.test(v) || !parsePlace(v) ? v : qualifyRefs('=' + v)); setErr('') })
+  const box = pick(refers, (v) => { setRefers(/^[=']|^".*"$|^-?[\d.,]+$/.test(v) || !parsePlace(v) ? v : qualifyRefs('=' + v)); setErr('') })
   return (
     <Modal title={old ? 'Edit Name' : 'New Name'} width={420} modeless onOk={() => {
-      attemptDefine({ name, formula: qualifyRefs(refers), scopeSheetId: scope || undefined, comment }, old && edit, setErr, back)
+      attemptDefine({ name, formula: refers, scopeSheetId: scope || undefined, comment }, old && edit, setErr, back)
       return false
     }}>
       <Field label="Name:"><input autoFocus value={name} onChange={(e) => { setName(e.target.value); setErr('') }} spellCheck={false} /></Field>

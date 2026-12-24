@@ -7,6 +7,8 @@ import type { CellValue, DataValidation } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
 import { parseInput } from '@core/commands/input'
 import { formatCellValue } from '@core/format'
+import { region, US } from '@core/locale/region'
+import { numberText } from '@core/engine/values'
 
 export function validationAt(sheet: Sheet, row: number, col: number): DataValidation | undefined {
   return sheet.props.dataValidations.find((dv) =>
@@ -28,7 +30,7 @@ function formulaAt(wb: Workbook, dv: DataValidation, text: string, at: CellAddre
 function evalOperand(wb: Workbook, sheet: Sheet, text: string, at: CellAddress): CellValue {
   const t = text.trim().replace(/^=/, '')
   if (t === '') return null
-  const lit = parseInput(t)
+  const lit = parseInput(t, undefined, US)
   if (lit.formula === undefined && typeof lit.value === 'number') return lit.value
   if (/^".*"$/.test(t)) return t.slice(1, -1)
   const engine = wb.engine
@@ -49,7 +51,7 @@ export function listValues(wb: Workbook, sheet: Sheet, dv: DataValidation, at: C
   // literal list: "Yes,No" or Yes,No
   if (!f.startsWith('=') || /^".*"$/.test(body)) {
     const s = body.replace(/^"|"$/g, '')
-    return s.split(/,|;/).map((x) => x.trim()).filter((x) => x !== '')
+    return s.split(/,|;/).map((x) => x.trim()).filter((x) => x !== '').map((x) => (/^-?\d*\.\d+$/.test(x) ? x.replace('.', region().decimal) : x))
   }
   const own = formulaAt(wb, dv, body, at)
   const ref = parseSheetRange(own.replace(/\$/g, ''))
@@ -72,7 +74,7 @@ export function listValues(wb: Workbook, sheet: Sheet, dv: DataValidation, at: C
     try {
       const v = engine.evaluate(own, sheet.id, at)
       const flat = Array.isArray(v) ? v.flat() : [v]
-      return flat.filter((x) => x !== null && x !== '').map((x) => (typeof x === 'object' && x ? x.code : String(x)))
+      return flat.filter((x) => x !== null && x !== '').map((x) => (typeof x === 'object' && x ? x.code : typeof x === 'number' ? numberText(x, region()) : String(x)))
     } catch {
       /* ignore */
     }

@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeftRight, Brain, CalendarRange, ChartNoAxesCombined, ChartSpline, Columns3, Database, DatabaseZap, Eraser, Files, FileText, Globe, Grid2x2, Group, Heading, LayoutList, Link2, ListMinus, ListPlus, ListTree, MousePointerClick, Move, Palette,
+  ArrowLeftRight, Brain, CalendarClock, CalendarRange, ChartNoAxesCombined, ChartSpline, Columns3, Database, DatabaseZap, Eraser, Files, Filter, FileText, Globe, Grid2x2, Group, Heading, LayoutList, Link2, ListMinus, ListPlus, ListTree, MousePointerClick, Move, Palette,
   RefreshCw, Rows3, Settings2, Sigma, SquareFunction, SquarePen, SquarePlus, Table2, TableProperties, Target, Ungroup, Zap
 } from 'lucide-react'
 import { PIVOT_STYLE_GROUPS, pivotCellStyle, pivotStyle, pivotStyleLabel } from '@core/pivot/styles'
@@ -142,6 +142,13 @@ export function PivotAnalyzeTab(): React.JSX.Element | null {
           <RButton icon={Group} label="Group Selection" command="pivot.group" showLabel title="Group Selection (Shift+Alt+Right)" />
           <RButton icon={Ungroup} label="Ungroup" command="pivot.ungroup" showLabel title="Ungroup (Shift+Alt+Left)" />
           <RButton icon={CalendarRange} label="Group Field" command="pivot.groupField" showLabel title="Group Field: group dates or numbers" />
+        </RStack>
+      </RGroup>
+      <RGroup label="Filter" icon={Filter}>
+        <RStack>
+          <RButton icon={Filter} label="Insert Slicer" command="insert.slicer" showLabel title="Insert Slicer: buttons that filter this PivotTable" />
+          <RButton icon={CalendarClock} label="Insert Timeline" command="insert.timeline" showLabel title="Insert Timeline: filter dates by dragging over a time line" />
+          <RButton icon={Link2} label="Filter Connections" command="pivot.connections" showLabel title="Filter Connections: which slicers and timelines filter this PivotTable" />
         </RStack>
       </RGroup>
       <RGroup label="Data" icon={Database}>

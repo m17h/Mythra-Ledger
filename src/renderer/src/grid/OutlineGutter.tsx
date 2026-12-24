@@ -9,7 +9,8 @@ import { commitEdit } from '../editing/session'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { attempt } from '../tables/tableActions'
-import { focusGrid, gridCtl, subscribeViewport, viewportTick } from './controller'
+import { focusGrid, subscribeViewport, viewportTick } from './controller'
+import { usePane } from './panes'
 import { outlineLayout } from './outlineLayout'
 import type { Viewport } from './layout'
 
@@ -26,10 +27,10 @@ const keepFocus = (e: React.MouseEvent) => e.preventDefault()
 export function OutlineGutter({ axis, sheet, vp: fallback }: { axis: Axis; sheet: Sheet; vp: Viewport }): React.JSX.Element | null {
   useSyncExternalStore(subscribeViewport, viewportTick)
   useDoc((s) => s.version)
-  const off = useUi((s) => s.hideOutline)
+  const off = useUi((s) => s.hideOutline), pane = usePane()
   const groups = axis === 'row' ? sheet.props.rowGroups : sheet.props.colGroups
   if (off || !groups.length) return null
-  const vp = gridCtl.current?.viewport() ?? fallback
+  const vp = pane.ctl.current?.viewport() ?? fallback
   const lay = outlineLayout(vp, axis, groups, axis === 'row' ? sheet.hiddenRows : sheet.hiddenCols, summaryBefore(sheet.props, axis))
   if (!lay) return null
   const row = axis === 'row'

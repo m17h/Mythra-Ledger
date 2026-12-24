@@ -24,6 +24,7 @@ import type { ObjectProps } from '../../shapes/types'
 import type { ReadDrawing } from '../shapes/read'
 import { emptyPackage, type PreservedForeignSheet, type PreservedLoss, type PreservedObject, type PreservedPackage, type PreservedRel, type PreservedSheet } from './types'
 import { READ_VALUES } from '../richValuesXml'
+import { customViewKey } from '../customViewsXml'
 import { attr, elementEnd, elementsOf, kid, kidsNamed, local, parseEl, serialize, sliceKids, walk, type El, type Slices } from './xml'
 
 const NO_ROOT: Slices = { open: { name: '', attrs: {}, kids: [] }, kids: [] }
@@ -378,8 +379,10 @@ export class Capture {
       book.elements.push({ tag: k.tag, xml: serialize(el) })
       if (!['workbookPr', 'bookViews', 'extLst'].includes(k.tag) || adds(el, undefined)) this.significant = true
     }
-    const view = element('bookViews') && kid(parseEl(element('bookViews')!), 'workbookView')
-    book.activeSheet = tabIds[Number(view ? attr(view, 'activeTab') ?? 0 : 0)]
+    const [shown, ...others] = elementsOf(element('bookViews') ? parseEl(element('bookViews')!) : undefined).map((v) => tabIds[Number(attr(v, 'activeTab') ?? 0)])
+    book.activeSheet = shown ?? tabIds[0]
+    if (others.length) { book.windowSheets = others; this.significant = true }
+    if (wb.props.customViews) book.customViews = Object.fromEntries(wb.props.customViews.map((v) => [v.id, { name: v.name, sheets: Object.fromEntries(Object.keys(v.sheets).map((id) => [id, customViewKey(v, id)])) }]))
     for (const n of elementsOf(element('definedNames') ? parseEl(element('definedNames')!) : undefined)) {
       const { name = '', localSheetId, comment: _comment, hidden: _hidden, ...rest } = n.attrs
       const scope = localSheetId === undefined ? undefined : tabIds[Number(localSheetId)]

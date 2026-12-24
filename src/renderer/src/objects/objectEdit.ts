@@ -15,6 +15,7 @@ import { focusGrid } from '../grid/controller'
 import { deleteSelectedElement, openFormat, stepElement } from '../charts/chartActions'
 import { currentChart, selectElement, useCharts } from '../charts/state'
 import { selectedObjects, selectIds, selectMade, useObjects } from './state'
+import { inSlicer, slicerItems, slicerKey } from '../slicers/slicerActions'
 import { textEditor, useTextEditing } from './TextEditor'
 
 const doc = () => { const d = useDoc.getState(); return { wb: d.workbook, sheetId: d.activeSheetId, sheet: d.workbook.getSheet(d.activeSheetId)!, sel: d.selection } }
@@ -52,10 +53,12 @@ export function changeParts(label: string, set: (r: ObjectRef) => ObjectChange['
   const changes = parts.flatMap((r): ObjectChange[] => { const p = set(r); return p ? [{ id: r.obj.id, set: p }] : [] })
   attempt(() => objects.updateObjects(doc().wb, s.sheetId, changes, { label }))
 }
-export const changeShapes = (label: string, set: (s: ShapeDef) => Partial<ShapeDef> | null): void => changeParts(label, (r) => (isShape(r) && r.obj.kind !== 'other' && r.obj.kind !== 'group' ? set(r.obj) : null))
+export const changeShapes = (label: string, set: (s: ShapeDef) => Partial<ShapeDef> | null): void => changeParts(label, (r) => (isShape(r) && !['other', 'group', 'slicer'].includes(r.obj.kind) ? set(r.obj) : null))
+/** Moving and sizing are switched off for this slicer. */
+export const isFixed = (id: string): boolean => !!doc().sheet?.props.shapes?.find((s) => s.id === id)?.slicer?.fixed
 export function changePlaces(label: string, to: (p: Place, id: string) => Partial<Place>, placement?: Placement): void {
   const s = selectedObjects()
-  if (s) attempt(() => objects.updateObjects(doc().wb, s.sheetId, selectedPlaces().map(({ id, place }) => ({ id, place: to(place, id), ...(placement ? { placement } : {}) })), { label }))
+  if (s) attempt(() => objects.updateObjects(doc().wb, s.sheetId, selectedPlaces().filter(({ id }) => !isFixed(id)).map(({ id, place }) => ({ id, place: to(place, id), ...(placement ? { placement } : {}) })), { label }))
 }
 export function setPlacement(placement: Placement): void {
   const s = selectedObjects()
@@ -218,7 +221,7 @@ export function alignSelected(action: AlignAction): void {
   const s = selectedObjects()
   if (s) attempt(() => objects.alignObjects(doc().wb, s.sheetId, s.refs.map((r) => r.obj.id), action))
 }
-export const canTurn = (r: ObjectRef): boolean => r.kind === 'image' || (isShape(r) && r.obj.kind !== 'control' && r.obj.kind !== 'other')
+export const canTurn = (r: ObjectRef): boolean => r.kind === 'image' || (isShape(r) && !['control', 'slicer', 'other'].includes(r.obj.kind))
 export function turnSelected(how: number | 'flipH' | 'flipV'): void {
   const s = selectedObjects(), ok = new Set(s?.refs.filter(canTurn).map((r) => r.obj.id))
   if (!s || !ok.size) return
@@ -245,7 +248,7 @@ export function openObjectFormat(): void {
 // keys
 // ---------------------------------------------------------------------------
 
-type Key = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey' | 'preventDefault' | 'stopPropagation'>
+type Key = Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey' | 'preventDefault' | 'stopPropagation'>
 /** A key pressed while objects are selected. Returns true when the focus belongs on the objects afterwards. */
 export function objectKeyDown(e: Key, sheetId: string): boolean {
   const s = selectedObjects()
@@ -254,6 +257,7 @@ export function objectKeyDown(e: Key, sheetId: string): boolean {
   const stop = () => { e.preventDefault(); e.stopPropagation() }
   const cur = only?.kind === 'chart' ? currentChart() : null, inside = !!cur && cur.element !== 'area'
   const chartSheet = !!wb.getSheet(sheetId)?.props.chartSheet
+  if (only && isShape(only) && only.obj.slicer && slicerKey(e, only.obj.id)) { stop(); return !inSlicer(only.obj.id) }
   if (e.key === 'Delete' || e.key === 'Backspace') {
     stop()
     if (inside) { deleteSelectedElement(); return true }
@@ -353,10 +357,11 @@ export function objectMenu(): MenuItem[] {
   return [
     ...edit, { separator: true },
     ...(one && hasText(one) && !shape!.textLink ? [{ label: 'Edit Text', shortcut: 'F2', action: () => void editText(s.sheetId, shape!.id) } as MenuItem] : []),
+    ...(shape?.slicer ? [...slicerItems(), { separator: true } as MenuItem] : []),
     ...arrange,
     ...(one?.kind === 'image' ? [{ separator: true } as MenuItem, item('Reset Picture Size', 'picture.resetSize')] : []),
     ...(one && one.kind !== 'chart' ? [{ separator: true } as MenuItem, item('Assign Action…', 'automate.assign', { sheetId: s.sheetId, id: one.obj.id })] : []),
     { separator: true },
-    ...(shape?.kind === 'control' ? [item('Format Control…', 'control.format')] : [{ label: one?.kind === 'image' ? 'Format Picture…' : s.refs.length > 1 ? 'Format Objects…' : shape?.kind === 'other' ? 'Size and Properties…' : 'Format Shape…', shortcut: 'Mod+1', action: openObjectFormat }])
+    ...(shape?.kind === 'control' ? [item('Format Control…', 'control.format')] : [{ label: one?.kind === 'image' ? 'Format Picture…' : s.refs.length > 1 ? 'Format Objects…' : shape?.kind === 'other' || shape?.slicer ? 'Size and Properties…' : 'Format Shape…', shortcut: 'Mod+1', action: openObjectFormat }])
   ]
 }

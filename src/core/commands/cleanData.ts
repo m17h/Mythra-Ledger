@@ -3,6 +3,9 @@ import type { RangeAddress } from '../model/address'
 import type { CellData } from '../model/types'
 import type { TableDef } from '../model/types'
 import type { Workbook } from '../model/workbook'
+import { numberText } from '../engine/values'
+import { invariantInput } from '../locale/formulaText'
+import { region } from '../locale/region'
 import { clearRange, setCellInput, type CmdOpts } from './index'
 import { deleteTableRows } from './tables'
 
@@ -57,17 +60,19 @@ export function splitColumn(wb: Workbook, sheetId: string, range: RangeAddress, 
   const sheet = wb.getSheet(sheetId)!, texts: string[] = []
   for (let row = range.start.row; row <= range.end.row; row++) {
     const v = sheet.getValue(row, range.start.col)
-    texts.push(typeof v === 'string' ? v : v === null ? '' : String(v))
+    texts.push(typeof v === 'string' ? v : v === null ? '' : typeof v === 'number' ? numberText(v, region()) : String(v))
   }
   const sample = texts.join('\n')
-  const by = delimiter ?? ['\t', ',', ';', '|'].find((d) => sample.includes(d)) ?? ' '
+  // A comma between digits is a decimal sign in some regions, and those separate with semicolons.
+  const r = region(), has = (d: string) => (d === ',' && r.decimal === ',' ? /,(?!\d)/.test(sample) : sample.includes(d))
+  const by = delimiter ?? (r.list === ';' ? ['\t', ';', ',', '|'] : ['\t', ',', ';', '|']).find(has) ?? ' '
   let columns = 1
   wb.transact(opts?.label ?? 'Text to Columns', () => {
     texts.forEach((t, i) => {
       if (!t) return
       const parts = t.split(by).map((s) => s.trim())
       columns = Math.max(columns, parts.length)
-      parts.forEach((p, j) => setCellInput(wb, sheetId, range.start.row + i, range.start.col + j, p))
+      parts.forEach((p, j) => setCellInput(wb, sheetId, range.start.row + i, range.start.col + j, invariantInput(p)))
     })
   }, opts?.origin ?? 'user')
   return { delimiter: by, columns }

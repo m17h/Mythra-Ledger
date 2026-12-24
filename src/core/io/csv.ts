@@ -3,6 +3,8 @@ import { Sheet } from '../model/sheet'
 import { MAX_COLS, MAX_ROWS } from '../model/address'
 import { parseInput } from '../commands/input'
 import { formatCellValue } from '../format'
+import { invariantInput } from '../locale/formulaText'
+import { region, type Region } from '../locale/region'
 
 export interface CsvOptions { delimiter?: string; bom?: boolean; sheetName?: string }
 
@@ -18,8 +20,14 @@ export function detectDelimiter(text: string): string {
       if (ch === '\n') rows++
     }
   }
+  // Where the semicolon separates lists, commas are decimal signs as a rule.
+  if (region().list === ';' && counts.get(';')! > 0 && counts.get(';')! >= counts.get('\t')!) return ';'
   return [...counts].sort((a, b) => b[1] - a[1])[0][0]
 }
+
+/** How the values of a file are written: by the region, but fields separated by commas have no decimal commas. */
+export const csvRegion = (delimiter: string, r: Region = region()): Region =>
+  delimiter === ',' && r.decimal === ',' ? { ...r, decimal: '.', thousands: ',', list: ',', arrayColumn: ',' } : r
 
 /**
  * RFC 4180, with LF/CR line-ending tolerance. No phantom record after a final newline.
@@ -65,15 +73,16 @@ export function decodeCsvBytes(bytes: Uint8Array): string {
 
 export function importCsv(data: string | ArrayBuffer | Uint8Array, options: CsvOptions = {}): Workbook {
   const text = typeof data === 'string' ? data : decodeCsvBytes(data instanceof Uint8Array ? data : new Uint8Array(data))
-  const rows = parseCsv(text, options.delimiter)
+  const delimiter = options.delimiter ?? detectDelimiter(text), r = csvRegion(delimiter)
+  const rows = parseCsv(text, delimiter)
   if (rows.length > MAX_ROWS || rows.some(r => r.length > MAX_COLS)) throw new Error('CSV exceeds worksheet limits')
   const wb = new Workbook({ empty: true })
   wb.loadWithoutRollback(() => {
     const sheet = new Sheet(newId('sheet'), options.sheetName ?? 'Sheet1')
     wb.insertSheet(sheet)
-    rows.forEach((row, r) => row.forEach((raw, c) => {
-      const parsed = parseInput(raw)
-      wb.setCell(sheet.id, r, c, { value: parsed.value, formula: parsed.formula,
+    rows.forEach((row, i) => row.forEach((raw, c) => {
+      const parsed = parseInput(invariantInput(raw, r), undefined, r)
+      wb.setCell(sheet.id, i, c, { value: parsed.value, formula: parsed.formula,
         styleId: parsed.impliedFormat ? wb.styles.intern({ numberFormat: parsed.impliedFormat }) : undefined })
     }))
   })
@@ -86,7 +95,7 @@ export function importCsv(data: string | ArrayBuffer | Uint8Array, options: CsvO
 export function exportCsv(wb: Workbook, sheetOrId: Sheet | string = wb.sheets[0], options: CsvOptions = {}): string {
   const sheet = typeof sheetOrId === 'string' ? wb.getSheet(sheetOrId) : sheetOrId
   if (!sheet) throw new Error('Unknown sheet')
-  const delimiter = options.delimiter ?? ','
+  const delimiter = options.delimiter ?? region().list
   if (delimiter.length !== 1 || /["\r\n]/.test(delimiter)) throw new Error('Invalid CSV delimiter')
   const quote = (s: string) => s.includes(delimiter) || /["\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   const used = sheet.usedRange(), lines: string[] = []

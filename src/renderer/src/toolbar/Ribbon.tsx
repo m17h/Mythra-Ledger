@@ -12,13 +12,15 @@ import {
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
   Eye, Filter, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
   ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, RefreshCw, Rows3, Scissors,
-  Search, ShieldCheck, Sigma, Snowflake, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
+  Search, ShieldCheck, Sigma, Snowflake, Grid2x2, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
   WrapText, ZoomIn, ZoomOut, Lock, Hash, ChevronDown, ChevronUp
 } from 'lucide-react'
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem } from '../state/ui'
 import { run } from '../commands/registry'
-import { FORMAT_PRESETS, presetFor } from '../format/numfmt'
+import { currencyCode, region, US } from '@core/locale/region'
+import { regionName } from '../state/region'
+import { formatPresets, presetFor } from '../format/numfmt'
 import { RButton, RColor, RCombo, RDropdown, RRow, RSplit, RStack } from './controls'
 import { AdaptiveRibbon, AdaptiveGroup as RGroup } from './AdaptiveRibbon'
 import { focusGrid } from '../grid/controller'
@@ -29,8 +31,13 @@ import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, Pivot
 import { filterButtonsOn } from '../grid/tableLook'
 import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
-import { Combine, Globe, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AutomateTab } from '../automate/AutomateTab'
+import { useRef } from 'react'
+import { customViewsBlocked } from '@core/commands'
+import { switchMenu } from '../windows/windowActions'
+import { useViews } from '../windows/state'
+import { viewsApi } from '../windows/windows'
+import { AppWindow, ArrowUpDown, Bookmark, Columns2, Combine, Globe, Layers, LayoutGrid, RotateCcw, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 
@@ -146,11 +153,12 @@ function orientationMenu(): MenuItem[] {
 }
 
 function numberMenu(): MenuItem[] {
-  return [...FORMAT_PRESETS.map((p) => m(p.label, 'format.numberFormat', p.format)), sep, m('More Number Formats…', 'format.cells', 'number')]
+  return [...formatPresets().map((p) => m(p.label, 'format.numberFormat', p.format)), sep, m('More Number Formats…', 'format.cells', 'number')]
 }
 
 function currencyMenu(): MenuItem[] {
-  return [m('$ English (United States)', 'format.currency', '"$"#,##0.00'), m('£ English (United Kingdom)', 'format.currency', '"£"#,##0.00'), m('€ Euro', 'format.currency', '#,##0.00 "€"'), m('¥ Japanese', 'format.currency', '"¥"#,##0'), m('CHF Swiss', 'format.currency', '"CHF" #,##0.00'), sep, m('More Accounting Formats…', 'format.cells', 'number')]
+  const own = region() === US ? [] : [m(`${region().currency.symbol} ${regionName(region().tag)}`, 'format.currency', currencyCode()), sep]
+  return [...own, m('$ English (United States)', 'format.currency', '"$"#,##0.00'), m('£ English (United Kingdom)', 'format.currency', '"£"#,##0.00'), m('€ Euro', 'format.currency', '#,##0.00 "€"'), m('¥ Japanese', 'format.currency', '"¥"#,##0'), m('CHF Swiss', 'format.currency', '"CHF" #,##0.00'), sep, m('More Accounting Formats…', 'format.cells', 'number')]
 }
 
 function HomeTab(): React.JSX.Element {
@@ -225,7 +233,7 @@ function HomeTab(): React.JSX.Element {
             </RDropdown>
           </RRow>
           <RRow>
-            <RSplit icon={DollarSign} label="Accounting Number Format" command="format.numberFormat" arg={FORMAT_PRESETS.find((p) => p.id === 'accounting')!.format} items={currencyMenu} />
+            <RSplit icon={DollarSign} label="Accounting Number Format" command="format.numberFormat" arg={formatPresets().find((p) => p.id === 'accounting')!.format} items={currencyMenu} />
             <RButton icon={Percent} label="Percent Style" command="format.percent" />
             <RButton label="Comma Style" command="format.comma"><span className="rb-text-icon">,</span></RButton>
             <RButton label="Increase Decimal" command="format.incDecimal"><span className="rb-text-icon small">.0→.00</span></RButton>
@@ -352,6 +360,22 @@ function DataTab(): React.JSX.Element {
   )
 }
 
+function WindowButtons(): React.JSX.Element {
+  const pair = useViews((s) => s.pair), at = useRef<HTMLSpanElement>(null)
+  return (
+    <>
+      <RButton icon={AppWindow} label="New Window" command="view.newWindow" title="Another window on this workbook" large />
+      <RButton icon={LayoutGrid} label="Arrange All" command="view.arrangeAll" large />
+      <RStack>
+        <RButton icon={Columns2} label="View Side by Side" command="view.sideBySide" active={!!pair} showLabel />
+        <RButton icon={ArrowUpDown} label="Synchronous Scrolling" command="view.syncScroll" active={!!pair?.sync} showLabel />
+        <RButton icon={RotateCcw} label="Reset Window Position" command="view.resetWindows" showLabel />
+      </RStack>
+      <span ref={at} style={{ display: 'contents' }}><RButton icon={Layers} label="Switch Windows" onClick={() => { const b = at.current!.querySelector('button')!, r = b.getBoundingClientRect(); void switchMenu({ x: r.left, y: r.bottom + 2 }, b) }} disabled={!viewsApi()} large /></span>
+    </>
+  )
+}
+
 function ViewTab(): React.JSX.Element {
   const sheet = useDoc(useShallow((s) => {
     const p = selectedSheet(s).props
@@ -360,6 +384,8 @@ function ViewTab(): React.JSX.Element {
   const showFormulaBar = useUi((s) => s.showFormulaBar)
   const showClaude = useUi((s) => s.showClaude)
   const showPageBreaks = useUi((s) => s.showPageBreaks)
+  const blocked = useDoc((s) => customViewsBlocked(s.workbook))
+  const split = useDoc((s) => !!s.workbook.getSheet(s.activeSheetId)?.props.split)
   const check = (label: string, on: boolean, command: string) => (
     <label className="rb-check">
       <input type="checkbox" checked={on} onChange={() => { run(command); focusGrid() }} /> {label}
@@ -384,11 +410,14 @@ function ViewTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Window" icon={Snowflake} compact>
         <RDropdown icon={Snowflake} label="Freeze Panes" large items={freezeMenu} />
+        <RButton icon={Grid2x2} label="Split" command="view.split" active={split} large />
+        <WindowButtons />
         <RButton icon={ClaudeLogo} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
       </RGroup>
       <RGroup label="Workbook Views" icon={Lock} compact>
         <RButton icon={Rows3} label="Normal" active={!showPageBreaks} onClick={() => useUi.getState().set({ showPageBreaks: false })} large />
         <RButton icon={SeparatorHorizontal} label="Page Break Preview" command="view.pageBreaks" active={showPageBreaks} large />
+        <RButton icon={Bookmark} label="Custom Views" command="view.customViews" title={blocked ?? 'Keep and show ways of showing the workbook'} large />
       </RGroup>
     </>
   )

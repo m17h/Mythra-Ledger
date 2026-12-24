@@ -20,6 +20,7 @@ import { sealed } from '../crypto/sealed'
 import { versions } from '../versions'
 import { isOpenable, OPENABLE, WORKBOOK } from '../../shared/fileTypes'
 import { announceSaved } from '../data'
+import { closeInstead, documentChanged, documentWindow, finishAttached, isAttachedWindow } from '../windows/views'
 
 interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
 const sessions = new Map<number, Session>()
@@ -63,6 +64,8 @@ async function addRecent(path: string) {
 export function openInWindow(win: BrowserWindow, path: string): void {
   if (isQuitPending()) return
   if (!supportedFile(path)) return
+  // Another window on a document opens nothing: the one that has the document does.
+  win = documentWindow(win)
   const state = sessions.get(win.id)
   if (!state) return
   if (win.isMinimized()) win.restore()
@@ -85,7 +88,7 @@ export function attachSession(win: BrowserWindow): void {
     event.preventDefault()
     if (state.checking) return
     state.checking = true
-    void confirmDiscard(win).then(ok => { if (ok && !win.isDestroyed()) { state.bypassClose = true; markApprovedClose(win.id); win.close() } }).catch(error => console.error('Could not close document:', error)).finally(() => { state.checking = false })
+    void closeInstead(win).then(instead => !instead && confirmDiscard(win)).then(ok => { if (ok && !win.isDestroyed()) { state.bypassClose = true; markApprovedClose(win.id); win.close() } }).catch(error => console.error('Could not close document:', error)).finally(() => { state.checking = false })
   })
   win.on('closed', () => {
     discardApprovals.delete(win.id)
@@ -114,6 +117,7 @@ export async function confirmDiscard(win: BrowserWindow): Promise<boolean> {
 async function checkDiscard(win: BrowserWindow): Promise<boolean> {
   const state = sessions.get(win.id)
   if (!state) return true
+  if (isAttachedWindow(win)) return finishAttached(win)
   if (!state.ready && !state.dirty) { discardApprovals.set(win.id, -1); return true }
   const answer = await askRenderer(win, 'query')
   if (win.isDestroyed()) return true
@@ -136,7 +140,7 @@ async function checkDiscard(win: BrowserWindow): Promise<boolean> {
 /** A missing reply/revision is not a reusable quit approval (older bridges can still close one window). */
 export async function validateDiscardApproval(win: BrowserWindow): Promise<boolean> {
   const state = sessions.get(win.id)
-  if (!state || win.isDestroyed()) return true
+  if (!state || win.isDestroyed() || isAttachedWindow(win)) return true
   if (!state.ready && !state.dirty) return discardApprovals.get(win.id) === -1
   const reply = await askRenderer(win, 'query')
   if (!reply || !Number.isSafeInteger(reply.revision) || reply.revision! < 0) throw new Error('Document did not provide a quit revision')
@@ -165,9 +169,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     if (value.dirty && !state.dirty && path && path === state.path && isAbsolute(path)) versions().edited(path, openedFiles.digest(win.id, path))
     state.path = path; state.dirty = value.dirty
     state.revision = Number.isSafeInteger(value.revision) && value.revision! >= 0 ? value.revision : undefined
-    const title = state.path ? basename(state.path) : (typeof value.title === 'string' ? value.title.slice(0, 200) : 'Untitled')
-    win.setTitle(`${state.dirty ? '● ' : ''}${title} — Mythra Ledger`)
-    if (process.platform === 'darwin') { win.setDocumentEdited(state.dirty); win.setRepresentedFilename(state.path ?? '') }
+    documentChanged(win, { path: state.path, dirty: state.dirty, title: typeof value.title === 'string' ? value.title.slice(0, 200) : undefined, ...(value.readOnly === true ? { readOnly: true } : {}) })
   })
   listen('app:files-ready', event => {
     const win = owner(event), state = sessions.get(win.id)

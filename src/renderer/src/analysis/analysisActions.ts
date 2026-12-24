@@ -13,6 +13,7 @@ import { isEnabled, register, run } from '../commands/registry'
 import { loadedQueries, refreshByHand } from '../data/queries'
 import { useDoc, onDocChange } from '../state/doc'
 import { useUi } from '../state/ui'
+import { isAttached } from '../windows/attached'
 import { selectRange } from '../commands/nav'
 import { gridCtl } from '../grid/controller'
 import { cellRect, filterButtonRect } from '../grid/layout'
@@ -102,7 +103,8 @@ function clearAutoRefresh(): void {
   autoTimer = null
 }
 function installAutoRefresh(): void {
-  if (autoInstalled) return
+  // (once per document, by its first window)
+  if (autoInstalled || isAttached()) return
   autoInstalled = true
   useDoc.subscribe((state, previous) => {
     if (state.workbook !== previous.workbook) clearAutoRefresh()

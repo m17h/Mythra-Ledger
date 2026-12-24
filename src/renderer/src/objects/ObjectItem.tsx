@@ -8,6 +8,7 @@ import type { Place, Placed } from '@core/shapes/place'
 import { imageHtml, type CellsPicture, type ShapeContext } from '@core/shapes/render'
 import type { ShapeDef, ShapeText } from '@core/shapes/types'
 import { ChartObject } from '../charts/ChartObject'
+import { SlicerBox } from '../slicers/SlicerBox'
 import { TextEditor } from './TextEditor'
 
 export interface ItemProps {
@@ -37,7 +38,7 @@ const samePlace = (a: Place, b: Place) => a.x === b.x && a.y === b.y && a.w === 
 
 /** Lines are thin and frames are empty: where the pointer finds them. */
 function hitPath(s: ShapeDef, w: number, h: number, zoom: number): React.JSX.Element | null {
-  if (s.kind === 'other' || (s.kind === 'control' && s.control?.type !== 'groupBox')) return null
+  if (s.kind === 'other' || s.kind === 'slicer' || (s.kind === 'control' && s.control?.type !== 'groupBox')) return null
   const o = outline(s.geom ?? { preset: 'rect' }, w, h), d = o.paths.filter((p) => p.stroke).map((p) => pathData(p.segs)).join('')
   const flip = s.flipH || s.flipV ? `translate(${s.flipH ? r2(w) : 0} ${s.flipV ? r2(h) : 0}) scale(${s.flipH ? -1 : 1} ${s.flipV ? -1 : 1})` : undefined
   return <svg className="obj-hit" width={r2(w)} height={r2(h)}><path d={d} transform={flip} strokeWidth={r2((s.kind === 'line' ? 12 : 8) / zoom)} /></svg>
@@ -47,7 +48,7 @@ export const ObjectItem = memo(function ObjectItem(p: ItemProps): React.JSX.Elem
   const { ref, place } = p.item, { zoom } = p, w = place.w / zoom, h = place.h / zoom, o = ref.obj
   const shape = ref.kind === 'shape' ? ref.obj : null, edited = p.editing && shape ? { ...shape, flipH: place.flipH, flipV: place.flipV } : null
   const html = useMemo(() => {
-    if (ref.kind === 'chart') return ''
+    if (ref.kind === 'chart' || shape?.slicer) return ''
     if (ref.kind === 'image') return imageHtml(ref.obj, w, h, p.ctx.theme, place, p.cells)
     return objectHtml(p.editing ? { ...ref.obj, text: undefined, textLink: undefined } : ref.obj, { w, h, flipH: place.flipH, flipV: place.flipV }, p.ctx, p.live ?? NO_LIVE)
   }, [ref.obj, w, h, place.flipH, place.flipV, p.ctx, p.live, p.cells, !!p.editing]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,11 +56,15 @@ export const ObjectItem = memo(function ObjectItem(p: ItemProps): React.JSX.Elem
   return (
     <div
       className={`obj obj-${ref.kind}${shape ? ` obj-${shape.kind}` : ''}${shape?.control ? ` ctl-${shape.control.type}` : ''}${p.selected ? ' selected' : ''}${p.dragging ? ' dragging' : ''}${p.open ? ' open' : ''}${link && !p.selected ? ' linked' : ''}`}
-      data-oid={o.id} role="img" aria-label={o.alt || o.name || undefined} title={link && !p.selected ? link.tooltip || link.target.replace(/^#/, '') : undefined}
+      data-oid={o.id} role={shape?.slicer ? 'group' : 'img'} aria-label={o.alt || o.name || undefined} title={link && !p.selected ? link.tooltip || link.target.replace(/^#/, '') : undefined}
       style={{ left: r2(place.x - p.ox), top: r2(place.y - p.oy), width: r2(place.w), height: r2(place.h), transform: place.rot ? `rotate(${r2(place.rot)}deg)` : undefined }}
     >
       {ref.kind === 'chart' ? (
         <ChartObject wb={p.wb} sheetId={p.sheetId} chart={ref.obj} pxWidth={place.w} pxHeight={place.h} zoom={zoom} version={p.version} selected={p.chosen} />
+      ) : shape?.slicer ? (
+        <div className="obj-body" style={{ width: r2(w), height: r2(h), transform: zoom === 1 ? undefined : `scale(${zoom})` }}>
+          <SlicerBox sheetId={p.sheetId} shape={shape} view={shape.slicer} data={p.live?.slicers?.[shape.slicer.cache]} w={w} h={h} zoom={zoom} ctx={p.ctx} selected={p.selected} />
+        </div>
       ) : (
         <div className="obj-body" style={{ width: r2(w), height: r2(h), transform: zoom === 1 ? undefined : `scale(${zoom})` }}>
           <div className="obj-drawn" dangerouslySetInnerHTML={{ __html: html }} />

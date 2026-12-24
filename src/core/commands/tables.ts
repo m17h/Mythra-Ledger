@@ -14,6 +14,7 @@ import type { BorderEdge, CellStyle, CellValue, TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import { commitHooks, newId, type ChangeSet, type Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
+import { userRegion } from '../locale/region'
 import { DEFAULT_TABLE_STYLE, tableCellStyle, tableStyle } from '../model/tableStyles'
 import { escapeColumn, localStructured, qualifyStructured } from '../engine/structured'
 import type { CmdOpts } from './index'
@@ -128,7 +129,7 @@ function headerText(wb: Workbook, sheet: Sheet, row: number, col: number): strin
     }
   }
   if (typeof v === 'string') return v.replace(/\r\n?/g, '\n')
-  return formatCellValue(v, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat).text.trim()
+  return formatCellValue(v, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat, userRegion()).text.trim()
 }
 
 /** Read `count` header cells into unique names, writing back what a header must be: its own text. */
@@ -957,7 +958,7 @@ function readTotals(sheet: Sheet, row: number, col: number, c: TableColumn, tabl
   const { totalsFunction, totalsFormula: _f, totalsLabel: _l, ...rest } = c
   const cell = sheet.cells.peek(cellKey(row, col))
   if (!cell || (cell.value === null && cell.formula === undefined)) return totalsFunction === 'none' ? { ...rest, totalsFunction } : rest
-  if (cell.formula === undefined) return { ...rest, totalsLabel: typeof cell.value === 'string' ? cell.value : formatCellValue(cell.value).text }
+  if (cell.formula === undefined) return { ...rest, totalsLabel: typeof cell.value === 'string' ? cell.value : formatCellValue(cell.value, undefined, userRegion()).text }
   const norm = (f: string) => localStructured(f, tableName).replace(/\s+/g, '').toUpperCase()
   const known = TOTALS_FUNCTIONS.find((f) => f.code !== undefined && norm(totalsFormulaText(f.id, c.name)!) === norm(cell.formula!))
   return known ? { ...rest, totalsFunction: known.id } : { ...rest, totalsFunction: 'custom', totalsFormula: cell.formula }

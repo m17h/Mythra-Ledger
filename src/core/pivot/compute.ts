@@ -16,6 +16,7 @@
 import type { CellValue } from '../model/types'
 import { compilePivotFormula, type PivotFormula } from './formula'
 import { valueFilterKeeps } from './filters'
+import { offReportMasks } from './fieldFilter'
 import { fieldIndex, orderedItems, PivotFields, sameName, selectedItems, visibleItems, type PivotFieldData, type PivotSource } from './fields'
 import { AGG_LABELS, compareItems, PivotError, pivotCellKey, pivotItemLabel, pivotItemText, pivotPathKey, valueFieldName } from './items'
 import { isModern } from './getPivotData'
@@ -366,10 +367,7 @@ export function computeReport(def: PivotDef, source: PivotSource): { result: Piv
   const filterFields = def.filters.map((f) => fields.get(f.field))
   def.filters.forEach((f, i) => mask(filterFields[i], selectedItems(filterFields[i], f.selected)))
   for (const l of [...rowFields, ...colFields]) mask(l.data, l.visible)
-  for (const f of def.offReport ?? []) {
-    const data = fields.get(f.field)
-    mask(data, visibleItems(data, f))
-  }
+  for (const f of def.offReport ?? []) for (const m of offReportMasks(def, fields, f)) mask(m.data, m.pass)
   let data: number[] = []
   records: for (let r = 0; r < sets.length; r++) {
     for (const m of masks) if (!m.pass[m.codes[r]]) continue records

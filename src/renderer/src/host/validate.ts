@@ -23,7 +23,7 @@ export const LIMITS = {
   cancelSlots: 4096
 } as const
 
-const TYPES = new Set(['load', 'cancelLoad', 'journal', 'viewport', 'tiles', 'batch', 'op', 'undo', 'redo', 'query', 'tool', 'cancelFlags', 'save', 'ioPort', 'saveToIo', 'saveDone', 'recoverySnapshot', 'ping', 'adopt', 'call'])
+const TYPES = new Set(['load', 'cancelLoad', 'journal', 'viewport', 'tiles', 'batch', 'op', 'undo', 'redo', 'query', 'tool', 'cancelFlags', 'save', 'ioPort', 'saveToIo', 'saveDone', 'recoverySnapshot', 'ping', 'region', 'adopt', 'call', 'openView', 'closeView', 'attach'])
 
 class BadRequest extends Error {
   constructor(what: string) {
@@ -48,6 +48,14 @@ function range(v: unknown): boolean {
   return isObj(v) && cell(v.start) && cell(v.end)
 }
 
+function regionOk(v: unknown): void {
+  need(isObj(v) && isObj(v.currency), 'region')
+  const r = v as Record<string, unknown>, c = r.currency as Record<string, unknown>
+  need(['tag', 'decimal', 'thousands', 'list', 'arrayColumn', 'dateSep', 'timeSep', 'shortDate', 'longDate', 'longTime'].every((k) => str(r[k], 200) && r[k] !== '') && ['mdy', 'dmy', 'ymd'].includes(r.order as string) && int(r.firstDay), 'region')
+  need(str(c.symbol, 100) && typeof c.before === 'boolean' && typeof c.space === 'boolean' && int(c.digits) && (c.digits as number) >= 0 && (c.digits as number) <= 9, 'region currency')
+  need((['months', 'monthsShort', 'days', 'daysShort'] as const).every((k) => { const l = r[k]; return Array.isArray(l) && l.length === (k[0] === 'm' ? 12 : 7) && l.every((x) => str(x, 100)) }), 'region names')
+}
+
 function context(r: Record<string, unknown>): void {
   need(str(r.sheetId), 'sheetId')
   const s = r.selection
@@ -61,6 +69,7 @@ export function validateRequest(req: unknown, opts: { inProcess: boolean }): ass
   if ('epoch' in r) need(int(r.epoch) && (r.epoch as number) >= 0, 'epoch')
   if ('cmdId' in r) need(int(r.cmdId), 'cmdId')
   switch (r.type) {
+    case 'region': return regionOk(r.region)
     case 'load':
       need(r.kind === 'new' || r.kind === 'xlsx' || r.kind === 'csv', 'load kind')
       need(r.bytes === undefined || (r.bytes instanceof Uint8Array && r.bytes.byteLength <= LIMITS.bytes), 'load bytes')
@@ -113,6 +122,11 @@ export function validateRequest(req: unknown, opts: { inProcess: boolean }): ass
       break
     case 'ioPort':
       need(r.port === null || (isObj(r.port) && typeof (r.port as { postMessage?: unknown }).postMessage === 'function'), 'port')
+      break
+    case 'openView':
+    case 'closeView':
+      need(int(r.id), 'window')
+      if (r.type === 'openView') need(isObj(r.port) && typeof (r.port as { postMessage?: unknown }).postMessage === 'function', 'port')
       break
     case 'adopt':
       // Hands over a live Workbook object: only meaningful (and allowed) in-process.

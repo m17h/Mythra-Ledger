@@ -1,4 +1,5 @@
 /** Starter workbooks for File › New. Each builds a fresh Workbook with no undo history. */
+import { currencyCode, region, US } from '@core/locale/region'
 import { Workbook } from '@core/model/workbook'
 import { createEngine } from '@core/engine'
 import { parseRange } from '@core/model/address'
@@ -43,7 +44,7 @@ export const TEMPLATES: Template[] = [
       ])
       cmd.formatRange(wb, id, r('A1'), TITLE)
       cmd.formatRange(wb, id, r('A3:D3'), HEADER)
-      cmd.formatRange(wb, id, r('B4:D12'), { numberFormat: '$#,##0.00' })
+      cmd.formatRange(wb, id, r('B4:D12'), { numberFormat: region() === US ? '$#,##0.00' : currencyCode() })
       cmd.formatRange(wb, id, r('A11:D12'), TOTAL)
       cmd.setColWidths(wb, id, 0, 0, 150)
       cmd.setColWidths(wb, id, 1, 3, 100)
@@ -66,7 +67,7 @@ export const TEMPLATES: Template[] = [
       cmd.formatRange(wb, id, r('A1'), TITLE)
       cmd.formatRange(wb, id, r('B3'), { numberFormat: 'm/d/yyyy' })
       cmd.formatRange(wb, id, r('A6:D6'), HEADER)
-      cmd.formatRange(wb, id, r('C7:D14'), { numberFormat: '$#,##0.00' })
+      cmd.formatRange(wb, id, r('C7:D14'), { numberFormat: region() === US ? '$#,##0.00' : currencyCode() })
       cmd.formatRange(wb, id, r('C13'), { numberFormat: '0%' })
       cmd.formatRange(wb, id, r('C14:D14'), TOTAL)
       cmd.setColWidths(wb, id, 0, 0, 220)

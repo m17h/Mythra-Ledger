@@ -1,14 +1,15 @@
-/** What drawing objects show of cells: linked texts, the entries of lists, the values controls are linked to. Pure TS. */
+/** What drawing objects show of cells: linked texts, the entries of lists, the values controls are linked to, the items of slicers. Pure TS. */
 import { parseSheetRange } from '../model/address'
 import { formatCellValue } from '../format'
 import type { CellValue } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
+import { slicerData, type SlicerData } from '../slicers/state'
 import { optionPlaces, type OptionPlace } from './controls'
 import { sheetAxes } from './place'
 
 /** By reference as the object has it. */
-export interface LiveData { texts: Record<string, string>; lists: Record<string, string[]>; values: Record<string, CellValue>; /** Option buttons by id. */ options: Record<string, OptionPlace> }
+export interface LiveData { texts: Record<string, string>; lists: Record<string, string[]>; values: Record<string, CellValue>; /** Option buttons by id. */ options: Record<string, OptionPlace>; /** What slicers show, by cache. */ slicers?: Record<string, SlicerData> }
 export const NO_LIVE: LiveData = { texts: {}, lists: {}, values: {}, options: {} }
 /** More entries than this no list shows. */
 const MOST = 5000
@@ -22,10 +23,12 @@ function shown(wb: Workbook, sheet: Sheet, row: number, col: number): string {
   const v = sheet.getValue(row, col)
   return v === null || v === undefined ? '' : formatCellValue(v, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat).text
 }
-export const hasLive = (sheet: Sheet): boolean => !!sheet.props.shapes?.some((s) => s.textLink || s.control?.cell || s.control?.range)
+export const hasLive = (sheet: Sheet): boolean => !!sheet.props.shapes?.some((s) => s.textLink || s.control?.cell || s.control?.range || s.slicer)
 
 export function liveData(wb: Workbook, sheet: Sheet): LiveData {
   const out: LiveData = { texts: {}, lists: {}, values: {}, options: sheet.props.shapes?.some((s) => s.control?.type === 'optionButton') ? optionPlaces(sheet.props, sheetAxes(sheet)) : {} }
+  const slicers = (sheet.props.shapes ?? []).flatMap((s) => (s.slicer ? [s.slicer.cache] : []))
+  if (slicers.length) out.slicers = slicerData(wb, slicers)
   for (const s of sheet.props.shapes ?? []) {
     if (s.textLink && !(s.textLink in out.texts)) {
       const t = target(wb, sheet, s.textLink)

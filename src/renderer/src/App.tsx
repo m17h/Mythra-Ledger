@@ -9,7 +9,7 @@ import { TitleBar } from './toolbar/TitleBar'
 import { Backstage } from './backstage/Backstage'
 import { MOTION, motionState, usePresence } from './motion/presence'
 import { FormulaBar } from './toolbar/FormulaBar'
-import { Grid } from './grid/Grid'
+import { GridPanes } from './grid/GridPanes'
 import { SheetTabs } from './sheets/SheetTabs'
 import { StatusBar } from './statusbar/StatusBar'
 import { FileNotice } from './files/FileNotice'
@@ -21,6 +21,7 @@ import { useUi } from './state/ui'
 import { registerActions } from './commands/actions'
 import { registerCommentActions } from './comments/actions'
 import { CommentsPane } from './comments/CommentsPane'
+import { registerSlicerActions } from './slicers/slicerActions'
 import { registerObjectActions } from './objects/objectActions'
 import { installObjectSelectionTracking } from './objects/state'
 import { registerFeatureActions } from './commands/featureActions'
@@ -35,6 +36,10 @@ import { RecorderBar } from './automate/AutomateTab'
 import { installLinks } from './data/links'
 import { installOnline } from './data/online'
 import { installQueries } from './data/queries'
+import { isAttached } from './windows/attached'
+import { installAttachedFiles } from './windows/attachedFiles'
+import { registerWindowActions } from './windows/windowActions'
+import { installWindows } from './windows/windows'
 import { QueriesPane } from './data/QueriesPane'
 import { GetDataWindow } from './data/GetDataWindow'
 import { installAuditTracking } from './audit/state'
@@ -58,6 +63,7 @@ const ClaudePanel = lazy(() => import('./claude/ClaudePanel').then(m => ({ defau
 
 registerActions()
 registerObjectActions()
+registerSlicerActions()
 registerCommentActions()
 installObjectSelectionTracking()
 registerFeatureActions()
@@ -67,21 +73,29 @@ registerAuditActions()
 registerWhatIfActions()
 registerDataActions()
 registerAutomateActions()
+registerWindowActions()
 registerProtectionActions()
 installPasswordHash()
 showRefusals()
 installAuditTracking()
-installLinks()
+// Data from outside belongs to the document: its first window reads it.
+if (!isAttached()) installLinks()
 installOnline()
-installQueries()
+if (!isAttached()) installQueries()
 installFlashTracking()
 answerStyleRequests()
+installWindows()
 setErrorReporter((_id, message) => void useUi.getState().showMessage('Mythra Ledger', message))
 
 /** Commit any in-progress cell / formula-bar edit (used before save/close). */
 async function commitPendingEdit(): Promise<boolean> {
   if (!useUi.getState().editing) return true
   return commitEdit(null)
+}
+
+function AttachedFileCommands(): null {
+  useEffect(() => installAttachedFiles(commitPendingEdit), [])
+  return null
 }
 
 function FileCommands(): null {
@@ -223,16 +237,16 @@ export function App(): React.JSX.Element {
 
   return (
     <div className={`app ${intro ? 'app-intro' : ''}`}>
-      <FileCommands />
+      {isAttached() ? <AttachedFileCommands /> : <FileCommands />}
       <TitleBar />
       <Ribbon />
       {showFormulaBar && <FormulaBar />}
       <RecorderBar />
       <FileNotice />
       <div className="main">
-        <RecoveryPane />
+        {!isAttached() && <RecoveryPane />}
         <div className="workspace">
-          <Grid />
+          <GridPanes />
           <SheetTabs />
           <WatchWindow />
         </div>

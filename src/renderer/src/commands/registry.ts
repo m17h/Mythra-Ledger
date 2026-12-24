@@ -35,8 +35,14 @@ let gate: ((id: string) => boolean) | null = null
 /** Commands the active sheet cannot take (a chart sheet has no cells) are off everywhere. */
 export function setCommandGate(fn: ((id: string) => boolean) | null): void { gate = fn }
 
+/** In a second window on a workbook some commands run in the first one (windows/windows.ts). */
+let passing: ((id: string) => { enabled(): boolean; run(arg?: unknown): void } | null) | null = null
+export function setPassing(fn: typeof passing): void { passing = fn }
+
 export function isEnabled(id: string): boolean {
   if (isQuitPending() || (gate && !gate(id))) return false
+  const elsewhere = passing?.(id)
+  if (elsewhere) return elsewhere.enabled()
   const c = registry.get(id)
   if (!c) return false
   // While a workbook streams in, only commands that cannot change it stay enabled.
@@ -52,6 +58,8 @@ export function isEnabled(id: string): boolean {
 /** Run a command. Returns false when unknown or disabled. */
 export function run(id: string, arg?: unknown): boolean {
   if (isQuitPending()) return false
+  const elsewhere = passing?.(id)
+  if (elsewhere) { if (elsewhere.enabled()) elsewhere.run(arg); return true }
   const c = registry.get(id)
   if (!c) {
     console.warn(`Unknown command: ${id}`)

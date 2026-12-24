@@ -1,4 +1,5 @@
 /** The Shape Format and Picture Format tabs, and the parts they share with the chart's Format tab. */
+import { boxNumber } from '@core/commands/boxText'
 import { useEffect, useState } from 'react'
 import {
   Accessibility, AlignHorizontalJustifyCenter, BringToFront, CaseUpper, Group, Layers, Link, PaintBucket, PanelRight, PenLine, RotateCcw, RotateCw, Ruler, SendToBack, Shapes, Square, Sparkles, TextCursorInput, Trash2, Type
@@ -29,7 +30,7 @@ type Lined = { line?: ShapeLine }
 /** Change the outline of shapes and pictures; one that had none starts in black. */
 export function changeLine(label: string, patch: Partial<ShapeLine> | null): void {
   changeParts(label, (r) => {
-    if (r.kind === 'chart' || (r.kind === 'shape' && ['group', 'other'].includes(r.obj.kind))) return null
+    if (r.kind === 'chart' || (r.kind === 'shape' && ['group', 'other', 'slicer'].includes(r.obj.kind))) return null
     const was = (r.obj as Lined).line, base = !was || was.none ? BLACK : was
     if (!patch) return { line: undefined }
     const next = { ...base, ...patch } as Record<string, unknown>
@@ -57,7 +58,7 @@ export function SizeGroup(): React.JSX.Element {
   return <RGroup label="Size" icon={Ruler} compact><div className="shape-size">{field('Height', 'h')}{field('Width', 'w')}</div></RGroup>
 }
 function SizeField({ label, value, onCommit }: { label: string; value: number | undefined; onCommit: (cm: number) => void }): React.JSX.Element {
-  const shown = value === undefined ? '' : `${value} cm`, [text, setText] = useState(shown)
+  const shown = value === undefined ? '' : `${boxNumber(value)} cm`, [text, setText] = useState(shown)
   useEffect(() => setText(shown), [shown])
   const commit = () => { const n = Number(text.replace(/cm/i, '').replace(',', '.').trim()); if (n > 0 && n < 500 && n !== value) onCommit(n); else setText(shown) }
   return <><label>{label}</label><input aria-label={label} value={text} disabled={value === undefined} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { commit(); focusGrid() } else if (e.key === 'Escape') { setText(shown); focusGrid() } }} /></>
@@ -105,7 +106,7 @@ function Look({ fill }: { fill: boolean }): React.JSX.Element {
         <RPopup icon={PenLine} label={fill ? 'Shape Outline' : 'Picture Border'} showLabel bar={bar(l?.none ? undefined : l?.color)}>{(close) => <ChartPalette none noneLabel="No Outline" onPick={(c) => { close(); changeLine('Outline', c ? { color: c } : null); focusGrid() }} />}</RPopup>
         <RDropdown label="Outline weight, dashes and arrows" items={() => outlineItems(l, line)} />
       </div>
-      <RDropdown icon={Square} label="Shadow" showLabel items={() => SHADOWS.map(([label, shadow]) => ({ label, checked: JSON.stringify(shadow) === JSON.stringify(lead?.shadow), action: () => changeParts('Shadow', (r) => (r.kind === 'chart' || (r.kind === 'shape' && ['group', 'other', 'control'].includes(r.obj.kind)) ? null : { shadow })) }))} />
+      <RDropdown icon={Square} label="Shadow" showLabel items={() => SHADOWS.map(([label, shadow]) => ({ label, checked: JSON.stringify(shadow) === JSON.stringify(lead?.shadow), action: () => changeParts('Shadow', (r) => (r.kind === 'chart' || (r.kind === 'shape' && ['group', 'other', 'control', 'slicer'].includes(r.obj.kind)) ? null : { shadow })) }))} />
     </RStack>
   )
 }

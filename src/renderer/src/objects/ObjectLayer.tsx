@@ -21,6 +21,7 @@ import { refusal } from '../protection/guard'
 import { modKey, useUi } from '../state/ui'
 import { runMacro } from '../automate/automateActions'
 import { focusGrid, gridCtl, subscribeViewport, viewportTick } from '../grid/controller'
+import { usePane } from '../grid/panes'
 import { panes, type Pane, type Viewport } from '../grid/layout'
 import { followHyperlink } from '../commands/actions'
 import { run } from '../commands/registry'
@@ -32,10 +33,11 @@ import { DrawSurface } from './DrawSurface'
 import { Frame, Sites } from './Frames'
 import { fitText } from './measure'
 import { selectionMenu } from './objectActions'
-import { duplicateSelected, editText, hasText, objectKeyDown } from './objectEdit'
+import { duplicateSelected, editText, hasText, isFixed, objectKeyDown } from './objectEdit'
 import { ObjectItem } from './ObjectItem'
 import { paneShift, placeInPanes } from './placement'
 import { axesAt1, makeScene, sceneOf, toSheet, touches } from './scene'
+import { inSlicer } from '../slicers/slicerActions'
 import { useObjects } from './state'
 import { useLive, usePictures } from './useLive'
 import './objects.css'
@@ -64,14 +66,16 @@ function overOf(items: readonly Placed[]): Set<string> {
 
 export function ObjectLayer(): React.JSX.Element | null {
   useSyncExternalStore(subscribeViewport, viewportTick)
+  // Split panes: each shows the objects, the active one has the keys and the text being typed.
+  const { ctl, active } = usePane()
   const wb = useDoc((s) => s.workbook), sheetId = useDoc((s) => s.activeSheetId), version = useDoc((s) => s.version)
   const selected = useObjects((s) => s.selected), ids = useObjects((s) => s.ids), tool = useObjects((s) => s.tool), editing = useObjects((s) => s.editing)
   const cellEdit = useUi((s) => !!s.editing)
   const [shown, setShown] = useState<{ d: Dragged; base: unknown[]; grip: Grip } | null>(null), [sites, setSites] = useState<Dragged['sites'] | null>(null), [combo, setCombo] = useState<string | null>(null)
   const layer = useRef<HTMLDivElement>(null), focus = useRef<HTMLDivElement>(null), stopDrag = useRef<(() => void) | null>(null)
-  const sheet = wb.getSheet(sheetId), theme = wb.theme
+  const sheet = wb.getSheet(sheetId), theme = wb.theme, slicerStyles = wb.props.slicerStyles
   const live = useLive(wb, sheet, version), pictures = usePictures(wb, sheet, version)
-  const ctx = useMemo<ShapeContext>(() => ({ theme: theme.colors, font: theme.minor, onSheet: true }), [theme.colors, theme.minor])
+  const ctx = useMemo<ShapeContext>(() => ({ theme: theme.colors, font: theme.minor, onSheet: true, styles: slicerStyles }), [theme.colors, theme.minor, slicerStyles])
   const liveCtx = useMemo<ShapeContext>(() => ({ ...ctx, linked: (ref) => live.texts[ref] }), [ctx, live])
 
   // Wheel over an object scrolls the grid (forward to the canvas' own wheel handler).
@@ -81,6 +85,7 @@ export function ObjectLayer(): React.JSX.Element | null {
     const onWheel = (e: WheelEvent) => {
       const list = (e.target as Element).closest?.('[data-part="list"], .obj-combo')
       if (list && !e.ctrlKey && list.scrollHeight > list.clientHeight) return
+      if ((e.deltaX || e.shiftKey) && !e.ctrlKey && (e.target as Element).closest?.('[data-part="strip"]')) return // timelines
       e.preventDefault()
       canvasOf(el)?.dispatchEvent(new WheelEvent('wheel', e))
     }
@@ -90,6 +95,7 @@ export function ObjectLayer(): React.JSX.Element | null {
 
   // Keys go to the selected objects even when focus is back on the grid (e.g. after a dialog).
   useEffect(() => {
+    if (!active) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && stopDrag.current) { e.preventDefault(); e.stopPropagation(); stopDrag.current(); return }
       if (useUi.getState().editing || useUi.getState().dialog || useObjects.getState().tool) return
@@ -107,14 +113,14 @@ export function ObjectLayer(): React.JSX.Element | null {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
+  }, [active])
   useEffect(() => {
-    if (selected && selected.sheetId === sheetId && !useUi.getState().editing && !useObjects.getState().editing) focus.current?.focus({ preventScroll: true })
-  }, [selected, sheetId, editing])
+    if (active && selected && selected.sheetId === sheetId && !useUi.getState().editing && !useObjects.getState().editing && !inSlicer(selected.id)) focus.current?.focus({ preventScroll: true })
+  }, [selected, sheetId, editing, active])
   useEffect(() => () => stopDrag.current?.(), [sheetId, wb])
 
   const onText = useCallback((s: ShapeDef, text: ShapeText) => {
-    const d = useDoc.getState(), sh = d.workbook.getSheet(sheetId), vp = gridCtl.current?.viewport()
+    const d = useDoc.getState(), sh = d.workbook.getSheet(sheetId), vp = ctl.current?.viewport()
     if (!sh || d.workbook !== wb) return
     // Captions of controls were edited with insets of their own.
     const own: ShapeText = s.control ? { ...s.text, paras: text.paras } : text
@@ -123,7 +129,7 @@ export function ObjectLayer(): React.JSX.Element | null {
     objects.updateObjects(wb, sheetId, [{ id: s.id, set: { text: fit.text }, ...(fit.size && place && (fit.size.w !== place.w || fit.size.h !== place.h) ? { place: { x: place.x - (own.wrap === false && own.paras[0]?.align === 'center' ? (fit.size.w - place.w) / 2 : 0), ...fit.size } } : {}) }], { label: 'Edit text' })
   }, [wb, sheetId])
 
-  const vp = gridCtl.current?.viewport() ?? null
+  const vp = ctl.current?.viewport() ?? null
   if (!vp || !sheet || sheet.props.chartSheet) return null
   const g = vp.geom, zoom = g.zoom, props = sheet.props
   const base = [props.charts, props.images, props.shapes], preview = shown && shown.base.every((b, i) => b === base[i]) ? shown : null
@@ -135,7 +141,7 @@ export function ObjectLayer(): React.JSX.Element | null {
   if (!scene.items.length && !tool) return <div className="objects-layer" ref={layer} />
 
   const mine = selected && selected.sheetId === sheetId ? ids.filter((id) => now.byId.has(id)) : [], set = new Set(mine), single = mine.length === 1 ? mine[0] : null
-  const viewNow = () => gridCtl.current!.viewport()!
+  const viewNow = () => ctl.current!.viewport()!
   const local = (e: { clientX: number; clientY: number }) => { const r = layer.current!.getBoundingClientRect(); return toSheet(viewNow(), axesAt1(sheet, viewNow().geom), e.clientX - r.left, e.clientY - r.top) }
   const at1 = () => new Map(placeAll(props, axesAt1(sheet, g)).map((p) => [p.ref.obj.id, p]))
 
@@ -202,7 +208,7 @@ export function ObjectLayer(): React.JSX.Element | null {
     if (handle) {
       const of = handle.getAttribute('data-for')!
       if (editing) useObjects.setState({ editing: null })
-      if (e.button === 0 && !refusal('object.move')) startDrag(e, handle.getAttribute('data-grip') as Grip, of, mine, () => {})
+      if (e.button === 0 && !refusal('object.move') && !isFixed(of)) startDrag(e, handle.getAttribute('data-grip') as Grip, of, mine, () => {})
       focus.current?.focus({ preventScroll: true })
       return
     }
@@ -221,7 +227,7 @@ export function ObjectLayer(): React.JSX.Element | null {
     if (!on) pick(target, add)
     else if (editing) useObjects.setState({ editing: null })
     if (!on || !editing) focus.current?.focus({ preventScroll: true })
-    if (e.button === 2 || refusal('object.move')) return
+    if (e.button === 2 || refusal('object.move') || isFixed(target)) return
     const moving = on ? mine : add && scene.byId.get(target)!.groups.at(-1) === scene.byId.get(selected?.id ?? '')?.groups.at(-1) ? [...mine, target] : [target], many = mine.length > 1
     startDrag(e, 'move', target, moving, (u) => {
       if (!on) return
@@ -268,9 +274,9 @@ export function ObjectLayer(): React.JSX.Element | null {
       <div key={`${pane.frozenRows}${pane.frozenCols}`} className="obj-pane" data-pane={i} style={{ left: pane.clip.x, top: pane.clip.y, width: pane.clip.w, height: pane.clip.h }}>
         <div className="obj-shift" style={{ transform: `translate(${ox - left}px,${oy - top}px)` }}>
           {items.map((p) => {
-            const o = p.ref.obj, id = o.id, uses = p.ref.kind === 'shape' && usesCells && (!!p.ref.obj.textLink || !!p.ref.obj.control)
+            const o = p.ref.obj, id = o.id, uses = p.ref.kind === 'shape' && usesCells && (!!p.ref.obj.textLink || !!p.ref.obj.control || !!p.ref.obj.slicer)
             return <ObjectItem key={id} wb={wb} sheetId={sheetId} item={p} zoom={zoom} ox={ox} oy={oy} version={version} open={!over.has(id)} ctx={uses ? liveCtx : ctx} live={uses ? live : NO_LIVE} cells={p.ref.kind === 'image' && p.ref.obj.source ? pictures[p.ref.obj.source] : undefined}
-              chosen={single === id && !cellEdit && !preview} selected={set.has(id)} dragging={!!dragging?.has(id)} editing={editing?.id === id && editing.sheetId === sheetId ? editing : null} onText={onText} />
+              chosen={single === id && !cellEdit && !preview} selected={set.has(id)} dragging={!!dragging?.has(id)} editing={active && editing?.id === id && editing.sheetId === sheetId ? editing : null} onText={onText} />
           })}
         </div>
       </div>
@@ -304,8 +310,8 @@ export function ObjectLayer(): React.JSX.Element | null {
       {list.map(renderPane)}
       {(showFrames || sites) && list.map(frames)}
       {open && openAt && open.ref.kind === 'shape' && <ComboList sheetId={sheetId} shape={open.ref.obj} live={live} zoom={zoom} style={{ left: openAt.pane.clip.x + openAt.x, top: openAt.pane.clip.y + openAt.y + open.place.h, width: open.place.w }} onClose={() => setCombo(null)} />}
-      {tool && !cellEdit && <DrawSurface key={tool.label} tool={tool} vp={() => gridCtl.current?.viewport() ?? null} axes={() => axesAt1(sheet, viewNow().geom)} items={() => at1().values()} screen={screen} onSites={(s) => setSites(s)} />}
-      {showFrames && <div ref={focus} className="obj-focus" tabIndex={-1} role="group" aria-label={focusLabel(placed)} />}
+      {tool && !cellEdit && <DrawSurface key={tool.label} tool={tool} vp={() => ctl.current?.viewport() ?? null} axes={() => axesAt1(sheet, viewNow().geom)} items={() => at1().values()} screen={screen} onSites={(s) => setSites(s)} />}
+      {showFrames && active && <div ref={focus} className="obj-focus" tabIndex={-1} role="group" aria-label={focusLabel(placed)} />}
     </div>
   )
 }

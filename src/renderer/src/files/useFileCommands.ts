@@ -43,10 +43,11 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
     const syncTitle = () => {
       const state = useDoc.getState()
       const title = state.filePath ? undefined : untitledName(state.workbook) ?? undefined
-      const key = JSON.stringify([state.filePath, state.dirty, title, state.version])
+      const readOnly = isReadOnly(state.workbook) || undefined
+      const key = JSON.stringify([state.filePath, state.dirty, title, state.version, readOnly])
       if (key === lastTitle) return
       lastTitle = key
-      api.app.setTitle({ path: state.filePath, dirty: state.dirty, title, revision: state.version })
+      api.app.setTitle({ path: state.filePath, dirty: state.dirty, title, revision: state.version, readOnly })
     }
     /** What Save As starts with: the document's own name, with the type it needs. */
     const suggestedPath = async (wb: Workbook, filePath: string | null): Promise<string | undefined> => {

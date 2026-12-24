@@ -5,6 +5,7 @@
 import type { CellValue, SheetProps } from '../model/types'
 import { chartColor } from '../charts/colors'
 import type { LiveData } from './live'
+import { kindOfView, slicerHtml } from '../slicers/render'
 import { placeAll, type Axes, type Place } from './place'
 import { contextOn, esc, parasHtml, shapeHtml, shownText, type ShapeContext } from './render'
 import type { ControlDef, ControlType, ShapeDef, ShapeText } from './types'
@@ -116,7 +117,7 @@ export function controlHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext
 }
 
 /** Any object of SheetProps.shapes. */
-export const objectHtml = (s: ShapeDef, p: Pick<Place, 'w' | 'h' | 'flipH' | 'flipV'>, ctx: ShapeContext, live: LiveData): string => (s.kind === 'control' && s.control ? controlHtml(s, p.w, p.h, ctx, live) : shapeHtml(s, p.w, p.h, ctx, p))
+export const objectHtml = (s: ShapeDef, p: Pick<Place, 'w' | 'h' | 'flipH' | 'flipV'>, ctx: ShapeContext, live: LiveData): string => (s.kind === 'control' && s.control ? controlHtml(s, p.w, p.h, ctx, live) : s.slicer ? slicerHtml(kindOfView(s.slicer), s.slicer, live.slicers?.[s.slicer.cache], p.w, p.h, ctx) : shapeHtml(s, p.w, p.h, ctx, p))
 
 /** A new control, as Excel makes it: caption and what else it starts with. */
 export function newControl(type: ControlType): Pick<ShapeDef, 'kind' | 'control' | 'text'> & { w: number; h: number } {

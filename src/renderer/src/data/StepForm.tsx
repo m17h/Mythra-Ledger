@@ -1,4 +1,5 @@
 /** The settings of one step of a query, for a new step and for changing one. */
+import { boxNumber } from '@core/commands/boxText'
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
 import { formulaProblem, freeName, toText, valueFor, type Condition, type QueryColumn, type QueryDef, type QueryType, type Step } from '@core/query'
@@ -32,7 +33,7 @@ const typeOf = (h: FormHelp, name: string): QueryType => h.columns.find((c) => c
 
 /** A number that may be half typed; NaN until it is one. */
 function Num({ value, onChange, label, width = 90 }: { value: number | undefined; onChange: (n: number) => void; label?: string; width?: number }): React.JSX.Element {
-  const [text, setText] = useState(value === undefined || Number.isNaN(value) ? '' : String(value))
+  const [text, setText] = useState(value === undefined || Number.isNaN(value) ? '' : boxNumber(value))
   return <input aria-label={label} inputMode="decimal" style={{ width }} value={text} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() ? Number(e.target.value.replace(',', '.')) : NaN) }} />
 }
 

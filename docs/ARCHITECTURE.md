@@ -31,6 +31,9 @@ src/core/            Pure TypeScript, no DOM, no Node APIs. Runs in renderer AND
   comments/          comments (threads) and notes: boxes, ids, copies (pure)
   pivot/             PivotTable model (types.ts, stored in SheetProps.pivots) + pure report computation
   io/pivot/          PivotTables in xlsx files: read.ts, save.ts (one cache per shared source)
+  slicers/           slicers and timelines: types, what they show, looks, drawing (pure)
+  io/slicers/        slicers and timelines in xlsx files
+  locale/            the user's region: separators, date order, currency, local formula text (pure)
   links/             formulas to other workbooks: links and the values kept of them (pure)
   query/             Get Data: sources, steps, runner, Power Query's language M both ways (pure)
   online/            answers of the web to WEBSERVICE and IMAGE, pictures in cells (pure)
@@ -53,6 +56,8 @@ src/renderer/src/    React UI
   protection/        Protection dialogs and their actions
   automate/          Automate tab: recorder, action editor and gallery, running actions
   versions/          File > Version History and its part of Options
+  slicers/           slicers on the sheet, their tab and dialogs
+  windows/           several windows on one workbook, custom views
 ```
 
 ## Tables and outlines
@@ -127,6 +132,47 @@ src/renderer/src/    React UI
 - In the model and in files `rowGrandTotals` is the total **row**; Excel's menus call it "for columns".
 - Check changes to the files with `scripts/excel/make-pivots.ps1` (makes varied ones in Excel) and
   `check-pivots.ps1` (opens, refreshes and compares).
+
+## Slicers and timelines
+- A cache (`WorkbookProps.slicers`, `slicers/types.ts`) says what is filtered: a field of one or more
+  PivotTables, or a column of a table. Its views are drawing objects of kind `slicer` (`SheetProps.shapes`), so
+  moving, sizing, grouping, copying, protection and printing are those of the other objects.
+- What is selected is stored in neither. It is the filter of the PivotTables or of the table:
+  `slicers/state.ts` reads it, `commands/slicers.ts` changes it. Never keep a selection of a slicer elsewhere.
+- `pivot/fieldFilter.ts` is the one way to read and set the filter of a field, whichever area it is in. The
+  filter of a field in no area is in `offReport`.
+- Files: `io/slicers/read.ts` and `save.ts`. An unchanged part keeps its bytes, a changed one is the file's own
+  XML with the changed attributes. Slicers of cubes, or without anything to filter, stay preserved objects.
+- One drawing for screen, print and PDF: `slicers/render.ts`, with the styles of `slicers/looks.ts`.
+
+## Split panes and custom views
+- A split (`SheetProps.split`) and frozen panes exclude each other. `grid/panes.ts` shows up to four grids on one
+  sheet; neighbours share a scroll position. `io/viewXml.ts` reads and writes `<pane state="split">`.
+- Custom views (`commands/customViews.ts`, `customWorkbookViews` in files) are refused while the workbook has a
+  table, as in Excel.
+
+## Several windows
+- A document has one owner, the window that opened it: it holds the workbook, saves it, recovers it and has the
+  file lock. Every other window attaches to it (`main/windows/views.ts` hands it a MessagePort) and runs a
+  `DocClient` with a replica, whatever the DocumentHost flag says. There are never two independent copies.
+- `renderer/host/views.ts` serves such a window from the owner's page, or from its worker with the flag on.
+- Sheet, selection, scroll, zoom and gridlines are of the window (`windows/viewState.ts`). Files, Claude and data
+  from outside are passed on to the owner (`windows/windows.ts`).
+- Closing the owner while others are open closes one of those instead, and the owner takes over its place and
+  view. So the save prompt comes once, with the last window.
+
+## Regional formats
+- Everything stored is invariant: values, formulas, number formats, files, the protocol and Claude's tools. Only
+  what is typed and shown is local. `core/locale/region.ts` holds the region of the thread: `region()` for text
+  typed and shown (US inside `inInvariant`), `userRegion()` for calculation (`VALUE`, `TEXT`, dates in text).
+- Text in the editor and in dialog boxes is local and is converted where it leaves them:
+  `locale/formulaText.ts` for formulas and format codes, `commands/boxText.ts` for values in boxes. A new
+  dialog that takes a value, number or formula must do the same.
+- The region is that of the system (`main/region.ts`; on Windows with the user's own separators and date
+  order), or the one chosen in File > Options (`state/region.ts`). A change recalculates like F9.
+- Function names stay English. Formats 14, `[$-F800]` and `[$-F400]` follow the region; a code such as `[$-407]`
+  gives the language of month and day names, never the separators.
+- `locale/files.test.ts` checks that both writers give the same bytes in every region.
 
 ## What-if, Solver and analysis
 - `engine/whatif.ts Substitution` answers "what would these cells show if those inputs were ...?" without

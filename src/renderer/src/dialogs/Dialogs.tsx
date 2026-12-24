@@ -10,6 +10,7 @@ import { useUi, type DialogState } from '../state/ui'
 import { MOTION, usePresentValue } from '../motion/presence'
 import { DialogClosingContext, Modal } from './Modal'
 const VersionNameDialog = lazy(() => import('../versions/VersionOptions').then(m => ({ default: m.VersionNameDialog })))
+import { ArrangeWindowsDialog, CompareWindowsDialog, CustomViewsDialog } from '../windows/WindowDialogs'
 const FormatCellsDialog = lazy(() => import('./FormatCellsDialog').then(m => ({ default: m.FormatCellsDialog })))
 const FindDialog = lazy(() => import('./FindDialog').then(m => ({ default: m.FindDialog })))
 const ConditionalDialog = lazy(() => import('./ConditionalDialog').then(m => ({ default: m.ConditionalDialog })))
@@ -61,6 +62,11 @@ const NamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.NamesDialog
 const DefineNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.DefineNameDialog })))
 const CreateNamesDialog = lazy(() => nameDialogs().then(m => ({ default: m.CreateNamesDialog })))
 const PasteNameDialog = lazy(() => nameDialogs().then(m => ({ default: m.PasteNameDialog })))
+const slicerDialogs = () => import('../slicers/SlicerDialogs')
+const InsertSlicersDialog = lazy(() => slicerDialogs().then(m => ({ default: m.InsertSlicersDialog })))
+const SlicerSettingsDialog = lazy(() => slicerDialogs().then(m => ({ default: m.SlicerSettingsDialog })))
+const ConnectionsDialog = lazy(() => slicerDialogs().then(m => ({ default: m.ConnectionsDialog })))
+const PivotConnectionsDialog = lazy(() => slicerDialogs().then(m => ({ default: m.PivotConnectionsDialog })))
 const ControlDialog = lazy(() => import('../objects/ControlDialog').then(m => ({ default: m.ControlDialog })))
 const whatIfDialogs = () => import('../whatif/WhatIfDialogs')
 const DataTableDialog = lazy(() => whatIfDialogs().then(m => ({ default: m.DataTableDialog })))
@@ -106,6 +112,10 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'hyperlink': return <HyperlinkDialog />
     case 'objectLink': return <ObjectLinkDialog />
     case 'control': return <ControlDialog sheetId={d.sheetId} id={d.id} />
+    case 'insertSlicers': return <InsertSlicersDialog target={d.target} timeline={d.timeline} field={d.field} />
+    case 'slicerSettings': return <SlicerSettingsDialog sheetId={d.sheetId} id={d.id} />
+    case 'slicerConnections': return <ConnectionsDialog sheetId={d.sheetId} id={d.id} />
+    case 'pivotConnections': return <PivotConnectionsDialog pivotId={d.pivotId} />
     case 'unhideSheet': return <UnhideSheetDialog />
     case 'message': return <MessageDialog d={d} />
     case 'insertCells': return <InsertCellsDialog mode={d.mode} />
@@ -139,6 +149,9 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'pivotValueField': return <PivotValueFieldDialog sheetId={d.sheetId} pivotId={d.pivotId} index={d.index} showAs={d.showAs} />
     case 'createTable': return <CreateTableDialog styleName={d.styleName} />
     case 'resizeTable': return <ResizeTableDialog tableId={d.tableId} />
+    case 'customViews': return <CustomViewsDialog />
+    case 'arrangeWindows': return <ArrangeWindowsDialog />
+    case 'compareWindows': return <CompareWindowsDialog windows={d.windows} />
     case 'removeDuplicates': return <RemoveDuplicatesDialog />
     case 'group': return <GroupDialog ungroup={d.ungroup} />
     case 'outlineSettings': return <OutlineSettingsDialog />

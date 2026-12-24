@@ -90,6 +90,8 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'e', mod: true, command: 'data.flashFill' },
   { key: 'q', ctrl: true, command: 'data.quickAnalysis' },
   { key: 'F5', mod: true, alt: true, command: 'data.refreshAll' },
+  { key: 'F6', ctrl: true, shift: false, command: 'view.nextWindow' },
+  { key: 'F6', ctrl: true, shift: true, command: 'view.prevWindow' },
   { key: 'F5', alt: true, command: 'pivot.refresh' },
   { key: 'F3', shift: true, command: 'insert.function' },
   { key: 'F3', mod: true, command: 'formulas.names' },

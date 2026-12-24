@@ -10,6 +10,7 @@ import { dateToSerial, serialToParts } from '../model/dates'
 import type { CellData, CellValue } from '../model/types'
 import { isFormulaHidden } from '../model/protection'
 import type { Workbook } from '../model/workbook'
+import { US, userRegion } from '../locale/region'
 import { parseInput } from './input'
 import { verifiedTranslator } from './translateFast'
 import type { CmdOpts } from './index'
@@ -36,7 +37,8 @@ export const BUILTIN_LISTS: string[][] = [
 export const customLists: string[][] = []
 
 function allLists(): string[][] {
-  return [...customLists, ...BUILTIN_LISTS]
+  const r = userRegion()
+  return [...customLists, ...BUILTIN_LISTS, ...(r === US ? [] : [r.daysShort, r.days, r.monthsShort, r.months])]
 }
 
 function findList(text: string): { list: string[]; index: number } | null {

@@ -1,6 +1,7 @@
 /** Engineering functions. */
 import type { ErrorValue } from '../../model/types'
-import { numberToText } from '../values'
+import { userRegion } from '../../locale/region'
+import { numberText } from '../values'
 import { define } from './registry'
 import { ERR, isErr, check, collectNumbers, flatten, num, numOr, str, type Scalar, type Value } from './helpers'
 import { erf, erfc, factorial } from './special'
@@ -245,7 +246,7 @@ function parseComplex(v: Scalar): Cx {
   if (typeof v === 'number') return { re: v, im: 0, sfx: '' }
   if (typeof v === 'boolean') throw ERR.VALUE
   if (v === null || v === undefined) return { re: 0, im: 0, sfx: '' }
-  const s = v.toString().replace(/ /g, '')
+  const s = v.toString().replace(/ /g, '').replaceAll(userRegion().decimal, '.')
   const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?(?:([+-])((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?([ij]))?$/.exec(s)
   const pure = /^([+-]?)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?([ij])$/.exec(s)
   if (pure && !(m && m[1] !== undefined && m[4] === undefined)) {
@@ -268,11 +269,11 @@ function formatComplex(c: { re: number; im: number }, suffix = 'i'): string {
   const sfx = suffix || 'i'
   if (!isFinite(c.re) || !isFinite(c.im)) throw ERR.NUM
   const { re, im } = c
-  if (im === 0) return numberToText(re || 0)
-  const text = numberToText(im)
+  if (im === 0) return numberText(re || 0)
+  const text = numberText(im)
   const imStr = text === '1' ? '' : text === '-1' ? '-' : text
   if (re === 0) return `${imStr}${sfx}`
-  return `${numberToText(re)}${im > 0 ? '+' : ''}${imStr}${sfx}`
+  return `${numberText(re)}${im > 0 ? '+' : ''}${imStr}${sfx}`
 }
 
 function cx1(f: (c: Cx) => { re: number; im: number }) {

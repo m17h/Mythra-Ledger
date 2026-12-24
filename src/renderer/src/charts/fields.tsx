@@ -1,4 +1,5 @@
 /** Small controls of the Format pane. Each hands over a finished value: one change, one undo step. */
+import { boxNumber } from '@core/commands/boxText'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { chartColor, chartForm, chartTheme } from '@core/charts/colors'
@@ -45,7 +46,7 @@ export function TextField(p: { label: string; value: string; onCommit: (v: strin
 }
 export function NumberField(p: { label: string; value: number | undefined; onCommit: (v: number | undefined) => void; min?: number; max?: number; auto?: string; disabled?: boolean; unit?: string }): React.JSX.Element {
   return (
-    <TextField label={p.label} disabled={p.disabled} value={p.value === undefined ? '' : String(p.value)} placeholder={p.auto} onCommit={(t) => {
+    <TextField label={p.label} disabled={p.disabled} value={p.value === undefined ? '' : boxNumber(p.value)} placeholder={p.auto} onCommit={(t) => {
       const s = t.trim().replace(p.unit ?? '\0', '').replace(',', '.').trim()
       if (!s) { if (p.auto === undefined) return 'Type a number.'; p.onCommit(undefined); return }
       const n = Number(s)

@@ -38,8 +38,10 @@ import { outlineRowSignature, type NativeRow } from '../sheetWriter'
 import { newChartSheet, writeSheetCharts } from '../chartsXml'
 import { REL_CHARTSHEET } from '../chartSheetXml'
 import { writeSparklinesXml } from '../sparklinesXml'
-import { excelPageSetup, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
+import { DEFAULT_PAGE, pageXml, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
 import { themeToXml } from '../themeXml'
+import { splitForFile } from '../viewXml'
+import { customViewNamesXml } from '../customViewsXml'
 import { colorAttrs } from '../colorXml'
 import { HEAD, MAIN, richTexts, runsXml, StyleSheetWriter } from './styleXml'
 import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
@@ -62,7 +64,6 @@ import { sliceKids } from '../preserve/xml'
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const PKG_REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
-const DEFAULT_PAGE = '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup orientation="portrait" horizontalDpi="4294967295" verticalDpi="4294967295" scale="100" fitToWidth="1" fitToHeight="1"/>'
 
 type Json = any
 
@@ -102,6 +103,9 @@ function sheetHead(sheet: Sheet, index: number, digit: number, xf: (id: number) 
     const { rows, cols } = p.freeze
     const pane = rows && cols ? 'bottomRight' : rows ? 'bottomLeft' : 'topRight'
     views += `><pane${cols ? ` xSplit="${cols}"` : ''}${rows ? ` ySplit="${rows}"` : ''} topLeftCell="${formatAddress({ row: rows, col: cols })}" activePane="${pane}" state="frozen"/><selection pane="${pane}"/></sheetView>`
+  } else if (p.split) {
+    const { xSplit, ySplit, topLeftCell } = splitForFile(p.split), pane = xSplit && ySplit ? 'bottomRight' : ySplit ? 'bottomLeft' : 'topRight'
+    views += `><pane${xSplit ? ` xSplit="${xSplit}"` : ''}${ySplit ? ` ySplit="${ySplit}"` : ''} topLeftCell="${topLeftCell}" activePane="${pane}"/><selection pane="${pane}"/></sheetView>`
   } else views += '/>'
   const { rows: rowOutline, cols: outline } = outlineToFile(sheet)
   const rowMax = rowOutline.max
@@ -147,7 +151,7 @@ export function cfBlockXml(cf: ConditionalFormat, dxf: (s: CellStyle) => number)
 /** The elements the model holds only in part (see preserve/claims.ts), as this writer makes them. */
 export function mergedElements(sheet: Sheet, defaultFont: Workbook['props']['defaultFont']): Record<string, string> {
   const p = sheet.props
-  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1, digitPixels(defaultFont)) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + printXml(sheet) + '</worksheet>', p.print)
+  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1, digitPixels(defaultFont)) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + pageXml(sheet.props.print) + '</worksheet>', p.print)
   return Object.fromEntries(sliceKids(xml).kids.filter((k) => MERGED_SHEET_ELEMENTS.has(k.tag)).map((k) => [k.tag, k.xml]))
 }
 
@@ -156,7 +160,7 @@ function dataValidationsXml(sheet: Sheet): string {
   // One element per rule; several ranges share it through a space-separated sqref.
   for (const dv of sheet.props.dataValidations) {
     if (!dv.ranges.length) continue
-    const formulas = dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? f : ruleFormulaToFile(f))
+    const formulas = dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : ruleFormulaToFile(f).replace(/^=/, ''))
     let a = dv.type === 'any' ? '' : ` type="${dv.type}"`
     if (dv.operator && dv.type !== 'list' && dv.type !== 'custom' && dv.type !== 'any') a += ` operator="${dv.operator}"`
     if (dv.allowBlank) a += ' allowBlank="1"'
@@ -169,27 +173,6 @@ function dataValidationsXml(sheet: Sheet): string {
     items.push(`<dataValidation${a}>${formulas.map((f, i) => `<formula${i + 1}>${escapeXml(f)}</formula${i + 1}>`).join('')}</dataValidation>`)
   }
   return items.length ? `<dataValidations count="${items.length}">${items.join('')}</dataValidations>` : ''
-}
-
-function printXml(sheet: Sheet): string {
-  const q = sheet.props.print
-  if (!q) return DEFAULT_PAGE
-  const ps = excelPageSetup(q, {})
-  const opts = `${q.gridlines ? ' gridLines="1"' : ''}${q.headings ? ' headings="1"' : ''}${q.centerHorizontally ? ' horizontalCentered="1"' : ''}${q.centerVertically ? ' verticalCentered="1"' : ''}`
-  const m = q.margins
-  let setup = ''
-  if (ps.paperSize !== undefined) setup += ` paperSize="${ps.paperSize}"`
-  if (ps.scale !== undefined && !ps.fitToPage) setup += ` scale="${ps.scale}"`
-  if (q.firstPageNumber !== undefined) setup += ` firstPageNumber="${q.firstPageNumber}"`
-  if (ps.fitToPage) setup += ` fitToWidth="${ps.fitToWidth}" fitToHeight="${ps.fitToHeight}"`
-  if (q.pageOrder === 'overThenDown') setup += ' pageOrder="overThenDown"'
-  if (q.orientation) setup += ` orientation="${q.orientation}"`
-  if (q.blackAndWhite) setup += ' blackAndWhite="1"'
-  if (q.firstPageNumber !== undefined) setup += ' useFirstPageNumber="1"'
-  setup += ' horizontalDpi="4294967295" verticalDpi="4294967295"'
-  const hf = ([['oddHeader', q.header], ['oddFooter', q.footer], ['evenHeader', q.evenHeader], ['evenFooter', q.evenFooter], ['firstHeader', q.firstHeader], ['firstFooter', q.firstFooter]] as const).filter(([, v]) => v).map(([t, v]) => `<${t}>${escapeXml(v)}</${t}>`).join('')
-  const hfAttrs = `${q.differentOddEven ? ' differentOddEven="1"' : ''}${q.differentFirst ? ' differentFirst="1"' : ''}`
-  return `${opts ? `<printOptions${opts}/>` : ''}${m ? `<pageMargins left="${m.left}" right="${m.right}" top="${m.top}" bottom="${m.bottom}" header="${m.header}" footer="${m.footer}"/>` : ''}<pageSetup${setup}/>${hf || hfAttrs ? `<headerFooter${hfAttrs}>${hf}</headerFooter>` : ''}`
 }
 
 function printTitlesName(sheet: Sheet, index: number): string {
@@ -293,9 +276,10 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
   const settleDxfs = (xml: string) => xml.replace(/\bdxfId="-(\d+)"/g, (_m, i: string) => `dxfId="${Number(i) - 1}"`)
   // Loaded only for files that brought something along and for drawings with more than charts and
   // pictures: plain workbooks never pay for it.
-  const keep = wb.preserved || !wb.sheets.every(s => plainDrawing(s.props)) ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
+  const keep = wb.preserved || wb.props.customViews?.length || !wb.sheets.every(s => plainDrawing(s.props)) ? new (await import('../preserve/save')).Keeper(wb, { format, dxf, losses: opts.losses ?? [], check: !!opts.losses }) : null
   await keep?.prepare()
   const pivots = wb.sheets.some(s => s.props.pivots?.length) ? await (await import('../pivot/save')).PivotBook.create(wb, { format: code => styleWriter.numFmt(code), keep, losses: opts.losses }) : null
+  if (keep && (wb.props.slicers?.length || wb.preserved?.slicers)) keep.slicers = new (await import('../slicers/save')).SlicerBook(keep, pivots)
   const meta: SidecarMetadata = { widths: 1, props: sidecarProps(wb), names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })), sheets: {} }
   // Pictures and charts own parts in the SAME drawing namespace. A separate range for charts
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).
@@ -358,7 +342,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
       }
       tail += `<hyperlinks>${links.join('')}</hyperlinks>`
     }
-    tail += printXml(sheet) + watchesXml(p) + ignoredErrorsXml(p)
+    tail += pageXml(sheet.props.print) + watchesXml(p) + ignoredErrorsXml(p)
     // Pictures (charts join this drawing below).
     const pictures = p.images.filter(im => IMAGE_SRC.test(im.src))
     const imageMeta: { hash: string; z?: number; name?: string; alt?: string }[] = pictures.map(im => ({ hash: fingerprint(im.src.slice(im.src.indexOf(',') + 1)), z: im.z, name: im.name, alt: im.alt }))
@@ -468,7 +452,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
   ]
   const it = wb.props.iterativeCalc
   const calc = `<calcPr calcId="171027" calcMode="${calcModeToFile(wb.props.calcMode)}" fullCalcOnLoad="${wb.props.calcMode === 'manual' ? 0 : 1}"${it ? ` iterate="${it.enabled ? 1 : 0}" iterateCount="${it.maxIterations}" iterateDelta="${it.maxChange}"` : ''}/>`
-  const allNames = names + builtins + advancedFilterNames(wb)
+  const allNames = names + builtins + advancedFilterNames(wb) + customViewNamesXml(wb)
   // Checkboxes in cells: formats refer to this part. A file's own bag gets an entry for them instead.
   const newBag = !wb.preserved?.styles?.bag && wb.styles.all().some(s => s.checkbox)
   if (newBag) { zip.file(BAG_PART, BAG_XML); types.push(`<Override PartName="/${BAG_PART}" ContentType="${BAG_TYPE}"/>`) }

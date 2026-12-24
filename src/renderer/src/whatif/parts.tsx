@@ -1,4 +1,5 @@
 /** Pieces the What-If, forecast and analysis dialogs share. */
+import { region } from '@core/locale/region'
 import { useEffect, useRef, useState } from 'react'
 import { absoluteRef } from '@core/commands'
 import type { RangeAddress } from '@core/model/address'
@@ -21,14 +22,14 @@ export function refText(range: RangeAddress, sheetId: string, home: string): str
 
 /**
  * Range boxes: what is selected on the grid goes into the box used last. `home` is the sheet the
- * dialog was opened on; `many` takes several areas (Ctrl+click), separated by commas.
+ * dialog was opened on; `many` takes several areas (Ctrl+click), separated as the region does.
  */
 export function usePicker(home: string): (value: string, set: (v: string) => void, many?: boolean) => React.InputHTMLAttributes<HTMLInputElement> {
   const target = useRef<{ set: (v: string) => void; many?: boolean } | null>(null)
   useEffect(() => useDoc.subscribe((s, prev) => {
     if (s.selection === prev.selection || s.activeSheetId !== prev.activeSheetId || !target.current) return
     const { set, many } = target.current, r = s.selection.ranges
-    set((many ? r : r.slice(-1)).map((x) => refText(x, s.activeSheetId, home)).join(','))
+    set((many ? r : r.slice(-1)).map((x) => refText(x, s.activeSheetId, home)).join(region().list))
   }), [home])
   return (value, set, many) => ({
     value, spellCheck: false, className: 'mono',

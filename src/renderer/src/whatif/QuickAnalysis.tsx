@@ -1,4 +1,5 @@
 /** The button at the corner of a selection with data (Ctrl+Q): formats, charts, totals, tables and sparklines for it. */
+import { boxNumber, storedValue } from '@core/commands/boxText'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import {
@@ -70,7 +71,7 @@ const TABS = ['Formatting', 'Charts', 'Totals', 'Tables', 'Sparklines'] as const
 
 function itemsOf(tab: (typeof TABS)[number], t: Target): Item[] {
   const { sheetId, range, info } = t
-  const format = (kind: core.QuickFormat) => (v?: string) => call('quickFormat', core.quickFormat, [sheetId, range, kind, v])
+  const format = (kind: core.QuickFormat) => (v?: string) => call('quickFormat', core.quickFormat, [sheetId, range, kind, kind === 'greaterThan' ? storedValue(v ?? '').replace(/^=/, '') : v])
   const total = (kind: core.QuickTotal, where: 'below' | 'right') => () => call('quickTotals', core.quickTotals, [sheetId, range, kind, where])
   const chart = (type: string, stacked?: string) => () => run('insert.chartType', { type, stacked })
   switch (tab) {
@@ -123,7 +124,7 @@ function Panel({ target, at, ...motion }: { target: Target; at: { x: number; y: 
     focusGrid()
     try { void Promise.resolve(i.act(v)).catch(say) } catch (e) { say(e) }
   }
-  const choose = (i: Item) => { if (i.ask) { setAsk(i); setValue(target.info.numeric ? String(target.info.middle) : '') } else act(i) }
+  const choose = (i: Item) => { if (i.ask) { setAsk(i); setValue(target.info.numeric ? boxNumber(target.info.middle) : '') } else act(i) }
   const step = (e: React.KeyboardEvent, all: HTMLElement[]) => {
     const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
     if (!d || !all.length) return false

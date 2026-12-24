@@ -73,7 +73,21 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - 3 Stars, 3 Triangles and 5 Boxes: sorting by icon is stored as a sort by value.
 - Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.
 - Modifying the Normal style changes the font only. Outline symbols on/off is not stored.
-- Duplicated sheets do not copy slicers. Pivots: "merge and center labels" and custom styles are not shown.
+- Slicers: "Show items deleted from the data source" is kept but not offered; they cannot be rotated; those without
+  a PivotTable or table are placeholders when a file has them, and are not saved (with a warning) when they lose it here.
+- Split panes: the file gets the first cell of the lower right pane, not where each pane is scrolled to.
+- Several windows: only the first window's view is saved, and a file with several opens one (the others are kept);
+  no Hide/Unhide; no pointing at cells in another window while writing a formula. Commands for files, data and Claude
+  act in the first window; opening another file there closes its other windows.
+- Page Break Preview only draws the breaks (they cannot be dragged); there is no Page Layout view.
+- Custom views: chart sheets have no part in views made here; protected sheets skip print settings and hidden rows.
+- Regional formats: no Indian digit grouping, AM/PM is always English, formats 15 to 17 keep their order, counts in
+  messages and labels of number groups in PivotTables are in the US form. macOS: only language and region are read,
+  not separators the user changed.
+- A date or number typed into a column too narrow for it shows #### (Excel widens the column).
+- Renaming a column of a PivotTable's source and inserting columns there in one session saves the changed PivotTables
+  as values (with a warning).
+- Pivots: "merge and center labels" and custom styles are not shown.
 - Quick Analysis has no preview on hover.
 - `.xls` and `.xlsb`: formulas to other workbooks become values when such a file is opened, and when an `.ods` is saved.
 - Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,
@@ -88,7 +102,8 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no
   print option for comments (the attribute of the file is kept).
 - Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
-  with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas.
+  with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas; save files of ours with slicers in Excel
+  and open them here (opening, filtering and refreshing there were checked).
 
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
@@ -106,6 +121,8 @@ instance and close only that one:
 - `make-shapes.ps1 out.xlsx` and `check-shapes.ps1 file.xlsx [-Sheet name]` do it for shapes, form controls, checkboxes, comments and notes.
 - `make-data.ps1 folder [address]` and `check-data.ps1 [-Refresh] file.xlsx` do it for links, connections, queries, IMAGE
   and WEBSERVICE; `run-queries.ps1` runs M in Excel; `node serve-data.mjs 5231` is the test server for them.
+- `make-slicers.ps1 folder` and `check-slicers.ps1 [-Try] file.xlsx` do it for slicers and timelines, and the first
+  also makes files with split panes, windows, custom views and locale codes; `check-windows.ps1` reads windows and views.
 Any change to file output must be checked this way: open a real Excel file, save it with our writer,
 and have Excel accept the result. Run one Excel script at a time, with a time limit (Start-Process +
 WaitForExit); if it hangs, stop only the EXCEL process the script started. Extend the fixture script

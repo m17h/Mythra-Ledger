@@ -21,7 +21,10 @@ import { hostFor } from '../host/session'
 import { shownText } from '../tables/tableModel'
 import { pointText } from '../tables/structuredEdit'
 import { useSettings } from '../state/settings'
+import { foreignSigns, invariantInput } from '@core/locale/formulaText'
 import { noteTyped } from '../data/links'
+import { isAttached } from '../windows/attached'
+import { passTyped } from '../windows/windows'
 import { growTables } from '../tables/growTables'
 
 export function isCellLocked(sheetId: string, row: number, col: number): boolean {
@@ -30,6 +33,7 @@ export function isCellLocked(sheetId: string, row: number, col: number): boolean
   return !!sheet && cellLocked(wb, sheet, row, col)
 }
 
+/** Start typing into the active cell; `text` is as the user writes it (the separators of the region). */
 export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source?: 'cell' | 'bar'; caret?: number } = {}): boolean {
   const doc = useDoc.getState()
   const ui = useUi.getState()
@@ -126,8 +130,12 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
     if (dir) moveAfterCommit(dir)
     return true
   }
+  const foreign = isFormula ? foreignSigns(text) : undefined
+  // From here on in the form the workbook keeps; other text is read by the region where it is entered.
+  text = invariantInput(text)
+  const before = invariantInput(e.original)
   if (isFormula && wb.engine) {
-    const err = wb.engine.validate(text.slice(1))
+    const err = foreign ?? wb.engine.validate(text.slice(1))
     if (err) {
       await ui.showMessage('Mythra Ledger', `There's a problem with this formula.\n\n${err}`)
       return false
@@ -163,7 +171,7 @@ export async function commitEdit(dir: 'down' | 'up' | 'right' | 'left' | null, o
     }
   }
   const sel = doc.selection
-  if (isFormula) noteTyped(wb, text, e.original)
+  if (isFormula) (isAttached() ? passTyped(text, before) : noteTyped(wb, text, before))
   try {
     wb.transact('Typing', () => {
       if (opts.fill) fillSelectionInput(wb, e.sheetId, sel.ranges, { row: e.row, col: e.col }, text, undefined, runs)

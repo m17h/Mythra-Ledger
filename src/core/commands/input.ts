@@ -1,5 +1,7 @@
 import { dateToSerial, timeToSerial } from '../model/dates'
 import type { CellValue, ErrorCode } from '../model/types'
+import { invariantFormula } from '../locale/formulaText'
+import { currencyCode, region, US, type Region } from '../locale/region'
 import { tryParse, type Node as FormulaNode } from '../engine/parser'
 
 export interface ParsedInput {
@@ -23,7 +25,8 @@ export interface ParseInputOptions {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
 /**
- * Interpret raw text typed into a cell the way Excel does (en-US locale).
+ * Interpret raw text typed into a cell the way Excel does, in the region the user types in (the examples are of the US;
+ * formulas that begin with "=" are given in the invariant form).
  * - "=..." -> formula
  * - "+..." / "-..." that is not a number/date but parses as a formula -> formula (Excel: "+3+3" is =+3+3)
  * - "'..." -> forced text (apostrophe stripped)
@@ -33,7 +36,7 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
  * - dates: "3/14/2025", "2025-03-14", "14-Mar-2025", "Mar 14, 2025", "3/14"
  * - times: "13:45", "1:45 PM", "13:45:10", and "3/14/2025 13:45"
  */
-export function parseInput(raw: string, opts?: ParseInputOptions): ParsedInput {
+export function parseInput(raw: string, opts?: ParseInputOptions, r: Region = region()): ParsedInput {
   if (raw === '') return { value: null }
   if (raw.startsWith("'")) return { value: raw.slice(1) }
   if (raw.length > 1 && raw.startsWith('=')) return { formula: raw.slice(1), value: null }
@@ -44,13 +47,16 @@ export function parseInput(raw: string, opts?: ParseInputOptions): ParsedInput {
   if (upper === 'FALSE') return { value: false }
   if ((ERRORS as string[]).includes(upper)) return { value: { type: 'error', code: upper as ErrorCode } }
 
-  const num = parseNumberText(t)
+  const num = parseNumberText(t, r)
   if (num) return num
 
-  const dt = parseDateTimeText(t)
+  const dt = parseDateTimeText(t, r)
   if (dt) return dt
 
-  if (raw.length > 1 && (raw[0] === '+' || raw[0] === '-') && isSignFormula(raw, opts)) return { formula: raw, value: null }
+  if (raw.length > 1 && (raw[0] === '+' || raw[0] === '-')) {
+    const formula = invariantFormula(raw, r)
+    if (isSignFormula(formula, opts)) return { formula, value: null }
+  }
 
   return { value: raw }
 }
@@ -112,8 +118,22 @@ function isSignFormula(raw: string, opts?: ParseInputOptions): boolean {
   return ok
 }
 
-function parseNumberText(t: string): ParsedInput | null {
-  let s = t
+/** A number written with the signs of a region, in the US form; null when it has a sign that means nothing there. */
+function usNumber(t: string, r: Region): string | null {
+  if (r.decimal === '.' && r.thousands === ',') return t
+  // The space between groups also stands between a number and its fraction or unit.
+  const s = /\s/.test(r.thousands) ? t.replace(/(?<=\d)\s(?=\d{3}(?:\s\d{3})*(?!\d|\s*\/))/g, '\u0001') : t.replaceAll(r.thousands, '\u0001').replace(/['’]/g, (c) => (/['’]/.test(r.thousands) ? '\u0001' : c))
+  const d = s.replaceAll(r.decimal, '\u0002')
+  return /[.,]/.test(d) ? null : d.replaceAll('\u0001', ',').replaceAll('\u0002', '.')
+}
+
+function parseNumberText(t: string, r: Region): ParsedInput | null {
+  // The symbol of the region goes first: it may hold a dot ("kr.").
+  const unit = r === US ? '' : r.currency.symbol
+  const own = unit !== '' && t.includes(unit) && new RegExp(`^[-+(\\s]*${unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|${unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[)\\s]*$`).test(t)
+  const us = usNumber(own ? t.replace(unit, '').trim() : t, r)
+  if (us === null) return null
+  let s = us
   let negative = false
   let currency: string | undefined
   let percent = false
@@ -129,7 +149,7 @@ function parseNumberText(t: string): ParsedInput | null {
     negative = !negative
     s = s.slice(1).trim()
   } else if (s.startsWith('+')) s = s.slice(1).trim()
-  if (s.startsWith('$') || s.startsWith('€') || s.endsWith('€')) {
+  if (!own && ((r === US && s.startsWith('$')) || s.startsWith('€') || s.endsWith('€'))) {
     const last = s.endsWith('€')
     currency = last ? '€' : s[0]
     s = (last ? s.slice(0, -1) : s.slice(1)).trim()
@@ -158,7 +178,8 @@ function parseNumberText(t: string): ParsedInput | null {
   if (negative) n = -n
   if (percent) n /= 100
   let impliedFormat: string | undefined
-  if (currency === '$') impliedFormat = s.includes('.') ? '"$"#,##0.00' : '"$"#,##0'
+  if (own) impliedFormat = currencyCode(s.includes('.') ? 2 : 0, r)
+  else if (currency === '$') impliedFormat = s.includes('.') ? '"$"#,##0.00' : '"$"#,##0'
   else if (currency) impliedFormat = s.includes('.') ? '[$€-x-euro2] #,##0.00' : '[$€-x-euro2] #,##0'
   else if (percent) impliedFormat = s.includes('.') || fraction ? '0.00%' : '0%'
   else if (fractionFormat) impliedFormat = fractionFormat
@@ -216,7 +237,7 @@ function monthOf(name: string): number {
   return name.length > 9 ? 0 : MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1
 }
 
-function parseDateText(t: string): { serial: number; format: string } | null {
+function parseUsDate(t: string): { serial: number; format: string } | null {
   const date = (y: number, mo: number, d: number, format: string) => (validDate(y, mo, d) ? { serial: dateToSerial(y, mo, d), format } : null)
   /** Month with a day of this year, or with a year when it is no day of that month ("1/5", "1/75", "Jan 45"). */
   const monthAnd = (mo: number, text: string) => {
@@ -245,8 +266,52 @@ function parseDateText(t: string): { serial: number; format: string } | null {
   return null
 }
 
+/** The month with a name in the language of the region or in English: the whole name, or at least three letters of it. */
+function monthIn(name: string, r: Region): number {
+  const key = (s: string) => s.toLowerCase().replace(/\.$/, '')
+  const n = key(name)
+  const exact = [r.months, r.monthsShort].map((l) => l.findIndex((m) => key(m) === n)).find((i) => i >= 0)
+  if (exact !== undefined) return exact + 1
+  const begins = n.length < 3 ? [] : r.months.flatMap((m, i) => (key(m).startsWith(n) ? [i + 1] : []))
+  return begins.length === 1 ? begins[0] : /^[a-z]+$/.test(n) && n.length > 2 ? monthOf(n) : 0
+}
+
+/** Dates in the order and with the separator of a region; "/" and "-" are understood everywhere. */
+function parseDateIn(t: string, r: Region): { serial: number; format: string } | null {
+  const date = (y: number, mo: number, d: number, format: string) => (validDate(y, mo, d) ? { serial: dateToSerial(y, mo, d), format } : null)
+  const thisYear = new Date().getFullYear()
+  const monthOfYear = (mo: number, y: string) => (y.length === 3 ? null : date(fixYear(+y, y.length), mo, 1, 'mmm-yy'))
+  t = t.replace(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/, '$1/$2/$3').replace(/(?<=[\d\p{L}]) de (?=[\d\p{L}])/gu, ' ')
+  const parts = t.split(new RegExp(`\\s*[-/${/[-/\]\\^\w]/.test(r.dateSep) ? '' : r.dateSep}]\\s*`))
+  if (parts.length >= 2 && parts.length <= 3 && parts.every((p) => /^\d{1,4}$/.test(p) && p.length !== 3)) {
+    const [a, b, c] = parts
+    if (c === undefined) {
+      if (a.length > 2) return null
+      const day = b.length > 2 ? null : r.order === 'dmy' ? date(thisYear, +b, +a, 'd-mmm') : date(thisYear, +a, +b, 'd-mmm')
+      return day ?? monthOfYear(+a, b)
+    }
+    if (b.length > 2) return null
+    if (a.length === 4) return c.length > 2 ? null : date(+a, +b, +c, r.order === 'ymd' ? 'm/d/yyyy' : 'yyyy-mm-dd')
+    if (r.order === 'ymd' && c.length <= 2) return date(fixYear(+a, a.length), +b, +c, 'm/d/yyyy')
+    const y = fixYear(+c, c.length)
+    return r.order === 'dmy' ? date(y, +b, +a, 'm/d/yyyy') : date(y, +a, +b, 'm/d/yyyy')
+  }
+  let m: RegExpExecArray | null
+  const NAME = '([\\p{L}]{3,}\\.?)'
+  if ((m = new RegExp(`^(\\d{1,2})\\.?[-\\s]?${NAME}(?:[-\\s,]*(\\d{1,2}|\\d{4}))?$`, 'u').exec(t))) return date(m[3] ? fixYear(+m[3], m[3].length) : thisYear, monthIn(m[2], r), +m[1], m[3] ? 'd-mmm-yy' : 'd-mmm')
+  if ((m = new RegExp(`^${NAME}\\s+(\\d{1,2}),\\s+(\\d{1,2}|\\d{4})$`, 'u').exec(t))) return date(fixYear(+m[3], m[3].length), monthIn(m[1], r), +m[2], 'd-mmm-yy')
+  if ((m = new RegExp(`^${NAME}[-\\s]\\s*(\\d{1,2}|\\d{4})$`, 'u').exec(t))) {
+    const mo = monthIn(m[1], r)
+    return mo ? ((m[2].length <= 2 && date(thisYear, mo, +m[2], 'd-mmm')) || monthOfYear(mo, m[2])) : null
+  }
+  return null
+}
+
 /** A text that is a date, a time or both. */
-export function parseDateTimeText(t: string): { value: number; impliedFormat: string } | null {
+export function parseDateTimeText(t: string, r: Region = region()): { value: number; impliedFormat: string } | null {
+  if (r.decimal === ',') t = t.replace(/(:\d{1,4}),(?=\d*(?:\s|$))/, '$1.')
+  if (r.timeSep !== ':' && r.timeSep !== r.dateSep && r.timeSep !== r.decimal) t = t.replace(new RegExp(`(?<=\\d)\\${r.timeSep}(?=\\d\\d)`, 'g'), ':')
+  const parseDateText = (x: string) => (r === US ? parseUsDate(x) : parseDateIn(x, r))
   const time = parseTimeText(t)
   if (time) return { value: time.serial, impliedFormat: time.format }
   const date = parseDateText(t)

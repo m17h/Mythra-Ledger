@@ -1,4 +1,5 @@
 /** Cell styles and workbook themes: apply, create, change, delete; switch theme, colours and fonts. */
+import { accountingCode, US, userRegion } from '../locale/region'
 import { iterateRange, MAX_COLS, MAX_ROWS, type RangeAddress } from '../model/address'
 import { builtinStyle, findCellStyle, followStyle, isNormal, NORMAL, STYLE_PARTS, withCellStyle } from '../model/cellStyles'
 import type { FrozenStyle } from '../model/styles'
@@ -21,7 +22,10 @@ function need(wb: Workbook, name: string): NamedStyle {
 
 /** Apply a cell style: its kinds of formatting replace those of the cells, the others stay. */
 export function applyCellStyle(wb: Workbook, sheetId: string, ranges: RangeAddress[], name: string, opts?: CmdOpts): void {
-  const s = need(wb, name), sheet = wb.getSheet(sheetId)!
+  const known = need(wb, name), sheet = wb.getSheet(sheetId)!
+  // Currency is the user's one, and the workbook keeps which one that was.
+  const money = userRegion() !== US && (known.builtinId === 4 || known.builtinId === 7) && !wb.props.cellStyles?.some((x) => same(x.name, known.name))
+  const s: NamedStyle = money ? { ...known, custom: true, style: { ...known.style, numberFormat: accountingCode(known.builtinId === 7 ? 0 : undefined, userRegion()) } } : known
   const ids = new Map<number, number>()
   const styled = (id: number) => {
     let next = ids.get(id)
@@ -29,6 +33,7 @@ export function applyCellStyle(wb: Workbook, sheetId: string, ranges: RangeAddre
     return next
   }
   wb.transact(opts?.label ?? `Style ${s.name}`, () => {
+    if (money) putStyles(wb, [...(wb.props.cellStyles ?? []), s])
     for (const range of ranges) {
       if (isFullCols(range) || isFullRows(range)) {
         const shown = [...sheet.cellsInRange(range)].map(([a]) => [a.row, a.col, sheet.styleIdAt(a.row, a.col)] as const)

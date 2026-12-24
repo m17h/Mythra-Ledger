@@ -3,6 +3,7 @@ import type { TableDef } from '@core/model/types'
 import { lastDataRow } from '@core/model/tables'
 import { TOTALS_FUNCTIONS } from '@core/commands'
 import type { MenuItem } from '../state/ui'
+import { openInsert } from '../slicers/slicerActions'
 import { useDoc } from '../state/doc'
 
 export function insertItems(t: TableDef): MenuItem[] {
@@ -53,6 +54,7 @@ export function tableItems(t: TableDef): MenuItem[] {
   return [
     { label: 'Totals Row', command: 'table.totalsRow', checked: t.totalsRow },
     ...totals,
+    { label: 'Slicer…', disabled: !t.headerRow, action: () => openInsert(false, { table: t.id, sheetId: useDoc.getState().activeSheetId }, column?.name) },
     { label: 'Resize Table…', command: 'table.resize' },
     { label: 'Convert to Range…', command: 'table.convert' }
   ]

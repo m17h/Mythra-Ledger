@@ -14,7 +14,10 @@ import { readAgain } from '../data/online'
 import type { WorkbookTheme } from '@core/model/theme'
 import type { ColorSet, FontPair } from '@core/model/themes'
 import type { Sheet } from '@core/model/sheet'
-import { dateToSerial, timeToSerial } from '@core/model/dates'
+import { dateToSerial } from '@core/model/dates'
+import { formatNumber } from '@core/format'
+import { localInput } from '@core/locale/formulaText'
+import { currencyCode, region } from '@core/locale/region'
 import { register, run } from './registry'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
@@ -22,7 +25,8 @@ import { beginEdit, commitEdit } from '../editing/session'
 import { applyEditFont } from '../editing/richEdit'
 import { canFormatText, editingFont } from '../editing/editState'
 import { copySelection, pasteClipboard, pasteInternal, type PasteOptions } from '../clipboard/clipboard'
-import { focusGrid, revealCell, gridCtl } from '../grid/controller'
+import { focusGrid, revealCell, gridCtl, redrawGrid } from '../grid/controller'
+import { frozenFromSplit, toggleSplit } from '../grid/panes'
 import { selectAll, selectCell, selectRange } from './nav'
 import { boundingRange, cellIsEmpty, clipToUsed, isWholeCols, isWholeRows } from '../grid/selection'
 import { fontPatch } from '../toolbar/fonts'
@@ -89,7 +93,7 @@ function msg(text: string, title = 'Mythra Ledger'): void {
 
 function setViewProp<K extends 'zoom' | 'showGridlines' | 'showHeaders' | 'freeze'>(key: K, value: Sheet['props'][K]): void {
   const { wb, sheetId } = ctx()
-  wb.withoutHistory(() => wb.setSheetProp(sheetId, key, value), 'system')
+  cmd.setSheetView(wb, sheetId, { [key]: value })
 }
 
 export const ZOOM_STEPS = [0.1, 0.25, 0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4]
@@ -183,7 +187,8 @@ export function autoSum(fn = 'SUM'): void {
     const guess = guessSumRange(sheet, sel.active)
     const ref = guess ? a1Range(guess) : ''
     const text = `=${fn}(${ref})`
-    beginEdit({ text, mode: 'enter', caret: text.length - 1 })
+    // The guess has no separators but the comma after the number of SUBTOTAL.
+    beginEdit({ text: localInput(text), mode: 'enter', caret: text.length - 1 })
     const ui = useUi.getState()
     if (guess) {
       ui.patchEditing({ selStart: fn.length + 2, selEnd: fn.length + 2 + ref.length, point: { start: fn.length + 2, end: fn.length + 2 + ref.length, anchor: guess.start, focus: guess.end, sheetId } })
@@ -211,14 +216,10 @@ export function autoSum(fn = 'SUM'): void {
 
 function insertDateTime(kind: 'date' | 'time'): void {
   const d = new Date()
-  const text =
-    kind === 'date'
-      ? `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`
-      : (() => {
-          const h = d.getHours()
-          const m = String(d.getMinutes()).padStart(2, '0')
-          return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`
-        })()
+  const r = region()
+  const time = (d.getHours() * 60 + d.getMinutes()) / 1440
+  // Written the way the region reads it: 3/4/2024 and 9:05 AM, or 04.03.2024 and 09:05.
+  const text = kind === 'date' ? cmd.editText({ value: dateToSerial(d.getFullYear(), d.getMonth() + 1, d.getDate()) }, 'm/d/yyyy') : formatNumber(time, /AM/.test(r.longTime) ? 'h:mm AM/PM' : 'hh:mm', { ...r, timeSep: r.timeSep === r.dateSep ? ':' : r.timeSep }).text
   const ui = useUi.getState()
   if (ui.editing) {
     const e = ui.editing
@@ -226,8 +227,6 @@ function insertDateTime(kind: 'date' | 'time'): void {
     ui.patchEditing({ text: t, selStart: e.selStart + text.length, selEnd: e.selStart + text.length, point: null })
     return
   }
-  void dateToSerial
-  void timeToSerial
   beginEdit({ text, mode: 'enter' })
 }
 
@@ -391,8 +390,8 @@ function freezeAtActive(): void {
     setViewProp('freeze', undefined)
     return
   }
-  const vp = gridCtl.current?.viewport()
-  void vp
+  const split = frozenFromSplit(sheet)
+  if (split) return setViewProp('freeze', split)
   const r = sel.active.row
   const c = sel.active.col
   if (r === 0 && c === 0) setViewProp('freeze', { rows: 10, cols: 0 })
@@ -517,6 +516,7 @@ export function registerActions(): void {
     D('view.unfreezePanes', 'Unfreeze Panes', () => setViewProp('freeze', undefined)),
     D('view.freezeTopRow', 'Freeze Top Row', () => setViewProp('freeze', { rows: 1, cols: 0 })),
     D('view.freezeFirstCol', 'Freeze First Column', () => setViewProp('freeze', { rows: 0, cols: 1 })),
+    D('view.split', 'Split', () => toggleSplit()),
     D('view.toggleGridlines', 'Gridlines', () => setViewProp('showGridlines', !ctx().sheet.props.showGridlines)),
     D('view.toggleHeaders', 'Headings', () => setViewProp('showHeaders', !ctx().sheet.props.showHeaders)),
     D('view.toggleFormulaBar', 'Formula Bar', () => useUi.getState().set({ showFormulaBar: !useUi.getState().showFormulaBar })),
@@ -657,7 +657,7 @@ export function registerActions(): void {
     }),
     D('format.percent', 'Percent Style', () => formatSelection({ numberFormat: '0%' }, 'Percent style'), 'Mod+Shift+5'),
     D('format.comma', 'Comma Style', () => formatSelection({ numberFormat: COMMA_STYLE }, 'Comma style')),
-    D('format.currency', 'Currency', (f) => formatSelection({ numberFormat: typeof f === 'string' ? f : '"$"#,##0.00' }, 'Currency'), 'Mod+Shift+4'),
+    D('format.currency', 'Currency', (f) => formatSelection({ numberFormat: typeof f === 'string' ? f : currencyCode() }, 'Currency'), 'Mod+Shift+4'),
     D('format.general', 'General', () => formatSelection({ numberFormat: 'General' }, 'Number format'), 'Mod+Shift+`'),
     D('format.dateShort', 'Date', () => formatSelection({ numberFormat: 'd-mmm-yy' }, 'Number format'), 'Mod+Shift+3'),
     D('format.time', 'Time', () => formatSelection({ numberFormat: 'h:mm AM/PM' }, 'Number format'), 'Mod+Shift+2'),
@@ -715,7 +715,7 @@ export function registerActions(): void {
         wb.engine?.recalculate(true)
       } finally {
         useUi.getState().set({ calculating: false })
-        gridCtl.current?.redraw()
+        redrawGrid()
         useDoc.setState({ version: useDoc.getState().version + 1 })
       }
       readAgain(wb, what === 'all' ? 'all' : 'failed')

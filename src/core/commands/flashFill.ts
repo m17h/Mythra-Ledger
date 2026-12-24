@@ -10,6 +10,7 @@ import { MAX_COLS } from '../model/address'
 import type { Sheet } from '../model/sheet'
 import type { Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
+import { userRegion } from '../locale/region'
 import { applyFlashFill, derivedFromInputs, inferFlashFillDetailed, type FlashFillExample } from '../flashfill/infer'
 import type { CmdOpts } from './index'
 
@@ -31,7 +32,7 @@ export interface FlashFillResult {
 function text(wb: Workbook, sheet: Sheet, row: number, col: number): string {
   const cell = sheet.getCell(row, col)
   if (!cell || cell.value === null) return ''
-  return formatCellValue(cell.value, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat).text
+  return formatCellValue(cell.value, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat, userRegion()).text
 }
 
 /** Columns that hold data next to `col` (contiguous on each side), and the rows of the block. */

@@ -1,7 +1,9 @@
 /** Text functions. */
 import { formatNumber, formatValue } from '../../format'
+import { invariantCode, localFormula } from '../../locale/formulaText'
+import { currencyCode, userRegion } from '../../locale/region'
 import type { Ctx } from '../evaluator'
-import { numberToText, parseNumber, toText, wildcardRegex } from '../values'
+import { parseNumber, toText, wildcardRegex } from '../values'
 import { compileRegex, expandReplacement } from './regex'
 import { define, alias } from './registry'
 import { ERR, isErr, Matrix, RefValue, bool, boolOr, firstOrEach, flatten, int, intOr, num, numOr, option, str, type Scalar, type Value } from './helpers'
@@ -280,7 +282,8 @@ define(C, [
         if (n !== null) val = n
       }
       if (typeof val === 'number' && fmt === '') return ''
-      return formatValue(val, fmt)
+      const r = userRegion()
+      return formatValue(val, typeof val === 'number' ? invariantCode(fmt, r) : fmt, r)
     }
   },
   {
@@ -303,8 +306,8 @@ define(C, [
     fn: ([t, ds, gs]) => {
       let s = str(t).replace(/\s+/g, '')
       if (s === '') return 0
-      const dec = ds === undefined ? '.' : str(ds)[0]
-      const grp = gs === undefined ? (dec === ',' ? '.' : ',') : str(gs)[0]
+      const dec = ds === undefined ? userRegion().decimal : str(ds)[0]
+      const grp = gs === undefined ? (dec === userRegion().decimal ? userRegion().thousands : dec === ',' ? '.' : ',') : str(gs)[0]
       if (dec === undefined || grp === undefined || dec === grp) throw ERR.VALUE
       let pct = 0
       while (s.endsWith('%')) {
@@ -452,10 +455,10 @@ define(C, [
       if (dec < 0) {
         const f = Math.pow(10, -dec)
         const r = Math.round(Math.abs(x) / f) * f * Math.sign(x)
-        return formatNumber(r, noCommas ? '0' : '#,##0').text
+        return formatNumber(r, noCommas ? '0' : '#,##0', userRegion()).text
       }
       const fmt = (noCommas ? '0' : '#,##0') + (dec > 0 ? '.' + '0'.repeat(dec) : '')
-      return formatNumber(x, fmt).text
+      return formatNumber(x, fmt, userRegion()).text
     }
   },
   {
@@ -472,8 +475,9 @@ define(C, [
         v = Math.round(Math.abs(x) / f) * f * Math.sign(x)
         dec = 0
       }
-      const body = '$#,##0' + (dec > 0 ? '.' + '0'.repeat(dec) : '')
-      return formatNumber(v, `${body}_);(${body})`).text.replace(/ $/, '')
+      const r = userRegion()
+      const body = r.tag === 'en-US' && r.currency.symbol === '$' ? '$#,##0' + (dec > 0 ? '.' + '0'.repeat(dec) : '') : currencyCode(dec, r)
+      return formatNumber(v, r.currency.before ? `${body}_);(${body})` : `${body};-${body}`, r).text.replace(/ $/, '')
     }
   },  {
     name: 'USDOLLAR',
@@ -490,7 +494,7 @@ define(C, [
         dec = 0
       }
       const body = '$#,##0' + (dec > 0 ? '.' + '0'.repeat(dec) : '')
-      return formatNumber(v, `${body}_);(${body})`).text.replace(/ $/, '')
+      return formatNumber(v, `${body}_);(${body})`, userRegion()).text.replace(/ $/, '')
     }
   },
   {
@@ -517,7 +521,7 @@ define(C, [
       if (isErr(a)) return a
       const m = ctx.matrix(a)
       if (m.data.length === 1 && m.data[0] === null) throw ERR.VALUE
-      if (!strict) return m.data.map((v) => valueToText(v === null ? '' : v, false)).join(', ')
+      if (!strict) return m.data.map((v) => valueToText(v === null ? '' : v, false)).join(`${userRegion().list} `)
       const rows = m.toRows().map((r) => r.map((v) => (v === null ? '' : valueToText(v, true))).join(','))
       return `{${rows.join(';')}}`
     }
@@ -602,6 +606,5 @@ alias('FINDB', 'FIND', 'Finds one text value within another (case-sensitive; byt
 alias('SEARCHB', 'SEARCH', 'Finds one text value within another (not case-sensitive; byte-based in DBCS locales).')
 alias('REPLACEB', 'REPLACE', 'Replaces characters within text (byte-based in DBCS locales).')
 
-void numberToText
 void RefValue
 void int

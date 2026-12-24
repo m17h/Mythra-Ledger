@@ -306,7 +306,7 @@ function renderBlock(ctx: BlockCtx, rows: [number, number], cols: [number, numbe
   {
     const { placed, axes } = placedOn(wb, sheet, ctx.version), x0 = axes.cols.offset(cols[0]), y0 = axes.rows.offset(rows[0])
     const live = !hasLive(sheet) ? NO_LIVE : ctx.live?.get(sheet.id) ?? (hostFor(wb) ? NO_LIVE : liveData(wb, sheet))
-    const look: ShapeContext = { theme: wb.theme.colors, font: wb.theme.minor, linked: (ref) => live.texts[ref] }
+    const look: ShapeContext = { theme: wb.theme.colors, font: wb.theme.minor, linked: (ref) => live.texts[ref], styles: wb.props.slicerStyles }
     for (const p of placed) {
       const b = boundsOf(p.place)
       if (b.x > x0 + ca.size || b.y > y0 + ra.size || b.x + b.w < x0 || b.y + b.h < y0) continue

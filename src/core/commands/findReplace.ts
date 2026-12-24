@@ -5,6 +5,7 @@ import { MAX_COLS, type CellAddress, type RangeAddress } from '../model/address'
 import type { Cell } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { formatCellValue } from '../format'
+import { invariantInput } from '../locale/formulaText'
 import { editText, setCellInput, type CmdOpts } from './index'
 import { assertCellEditable } from './arrays'
 import { isFormulaHidden } from '../model/protection'
@@ -133,7 +134,7 @@ export function replaceOne(wb: Workbook, m: FindMatch, query: string, replacemen
   if (next === null) return false
   // Text that looked like a number/date stays text after replacing (keeps its apostrophe prefix).
   // Replacing everything with nothing empties the cell ("'" alone would be an empty-text cell).
-  const typed = forcedText && next !== '' ? "'" + next : next, o = { label: 'Replace', ...cmdOpts }
+  const typed = forcedText && next !== '' ? "'" + next : invariantInput(next), o = { label: 'Replace', ...cmdOpts }
   // The new words look like the ones they replace.
   if (runs && next) {
     const after = runsAfterEdits(runs, source.length, edits)

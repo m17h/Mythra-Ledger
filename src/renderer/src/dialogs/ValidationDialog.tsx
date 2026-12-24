@@ -9,6 +9,10 @@ import type { DataValidation } from '@core/model/types'
 import { Field, Modal } from './Modal'
 import { ctx } from '../commands/actions'
 import { validationAt } from '../grid/validation'
+import { shownList, shownValue, storedList, storedValue } from '@core/commands/boxText'
+import { foreignSigns } from '@core/locale/formulaText'
+import { region } from '@core/locale/region'
+import { useUi } from '../state/ui'
 
 const TYPES: [DataValidation['type'], string][] = [
   ['any', 'Any value'],
@@ -38,14 +42,20 @@ function subtract(list: DataValidation[], ranges: RangeAddress[]): DataValidatio
     .filter((dv) => dv.ranges.length)
 }
 
+/** A kept rule as it was typed: dates as dates, lists and formulas with the separators of the region. */
+const shown = (dv: DataValidation | undefined, i: number): string => {
+  const f = dv?.formulas[i] ?? ''
+  return dv?.type === 'list' ? shownList(f) : shownValue(f, dv?.type === 'date' || dv?.type === 'time' ? dv.type : undefined)
+}
+
 export function ValidationDialog(): React.JSX.Element {
   const { sheet, wb, sheetId, sel } = ctx()
   const existing = validationAt(sheet, sel.active.row, sel.active.col)
   const [tab, setTab] = useState<'settings' | 'input' | 'error'>('settings')
   const [type, setType] = useState<DataValidation['type']>(existing?.type ?? 'any')
   const [op, setOp] = useState<NonNullable<DataValidation['operator']>>(existing?.operator ?? 'between')
-  const [f1, setF1] = useState(existing?.formulas[0] ?? '')
-  const [f2, setF2] = useState(existing?.formulas[1] ?? '')
+  const [f1, setF1] = useState(() => shown(existing, 0))
+  const [f2, setF2] = useState(() => shown(existing, 1))
   const [allowBlank, setAllowBlank] = useState(existing?.allowBlank ?? true)
   const [dropdown, setDropdown] = useState(existing?.showDropdown ?? true)
   const [promptTitle, setPromptTitle] = useState(existing?.promptTitle ?? '')
@@ -57,7 +67,12 @@ export function ValidationDialog(): React.JSX.Element {
   const needsOp = type !== 'any' && type !== 'list' && type !== 'custom'
   const two = needsOp && (op === 'between' || op === 'notBetween')
 
-  const apply = () => {
+  const apply = (): boolean | void => {
+    const typed = type === 'any' ? [] : two ? [f1, f2] : [f1]
+    const list = type === 'list' ? storedList(f1) : undefined
+    const problem = typed.map((t) => foreignSigns(t.trim())).find(Boolean) ?? (list && 'problem' in list ? list.problem : undefined)
+    if (problem) { void useUi.getState().showMessage('Data Validation', problem); return false }
+    const formulas = list && 'list' in list ? [list.list] : typed.map((t) => storedValue(t))
     const rest = subtract(sheet.props.dataValidations, sel.ranges)
     const next: DataValidation[] = type === 'any' && !prompt && !promptTitle
       ? rest
@@ -68,7 +83,7 @@ export function ValidationDialog(): React.JSX.Element {
             ranges: sel.ranges,
             type,
             operator: needsOp ? op : undefined,
-            formulas: type === 'any' ? [] : two ? [f1, f2] : [f1],
+            formulas,
             allowBlank,
             showDropdown: type === 'list' ? dropdown : undefined,
             promptTitle: promptTitle || undefined,
@@ -116,7 +131,7 @@ export function ValidationDialog(): React.JSX.Element {
           )}
           {type === 'list' && (
             <Field label="Source:">
-              <input value={f1} onChange={(e) => setF1(e.target.value)} placeholder="Yes,No,Maybe   or   =$A$1:$A$10" />
+              <input value={f1} onChange={(e) => setF1(e.target.value)} placeholder={`${['Yes', 'No', 'Maybe'].join(region().list)}   or   =$A$1:$A$10`} />
             </Field>
           )}
           {type === 'custom' && (

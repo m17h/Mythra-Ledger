@@ -3,7 +3,7 @@
  * outline group of the Data tab.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, Columns3, FunctionSquare, Group, ListCollapse, ListTree, Maximize2, Palette, Settings2, Shrink, SquareMinus, SquarePlus, Table, Trash2, Ungroup } from 'lucide-react'
+import { ChevronDown, Columns3, Filter, FunctionSquare, Group, ListCollapse, ListTree, Maximize2, Palette, Settings2, Shrink, SquareMinus, SquarePlus, Table, Trash2, Ungroup } from 'lucide-react'
 import { TABLE_STYLE_GROUPS, tableCellStyle, tableStyle, tableStyleLabel, type TableCellStyle } from '@core/model/tableStyles'
 import { tableAt } from '@core/model/tables'
 import { TOTALS_FUNCTIONS } from '@core/commands'
@@ -183,6 +183,7 @@ export function TableDesignTab(): React.JSX.Element | null {
         <RStack>
           <RButton icon={Trash2} label="Remove Duplicates" command="data.removeDuplicates" showLabel />
           <RButton icon={Shrink} label="Convert to Range" command="table.convert" showLabel title="Convert to Range: keep the cells and their look, drop the table" />
+          <RButton icon={Filter} label="Insert Slicer" command="insert.slicer" showLabel title="Insert Slicer: buttons that filter this table" />
         </RStack>
       </RGroup>
       <RGroup label="Table Style Options" icon={Columns3}>

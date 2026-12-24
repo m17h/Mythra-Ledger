@@ -3,6 +3,7 @@
  * the in-app clipboard (which preserves formulas, styles and merges).
  */
 import { MAX_COLS, MAX_ROWS, type RangeAddress } from '@core/model/address'
+import { invariantInput } from '@core/locale/formulaText'
 import { cmd } from '../host/cmd'
 import * as cmdTypes from '@core/commands'
 import { MULTI_COPY_ERROR } from '@core/commands/pasteSpecial'
@@ -198,6 +199,7 @@ export function pasteExternal(text: string, html: string, opts: PasteOptions = {
     grid = parseTSV(text)
   }
   if (!grid.length) return
+  grid = grid.map((row) => row.map((t) => invariantInput(t)))
   if (opts.transpose) {
     const w = Math.max(...grid.map((r) => r.length))
     grid = Array.from({ length: w }, (_, j) => grid.map((r) => r[j] ?? ''))

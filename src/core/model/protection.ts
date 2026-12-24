@@ -168,7 +168,7 @@ export type Mutation =
   | { kind: 'structure' }
 
 /** Sheet settings that are not part of what protection protects. */
-const FREE: ReadonlySet<keyof SheetProps> = new Set(['zoom', 'showGridlines', 'showHeaders', 'rightToLeft', 'freeze', 'print', 'watches', 'ignoredErrors'])
+const FREE: ReadonlySet<keyof SheetProps> = new Set(['zoom', 'showGridlines', 'showHeaders', 'rightToLeft', 'freeze', 'split', 'print', 'watches', 'ignoredErrors'])
 /** ... that belong to the workbook's structure. */
 const STRUCTURE: ReadonlySet<keyof SheetProps> = new Set(['name', 'hidden', 'tabColor'])
 const PROP_PERMISSION: Partial<Record<keyof SheetProps, Permission>> = {
