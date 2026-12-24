@@ -1,4 +1,5 @@
 /** After choosing a file, folder or address: what to take out of it, with a preview. */
+import { region } from '@core/locale/region'
 import { useEffect, useRef, useState } from 'react'
 import type { Choice, CsvOptions, FileContent, QueryDef } from '@core/query'
 import { Field, Modal } from '../dialogs/Modal'
@@ -19,7 +20,7 @@ const SHOWN = 200
 
 /** Text files with semicolons mostly come from places where the comma is in the numbers. */
 const guessLocale = (c: FileContent): string | undefined => {
-  const own = typeof navigator === 'undefined' ? 'en-US' : navigator.language
+  const own = region().tag
   return c.as === 'csv' && c.csv?.delimiter === ';' && !own.startsWith('en') ? LOCALES.find(([l]) => l === own)?.[0] ?? LOCALES.find(([l]) => l.startsWith(own.slice(0, 2)))?.[0] : undefined
 }
 
