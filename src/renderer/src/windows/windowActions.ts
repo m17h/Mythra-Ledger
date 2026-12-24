@@ -4,6 +4,7 @@ import { register } from '../commands/registry'
 import { isDocumentLoading } from '../files/loadingState'
 import { useUi } from '../state/ui'
 import { openMenu } from '../menus/menus'
+import { registerCustomViews } from './customViews'
 import { useViews } from './state'
 import { canUseWindows, newWindow, viewsApi } from './windows'
 
@@ -24,6 +25,7 @@ export async function switchMenu(at: { x: number; y: number }, anchor?: HTMLElem
 }
 
 export function registerWindowActions(): void {
+  registerCustomViews()
   const paired = () => canUseWindows() && !!useViews.getState().pair
   register([
     { id: 'view.newWindow', label: 'New Window', run: () => newWindow(), enabled: () => !!viewsApi() && !isDocumentLoading() },

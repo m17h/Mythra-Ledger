@@ -30,10 +30,11 @@ import { filterButtonsOn } from '../grid/tableLook'
 import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
 import { useRef } from 'react'
+import { customViewsBlocked } from '@core/commands'
 import { switchMenu } from '../windows/windowActions'
 import { useViews } from '../windows/state'
 import { viewsApi } from '../windows/windows'
-import { AppWindow, ArrowUpDown, Columns2, Combine, Globe, Layers, LayoutGrid, RotateCcw, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
+import { AppWindow, ArrowUpDown, Bookmark, Columns2, Combine, Globe, Layers, LayoutGrid, RotateCcw, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 
@@ -379,6 +380,7 @@ function ViewTab(): React.JSX.Element {
   const showFormulaBar = useUi((s) => s.showFormulaBar)
   const showClaude = useUi((s) => s.showClaude)
   const showPageBreaks = useUi((s) => s.showPageBreaks)
+  const blocked = useDoc((s) => customViewsBlocked(s.workbook))
   const split = useDoc((s) => !!s.workbook.getSheet(s.activeSheetId)?.props.split)
   const check = (label: string, on: boolean, command: string) => (
     <label className="rb-check">
@@ -411,6 +413,7 @@ function ViewTab(): React.JSX.Element {
       <RGroup label="Workbook Views" icon={Lock} compact>
         <RButton icon={Rows3} label="Normal" active={!showPageBreaks} onClick={() => useUi.getState().set({ showPageBreaks: false })} large />
         <RButton icon={SeparatorHorizontal} label="Page Break Preview" command="view.pageBreaks" active={showPageBreaks} large />
+        <RButton icon={Bookmark} label="Custom Views" command="view.customViews" title={blocked ?? 'Keep and show ways of showing the workbook'} large />
       </RGroup>
     </>
   )

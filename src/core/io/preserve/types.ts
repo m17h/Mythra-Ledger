@@ -103,6 +103,8 @@ export interface PreservedBook {
   activeSheet?: string
   /** What the file's other windows on the workbook showed (second <workbookView> on): sheet ids. */
   windowSheets?: (string | undefined)[]
+  /** Custom views as they were read, by GUID: name and one key per sheet (customViewKey). A view that still says that is written with the file's own text. */
+  customViews?: Record<string, { name: string; sheets: Record<string, string> }>
   /** Attributes of defined names the model has no field for (hidden, function, …) by `scope|name`. */
   nameAttrs: Record<string, Record<string, string>>
   /** Hidden names newer charts refer to their cells by (they are written directly instead). */

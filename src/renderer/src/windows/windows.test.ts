@@ -13,11 +13,13 @@ import { portTransport } from '../host/views'
 import type { OwnViews, ViewWorkbook } from '../host/viewWorkbook'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
+import { keepView, registerCustomViews, removeView, showView } from './customViews'
 import { toLines, toPx } from './syncScroll'
 import { applyView, captureView, isWindowView } from './viewState'
 import { endViews, serve } from './windows'
 
 registerActions()
+registerCustomViews()
 const owner = () => useDoc.getState().workbook
 const until = async (test: () => boolean) => { for (let i = 0; i < 400 && !test(); i++) await new Promise((r) => setTimeout(r, 5)); expect(test()).toBe(true) }
 const at = (s: string) => parseRange(s)!.start
@@ -172,6 +174,34 @@ describe('how a window shows the workbook', () => {
     expect(owner().getSheet(useDoc.getState().activeSheetId)).toBeDefined()
     expect(useUi.getState().scroll).toEqual({})
     for (const bad of [null, undefined, 5, {}, { ...v, scroll: null }, { ...v, sheetId: 3 }]) expect(isWindowView(bad)).toBe(false)
+  })
+})
+
+describe('custom views', () => {
+  it('keeps and shows how the window shows the workbook, in this window and in another', async () => {
+    const wb = owner(), [one] = wb.sheets.map((s) => s.id), props = () => owner().getSheet(one)!.props
+    cmd.setSheetView(wb, one, { zoom: 2, split: { x: 72 + 3 * 128, y: 40 + 2 * 40, to: { row: 30, col: 9 } }, showGridlines: false })
+    cmd.setHidden(wb, one, 'row', 4, 5, true)
+    useDoc.setState({ selection: { active: at('C2'), ranges: [parseRange('C2')!] } })
+    useUi.getState().set({ scroll: { [one]: { x: 128, y: 0, x2: 128 * 9, y2: 40 * 28 } } })
+    await keepView('Mine', true, true)
+    const [view] = owner().props.customViews!
+    expect(view.sheets[one]).toMatchObject({ zoom: 2, showGridlines: false, topLeft: at('B1'), active: at('C2'), split: { rows: 2, cols: 3, to: { row: 30, col: 9 } }, hiddenRows: [[4, 5]] })
+    cmd.setSheetView(owner(), one, { zoom: 1, freeze: { rows: 1, cols: 0 }, showGridlines: true })
+    cmd.setHidden(owner(), one, 'row', 0, 9, false)
+    useDoc.setState({ selection: { active: at('A1'), ranges: [parseRange('A1')!] } })
+    await showView(view.id)
+    expect(props()).toMatchObject({ zoom: 2, showGridlines: false, split: { x: 72 + 3 * 128, y: 40 + 2 * 40, to: { row: 30, col: 9 } } })
+    expect(props().freeze).toBeUndefined()
+    expect([...owner().getSheet(one)!.hiddenRows].sort()).toEqual([4, 5])
+    expect([useDoc.getState().selection.active, useUi.getState().scroll[one]]).toEqual([at('C2'), { x: 128, y: 0, x2: 128 * 9, y2: 40 * 28 }])
+    const w = await second()
+    expect(w.wb.props.customViews?.map((v) => v.name)).toEqual(['Mine'])
+    await removeView(view.id)
+    await until(() => !w.wb.props.customViews)
+    expect(isEnabled('view.customViews')).toBe(true)
+    cmd.createTable(owner(), one, parseRange('A1:B2')!)
+    expect(isEnabled('view.customViews')).toBe(false)
   })
 })
 

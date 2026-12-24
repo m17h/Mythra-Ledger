@@ -36,6 +36,7 @@ import { charsToPixels, digitPixels, oldCharsToPixels, pixelsToChars, standardPi
 import { defaultFontXml, fullFont, type FontBase } from './save/styleXml'
 import { isOldDefault, sameTheme, themeFromXml, themeToXml } from './themeXml'
 import { splitForFile, splitFromFile } from './viewXml'
+import { customSheetViewsFrom, customViewNames, customViewsFrom } from './customViewsXml'
 import { DEFAULT_THEME, THEME_SLOTS, parseThemeRef } from '../model/theme'
 import { richInline, richSharedStrings } from './preserve/richSst'
 import type { Capture } from './preserve/capture'
@@ -593,6 +594,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   /** Charts of PivotTables by the names in the file: chart id -> table. */
   const pivotCharts = new Map<string, { sheet: string; name: string }>()
   const richLists: { sheetId: string; list: RichCell[] }[] = []
+  const customViews = customViewsFrom(source.workbook)
   const final = readFinal(await source.zip.file('docProps/custom.xml')?.async('string'))
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
@@ -607,6 +609,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       const sheet = cells.sheet ?? new Sheet(newId('sheet'), ws.name)
       nativeExtras.set(sheet, { state: ws.state, dynamic: dynamicCells.map(c => c.address), dynamicRanges: Object.fromEntries(dynamicCells.map(c => [c.address, c.ref])), ...(extra?.native ?? {}), protection: undefined, protectionAttributes: undefined })
       if (!cells.sheet) wb.insertSheet(sheet)
+      if (customViews) customSheetViewsFrom(customViews, sheet.id, cells.rawXml, dxfs)
       const view = ws.views?.[0] ?? {}, p = sheet.props
       p.hidden = ws.state !== 'visible'; p.tabColor = modelColor(ws.properties.tabColor)
       p.defaultColWidth = ws.properties.defaultColWidth ? toPixels(ws.properties.defaultColWidth) : meta ? 64 : standardPixels(digit)
@@ -765,7 +768,11 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
     }
     if (!wb.sheets.length) wb.insertSheet(new Sheet(newId('sheet'), 'Sheet1'))
     const nativeNames = elements(source.workbook, 'definedName').filter(n => !/^_xl(nm|chart)\./i.test(n.attrs.name)).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment, ...(n.attrs.hidden === '1' || n.attrs.hidden === 'true' ? { hidden: true } : {}) }))
-    wb.setNames(nativeNames)
+    wb.setNames(customViews ? customViewNames(customViews, nativeNames) : nativeNames)
+    if (customViews) {
+      const tabs = new Map(elements(source.workbook, 'sheet').map(s => [s.attrs.sheetId, wb.getSheetByName(unescapeXml(s.attrs.name ?? ''))?.id]))
+      wb.setWorkbookProps({ ...wb.props, customViews: customViews.views.map((v, i) => { const id = tabs.get(customViews.sheetIds[i]); return id ? { ...v, sheetId: id } : v }) })
+    }
     keep.finish()
   })
   await importRichValues(wb, source.zip, richLists).catch(e => console.warn('Could not read the pictures in cells:', e))
@@ -823,11 +830,11 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || !!wb.props.customViews?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(wb: Workbook): Workbook['props'] {
-  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, ...rest } = wb.props
+  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, customViews: _v, ...rest } = wb.props
   return clone(queries ? { ...rest, queries: savedQueries(wb) as typeof queries } : rest)
 }
 

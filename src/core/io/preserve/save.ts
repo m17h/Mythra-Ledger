@@ -7,7 +7,7 @@
 import { cellKey, formatAddress, keyToAddress, quoteSheetName, formatRange, parseRange, parseSheetRange, type RangeAddress } from '../../model/address'
 import type { Sheet } from '../../model/sheet'
 import type { Workbook } from '../../model/workbook'
-import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, ImageDef } from '../../model/types'
+import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, CustomView, ImageDef } from '../../model/types'
 import { mapChartRefs } from '../../charts/refs'
 import { boxOf, cornersNow, flatten, objectTree, placeInGroup, sheetAxes, type Axes, type ObjectNode, type ObjectRef, type Place } from '../../shapes/place'
 import type { ObjectAnchor, ShapeDef } from '../../shapes/types'
@@ -37,6 +37,7 @@ import { PartWriter, type OutRel, type PartContext, type PartHandler } from './p
 import { encodeXString } from '../strings'
 import type { SlicerBook } from '../slicers/save'
 import { extUri, inExtOrder } from '../slicers/xml'
+import { customSheetViewXml, customViewKey, customWorkbookViewXml } from '../customViewsXml'
 import { emptyPackage, type PreservedFrame, type PreservedLoss, type PreservedNote, type PreservedObject, type PreservedPackage, type PreservedRel, type PreservedSheet } from './types'
 import { attr, clone, elementsOf, isEl, kid, kidsNamed, local, merge3, parseEl, prefixesOf, serialize, setAttr, setText, sliceKids, textOf, walk, type El } from './xml'
 
@@ -507,9 +508,16 @@ export class Keeper {
       if (e.tag === 'calcPr') { parts.find((p) => p.tag === 'calcPr')!.xml = w.calc.replace('/>', `${attrText(el.attrs)}/>`); continue }
       if (e.tag === 'workbookPr') setAttr(el, 'updateLinks', this.wb.props.updateLinks)
       if (e.tag === 'bookViews') elementsOf(el).forEach((v, i) => { setAttr(v, 'activeTab', Math.max(0, position(this.activeSheet(i))) || undefined); delete v.attrs.firstSheet })
+      if (e.tag === 'customWorkbookViews') el.kids = elementsOf(el).filter((v) => !this.staleView(v, undefined))
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
-      if (!this.linkIds(el, ids, relPrefix)) continue
+      if (!this.linkIds(el, ids, relPrefix) || (e.tag === 'customWorkbookViews' && !elementsOf(el).length)) continue
       parts.push({ tag: e.tag, xml: serialize(el) })
+    }
+    const views = (this.wb.props.customViews ?? []).filter((v) => !this.keptView(v, undefined)).map((v) => customWorkbookViewXml(v, this.sheetId(v.sheetId && this.wb.getSheet(v.sheetId) ? v.sheetId : this.activeSheet()))).join('')
+    if (views) {
+      const had = parts.find((p) => p.tag === 'customWorkbookViews')
+      if (had) had.xml = had.xml.replace(/<\/[^>]*>$/, (end) => views + end)
+      else parts.push({ tag: 'customWorkbookViews', xml: `<customWorkbookViews>${views}</customWorkbookViews>` })
     }
     if (this.slicers) {
       const ext = parts.find((p) => p.tag === 'extLst'), added = this.slicers.workbook(ext?.xml, rels)
@@ -534,6 +542,23 @@ export class Keeper {
     const root: OutRel[] = []
     for (const r of this.kept.rootRels) { const o = await this.out.relate(r, `rIdKept${++n}`, 'x', ctx); if (o) root.push(o) }
     return { xml: `<workbook xmlns="${MAIN}" ${rootAttrs(book.root)}>${parts.map((p) => p.xml).join('')}</workbook>`, rels, root }
+  }
+
+  /** Is the file's own text of a custom view (its part in a sheet, or its entry in the workbook) still right? */
+  keptView(v: CustomView, sheetId: string | undefined): boolean {
+    const was = this.kept.book.customViews?.[v.id]
+    return !!was && (sheetId === undefined ? was.name === v.name : was.sheets[sheetId] === customViewKey(v, sheetId))
+  }
+  /** An element of the file that belongs to a custom view which is gone or has changed. */
+  staleView(el: El, sheetId: string | undefined): boolean {
+    const id = (attr(el, 'guid') ?? '').replace(/[{}]/g, '').toUpperCase()
+    if (!this.kept.book.customViews?.[id]) return false
+    const v = this.wb.props.customViews?.find((x) => x.id === id)
+    return !v || !this.keptView(v, sheetId)
+  }
+  /** Parts of the custom views in a sheet, those the file has no text for. */
+  sheetViews(sheet: Sheet): string {
+    return (this.wb.props.customViews ?? []).filter((v) => v.sheets[sheet.id] && !this.keptView(v, sheet.id)).map((v) => customSheetViewXml(v, v.sheets[sheet.id], (d) => -1 - this.opts.dxf(d))).join('')
   }
 
   /** Windows the file has besides the first. */
@@ -850,6 +875,8 @@ export class SheetKeeper {
       const ext = this.k.slicers?.rest(this.sheet.id, part, rels) ?? [], had = all.find((k) => k.tag === 'extLst')
       if (had && ext.length) had.xml = `<extLst>${inExtOrder([...sliceKids(had.xml).kids.map((k) => k.xml), ...ext], extUri).join('')}</extLst>`
       else if (ext.length) all.push({ tag: 'extLst', xml: `<extLst>${ext.join('')}</extLst>` })
+      const views = this.k.sheetViews(this.sheet)
+      if (views) { const at = all.findIndex((k) => rank(k.tag) > rank('customSheetViews')); all.splice(at < 0 ? all.length : at, 0, { tag: 'customSheetViews', xml: `<customSheetViews>${views}</customSheetViews>` }) }
       return `${HEAD}${startTag({ xmlns: MAIN, ...open.attrs })}${all.map((k) => k.xml).join('')}</worksheet>`
     }
     const prefixes = new Set(['r', ...Object.entries(raw.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
@@ -881,6 +908,7 @@ export class SheetKeeper {
     for (const o of raw.opaque) {
       if (this.origin.copy && o.tag === 'customSheetViews') continue // views are identified by GUID
       const el = parseEl(o.xml)
+      if (o.tag === 'customSheetViews') { el.kids = elementsOf(el).filter((v) => !this.k.staleView(v, this.sheet.id)); this.k.fixDxfs(el); if (!el.kids.length) continue }
       if (!this.adjust(el)) continue
       if (o.tag === 'phoneticPr') setAttr(el, 'fontId', 0)
       if (this.k.dropsMacros) walk(el, (e) => { delete e.attrs.macro })
@@ -894,6 +922,9 @@ export class SheetKeeper {
       }
       out.push({ tag, xml: serialize(el) })
     }
+    const views = this.k.sheetViews(this.sheet), hadViews = out.find((k) => k.tag === 'customSheetViews')
+    if (views && hadViews) hadViews.xml = hadViews.xml.replace(/<\/[^>]*>$/, (end) => views + end)
+    else if (views) out.push({ tag: 'customSheetViews', xml: `<customSheetViews>${views}</customSheetViews>` })
     if (controls && !listed) out.push({ tag: 'controls', xml: list(controls) })
     const ext: string[] = []
     for (const x of raw.ext) {

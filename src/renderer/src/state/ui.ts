@@ -76,6 +76,7 @@ export type DialogState =
   | { type: 'editRanges' }
   | { type: 'saveOptions' }
   | { type: 'arrangeWindows' }
+  | { type: 'customViews' }
   | { type: 'compareWindows'; windows: WindowEntry[] }
   | { type: 'encrypt'; encrypted: boolean; submit(password: string): Promise<void> }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }

@@ -37,7 +37,7 @@ function namedSlicers(wb: Workbook, p: Json): Json {
 export function workbookSnapshot(wb: Workbook): Json {
   const style = (id: number | undefined) => JSON.stringify(wb.styles.get(id ?? 0))
   return {
-    props: { ...wb.props, ...(wb.props.slicers ? { slicers: wb.props.slicers.map(c => slicer(wb, c)) } : {}) },
+    props: { ...wb.props, ...(wb.props.slicers ? { slicers: wb.props.slicers.map(c => slicer(wb, c)) } : {}), ...(wb.props.customViews ? { customViews: wb.props.customViews.map(v => ({ ...v, sheetId: wb.getSheet(v.sheetId ?? '')?.name, sheets: Object.fromEntries(Object.entries(v.sheets).map(([id, s]) => [wb.getSheet(id)?.name, s])) })) } : {}) },
     names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })),
     sheets: wb.sheets.map(s => ({
       name: s.name,

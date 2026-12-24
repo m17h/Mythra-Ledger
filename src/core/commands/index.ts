@@ -42,6 +42,7 @@ import { shiftObjects } from './objects'
 import { duplicateSlicers } from './slicers'
 import { adjustTableForBand, assertTablesMovable, dressInsertedRows, dropTableColumnRefs, duplicateTables, movedTableColumns, moveTables, nameInsertedColumns } from './tables'
 import { retargetTables } from './tableRefs'
+import { adjustCustomViews } from './customViews'
 import { adjustSheetState, moveProtectedRanges, moveWatches } from './sheetState'
 import { moveScenarios } from './scenarios'
 import { assertDataTablesStay } from './dataTable'
@@ -85,6 +86,7 @@ export * from './online'
 export * from './queries'
 export * from './slicers'
 export * from './view'
+export * from './customViews'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -501,6 +503,7 @@ function adjustSheetGeometry(wb: Workbook, sheet: Sheet, axis: 'row' | 'col', at
     wb.setSheetProp(sheet.id, 'autoFilter', next)
   }
   adjustSheetState(wb, sheet, axis, adj, (i) => shiftIndex(i, at, count, insert))
+  adjustCustomViews(wb, sheet, axis, adj, (i) => shiftIndex(i, at, count, insert), { at, count, insert })
   // Charts, pictures and shapes move with the cells they are anchored to.
   shiftObjects(wb, sheet.id, (x) => shiftAnchor(x.anchor, axis, at, count, insert))
   // Sparklines live in cells: they shift with their rows/columns (and go when deleted).
