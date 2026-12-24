@@ -87,6 +87,8 @@ What still differs from Excel. Whoever closes one removes the line.
   are not refreshed and have no card.
 - How Excel shows pictures in cells saved here could not be seen: under automation it does not show its own either.
 - The stand-in for Calibri (Carlito) was not tried on a Mac yet; Windows has Calibri itself.
+- Circular formulas: one whose results have no room can show 0 instead of `#SPILL!` until everything is recalculated, and a circle
+  through OFFSET or INDIRECT and a spill can count on with every edit instead of showing 0.
 - Shapes: bevels, 3-D and the rarer WordArt forms are kept but not drawn. ActiveX controls are only a frame.
 - Notes: font and colour are set for the whole note, not for a part of its text.
 - Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
