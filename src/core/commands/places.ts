@@ -1,6 +1,7 @@
 /** References typed into dialogs and given by tools: ranges, names, several areas separated by commas. */
 import { parseSheetRange, type RangeAddress } from '../model/address'
 import type { Workbook } from '../model/workbook'
+import { referenceParts } from '../locale/formulaText'
 import { findName, nameRange } from './names'
 import type { Sheet } from '../model/sheet'
 import { readLinks, sameName, shadowSheet, type WorkbookLink } from '../links'
@@ -11,13 +12,10 @@ export interface Place {
   range: RangeAddress
 }
 
-/** Commas outside quoted sheet names. */
-const areas = (text: string): string[] => text.match(/(?:'(?:[^']|'')*'|[^,'])+/g) ?? []
-
 /** The areas a text stands for, or null when it is not a reference. References without a sheet mean `sheetId`. */
 export function parsePlaces(wb: Workbook, sheetId: string, text: string): Place[] | null {
   const out: Place[] = []
-  for (const part of areas(text.trim().replace(/^=/, ''))) {
+  for (const part of referenceParts(text.trim().replace(/^=/, ''))) {
     const t = part.trim()
     const name = findName(wb, t, sheetId), at = name && nameRange(wb, name)
     if (at) { out.push(at); continue }

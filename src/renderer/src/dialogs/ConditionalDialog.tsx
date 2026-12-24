@@ -15,6 +15,8 @@ import { Field, Modal } from './Modal'
 import { ctx } from '../commands/actions'
 import { cfRangesText } from '../grid/cf'
 import { parseRange } from '@core/model/address'
+import { shownValue, storedValue } from '@core/commands/boxText'
+import { foreignSigns, localFormula, referenceParts, shownReferences } from '@core/locale/formulaText'
 
 const STYLES: [string, CellStyle][] = [
   ['Light Red Fill with Dark Red Text', { fill: { color: '#FFC7CE' }, font: { color: '#9C0006' } }],
@@ -103,18 +105,21 @@ function RuleForm({ kind, onDone }: { kind: string; onDone: () => void }): React
       {custom && <span className="row gap"><span className="cf-custom" style={styleCss({ name: '', parts: [], style: custom }, theme)}>AaBbCc</span><button type="button" className="btn" onClick={() => setFormatting(true)}>Format…</button></span>}
     </Field>
   )
+  const body = (typed: string) => storedValue(typed).replace(/^=/, '')
   const submit = (): boolean => {
+    const foreign = kind === 'containsText' ? undefined : foreignSigns(v1) ?? foreignSigns(v2)
+    if (foreign) { void useUi.getState().showMessage('Mythra Ledger', foreign); return false }
     const label = 'Conditional formatting'
     switch (kind) {
       case 'greaterThan':
       case 'lessThan':
       case 'equal':
         if (!v1) return false
-        addFormat([{ type: 'cellIs', operator: kind, values: [v1.replace(/^=/, '')], style }], label)
+        addFormat([{ type: 'cellIs', operator: kind, values: [body(v1)], style }], label)
         break
       case 'between':
         if (!v1 || !v2) return false
-        addFormat([{ type: 'cellIs', operator: 'between', values: [v1.replace(/^=/, ''), v2.replace(/^=/, '')], style }], label)
+        addFormat([{ type: 'cellIs', operator: 'between', values: [body(v1), body(v2)], style }], label)
         break
       case 'containsText':
         if (!v1) return false
@@ -136,7 +141,7 @@ function RuleForm({ kind, onDone }: { kind: string; onDone: () => void }): React
         break
       case 'expression':
         if (!v1) return false
-        addFormat([{ type: 'expression', formula: v1.replace(/^=/, ''), style }], label)
+        addFormat([{ type: 'expression', formula: body(v1), style }], label)
         break
       case 'dataBar':
         addFormat([{ type: 'dataBar', color: barColor, gradient }], label)
@@ -262,8 +267,8 @@ function RuleForm({ kind, onDone }: { kind: string; onDone: () => void }): React
 
 function describe(rule: ConditionalFormatRule): string {
   switch (rule.type) {
-    case 'cellIs': return `Cell value ${rule.operator} ${rule.values.join(' and ')}`
-    case 'expression': return `Formula: =${rule.formula}`
+    case 'cellIs': return `Cell value ${rule.operator} ${rule.values.map((v) => shownValue(v)).join(' and ')}`
+    case 'expression': return `Formula: ${localFormula('=' + rule.formula)}`
     case 'containsText': return `Cell value ${rule.operator} "${rule.text}"`
     case 'top10': return `${rule.bottom ? 'Bottom' : 'Top'} ${rule.rank}${rule.percent ? '%' : ''}`
     case 'aboveAverage': return rule.below ? 'Below average' : 'Above average'
@@ -310,10 +315,10 @@ function Manager({ onNew }: { onNew: () => void }): React.JSX.Element {
               <td>
                 <input
                   className="mono"
-                  defaultValue={cfRangesText(f)}
+                  defaultValue={shownReferences(cfRangesText(f))}
                   aria-label="Applies to"
                   onBlur={(e) => {
-                    const ranges = e.target.value.split(',').map((t) => parseRange(t.replace(/\$/g, '').trim())).filter((r): r is NonNullable<typeof r> => !!r)
+                    const ranges = referenceParts(e.target.value).map((t) => parseRange(t.replace(/\$/g, '').trim())).filter((r): r is NonNullable<typeof r> => !!r)
                     if (ranges.length) save(list.map((x) => (x.id === f.id ? { ...x, ranges } : x)), 'Edit rule')
                   }}
                 />

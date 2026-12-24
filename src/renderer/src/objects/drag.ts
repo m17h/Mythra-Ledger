@@ -28,7 +28,7 @@ export interface Dragged {
   sites?: { id: string; hit?: number }
 }
 
-const turns = (p: Placed) => p.ref.kind === 'image' || (p.ref.kind === 'shape' && !['control', 'other'].includes(p.ref.obj.kind))
+const turns = (p: Placed) => p.ref.kind === 'image' || (p.ref.kind === 'shape' && !['control', 'slicer', 'other'].includes(p.ref.obj.kind))
 const mirrors = turns
 
 /** The connection site near a point (`reach` px), or the shape that is there. */

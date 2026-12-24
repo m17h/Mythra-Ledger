@@ -5,6 +5,8 @@
 import { useMemo, useState } from 'react'
 import { colToLetters, formatRange, lettersToCol, parseRange } from '@core/model/address'
 import type { PrintSettings } from '@core/model/types'
+import { referenceParts } from '@core/locale/formulaText'
+import { region } from '@core/locale/region'
 import { printCmd } from '../host/cmd'
 const { replacePrintSettings } = printCmd
 import { DEFAULT_MARGINS, PAPERS, marginsOf, pageSizeInches, paperOf, type Margins } from '@core/print/paper'
@@ -87,7 +89,7 @@ export function PageSetupDialog({ tab: initialTab }: { tab?: Tab }): React.JSX.E
   const sheet = wb.getSheet(sheetId) ?? wb.sheets[0]
   const [tab, setTab] = useState<Tab>(initialTab ?? 'page')
   const [d, setD] = useState<PrintSettings>(() => ({ ...(sheet.props.print ?? {}) }))
-  const [area, setArea] = useState(d.printArea ? [d.printArea, ...(d.extraPrintAreas ?? [])].map(formatRange).join(',') : '')
+  const [area, setArea] = useState(d.printArea ? [d.printArea, ...(d.extraPrintAreas ?? [])].map(formatRange).join(region().list) : '')
   const [rows, setRows] = useState(rowsSpec(d.printTitlesRows))
   const [cols, setCols] = useState(colsSpec(d.printTitlesCols))
   const [editing, setEditing] = useState<HfKey | null>(null)
@@ -105,8 +107,8 @@ export function PageSetupDialog({ tab: initialTab }: { tab?: Tab }): React.JSX.E
   const commit = (): boolean => {
     const next: PrintSettings = { ...d }
     // Several areas separated by commas, like Excel's "A1:C10,E1:F10".
-    const ranges = area.split(',').map((t) => t.trim()).filter(Boolean).map((t) => parseRange(t.replace(/^.*!/, '').replace(/\$/g, '')))
-    if (ranges.some((r) => !r)) { setTab('sheet'); setError('The print area must be a range such as A1:F40 (separate several areas with commas).'); return false }
+    const ranges = referenceParts(area).map((t) => parseRange(t.replace(/^.*!/, '').replace(/\$/g, '')))
+    if (ranges.some((r) => !r)) { setTab('sheet'); setError('The print area must be a range such as A1:F40 (separate several areas with “${region().list}”).'); return false }
     const valid = ranges.filter((r): r is NonNullable<typeof r> => !!r)
     next.printArea = valid[0]
     next.extraPrintAreas = valid.length > 1 ? valid.slice(1) : undefined

@@ -4,6 +4,8 @@
  * Not a full parser: the engine owns real parsing.
  */
 import { parseRange, type RangeAddress } from '@core/model/address'
+import { invariantFormula } from '@core/locale/formulaText'
+import { region } from '@core/locale/region'
 
 export type TokenType = 'op' | 'open' | 'close' | 'sep' | 'string' | 'number' | 'ref' | 'func' | 'name' | 'error' | 'bool' | 'ws' | 'other'
 
@@ -25,7 +27,15 @@ const NUM_RE = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/
 const IDENT_RE = /^[A-Za-z_\\À-￿][\w.À-￿]*/
 const ERR_RE = /^#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!|GETTING_DATA|CONNECT!|BLOCKED!|BUSY!)/i
 
-export function tokenize(text: string): Token[] {
+/** The tokens of a formula as it is typed, with the separators of the region. */
+export function tokenize(typed: string): Token[] {
+  const text = typed.startsWith('=') ? invariantFormula(typed) : typed
+  const out = tokens(text)
+  if (text !== typed) for (const t of out) t.text = typed.slice(t.start, t.end)
+  return out
+}
+
+function tokens(text: string): Token[] {
   const out: Token[] = []
   let i = text.startsWith('=') ? 1 : 0
   if (i === 1) out.push({ type: 'op', text: '=', start: 0, end: 1 })
@@ -142,6 +152,8 @@ export function canInsertRef(text: string, caret: number): boolean {
   // caret must be at end of text or before an operator/close/separator/space
   const nextCh = text[caret]
   if (nextCh !== undefined && !/[\s)+\-*/^&=<>,;:%}]/.test(nextCh)) return false
+  // After the decimal sign of a region that writes 1,5 a number goes on.
+  if (text[i] === region().decimal) return false
   return '=(,;+-*/^&<>:{'.includes(text[i])
 }
 

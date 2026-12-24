@@ -1,4 +1,6 @@
 /** PivotTable dialogs: options, field settings, grouping, calculated fields and items, filters, move, filter pages. */
+import { boxNumber, typedNumber } from '@core/commands/boxText'
+import { foreignSigns, invariantFormula, localFormula } from '@core/locale/formulaText'
 import { useMemo, useState } from 'react'
 import { formatRange, parseSheetRange } from '@core/model/address'
 import type { PivotFieldInfo } from '@core/commands'
@@ -55,10 +57,10 @@ function useFields(p: PivotDef, items: string[] = []): PivotFieldInfo[] {
 }
 
 /** Run a change behind the dialog: it stays open with the message when the change is refused. */
-function useApply(hit: PivotHit): { error: string; apply: (edits: Parameters<typeof cmd.editPivot>[3], label: string, done?: () => void) => false } {
+function useApply(hit: PivotHit): { error: string; setError: (text: string) => void; apply: (edits: Parameters<typeof cmd.editPivot>[3], label: string, done?: () => void) => false } {
   const [error, setError] = useState('')
   return {
-    error,
+    error, setError,
     apply: (edits, label, done = closeDialog) => {
       const wb = useDoc.getState().workbook
       rememberPivot(hit.sheetId, hit.pivot.id)
@@ -261,25 +263,25 @@ function GroupingBody({ hit, limits }: { hit: PivotHit; limits: ReturnType<typeo
   const date = limits.kind === 'date'
   const old = (hit.pivot.groups ?? []).filter((g) => g.by !== 'items' && same(g.base, limits.base))
   const first = old[0] as Extract<NonNullable<PivotDef['groups']>[number], { by: 'number' | PivotDateUnit }> | undefined
-  const show = (n: number) => (date ? dateText(n) : String(n))
+  const show = (n: number) => (date ? dateText(n) : boxNumber(n))
   const [start, setStart] = useState(show(first?.start ?? limits.start))
   const [end, setEnd] = useState(show(first?.end ?? (date ? limits.end : limits.end)))
   const [autoStart, setAutoStart] = useState(first?.start === undefined)
   const [autoEnd, setAutoEnd] = useState(first?.end === undefined)
   const [units, setUnits] = useState<PivotDateUnit[]>(old.length ? old.map((g) => g.by as PivotDateUnit) : ['months'])
   const span = limits.end - limits.start
-  const [step, setStep] = useState(String(first && 'step' in first && first.step ? first.step : date ? 1 : span > 0 ? Math.max(1, 10 ** Math.floor(Math.log10(span / 2))) : 1))
+  const [step, setStep] = useState(boxNumber(first && 'step' in first && first.step ? first.step : date ? 1 : span > 0 ? Math.max(1, 10 ** Math.floor(Math.log10(span / 2))) : 1))
   const [local, setLocal] = useState('')
   const { error, apply } = useApply(hit)
   const ok = (): false | void => {
-    const read = (t: string) => (date ? serial(t) : t.trim() !== '' && Number.isFinite(Number(t)) ? Number(t) : undefined)
+    const read = (t: string) => (date ? serial(t) : Number.isFinite(typedNumber(t)) ? typedNumber(t) : undefined)
     const s = autoStart ? undefined : read(start)
     const e = autoEnd ? undefined : read(end)
     if ((!autoStart && s === undefined) || (!autoEnd && e === undefined)) { setLocal(date ? 'Enter a valid date.' : 'Enter a valid number.'); return false }
     if ((s ?? limits.start) >= (e ?? limits.end)) { setLocal('“Ending at” must be greater than “Starting at”.'); return false }
     setLocal('')
     const lim = { ...(s === undefined ? {} : { start: s }), ...(e === undefined ? {} : { end: e }) }
-    return apply([{ op: 'group', field: limits.base, ...lim, ...(date ? { units, step: Number(step) } : { step: Number(step) }) }], 'Group')
+    return apply([{ op: 'group', field: limits.base, ...lim, ...(date ? { units, step: typedNumber(step) } : { step: typedNumber(step) }) }], 'Group')
   }
   return (
     <Modal title="Grouping" width={340} onOk={ok}>
@@ -310,12 +312,14 @@ function CalcFieldDialog({ hit }: { hit: PivotHit }): React.JSX.Element {
   const next = useMemo(() => { for (let i = 1; ; i++) if (!fields.some((f) => same(f.name, `Field${i}`))) return `Field${i}` }, [fields])
   const [name, setName] = useState<string | null>(null)
   const [formula, setFormula] = useState('= 0')
-  const { error, apply } = useApply({ ...hit, pivot: p })
+  const { error, setError, apply } = useApply({ ...hit, pivot: p })
   const shown = name ?? next
   const calcs = p.calcFields ?? []
-  const add = (done?: () => void) => {
+  const add = (done?: () => void): false => {
+    const foreign = foreignSigns(formula)
+    if (foreign) { setError(foreign); return false }
     const value = { field: shown.trim(), agg: 'sum' as const }
-    return apply([{ op: 'calcField', name: shown, formula, was }, ...(was === undefined ? [{ op: 'set' as const, patch: { values: [...p.values, value] } }] : [])], was === undefined ? 'Insert Calculated Field' : 'Change Calculated Field', done)
+    return apply([{ op: 'calcField', name: shown, formula: invariantFormula(formula), was }, ...(was === undefined ? [{ op: 'set' as const, patch: { values: [...p.values, value] } }] : [])], was === undefined ? 'Insert Calculated Field' : 'Change Calculated Field', done)
   }
   const again = () => { const now = pivotOf(hit.sheetId, hit.pivot.id); if (now) setP(now.pivot); setWas(undefined); setName(null); setFormula('= 0') }
   return (
@@ -323,7 +327,7 @@ function CalcFieldDialog({ hit }: { hit: PivotHit }): React.JSX.Element {
       <div className="pv-options">
         <div className="pv-calc-head">
           <div>
-            <Field label="Name:"><input value={shown} list="pv-calc-names" onChange={(e) => { const v = e.target.value; setName(v); const c = calcs.find((x) => same(x.name, v)); if (c && was === undefined) { setWas(c.name); setFormula(`=${c.formula}`) } }} spellCheck={false} /></Field>
+            <Field label="Name:"><input value={shown} list="pv-calc-names" onChange={(e) => { const v = e.target.value; setName(v); const c = calcs.find((x) => same(x.name, v)); if (c && was === undefined) { setWas(c.name); setFormula(localFormula(`=${c.formula}`)) } }} spellCheck={false} /></Field>
             <datalist id="pv-calc-names">{calcs.map((c) => <option key={c.name} value={c.name} />)}</datalist>
             <Field label="Formula:"><input className="mono" value={formula} onChange={(e) => setFormula(e.target.value)} spellCheck={false} /></Field>
           </div>
@@ -334,7 +338,7 @@ function CalcFieldDialog({ hit }: { hit: PivotHit }): React.JSX.Element {
         </div>
         <div className="pv-section">Fields:</div>
         <div className="list-box pv-calc-list" role="listbox" aria-label="Fields">
-          {fields.filter((f) => f.kind !== 'group').map((f) => <div key={f.name} role="option" aria-selected={false} className="list-item" title="Double-click to insert" onClick={() => { const c = calcs.find((x) => same(x.name, f.name)); if (c) { setWas(c.name); setName(c.name); setFormula(`=${c.formula}`) } }} onDoubleClick={() => f.name !== was && setFormula((x) => insertName(x, f.name))}>{f.name}</div>)}
+          {fields.filter((f) => f.kind !== 'group').map((f) => <div key={f.name} role="option" aria-selected={false} className="list-item" title="Double-click to insert" onClick={() => { const c = calcs.find((x) => same(x.name, f.name)); if (c) { setWas(c.name); setName(c.name); setFormula(localFormula(`=${c.formula}`)) } }} onDoubleClick={() => f.name !== was && setFormula((x) => insertName(x, f.name))}>{f.name}</div>)}
         </div>
         <div className="small muted">The formula works on the sum of each field. Double-click a field to insert it.</div>
         <Err text={error} />
@@ -356,11 +360,15 @@ function CalcItemDialog({ hit, field }: { hit: PivotHit; field: string }): React
   const [was, setWas] = useState<string | undefined>(undefined)
   const [name, setName] = useState<string | null>(null)
   const [formula, setFormula] = useState('= 0')
-  const { error, apply } = useApply({ ...hit, pivot: p })
+  const { error, setError, apply } = useApply({ ...hit, pivot: p })
   const shown = name ?? next
   const again = () => { const now = pivotOf(hit.sheetId, hit.pivot.id); if (now) setP(now.pivot); setWas(undefined); setName(null); setFormula('= 0') }
-  const add = (done?: () => void) => apply([{ op: 'calcItem', field: of, name: shown, formula, was }], was === undefined ? 'Insert Calculated Item' : 'Change Calculated Item', done)
-  const pick = (c: PivotCalcItem) => { setWas(c.name); setName(c.name); setFormula(`=${c.formula}`) }
+  const add = (done?: () => void): false => {
+    const foreign = foreignSigns(formula)
+    if (foreign) { setError(foreign); return false }
+    return apply([{ op: 'calcItem', field: of, name: shown, formula: invariantFormula(formula), was }], was === undefined ? 'Insert Calculated Item' : 'Change Calculated Item', done)
+  }
+  const pick = (c: PivotCalcItem) => { setWas(c.name); setName(c.name); setFormula(localFormula(`=${c.formula}`)) }
   if (!axis.length) return <Modal title="Insert Calculated Item"><p>Add a field to Rows or Columns first. A calculated item belongs to a row or column field.</p></Modal>
   return (
     <Modal title={`Insert Calculated Item in “${of}”`} width={460} onOk={() => (formula.replace(/^=\s*/, '').trim() === '0' && was === undefined ? undefined : add())}>
@@ -406,7 +414,7 @@ function LabelFilterDialog({ hit, field }: { hit: PivotHit; field: string }): Re
   const info = useFields(hit.pivot).find((f) => same(f.name, field))
   // Groups of dates are texts ("Jan"), as are manual groups.
   const date = info?.type === 'date' && !info.by
-  const show = (v: string | number | undefined) => (v === undefined ? '' : typeof v === 'number' && old?.date ? dateText(v) : String(v))
+  const show = (v: string | number | undefined) => (v === undefined ? '' : typeof v === 'number' && old?.date ? dateText(v) : typeof v === 'number' ? boxNumber(v) : v)
   const [op, setOp] = useState<PivotLabelFilter['op']>(old?.op ?? 'equals')
   const [a, setA] = useState(show(old?.op === 'period' ? undefined : old?.value))
   const [b, setB] = useState(show(old?.value2))
@@ -418,7 +426,7 @@ function LabelFilterDialog({ hit, field }: { hit: PivotHit; field: string }): Re
     let labelFilter: PivotLabelFilter
     if (op === 'period') labelFilter = { op, value: period, date: true }
     else {
-      const read = (t: string): string | number | undefined => (date ? serial(t) : t.trim() !== '' && info?.type === 'number' && Number.isFinite(Number(t)) ? Number(t) : t)
+      const read = (t: string): string | number | undefined => (date ? serial(t) : info?.type === 'number' && Number.isFinite(typedNumber(t)) ? typedNumber(t) : t)
       const x = read(a), y = two ? read(b) : undefined
       if (x === undefined || (two && y === undefined)) { setLocal('Enter a valid date.'); return false }
       labelFilter = { op, value: x, ...(two ? { value2: y } : {}), ...(date ? { date: true } : {}) }
@@ -451,16 +459,16 @@ function ValueFilterDialog({ hit, field }: { hit: PivotHit; field: string }): Re
   const old = f0 && !('unit' in f0) ? f0 : undefined
   const [by, setBy] = useState(old?.by ?? 0)
   const [op, setOp] = useState<PivotFilterOp>(old?.op ?? 'greaterThan')
-  const [a, setA] = useState(old ? String(old.value) : '')
-  const [b, setB] = useState(old?.value2 === undefined ? '' : String(old.value2))
+  const [a, setA] = useState(old ? boxNumber(old.value) : '')
+  const [b, setB] = useState(old?.value2 === undefined ? '' : boxNumber(old.value2))
   const [local, setLocal] = useState('')
   const { error, apply } = useApply(hit)
   const two = op === 'between' || op === 'notBetween'
-  const bad = (t: string) => t.trim() === '' || !Number.isFinite(Number(t))
+  const bad = (t: string) => !Number.isFinite(typedNumber(t))
   if (!p.values.length) return <Modal title={`Value Filter (${field})`}><p>Add a field to Values first.</p></Modal>
   const ok = (): false | void => {
     if (bad(a) || (two && bad(b))) { setLocal('Enter a number.'); return false }
-    return apply([{ op: 'field', field, patch: only(p, { valueFilter: { op, by, value: Number(a), ...(two ? { value2: Number(b) } : {}) } }) }], 'Value Filter')
+    return apply([{ op: 'field', field, patch: only(p, { valueFilter: { op, by, value: typedNumber(a), ...(two ? { value2: typedNumber(b) } : {}) } }) }], 'Value Filter')
   }
   return (
     <Modal title={`Value Filter (${field})`} width={520} onOk={ok} footer={f0 && <button className="btn" onClick={() => apply([{ op: 'field', field, patch: { valueFilter: undefined } }], 'Clear Filter')}>Clear Filter</button>}>

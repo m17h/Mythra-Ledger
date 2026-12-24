@@ -16,6 +16,8 @@ import { run } from '../commands/registry'
 import { RButton, RColor, RDropdown, RStack } from '../toolbar/controls'
 import { AdaptiveGroup as RGroup } from '../toolbar/AdaptiveRibbon'
 import { focusGrid } from '../grid/controller'
+import type { ShapeDef } from '@core/shapes/types'
+import { FiltersGroup, SlicerTab } from '../slicers/SlicerTab'
 import { ShapesButton, WordArtButton } from './ShapeGallery'
 import { ArrangeGroup, PictureFormatTab, ShapeFormatTab } from './ShapeTabs'
 import { selectedParts } from './objectEdit'
@@ -80,6 +82,7 @@ export function InsertObjectGroups(): React.JSX.Element {
           <RButton icon={FileChartColumn} label="Chart Sheet" command="insert.chartSheet" showLabel title="Chart Sheet (F11): a chart of the selected data on a sheet of its own" />
         </RStack>
       </RGroup>
+      <FiltersGroup />
       <RGroup label="Sparklines" icon={Activity} compact>
         <RStack>
           <RButton icon={ChartSpline} label="Line" command="insert.sparkline" arg="line" showLabel title="Line Sparkline" />
@@ -144,6 +147,7 @@ export function ContextualTabBody({ tab }: { tab: RibbonTabId }): React.JSX.Elem
   if (tab === 'shapeFormat') return <ShapeFormatTab />
   if (tab === 'pictureFormat') return <PictureFormatTab />
   if (tab === 'sparkline') return <SparklineTab />
+  if (tab === 'slicer' || tab === 'timeline') return <SlicerTab />
   return null
 }
 
@@ -158,10 +162,11 @@ export function ContextualTabs({ tab, collapsed }: { tab: RibbonTabId; collapsed
   const tabs: [RibbonTabId, string][] = []
   // A chart's own tabs need that chart alone; the others are about everything selected.
   if (refs.length === 1 && refs[0].kind === 'chart') tabs.push(['chartDesign', 'Chart Design'], ['chartFormat', 'Format'])
+  else if (kind && refs.every((r) => r.kind === 'shape' && r.obj.slicer)) tabs.push((refs.at(-1)!.obj as ShapeDef).slicer!.level ? ['timeline', 'Timeline'] : ['slicer', 'Slicer'])
   else if (kind && (parts.some((r) => r.kind === 'shape') || refs.length > 1 || !parts.some((r) => r.kind === 'image'))) tabs.push(['shapeFormat', 'Shape Format'])
   if (parts.some((r) => r.kind === 'image')) tabs.push(['pictureFormat', 'Picture Format'])
   if (spark) tabs.push(['sparkline', 'Sparkline'])
-  const contextual = tab === 'chartDesign' || tab === 'chartFormat' || tab === 'pictureFormat' || tab === 'shapeFormat' || tab === 'sparkline'
+  const contextual = tab === 'chartDesign' || tab === 'chartFormat' || tab === 'pictureFormat' || tab === 'shapeFormat' || tab === 'sparkline' || tab === 'slicer' || tab === 'timeline'
   const available = tabs.some(([id]) => id === tab)
   useEffect(() => {
     if (contextual && !available && !isComing(selected?.id)) useUi.getState().set({ ribbonTab: tab === 'sparkline' ? 'home' : 'insert' })

@@ -28,7 +28,7 @@ export function resolvePivotSource(wb: Workbook, src: Source): Source {
 }
 
 /** Read a pivot source range: first row = field names (unique, non-blank), trailing blank rows dropped. */
-export function readPivotSource(wb: Workbook, source: Source): PivotSource {
+export function readPivotSource(wb: Workbook, source: Source, only?: 'headers'): PivotSource {
   const src = resolvePivotSource(wb, source)
   if (src.broken) {
     if (src.name !== undefined) throw new PivotError(`Reference isn’t valid: the name “${src.name}” does not stand for a range of cells. Use Change Data Source.`)
@@ -44,6 +44,7 @@ export function readPivotSource(wb: Workbook, source: Source): PivotSource {
   if (c2 < c1) throw new PivotError('Reference isn’t valid.')
   const value = (r: number, c: number): CellValue => sheet.getValue(r, c)
   // Whole-column sources stop at the last non-empty row.
+  if (only) r2 = r1
   while (r2 > r1 && [...Array(c2 - c1 + 1).keys()].every((i) => { const v = value(r2, c1 + i); return v === null || v === '' })) r2--
   const headers: string[] = []
   const seen = new Map<string, number>()

@@ -2,6 +2,7 @@
 import type { CellValue } from '../model/types'
 import { labelFilterTest } from './filters'
 import { groupValues } from './groups'
+import { US } from '../locale/region'
 import { compareItems, customListOf, PivotError, pivotItemKey, pivotItemLabel, pivotItemText } from './items'
 import type { PivotAxisField, PivotDef, PivotGroupField } from './types'
 
@@ -187,5 +188,5 @@ export function visibleItems(f: PivotFieldData, axis: Pick<PivotAxisField, 'hidd
 export function selectedItems(f: PivotFieldData, selected: string[] | undefined): Uint8Array | null {
   if (!selected) return null
   const want = new Set(selected.map((x) => x.toLowerCase()))
-  return Uint8Array.from(f.items, (item) => (want.has(item.label.toLowerCase()) || want.has(pivotItemText(item.value, f.format).toLowerCase()) ? 1 : 0))
+  return Uint8Array.from(f.items, (item) => (want.has(item.label.toLowerCase()) || want.has(pivotItemText(item.value, f.format).toLowerCase()) || want.has(pivotItemText(item.value, f.format, US).toLowerCase()) ? 1 : 0))
 }

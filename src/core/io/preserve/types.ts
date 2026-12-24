@@ -101,6 +101,10 @@ export interface PreservedBook {
   sheetIds: Record<string, string>
   foreign: PreservedForeignSheet[]
   activeSheet?: string
+  /** What the file's other windows on the workbook showed (second <workbookView> on): sheet ids. */
+  windowSheets?: (string | undefined)[]
+  /** Custom views as they were read, by GUID: name and one key per sheet (customViewKey). A view that still says that is written with the file's own text. */
+  customViews?: Record<string, { name: string; sheets: Record<string, string> }>
   /** Attributes of defined names the model has no field for (hidden, function, …) by `scope|name`. */
   nameAttrs: Record<string, Record<string, string>>
   /** Hidden names newer charts refer to their cells by (they are written directly instead). */
@@ -148,6 +152,11 @@ export interface PreservedPackage {
   persons?: Person[]
   /** PivotTable parts the model has definitions for (SheetProps.pivots): io/pivot/save.ts writes those. */
   livePivots?: Set<string>
+  /**
+   * Slicers and timelines the model has: caches by part, as they were at import; views by the id of their object.
+   * io/slicers/save.ts writes those.
+   */
+  slicers?: { caches: Map<string, string>; views: Map<string, { part: string; attrs: string }> }
   /** Things that cannot be written back at all. */
   lost: PreservedLoss[]
 }

@@ -1,6 +1,7 @@
 /** Formulas > Error Checking and Evaluate Formula. */
 import { useEffect, useRef, useState } from 'react'
 import { formatAddress } from '@core/model/address'
+import { localFormula } from '@core/locale/formulaText'
 import { framePieces, type EvalFrame, type EvalState } from '@core/commands'
 import type { ErrorDetails } from '../host/auditOps'
 import { docOp, docQuery } from '../host/route'
@@ -76,13 +77,20 @@ export function ErrorCheckingDialog(): React.JSX.Element {
   )
 }
 
+/** The pieces with the separators of the region. They are converted together: a part of a formula cannot be read alone. */
+function localPieces(f: EvalFrame): ReturnType<typeof framePieces> {
+  const pieces = framePieces(f, useDoc.getState().workbook.links), text = localFormula(pieces.map((p) => p.text).join(''))
+  let at = 0
+  return pieces.map((p) => ({ ...p, text: text.slice(at, (at += p.text.length)) }))
+}
+
 function Frame({ f }: { f: EvalFrame }): React.JSX.Element {
   return (
     <div className="ev-frame">
       <div className="ev-ref mono">{f.reference}</div>
       <div className="ev-eq">=</div>
       <div className="ev-text mono" aria-live="polite">
-        {framePieces(f, useDoc.getState().workbook.links).map((p, i) => (p.kind === 'next' ? <u key={i}>{p.text}</u> : p.kind === 'last' ? <i key={i}>{p.text}</i> : <span key={i}>{p.text}</span>))}
+        {localPieces(f).map((p, i) => (p.kind === 'next' ? <u key={i}>{p.text}</u> : p.kind === 'last' ? <i key={i}>{p.text}</i> : <span key={i}>{p.text}</span>))}
       </div>
     </div>
   )

@@ -32,7 +32,7 @@ function drop<T extends object>(o: T): T | undefined {
 }
 
 /** Split a defined-name formula on top-level commas (sheet names may be quoted and contain commas). */
-function splitRefs(formula: string): string[] {
+export function splitRefs(formula: string): string[] {
   const out: string[] = []
   let cur = '', quoted = false
   for (let i = 0; i < formula.length; i++) {
@@ -191,4 +191,26 @@ export function spliceBreaks(xml: string, q: PrintSettings | undefined): string 
   const anchor = /<(?:customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/
   out = out.replace(anchor, m => breaks + m)
   return out
+}
+
+export const DEFAULT_PAGE = '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup orientation="portrait" horizontalDpi="4294967295" verticalDpi="4294967295" scale="100" fitToWidth="1" fitToHeight="1"/>'
+/** Page setup elements of a sheet, but for the breaks. */
+export function pageXml(q: PrintSettings | undefined): string {
+  if (!q) return DEFAULT_PAGE
+  const ps = excelPageSetup(q, {})
+  const opts = `${q.gridlines ? ' gridLines="1"' : ''}${q.headings ? ' headings="1"' : ''}${q.centerHorizontally ? ' horizontalCentered="1"' : ''}${q.centerVertically ? ' verticalCentered="1"' : ''}`
+  const m = q.margins
+  let setup = ''
+  if (ps.paperSize !== undefined) setup += ` paperSize="${ps.paperSize}"`
+  if (ps.scale !== undefined && !ps.fitToPage) setup += ` scale="${ps.scale}"`
+  if (q.firstPageNumber !== undefined) setup += ` firstPageNumber="${q.firstPageNumber}"`
+  if (ps.fitToPage) setup += ` fitToWidth="${ps.fitToWidth}" fitToHeight="${ps.fitToHeight}"`
+  if (q.pageOrder === 'overThenDown') setup += ' pageOrder="overThenDown"'
+  if (q.orientation) setup += ` orientation="${q.orientation}"`
+  if (q.blackAndWhite) setup += ' blackAndWhite="1"'
+  if (q.firstPageNumber !== undefined) setup += ' useFirstPageNumber="1"'
+  setup += ' horizontalDpi="4294967295" verticalDpi="4294967295"'
+  const hf = ([['oddHeader', q.header], ['oddFooter', q.footer], ['evenHeader', q.evenHeader], ['evenFooter', q.evenFooter], ['firstHeader', q.firstHeader], ['firstFooter', q.firstFooter]] as const).filter(([, v]) => v).map(([t, v]) => `<${t}>${escapeXml(v)}</${t}>`).join('')
+  const hfAttrs = `${q.differentOddEven ? ' differentOddEven="1"' : ''}${q.differentFirst ? ' differentFirst="1"' : ''}`
+  return `${opts ? `<printOptions${opts}/>` : ''}${m ? `<pageMargins left="${m.left}" right="${m.right}" top="${m.top}" bottom="${m.bottom}" header="${m.header}" footer="${m.footer}"/>` : ''}<pageSetup${setup}/>${hf || hfAttrs ? `<headerFooter${hfAttrs}>${hf}</headerFooter>` : ''}`
 }

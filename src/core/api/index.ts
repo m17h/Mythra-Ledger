@@ -4,6 +4,7 @@ import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_R
 import type { Sheet } from '../model/sheet'
 import { pictureText, type CellValue } from '../model/types'
 import { formatCellValue } from '../format'
+import { inInvariant } from '../locale/region'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { ruleSchema, validationSchema } from './definitions'
 import { chartTool } from './chartTool'
@@ -79,8 +80,13 @@ function selection(ctx: ToolContext): ToolResult {
   return { sheet: s.name, sheetId: s.id, activeCell: formatAddress(a), ranges: ctx.selection.ranges.map(formatRange), preview }
 }
 
-/** Throws useful errors; the IPC executor turns these into MCP isError results. */
-export function executeTool(ctx: ToolContext, name: string, raw: unknown): ToolResult {
+/**
+ * Throws useful errors; the IPC executor turns these into MCP isError results. Tools read and write numbers, dates and
+ * formulas in the invariant form, whatever the user's region is.
+ */
+export const executeTool = (ctx: ToolContext, name: string, raw: unknown): ToolResult => inInvariant(() => runTool(ctx, name, raw))
+
+function runTool(ctx: ToolContext, name: string, raw: unknown): ToolResult {
   if (!isToolName(name)) throw new Error(`Unknown Mythra Ledger tool: ${name}`)
   // Validation before transaction, including all child schemas before the first mutation.
   const args = toolRegistry[name].schema.parse(raw)
@@ -221,7 +227,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       }
       return 'replacement' in a ? { message: `Replaced text in ${total} cells`, sheet: s.name, range: formatRange(r) } : { sheet: s.name, matches: hits, total, nextOffset: a.offset + hits.length < total ? a.offset + hits.length : null }
     }
-    case 'freeze_panes': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); wb.setSheetProp(s.id, 'freeze', a.rows || a.cols ? { rows: a.rows, cols: a.cols } : undefined); return { message: 'Updated frozen panes' } }
+    case 'freeze_panes': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); wb.setSheetProp(s.id, 'freeze', a.rows || a.cols ? { rows: a.rows, cols: a.cols } : undefined); if (s.props.split) wb.setSheetProp(s.id, 'split', undefined); return { message: 'Updated frozen panes' } }
     case 'conditional_format': {
       const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet)
       if (a.action === 'list') return { items: s.props.conditionalFormats }

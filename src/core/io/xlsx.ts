@@ -35,6 +35,8 @@ import { argb } from './colorXml'
 import { charsToPixels, digitPixels, oldCharsToPixels, pixelsToChars, standardPixels } from './colWidths'
 import { defaultFontXml, fullFont, type FontBase } from './save/styleXml'
 import { isOldDefault, sameTheme, themeFromXml, themeToXml } from './themeXml'
+import { splitForFile, splitFromFile } from './viewXml'
+import { customSheetViewsFrom, customViewNames, customViewsFrom } from './customViewsXml'
 import { DEFAULT_THEME, THEME_SLOTS, parseThemeRef } from '../model/theme'
 import { richInline, richSharedStrings } from './preserve/richSst'
 import type { Capture } from './preserve/capture'
@@ -604,6 +606,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   /** Charts of PivotTables by the names in the file: chart id -> table. */
   const pivotCharts = new Map<string, { sheet: string; name: string }>()
   const richLists: { sheetId: string; list: RichCell[] }[] = []
+  const customViews = customViewsFrom(source.workbook)
   const final = readFinal(await source.zip.file('docProps/custom.xml')?.async('string'))
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
@@ -618,6 +621,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       const sheet = cells.sheet ?? new Sheet(newId('sheet'), ws.name)
       nativeExtras.set(sheet, { state: ws.state, dynamic: dynamicCells.map(c => c.address), dynamicRanges: Object.fromEntries(dynamicCells.map(c => [c.address, c.ref])), ...(extra?.native ?? {}), protection: undefined, protectionAttributes: undefined })
       if (!cells.sheet) wb.insertSheet(sheet)
+      if (customViews) customSheetViewsFrom(customViews, sheet.id, cells.rawXml, dxfs)
       const view = ws.views?.[0] ?? {}, p = sheet.props
       p.hidden = ws.state !== 'visible'; p.tabColor = modelColor(ws.properties.tabColor)
       p.defaultColWidth = ws.properties.defaultColWidth ? toPixels(ws.properties.defaultColWidth) : meta ? 64 : standardPixels(digit)
@@ -625,6 +629,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       p.zoom = (view.zoomScale ?? 100) / 100
       p.showGridlines = view.showGridLines !== false; p.showHeaders = view.showRowColHeaders !== false; p.rightToLeft = view.rightToLeft
       if (view.state === 'frozen') p.freeze = { rows: view.ySplit ?? 0, cols: view.xSplit ?? 0 }
+      else if (view.state === 'split' && (view.xSplit || view.ySplit)) p.split = splitFromFile(view.xSplit, view.ySplit, view.topLeftCell)
       // Columns with formatting the library does not know get theirs below.
       const special = ctx.nativeStyles?.ids.size ? elements(rawXml, 'col').filter(c => ctx.nativeStyles!.ids.has(Number(c.attrs.style))) : []
       const isSpecial = (i: number) => special.some(c => i >= Number(c.attrs.min) - 1 && i < Number(c.attrs.max))
@@ -775,7 +780,11 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
     }
     if (!wb.sheets.length) wb.insertSheet(new Sheet(newId('sheet'), 'Sheet1'))
     const nativeNames = elements(source.workbook, 'definedName').filter(n => !/^_xl(nm|chart)\./i.test(n.attrs.name)).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment, ...(n.attrs.hidden === '1' || n.attrs.hidden === 'true' ? { hidden: true } : {}) }))
-    wb.setNames(nativeNames)
+    wb.setNames(customViews ? customViewNames(customViews, nativeNames) : nativeNames)
+    if (customViews) {
+      const tabs = new Map(elements(source.workbook, 'sheet').map(s => [s.attrs.sheetId, wb.getSheetByName(unescapeXml(s.attrs.name ?? ''))?.id]))
+      wb.setWorkbookProps({ ...wb.props, customViews: customViews.views.map((v, i) => { const id = tabs.get(customViews.sheetIds[i]); return id ? { ...v, sheetId: id } : v }) })
+    }
     keep.finish()
   })
   await importRichValues(wb, source.zip, richLists).catch(e => console.warn('Could not read the pictures in cells:', e))
@@ -784,6 +793,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   // PivotTables of the file: their parts are kept above, these are the live definitions.
   if (wb.preserved || pivotMarks.size) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml), pivotMarks)
   linkPivotCharts(wb, pivotCharts)
+  if (wb.preserved) await (await import('./slicers/read')).addNativeSlicers(wb)
 }
 
 /** One OOXML package part, uncompressed (big sheet data stays split into chunks). */
@@ -832,11 +842,11 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || !!wb.props.customViews?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(wb: Workbook): Workbook['props'] {
-  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, ...rest } = wb.props
+  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, customViews: _v, ...rest } = wb.props
   return clone(queries ? { ...rest, queries: savedQueries(wb) as typeof queries } : rest)
 }
 
@@ -873,7 +883,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   for (const sheet of wb.sheets) {
     const p = sheet.props
     const ws = x.addWorksheet(sheet.name, { state: p.hidden ? 'hidden' : 'visible', properties: { defaultRowHeight: p.defaultRowHeight * 3 / 4, defaultColWidth: pixelsToChars(p.defaultColWidth, digit), tabColor: excelColor(p.tabColor) } })
-    ws.views = [{ state: p.freeze ? 'frozen' : 'normal', xSplit: p.freeze?.cols, ySplit: p.freeze?.rows, zoomScale: Math.round(p.zoom * 100), showGridLines: p.showGridlines, showRowColHeaders: p.showHeaders, rightToLeft: p.rightToLeft }]
+    ws.views = [{ ...(p.split && !p.freeze ? { state: 'split' as const, ...splitForFile(p.split) } : { state: p.freeze ? 'frozen' as const : 'normal' as const, xSplit: p.freeze?.cols, ySplit: p.freeze?.rows }), zoomScale: Math.round(p.zoom * 100), showGridLines: p.showGridlines, showRowColHeaders: p.showHeaders, rightToLeft: p.rightToLeft }]
     for (const i of new Set([...sheet.hiddenCols, ...sheet.colStyles.keys(), ...outlineLevels(p.colGroups).keys()])) ws.getColumn(i + 1).width = pixelsToChars(p.defaultColWidth, digit)
     for (const [i, width] of sheet.colWidths) ws.getColumn(i + 1).width = pixelsToChars(width, digit)
     for (const [i, height] of sheet.rowHeights) ws.getRow(i + 1).height = height * 3 / 4
@@ -917,7 +927,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     }
     for (const merge of p.merges) ws.mergeCells(formatRange(merge))
     for (const cf of p.conditionalFormats) ws.addConditionalFormatting({ ref: cf.ranges.map(formatRange).join(' '), rules: cf.rules.map((r, i) => ({ ...ruleToExcel(r, formatRange(cf.ranges[0])), priority: cf.priority + i, stopIfTrue: cf.stopIfTrue })) })
-    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : ruleFormulaToFile(f)), allowBlank: dv.allowBlank, showErrorMessage: dv.showErrorAlert !== false, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
+    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : ruleFormulaToFile(f).replace(/^=/, '')), allowBlank: dv.allowBlank, showErrorMessage: dv.showErrorAlert !== false, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
     if (p.autoFilter) ws.autoFilter = formatRange(p.autoFilter.range)
     for (const t of p.tables) {
       // The library only registers the part (with one data row, and without a total row, whose cells
@@ -1032,6 +1042,12 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       const ref = /\bsqref="([^"]*)"/.exec(attrs)?.[1]
       const dv = sheet.props.dataValidations.find(d => d.ranges.some(r => formatRange(r) === ref))
       return dv?.showDropdown === undefined ? tag : `<dataValidation${attrs} showDropDown="${dv.showDropdown ? 0 : 1}"${close}`
+    })
+    // ExcelJS takes the limits of dates for JavaScript dates; they are numbers and formulas like any other.
+    xml = xml.replace(/(<dataValidation\b[^>]*\btype="date"[^>]*>)[\s\S]*?<\/dataValidation>/g, (whole, tag: string) => {
+      const ref = /\bsqref="([^"]*)"/.exec(tag)?.[1]
+      const dv = sheet.props.dataValidations.find(d => d.type === 'date' && d.ranges.some(r => formatRange(r) === ref))
+      return dv ? `${tag}${dv.formulas.map((f, i) => `<formula${i + 1}>${escapeXml(ruleFormulaToFile(f).replace(/^=/, ''))}</formula${i + 1}>`).join('')}</dataValidation>` : whole
     })
     const original = nativeExtras.get(sheet)
     if (sheet.props.hidden && original?.state === 'veryHidden') bookXml = bookXml.replace(new RegExp(`(<sheet\\b[^>]*name="${escapeXml(sheet.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*state=")hidden("[^>]*>)`), '$1veryHidden$2')

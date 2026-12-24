@@ -11,9 +11,11 @@ interface Props {
   extent: number
   pos: number
   onScroll: (pos: number) => void
+  /** What stands at its end: the split box. */
+  box?: React.ReactNode
 }
 
-export function Scrollbar({ orientation, size, extent, pos, onScroll }: Props): React.JSX.Element {
+export function Scrollbar({ orientation, size, extent, pos, onScroll, box }: Props): React.JSX.Element {
   const track = useRef<HTMLDivElement>(null)
   const dragging = useRef<{ start: number; startPos: number; trackLen: number; extent: number } | null>(null)
   const vertical = orientation === 'vertical'
@@ -52,6 +54,7 @@ export function Scrollbar({ orientation, size, extent, pos, onScroll }: Props): 
 
   return (
     <div className={`scrollbar scrollbar-${orientation}`}>
+      {vertical && box}
       <button className="scrollbar-btn" tabIndex={-1} aria-label={vertical ? 'Scroll up' : 'Scroll left'} onPointerDown={() => step(-1)}>
         {vertical ? '▴' : '◂'}
       </button>
@@ -67,6 +70,7 @@ export function Scrollbar({ orientation, size, extent, pos, onScroll }: Props): 
       <button className="scrollbar-btn" tabIndex={-1} aria-label={vertical ? 'Scroll down' : 'Scroll right'} onPointerDown={() => step(1)}>
         {vertical ? '▾' : '▸'}
       </button>
+      {!vertical && box}
     </div>
   )
 }

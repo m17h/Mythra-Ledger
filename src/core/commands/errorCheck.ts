@@ -9,6 +9,7 @@ import { toCellData, type Workbook } from '../model/workbook'
 import { firstDataRow, lastDataRow, tableAt } from '../model/tables'
 import { colLetters, tokenize, type RefInfo } from '../engine/tokenizer'
 import { getEngine } from '../engine'
+import { userRegion } from '../locale/region'
 import { parseInput } from './input'
 import { isDateFormat } from './fill'
 import { setIgnoredErrors } from './sheetState'
@@ -59,7 +60,7 @@ const mayBeNumber = /^[\s(+\-$.\d]/
 /** The number a text stands for ("1,234", "12%", "$5"), or null. Dates and times do not count. */
 export function textAsNumber(v: string): number | null {
   if (!mayBeNumber.test(v) || v.length > 60 || !/\d/.test(v)) return null
-  const p = parseInput(v.trim())
+  const p = parseInput(v.trim(), undefined, userRegion())
   return typeof p.value === 'number' && !isDateFormat(p.impliedFormat) && !/h|s/.test(p.impliedFormat ?? '') ? p.value : null
 }
 
@@ -126,7 +127,7 @@ export class ErrorChecker {
       // A formula that asks for #N/A with NA() means it.
       case 'evalError': return f !== undefined && isError(v) && !v.picture && !(v.code === '#N/A' && /\bNA\s*\(/i.test(f))
       case 'numberStoredAsText': return f === undefined && typeof v === 'string' && textAsNumber(v) !== null
-      case 'twoDigitTextYear': return f === undefined && typeof v === 'string' && v.length < 30 && TWO_DIGIT.test(v) && typeof parseInput(v.trim()).value === 'number'
+      case 'twoDigitTextYear': return f === undefined && typeof v === 'string' && v.length < 30 && TWO_DIGIT.test(v) && typeof parseInput(v.trim(), undefined, userRegion()).value === 'number'
       case 'formula': {
         if (f === undefined || cell.arrayRange) return false
         const mine = this.form(row, col)

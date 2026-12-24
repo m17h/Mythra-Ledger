@@ -261,7 +261,8 @@ export function renameItem(def: PivotDef, source: PivotSource, field: string, la
 export function clearFilters(def: PivotDef, field?: string): Patch {
   const mine = (f: { field: string }) => field === undefined || sameName(f.field, field)
   const open = (f: PivotAxisField): PivotAxisField => { if (!mine(f)) return f; const { hidden: _h, labelFilter: _l, valueFilter: _v, ...rest } = f; return rest }
-  return { rows: def.rows.map(open), cols: def.cols.map(open), filters: def.filters.map((f) => { if (!mine(f)) return f; const { selected: _s, ...rest } = f; return rest }) }
+  const off = def.offReport?.filter((f) => !mine(f))
+  return { rows: def.rows.map(open), cols: def.cols.map(open), filters: def.filters.map((f) => { if (!mine(f)) return f; const { selected: _s, ...rest } = f; return rest }), ...(def.offReport ? { offReport: off?.length ? off : undefined } : {}) }
 }
 
 /** Hide items, or with `only` everything else (Filter › Keep Only Selected Items). */

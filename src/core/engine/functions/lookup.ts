@@ -7,6 +7,8 @@ import { colLetters } from '../tokenizer'
 import { define } from './registry'
 import { compileRegex } from './regex'
 import { showLinks } from '../../links/text'
+import { localFormula } from '../../locale/formulaText'
+import { userRegion } from '../../locale/region'
 import { pivotAt, pivotLookup } from '../../pivot/getPivotData'
 import {
   ERR,
@@ -556,7 +558,7 @@ define(C, [
       const a = (r as RefValue).areas[0]
       return perCell(a, (row, col) => {
         const f = ctx.host.getFormula(a.sheetId, row, col)
-        return f === undefined || ctx.host.formulaHidden(a.sheetId, row, col) ? ERR.NA : '=' + f
+        return f === undefined || ctx.host.formulaHidden(a.sheetId, row, col) ? ERR.NA : localFormula('=' + f, userRegion())
       })
     }
   },

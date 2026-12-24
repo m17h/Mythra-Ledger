@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { colToLetters } from '@core/model/address'
 import { parseInput } from '@core/commands'
 import { formatCellValue } from '@core/format'
+import { region, US } from '@core/locale/region'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { AVERAGE_FILTERS, CUSTOM_OPS, DATE_FILTERS, PERIOD_FILTERS, type ColumnFilter, type FilterChoices } from './logic'
@@ -37,6 +38,8 @@ export function FilterMenu(): React.JSX.Element | null {
 
 const DATE_OPS: Record<string, string> = { greaterThan: 'is after', greaterThanOrEqual: 'is after or equal to', lessThan: 'is before', lessThanOrEqual: 'is before or equal to' }
 const plainOp = (op: string | undefined) => op?.replace(/^or:/, '')
+
+const isPlainNumber = (t: string) => /^-?\d*\.\d+$/.test(t)
 
 type Mode = 'list' | 'conditions' | 'custom' | 'top10' | 'color' | 'sortColor'
 
@@ -76,7 +79,7 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
     setMode('list')
     setChecked(checkedFrom(choices, current))
     const c = current?.custom ?? []
-    const show = (v: string | undefined) => (isDate && v && isFinite(+v) ? formatCellValue(+v, 'm/d/yyyy').text : v ?? '')
+    const show = (v: string | undefined) => (isDate && v && isFinite(+v) ? formatCellValue(+v, 'm/d/yyyy').text : v && isPlainNumber(v) ? v.replace('.', region().decimal) : v ?? '')
     setOp1(plainOp(c[0]?.operator) ?? 'equals')
     setV1(show(c[0]?.value))
     setOp2(plainOp(c[1]?.operator) ?? '')
@@ -132,8 +135,8 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
   }
   const okCustom = () => {
     const pre = join === 'or' ? 'or:' : ''
-    // Dates are compared by their number, as files store them.
-    const crit = (t: string) => { const p = isDate ? parseInput(t) : null; return p && typeof p.value === 'number' ? String(p.value) : t }
+    // Dates (and numbers in the region's form) are compared by their number, as files store them.
+    const crit = (t: string) => { const p = isDate || (kind === 'number' && region() !== US) ? parseInput(t) : null; return p && typeof p.value === 'number' ? String(p.value) : t }
     const c: { operator: string; value: string }[] = []
     if (op1) c.push({ operator: pre + op1, value: crit(v1) })
     if (op2) c.push({ operator: pre + op2, value: crit(v2) })
@@ -273,7 +276,7 @@ function FilterMenuBody({ fm, closing }: { fm: FilterMenuState; closing: boolean
             {visible.values.slice(0, MAX_SHOWN).map((v) => (
               <label key={v.text} className="fm-check">
                 <input type="checkbox" checked={ticks.has(textKey(v.text))} onChange={() => toggle([textKey(v.text)])} />
-                {v.text === '' ? '(Blanks)' : v.text}
+                {v.text === '' ? '(Blanks)' : v.shown ?? v.text}
               </label>
             ))}
             {visible.values.length > MAX_SHOWN && <div className="fm-check muted">Not all items are shown. Search to find more.</div>}

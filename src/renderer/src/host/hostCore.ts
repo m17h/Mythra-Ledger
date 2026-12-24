@@ -11,6 +11,7 @@ import { Workbook, newId, type ChangeSet } from '@core/model/workbook'
 import { createEngine, getEngine, setLoadHint } from '@core/engine'
 import { executeTool, type ToolContext } from '@core/api'
 import { importCsv } from '@core/io/csv'
+import { setUserRegion } from '@core/locale/region'
 import { cachedValuesTrusted, importXlsx } from '@core/io/xlsx'
 import { ImportCancelled, importXlsxFast, inlineScan } from '@core/io/fastImport'
 import { exportXlsx } from '@core/io/xlsx'
@@ -22,6 +23,8 @@ import type { Comment, Hyperlink, StructuralChange } from '@core/model/types'
 import { validateRequest } from './validate'
 import { CfEvaluator } from '../grid/cf'
 import { encodeTile } from './tiles'
+import { clipsOf, keepClip } from './clips'
+import { serveView } from './views'
 import { HOST_MODULES, reviveArgs, serializeResult } from './modules'
 import { DOC_OPS, DOC_QUERIES, copyPayload, type OpContext, type OpResult } from './docOps'
 import {
@@ -39,6 +42,9 @@ export interface HostResult {
 }
 
 /** Annotation maps above this size are only re-sent with sheet-level changes. */
+
+/** What another window on the document may ask for: the document itself belongs to the first one. */
+const VIEW_REQUESTS = new Set<HostRequest['type']>(['attach', 'viewport', 'tiles', 'batch', 'op', 'undo', 'redo', 'query', 'call', 'ping'])
 
 export class HostCore {
   wb: Workbook = new Workbook()
@@ -64,15 +70,26 @@ export class HostCore {
   private loading = false
 
   /** Clipboard snapshots taken on the host (copy), referenced by the UI as {__hostClip: id}. */
-  private clips = new Map<number, unknown>()
-  private nextClip = 1
+  private get clips(): Map<number, unknown> { return clipsOf(this.wb).map }
 
   /**
    * `fullSync` (in-process test mode): every dirty tile of every sheet is pushed, so the client's
    * replica is a complete mirror and the whole renderer suite can run with the host on.
    */
   /** `inProcess`: false in the worker entry (requests there come from another thread and are untrusted clones). */
-  constructor(private out: HostOutput, private opts: { fullSync?: boolean; inProcess?: boolean } = {}) {}
+  /** `view`: another window's core on a document that belongs to someone else (host/views.ts). */
+  constructor(private out: HostOutput, private opts: { fullSync?: boolean; inProcess?: boolean; view?: Workbook } = {}) {}
+
+  /** Other windows on this document (id: main's window id). Replacing the document ends them. */
+  private views = new Map<number, () => void>()
+  private closeViews(): void { for (const close of this.views.values()) close(); this.views.clear() }
+  private gone = false
+  /** The window of this core is closed, or shows a document that was replaced: nothing it still sends may do anything. */
+  detach(): void {
+    this.gone = true
+    this.unlisten?.()
+    this.unvalues?.()
+  }
 
   /** Line data sent per sheet (signature of sizes), so streamed opens resend only what grew. */
   private lineSig = new Map<string, string>()
@@ -103,13 +120,16 @@ export class HostCore {
     for (const job of this.saveJobs.values()) job.abandon()
     this.saveJobs.clear()
     // Clipboard snapshots belong to the document they were copied from.
-    this.clips.clear()
+    this.closeViews()
     if (!wb.engine) createEngine(wb)
-    if (this.wb !== wb) this.wb?.online.listen(null)
+    if (this.wb && this.wb !== wb) this.wb.online.listen(null)
     this.wb = wb
     this.epoch++
     const epoch = this.epoch
-    wb.online.listen((keys) => this.out.post({ push: 'wants', epoch, keys }, []))
+    if (!this.opts.view) {
+      this.clips.clear()
+      wb.online.listen((keys) => this.out.post({ push: 'wants', epoch, keys }, []))
+    }
     this.client.clear()
     this.sentStyles = 0
     this.sentNotes.clear()
@@ -388,7 +408,26 @@ export class HostCore {
   /** Synchronous for everything except loads and saves (in-process transports rely on that). */
   handle(req: HostRequest): HostResult | Promise<HostResult> {
     validateRequest(req, { inProcess: this.opts.inProcess !== false })
+    if (this.gone) throw new Error('This window no longer shows the document.')
+    if (this.opts.view && !VIEW_REQUESTS.has(req.type)) throw new Error('Only the first window of the document can do this.')
     switch (req.type) {
+      case 'attach': {
+        if (!this.opts.view) throw new Error('This window has a document of its own.')
+        this.install(this.opts.view)
+        return { value: this.reply() }
+      }
+      case 'openView': {
+        this.guardLoading()
+        const wb = this.wb
+        this.views.get(req.id)?.()
+        this.views.set(req.id, serveView(req.port, (out) => new HostCore(out, { inProcess: false, view: wb })))
+        return { value: this.reply() }
+      }
+      case 'closeView': {
+        this.views.get(req.id)?.()
+        this.views.delete(req.id)
+        return { value: this.reply() }
+      }
       case 'ioPort': {
         this.io.attach(req.port)
         return { value: this.reply({ value: this.io.ready }) }
@@ -422,6 +461,11 @@ export class HostCore {
       }
       case 'ping':
         return { value: this.reply({ value: 'pong' }) }
+      case 'region': {
+        // In-process the thread has it already.
+        if ((setUserRegion(req.region) || this.opts.inProcess !== false) && !this.loading) this.wb.engine?.recalculate(true)
+        return { value: this.reply() }
+      }
       case 'load':
         return this.load(req)
       case 'viewport': {
@@ -584,12 +628,7 @@ export class HostCore {
     // `all`: a cut takes every cell, also the filtered ones.
     const data = all ? commands.snapshotRange(ctx.wb, ctx.sheetId, ranges[0]) : commands.copyRanges(ctx.wb, ctx.sheetId, ranges)
     const payload = copyPayload(ctx.wb, ctx.sheet, data.source, data)
-    const id = this.nextClip++
-    this.clips.set(id, data)
-    // The UI keeps one internal clipboard; keep a few in case a paste races a new copy.
-    for (const k of this.clips.keys()) if (this.clips.size > 4 && k !== id) this.clips.delete(k)
-    const h = data.cells.length, w = data.cells[0]?.length ?? 0
-    return { ...payload, ref: { __hostClip: id, h, w, sourceSheetId: data.sourceSheetId, source: data.source } }
+    return { ...payload, ref: keepClip(ctx.wb, data) }
   }
 
   private async load(req: Extract<HostRequest, { type: 'load' }>): Promise<HostResult> {

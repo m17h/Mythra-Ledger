@@ -6,11 +6,13 @@ import { installMenu } from './menu'
 import { registerQuitHandler } from './quit'
 import { registerUpdateIpc, startUpdateChecks } from './updater'
 import { isQuitPending } from './quitState'
-import { initialBounds, rememberBounds } from './windows/bounds'
+import { beside, initialBounds, rememberBounds } from './windows/bounds'
+import { registerViewsIpc, trackWindow } from './windows/views'
 import { loadTheme, registerThemeIpc, windowBackground } from './theme'
 import { registerRecoveryIpc, trackRecoveryWindow } from './recovery'
 import { registerPrintIpc } from './print'
 import { registerPasswordIpc } from './passwords'
+import { registerRegionIpc } from './region'
 import { registerDataIpc } from './data'
 import { attachSpellMenu, registerSpellIpc } from './spell'
 import { createRendererHandler } from './rendererProtocol'
@@ -29,23 +31,28 @@ let windowsReady = false
 function argvFiles(argv: string[], cwd = process.cwd()): string[] {
   return argv.slice(app.isPackaged ? 1 : 2).filter(a => !a.startsWith('-') && supportedFile(a)).map(a => resolve(cwd, a))
 }
-function createWindow(): BrowserWindow {
+/** `of`: another window on the document of that one (windows/views.ts). */
+function createWindow(of?: { from: BrowserWindow; state: unknown }): BrowserWindow {
   const win = new BrowserWindow({
-    ...initialBounds(), minWidth: 900, minHeight: 600, title: 'Untitled — Mythra Ledger', show: false,
+    ...(of ? beside(of.from) : initialBounds()), minWidth: 900, minHeight: 600, title: 'Untitled — Mythra Ledger', show: false,
     backgroundColor: windowBackground(),
     // Window/taskbar icon in development (packaged builds use the executable's icon; macOS uses the bundle).
     ...(process.platform === 'darwin' ? {} : { icon: appIcon }),
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.mjs'), sandbox: false, contextIsolation: true, nodeIntegration: false, spellcheck: true }
   })
-  attachSession(win); rememberBounds(win); trackRecoveryWindow(win); attachSpellMenu(win)
-  win.on('ready-to-show', () => win.show())
+  attachSession(win); trackWindow(win, of && { group: of.from, state: of.state }); attachSpellMenu(win)
+  // An attached window has nothing to recover, and is shown when it has its document (or cannot get it).
+  if (of) setTimeout(() => { if (!win.isDestroyed() && !win.isVisible()) win.show() }, 5000)
+  else { rememberBounds(win); trackRecoveryWindow(win); win.on('ready-to-show', () => win.show()) }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => { if (url !== win.webContents.getURL()) event.preventDefault() })
   const base = (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) || RENDERER_URL
   // Experimental DocumentHost (docs/PERFORMANCE_PLAN.md): CELLAR_DOCHOST=1 runs documents in a worker.
-  void win.loadURL(process.env.CELLAR_DOCHOST === '1' ? base + (base.includes('?') ? '&' : '?') + 'dochost=1' : base)
+  const query = [...(process.env.CELLAR_DOCHOST === '1' ? ['dochost=1'] : []), ...(of ? ['attach=1'] : [])].join('&')
+  void win.loadURL(query ? base + (base.includes('?') ? '&' : '?') + query : base)
   return win
 }
+const newWindow = (): BrowserWindow => createWindow()
 function openFiles(paths: string[]): void {
   if (isQuitPending()) return
   for (const path of paths) {
@@ -69,12 +76,14 @@ else {
   void app.whenReady().then(async () => {
     protocol.handle('app', createRendererHandler(join(import.meta.dirname, '../renderer')))
     registerStorageMigrationIpc()
+    registerRegionIpc()
     await migrateLegacyStorage()
     registerClaudeIpc()
-    registerFileIpc(createWindow)
-    loadTheme(); registerThemeIpc(); registerRecoveryIpc(createWindow); registerPrintIpc(); registerPasswordIpc(); registerDataIpc((path) => openInWindow(createWindow(), path)); registerSpellIpc(); registerUpdateIpc()
-    await loadRecentFiles(() => installMenu(createWindow))
-    installMenu(createWindow)
+    registerFileIpc(newWindow)
+    registerViewsIpc((from, state) => createWindow({ from, state }))
+    loadTheme(); registerThemeIpc(); registerRecoveryIpc(newWindow); registerPrintIpc(); registerPasswordIpc(); registerDataIpc((path) => openInWindow(createWindow(), path)); registerSpellIpc(); registerUpdateIpc()
+    await loadRecentFiles(() => installMenu(newWindow))
+    installMenu(newWindow)
     const win = createWindow()
     windowsReady = true
     startUpdateChecks()

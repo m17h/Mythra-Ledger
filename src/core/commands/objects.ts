@@ -17,7 +17,9 @@ import { mapObjectRefs, qualifyRef } from '../shapes/refs'
 import type { Box, ControlDef, ObjectAnchor, Placement, ShapeDef } from '../shapes/types'
 import { liveData } from '../shapes/live'
 import { CONTROL_NAMES, controlState, linkedCell, useControl, type ControlAct } from '../shapes/controls'
+import type { SlicerCache } from '../slicers/types'
 import { setCellInput, type CmdOpts } from './index'
+import { freeViewName, reviveSlicerCache, viewNames } from './slicers'
 
 export type ObjectKind = 'chart' | 'image' | 'shape'
 
@@ -133,6 +135,7 @@ export function defaultLabel(r: DrawnRef): string {
   const s = r.obj
   if (s.kind === 'group') return 'Group'
   if (s.kind === 'other') return s.other?.what ?? 'Object'
+  if (s.kind === 'slicer') return s.slicer?.level ? 'Timeline' : 'Slicer'
   if (s.kind === 'control') return CONTROL_NAMES[s.control?.type ?? 'button']
   if (s.kind === 'line') return /^(bent|curved)Connector/.test(s.geom?.preset ?? '') ? 'Connector' : 'Straight Connector'
   if (s.textBox) return 'TextBox'
@@ -549,13 +552,14 @@ export function alignObjects(wb: Workbook, sheetId: string, ids: readonly string
 }
 
 /** Objects taken from a sheet, with their places, ready to be pasted on any sheet. */
-export interface CopiedObjects { sheetId: string; sheet: string; items: { ref: DrawnRef; place: Place }[] }
+export interface CopiedObjects { sheetId: string; sheet: string; items: { ref: DrawnRef; place: Place }[]; /** What the slicers among them filter. */ slicers?: SlicerCache[] }
 export function copyObjects(wb: Workbook, sheetId: string, ids: readonly string[]): CopiedObjects {
   const s = sheetOf(wb, sheetId), set = withMembers(s.props, ids)
   const items = placeAll(s.props, sheetAxes(s)).filter((p) => set.has(p.ref.obj.id))
   const no = items.find((p) => !canCopy(p.ref))
   if (no) throw new Error(`${no.ref.obj.name ?? 'This object'} can only be copied in Excel.`)
-  return { sheetId, sheet: s.name, items: items.map((p) => ({ ref: p.ref, place: p.place })) }
+  const used = new Set(items.flatMap((p) => (p.ref.kind === 'shape' && p.ref.obj.slicer ? [p.ref.obj.slicer.cache] : []))), slicers = (wb.props.slicers ?? []).filter((c) => used.has(c.id))
+  return { sheetId, sheet: s.name, items: items.map((p) => ({ ref: p.ref, place: p.place })), ...(slicers.length ? { slicers } : {}) }
 }
 /** Paste copied objects `by` px away from where they were, or with their top-left corner `at`. New ids start with `seed`. Returns the ids of the outermost ones. */
 export function pasteObjects(wb: Workbook, sheetId: string, copied: CopiedObjects, to: { by: { x: number; y: number } } | { at: { x: number; y: number } }, seed: string, opts?: CmdOpts): string[] {
@@ -567,7 +571,8 @@ export function pasteObjects(wb: Workbook, sheetId: string, copied: CopiedObject
   // Not beyond the edges of the sheet.
   const dx = Math.max(by.x, -all.x), dy = Math.max(by.y, -all.y)
   wb.transact(opts?.label ?? 'Paste', () => {
-    const axes = sheetAxes(sheetOf(wb, sheetId)), names = namesOf(wb, sheetId), away = sheetId !== copied.sheetId
+    for (const { ref } of copied.items) if (ref.kind === 'shape' && ref.obj.slicer && !reviveSlicerCache(wb, copied.slicers?.find((c) => c.id === ref.obj.slicer!.cache))) throw new Error('What this slicer filtered is not there any more.')
+    const axes = sheetAxes(sheetOf(wb, sheetId)), names = namesOf(wb, sheetId), views = viewNames(wb), away = sheetId !== copied.sheetId
     let z = nextZ(wb, sheetId)
     const made = copied.items.map(({ ref, place }): DrawnRef => {
       let o = structuredClone(ref.obj) as DrawingObject
@@ -576,6 +581,7 @@ export function pasteObjects(wb: Workbook, sheetId: string, copied: CopiedObject
       const auto = o.name && /^(.*\D) \d+$/.exec(o.name)
       const name = auto ? freeName(names, auto[1]) : o.name ?? (ref.kind === 'shape' ? freeName(names, defaultLabel(ref)) : undefined)
       const next = { ...o, id: ids.get(o.id)!, ...(name ? { name } : {}) } as DrawingObject & ShapeDef
+      if (next.slicer) { next.name = freeViewName(views, (o.name ?? 'Slicer').replace(/ \d+$/, '')); delete next.slicer.name }
       if (ref.kind === 'shape' && !away) next.copyOf = ref.obj.copyOf ?? ref.obj.id
       else delete (next as Partial<ShapeDef>).copyOf
       if (isTop) {

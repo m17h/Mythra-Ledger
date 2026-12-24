@@ -21,7 +21,7 @@ export const NEEDS: Record<string, Need> = {
   'format.conditional': 'allowFormatCells', 'format.clearConditional': 'allowFormatCells', style: 'allowFormatCells', 'style.merge': 'free', theme: 'free',
   insert: 'unprotected', 'insert.hyperlink': 'allowInsertHyperlinks', 'insert.rowsAbove': 'allowInsertRows', 'insert.rowsBelow': 'allowInsertRows', 'insert.colsLeft': 'allowInsertColumns', 'insert.colsRight': 'allowInsertColumns',
   'insert.chart': 'allowEditObjects', 'insert.chartType': 'allowEditObjects', 'insert.recommendedChart': 'allowEditObjects', 'insert.picture': 'allowEditObjects', 'insert.cells': ['allowInsertRows', 'allowInsertColumns'],
-  'insert.pivotTable': 'free',
+  'insert.pivotTable': 'free', 'insert.slicer': 'allowEditObjects', 'insert.timeline': 'allowEditObjects', slicer: 'allowEditObjects', 'slicer.clear': 'free', 'slicer.multi': 'free',
   delete: 'unprotected', 'delete.rows': 'allowDeleteRows', 'delete.cols': 'allowDeleteColumns', 'delete.cells': ['allowDeleteRows', 'allowDeleteColumns'],
   formulas: 'free', data: 'unprotected', 'data.sortAsc': 'allowSort', 'data.sortDesc': 'allowSort', 'data.sortCustom': 'allowSort', 'data.sortBySelected': 'allowSort',
   'data.filterMenu': 'allowAutoFilter', 'data.clearFilter': 'allowAutoFilter', 'data.reapplyFilter': 'allowAutoFilter', 'data.filterBySelected': 'allowAutoFilter',
@@ -45,7 +45,7 @@ function selectionUnlocked(sheet: { id: string; props: { charts: { id: string }[
   return ids.every((id) => free.has(id))
 }
 /** Commands that change the selected objects and make no new ones. */
-const ON_SELECTION = /^(?:chart|picture|control)\.|^object\.(?!duplicate|group|ungroup)/
+const ON_SELECTION = /^(?:chart|picture|control|slicer)\.|^object\.(?!duplicate|group|ungroup)/
 
 /** Why the command cannot run on the sheet shown, or null. */
 export function refusal(id: string): string | null {

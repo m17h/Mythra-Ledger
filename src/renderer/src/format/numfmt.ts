@@ -3,13 +3,16 @@
  * Pure TS (no DOM) — unit tested.
  */
 
+import { formatNumber } from '@core/format'
+import { accountingCode, currencyCode, region, US, type Region } from '@core/locale/region'
+
 export interface FormatPreset {
   id: string
   label: string
   format: string
 }
 
-export const FORMAT_PRESETS: FormatPreset[] = [
+const US_PRESETS: FormatPreset[] = [
   { id: 'general', label: 'General', format: 'General' },
   { id: 'number', label: 'Number', format: '0.00' },
   { id: 'currency', label: 'Currency', format: '"$"#,##0.00' },
@@ -23,17 +26,38 @@ export const FORMAT_PRESETS: FormatPreset[] = [
   { id: 'text', label: 'Text', format: '@' }
 ]
 
+/** The formats offered, with the currency and the long date and time of the region. */
+export function formatPresets(r: Region = region()): FormatPreset[] {
+  if (r === US) return US_PRESETS
+  const own: Record<string, string> = { currency: currencyCode(undefined, r), accounting: accountingCode(undefined, r), longDate: '[$-F800]dddd, mmmm dd, yyyy', time: '[$-F400]h:mm:ss AM/PM' }
+  return US_PRESETS.map((p) => (own[p.id] ? { ...p, format: own[p.id] } : p))
+}
+
+/** Formats of a list with their examples ("Currency ($1,234.56)") as the region writes them. */
+export function regionalFormats(list: [string, string][]): [string, string][] {
+  const r = region()
+  if (r === US) return list
+  return list.map(([code, label]) => {
+    const own = code.includes('$') ? currencyCode(/\.0/.test(code) ? undefined : 0, r) : code
+    const at = label.indexOf(' (')
+    if (at < 0) return [own, label]
+    const example = /[dy]/i.test(code) ? 45365 : /%/.test(code) ? 0.1234 : 1234.56
+    return [own, `${label.slice(0, at)} (${formatNumber(example, own).text})`]
+  })
+}
+
 export const COMMA_STYLE = '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)'
 
 /** Identify which preset a format belongs to (for the ribbon dropdown label). */
 export function presetFor(fmt: string | undefined): FormatPreset | undefined {
-  const f = fmt ?? 'General'
+  const f = fmt ?? 'General', FORMAT_PRESETS = formatPresets()
   const exact = FORMAT_PRESETS.find((p) => p.format === f)
   if (exact) return exact
+  if (/^\[\$-F[48]00\]/i.test(f)) return FORMAT_PRESETS.find((p) => p.id === (f[4] === '8' ? 'longDate' : 'time'))
   if (/%/.test(f)) return FORMAT_PRESETS.find((p) => p.id === 'percent')
   if (/E[+-]/i.test(f)) return FORMAT_PRESETS.find((p) => p.id === 'scientific')
-  if (/_\(.*\*/.test(f)) return FORMAT_PRESETS.find((p) => p.id === 'accounting')
-  if (/[$€£¥]/.test(f)) return FORMAT_PRESETS.find((p) => p.id === 'currency')
+  if (/_\(.*\*|_-.*\*/.test(f)) return FORMAT_PRESETS.find((p) => p.id === 'accounting')
+  if (/[$€£¥₹₺₽₩]/.test(f) || (region() !== US && f.includes(`"${region().currency.symbol}"`))) return FORMAT_PRESETS.find((p) => p.id === 'currency')
   if (/[dy]/i.test(f.replace(/"[^"]*"/g, '')) || /mmm/i.test(f)) return FORMAT_PRESETS.find((p) => p.id === 'shortDate')
   if (/h+:mm/i.test(f)) return FORMAT_PRESETS.find((p) => p.id === 'time')
   if (/\?\/\?/.test(f)) return FORMAT_PRESETS.find((p) => p.id === 'fraction')

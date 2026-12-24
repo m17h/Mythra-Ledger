@@ -4,6 +4,7 @@ import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
 import type { ChartOptions, SeriesOptions } from '../charts/types'
 import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeGeom, ShapeLine, ShapeShadow, Turned } from '../shapes/types'
+import type { SlicerCache, SlicerStyle } from '../slicers/types'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -246,6 +247,17 @@ export interface FreezePanes {
   cols: number
 }
 
+/**
+ * Split panes: up to four that scroll on their own (never together with `freeze`). `x`, `y`: size of
+ * the upper left pane with its headings, in screen pixels at the sheet's zoom, as Excel stores it.
+ * `to`: the first cell of the lower right pane when the window was split.
+ */
+export interface SplitPanes {
+  x?: number
+  y?: number
+  to?: CellAddress
+}
+
 export type ConditionalFormatRule =
   | {
       type: 'cellIs'
@@ -410,7 +422,7 @@ export interface TableDef {
    * `totalsFunction`: OOXML name (sum, average, count, countNums, max, min, stdDev, var, custom, none);
    * `totalsFormula`: the formula of a 'custom' one; `totalsLabel`: text in the totals cell instead.
    */
-  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string; /** The column of the query that fills it; absent for the user's own. */ query?: string }[]
+  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string; /** The column of the query that fills it; absent for the user's own. */ query?: string; /** Set once a slicer filters the column: it stays with it when the column is renamed or moved. */ id?: string }[]
   headerRow: boolean
   totalsRow: boolean
   styleName?: string
@@ -642,6 +654,7 @@ export interface SheetProps {
   zoom: number
   rightToLeft?: boolean
   freeze?: FreezePanes
+  split?: SplitPanes
   defaultRowHeight: number
   defaultColWidth: number
   merges: RangeAddress[]
@@ -726,6 +739,45 @@ export interface WorkbookProps {
   updateLinks?: 'never' | 'always'
   /** Get Data: where tables come from and how they are cleaned up (core/query). */
   queries?: QueryDef[]
+  /** What slicers and timelines filter (core/slicers). */
+  slicers?: SlicerCache[]
+  /** Custom slicer and timeline styles of the opened file. */
+  slicerStyles?: SlicerStyle[]
+  /** View > Custom Views (commands/customViews.ts), in the order they were made. */
+  customViews?: CustomView[]
+}
+
+/** How a custom view shows one sheet. Absent parts are as on a new sheet. */
+export interface CustomSheetView {
+  zoom: number
+  showGridlines?: boolean
+  showHeaders?: boolean
+  showFormulas?: boolean
+  /** The sheet itself is hidden. */
+  hidden?: boolean
+  freeze?: FreezePanes
+  /** Split panes: how many rows and columns the upper left one shows, and the first cell of the lower right one. */
+  split?: { rows: number; cols: number; to?: CellAddress }
+  topLeft?: CellAddress
+  active?: CellAddress
+  print?: PrintSettings
+  /** Hidden by hand (0-based, inclusive); what the filter hides is not listed. */
+  hiddenRows?: [number, number][]
+  hiddenCols?: [number, number][]
+  filter?: AutoFilter
+}
+export interface CustomView {
+  /** GUID, upper case, without braces. */
+  id: string
+  name: string
+  /** Includes the print settings. */
+  print: boolean
+  /** Includes hidden rows, columns and filters. */
+  hidden: boolean
+  /** The sheet that was active. */
+  sheetId?: string
+  /** By sheet id. */
+  sheets: Record<string, CustomSheetView>
 }
 
 /** Kinds of formatting a cell style can include, as in Excel's Style dialog. */

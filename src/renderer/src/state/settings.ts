@@ -5,6 +5,7 @@
  */
 import { create } from 'zustand'
 import { DEFAULT_ERROR_RULES } from '@core/commands/errorCheck'
+import { applyRegion, loadRegion, type RegionSetting } from './region'
 
 export type ErrorRuleSettings = Record<keyof typeof DEFAULT_ERROR_RULES, boolean>
 
@@ -43,6 +44,8 @@ export interface Settings {
   showPasteOptions: boolean
   /** Offer Quick Analysis at the corner of a selection with data. */
   showQuickAnalysis: boolean
+  /** How numbers, dates and formulas are typed and shown (state/region.ts). */
+  region: RegionSetting
   /** Experimental: run the document (workbook, engine, undo) in a background thread. Applies to new windows. */
   docHost: boolean
 }
@@ -53,7 +56,7 @@ export const DEFAULTS: Settings = {
   showGridlines: true, reduceMotion: false, theme: 'light', qat: DEFAULT_QAT, autoRecover: true, autoRecoverMinutes: 2,
   spellIgnoreUppercase: true, spellIgnoreNumbers: true, spellIgnoreInternet: true, docHost: false,
   tableAutoExpand: true, tableAutoFill: true, tableNamesInFormulas: true,
-  errorChecking: true, errorRules: { ...DEFAULT_ERROR_RULES }, showPasteOptions: true, showQuickAnalysis: true, userName: ''
+  errorChecking: true, errorRules: { ...DEFAULT_ERROR_RULES }, showPasteOptions: true, showQuickAnalysis: true, userName: '', region: { tag: '' }
 }
 
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d)
@@ -83,6 +86,7 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | undefined = glo
       spellIgnoreUppercase: bool(raw.spellIgnoreUppercase, DEFAULTS.spellIgnoreUppercase),
       spellIgnoreNumbers: bool(raw.spellIgnoreNumbers, DEFAULTS.spellIgnoreNumbers),
       spellIgnoreInternet: bool(raw.spellIgnoreInternet, DEFAULTS.spellIgnoreInternet),
+      region: loadRegion(raw.region),
       docHost: bool(raw.docHost, DEFAULTS.docHost),
       tableAutoExpand: bool(raw.tableAutoExpand, DEFAULTS.tableAutoExpand),
       tableAutoFill: bool(raw.tableAutoFill, DEFAULTS.tableAutoFill),
@@ -106,6 +110,7 @@ export function resolvedTheme(theme: Theme): 'light' | 'dark' {
 
 let lastNativeTheme: Theme | null = null
 function applyToDocument(s: Settings): void {
+  applyRegion(s.region)
   if (typeof document === 'undefined') return
   document.documentElement.toggleAttribute('data-reduce-motion', s.reduceMotion)
   const next = resolvedTheme(s.theme)

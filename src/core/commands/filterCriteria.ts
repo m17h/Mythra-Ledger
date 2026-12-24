@@ -9,6 +9,7 @@ import type { Workbook } from '../model/workbook'
 import { dateToSerial, nowSerial, serialToParts } from '../model/dates'
 import { CfEvaluator, type CfResult } from '../format/conditional'
 import { formatCellValue } from '../format'
+import { region, US } from '../locale/region'
 import { isDateFormat } from './fill'
 
 const hex = (c: string | undefined) => (c ? c.toUpperCase() : undefined)
@@ -134,9 +135,9 @@ export const isDateCell = (wb: Workbook, sheet: Sheet, row: number, col: number,
 // ----- what a filter menu offers --------------------------------------------------
 
 export interface FilterChoices {
-  /** Displayed texts that are not dates; '' = blanks. */
-  values: { text: string; count: number; numeric: boolean }[]
-  /** Days, newest year first and then in calendar order. */
+  /** Texts that are not dates, as the filter names them; '' = blanks. `shown`: written differently in the region. */
+  values: { text: string; shown?: string; count: number; numeric: boolean }[]
+  /** Days, with a text as the region shows them; newest year first and then in calendar order. */
   days: { year: number; month: number; day: number; count: number; text: string }[]
   /** Most cells are dates / numbers: which kind of condition the menu offers. */
   kind: 'date' | 'number' | 'text'
@@ -150,7 +151,7 @@ const MAX_LIST_ROWS = 200_000
 
 /** What the filter menu of a column lists. `skip`: rows other columns hide already. */
 export function filterChoices(wb: Workbook, sheet: Sheet, range: RangeAddress, col: number, skip?: ReadonlySet<number>): FilterChoices {
-  const values = new Map<string, { text: string; count: number; numeric: boolean; key: number | string }>()
+  const values = new Map<string, { text: string; shown?: string; count: number; numeric: boolean; key: number | string }>()
   const days = new Map<number, FilterChoices['days'][number]>()
   const look = new LookReader(wb, sheet)
   const fills = new Set<string | null>()
@@ -175,12 +176,13 @@ export function filterChoices(wb: Workbook, sheet: Sheet, range: RangeAddress, c
       }
       continue
     }
-    const text = v === null ? '' : formatCellValue(v, wb.styles.get(sheet.styleIdAt(r, col)).numberFormat).text
+    const format = wb.styles.get(sheet.styleIdAt(r, col)).numberFormat
+    const text = v === null ? '' : formatCellValue(v, format, US).text
     if (typeof v === 'number') numbers++
     else if (text !== '') texts++
     const e = values.get(text)
     if (e) e.count++
-    else values.set(text, { text, count: 1, numeric: typeof v === 'number', key: typeof v === 'number' ? v : text.toLowerCase() })
+    else values.set(text, { text, ...(region() !== US && typeof v === 'number' ? { shown: formatCellValue(v, format).text } : {}), count: 1, numeric: typeof v === 'number', key: typeof v === 'number' ? v : text.toLowerCase() })
   }
   const list = [...values.values()].sort((a, b) => {
     if (a.text === '' || b.text === '') return a.text === '' ? 1 : -1
@@ -189,7 +191,7 @@ export function filterChoices(wb: Workbook, sheet: Sheet, range: RangeAddress, c
     return String(a.key).localeCompare(String(b.key))
   })
   return {
-    values: list.map(({ text, count, numeric }) => ({ text, count, numeric })),
+    values: list.map(({ key: _key, ...v }) => v),
     days: [...days.values()].sort((a, b) => b.year - a.year || a.month - b.month || a.day - b.day),
     kind: dates > numbers && dates >= texts ? 'date' : numbers > texts ? 'number' : 'text',
     fills: [...fills].sort(noneLast),
@@ -212,7 +214,7 @@ export function filterByCell(wb: Workbook, sheet: Sheet, row: number, col: numbe
     const p = serialToParts(Math.floor(v))
     return { dateGroups: [{ year: p.year, month: p.month, day: p.day }] }
   }
-  return { values: [v === null ? '' : formatCellValue(v, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat).text] }
+  return { values: [v === null ? '' : formatCellValue(v, wb.styles.get(sheet.styleIdAt(row, col)).numberFormat, US).text] }
 }
 
 /** The sort key that brings this cell's look to the top; null = no icon here. */

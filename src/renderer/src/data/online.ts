@@ -11,13 +11,14 @@ import { MAX_ANSWER, onlineKey, readKey, webAddress, type OnlineAnswer, type Onl
 import { MAX_PICTURE, pictureUrl } from '@core/online/pictures'
 import { pageText } from '@core/query/sources'
 import { webSource } from '../../../shared/dataSources'
-import { gridCtl } from '../grid/controller'
+import { redrawGrid } from '../grid/controller'
 import { onMissingPictures } from '../grid/cellPictures'
 import { hostFor } from '../host/current'
 import { docCall } from '../host/route'
 import { onDocChange, useDoc } from '../state/doc'
 import { accessReady, asksFor, dataApi, may, onAllowed, reviewWanted, want } from './access'
 import { typedAllowed } from './links'
+import { isAttached } from '../windows/attached'
 
 /** So many addresses are read at once. */
 const AT_ONCE = 6
@@ -61,7 +62,7 @@ function hand(): void {
   ready = null
   if (!r || !current(r.wb)) return
   void call(r.wb, 'onlineAnswers', core.onlineAnswers, [r.answers]).then(() => {
-    gridCtl.current?.redraw()
+    redrawGrid()
     // What is worked out from values (error marks, conditional formats, charts) looks again.
     if (current(r.wb)) useDoc.setState({ version: useDoc.getState().version + 1 })
   }).catch(trouble)
@@ -142,12 +143,12 @@ async function seek(wb: Workbook, sources: string[]): Promise<void> {
   for (const s of list) sought.add(s)
   await fetchPictures(wb, list)
   const lost = list.filter((s) => !wb.online.pictures.has(s) && webAddress(s))
-  if (lost.length && dataApi()) await wanted(wb, lost.map((s) => onlineKey('image', s)))
+  if (lost.length && dataApi() && !isAttached()) await wanted(wb, lost.map((s) => onlineKey('image', s)))
 }
 async function fetchPictures(wb: Workbook, list: string[] | null): Promise<void> {
   if (!hostFor(wb)) return
   for (const [src, data] of await call(wb, 'cellPictures', core.cellPictures, [list, [...wb.online.pictures.keys()]])) wb.online.pictures.set(src, data)
-  gridCtl.current?.redraw()
+  redrawGrid()
 }
 asksFor((wb) => asking.get(wb)?.blocked.values() ?? [])
 
@@ -160,7 +161,7 @@ export function installOnline(): () => void {
     shown?.online.listen(null)
     shown = wb
     // Where nothing can be read (no bridge), nobody listens: the cells keep what they have.
-    if (dataApi()) wb.online.listen((keys) => void wanted(wb, keys).catch(trouble))
+    if (dataApi() && !isAttached()) wb.online.listen((keys) => void wanted(wb, keys).catch(trouble))
   }
   const offDoc = useDoc.subscribe(follow)
   const offMissing = onMissingPictures((wb, sources) => void seek(wb, sources).catch(trouble))

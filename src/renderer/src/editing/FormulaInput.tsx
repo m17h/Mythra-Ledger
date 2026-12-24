@@ -11,6 +11,7 @@ import { editorKeyDown, type AutocompleteHandle } from '../commands/keyboard'
 import { structuredCompletion, structuredRefs, tableNames, withStructured } from '../tables/structuredEdit'
 import type { Workbook } from '@core/model/workbook'
 import { FormulaPopup } from './FormulaPopup'
+import { region } from '@core/locale/region'
 
 let fnCache: FunctionInfo[] | null = null
 function functions(): FunctionInfo[] {
@@ -245,7 +246,7 @@ export function FormulaInput({ source, className, style, onMeasure, ariaLabel }:
             {sigParts.head}
             {sigParts.args.map((a, i) => (
               <span key={i}>
-                {i > 0 ? ', ' : ''}
+                {i > 0 ? `${region().list} ` : ''}
                 {i === Math.min(sig.arg, sigParts.args.length - 1) || (sigParts.args[sigParts.args.length - 1] === '...' && i === sigParts.args.length - 2 && sig.arg >= i) ? <b>{a}</b> : a}
               </span>
             ))}

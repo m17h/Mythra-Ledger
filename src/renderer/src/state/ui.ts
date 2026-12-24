@@ -3,10 +3,11 @@
  */
 import { create } from 'zustand'
 import type { CellAddress, RangeAddress } from '@core/model/address'
-import type { ClipboardData } from '@core/commands'
+import type { ClipboardData, SlicerTarget } from '@core/commands'
 import type { DeepReadonly } from '@core/model/styles'
 import type { Runs } from '@core/model/richText'
 import type { FontStyle } from '@core/model/types'
+import type { WindowEntry } from '../../../shared/views'
 import { nextEdit, type EditSnapshot } from '../editing/editState'
 
 export interface PointRef {
@@ -61,6 +62,9 @@ export type DialogState =
   | { type: 'hyperlink' }
   | { type: 'objectLink' }
   | { type: 'control'; sheetId: string; id: string }
+  | { type: 'insertSlicers'; target: SlicerTarget & { sheetId: string }; timeline: boolean; field?: string }
+  | { type: 'slicerSettings' | 'slicerConnections'; sheetId: string; id: string }
+  | { type: 'pivotConnections'; sheetId: string; pivotId: string }
   | { type: 'renameSheet'; sheetId: string }
   | { type: 'tabColor'; sheetId: string }
   | { type: 'unhideSheet' }
@@ -71,6 +75,9 @@ export type DialogState =
   | { type: 'protectWorkbook' }
   | { type: 'editRanges' }
   | { type: 'saveOptions' }
+  | { type: 'arrangeWindows' }
+  | { type: 'customViews' }
+  | { type: 'compareWindows'; windows: WindowEntry[] }
   | { type: 'encrypt'; encrypted: boolean; submit(password: string): Promise<void> }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }
   | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'data' }
@@ -172,7 +179,7 @@ export interface UiState {
   showFormulaBar: boolean
   formulaBarExpanded: boolean
   showFormulas: boolean
-  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
+  ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'slicer' | 'timeline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
   /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
   hideOutline: boolean
   /** View › Page Break Preview: dashed page-break lines on the grid (session only, like Excel's option). */
@@ -180,8 +187,10 @@ export interface UiState {
   ribbonCollapsed: boolean
   /** Format painter: style snapshot to apply on next selection. */
   painter: { styles: number[][]; sticky: boolean } | null
-  /** Per-sheet scroll offsets. */
-  scroll: Record<string, { x: number; y: number }>
+  /** Per-sheet scroll offsets; x2, y2: of the right and lower panes of a split window. */
+  scroll: Record<string, { x: number; y: number; x2?: number; y2?: number }>
+  /** The pane of a split sheet used last (grid/panes.ts). */
+  panes: Record<string, 'tl' | 'tr' | 'bl' | 'br'>
   status: string | null
   /** Message bar above the grid: about the open document, dismissed by the user. */
   notice: { text: string; details?: string } | null
@@ -215,6 +224,7 @@ export const useUi = create<UiState>((set, get) => ({
   ribbonCollapsed: false,
   painter: null,
   scroll: {},
+  panes: {},
   status: null,
   notice: null,
   calculating: false,

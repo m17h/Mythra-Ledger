@@ -1,4 +1,5 @@
 /** Data > Data Analysis: the list of tools, and one form for each made from the fields it has. */
+import { shownValue, typedNumber } from '@core/commands/boxText'
 import { useState } from 'react'
 import * as core from '@core/commands'
 import type { AnalysisRequest, AnalysisTool, RandomDistribution } from '@core/commands'
@@ -74,13 +75,13 @@ export function AnalysisDialog(): React.JSX.Element {
   )
 }
 
-const number = (text: string, label: string): number => { const v = Number(text); if (text.trim() === '' || !Number.isFinite(v)) throw new Error(`${label.replace(/:$/, '')}: type a number.`); return v }
+const number = (text: string, label: string): number => { const v = typedNumber(text); if (text.trim() === '' || !Number.isFinite(v)) throw new Error(`${label.replace(/:$/, '')}: type a number.`); return v }
 
 function ToolForm({ tool, back }: { tool: AnalysisTool; back: () => void }): React.JSX.Element {
   const [home] = useState(() => useDoc.getState().activeSheetId), pick = usePicker(home), task = useTask(), form = FORMS[tool]
   const [text, setText] = useState<Record<string, string>>(() => {
     const out: Record<string, string> = {}, sel = useDoc.getState().selection.ranges[0], size = rangeSize(sel)
-    for (const f of form) if ('value' in f && f.value !== undefined) out[f.key] = f.value
+    for (const f of form) if ('value' in f && f.value !== undefined) out[f.key] = shownValue(f.value)
     if (size.rows * size.cols > 1) out.input = refText(sel, home, home)
     return out
   })
@@ -88,7 +89,7 @@ function ToolForm({ tool, back }: { tool: AnalysisTool; back: () => void }): Rea
   const [by, setBy] = useState<'columns' | 'rows'>('columns'), [where, setWhere] = useState<'sheet' | 'range'>('sheet')
   const [sampling, setSampling] = useState<'periodic' | 'random'>('periodic'), [kind, setKind] = useState<RandomDistribution>('uniform')
   const set = (k: string) => (v: string) => setText((t) => ({ ...t, [k]: v }))
-  const parameters = DISTRIBUTIONS.find((d) => d[0] === kind)![2], param = (i: number) => text[`${kind}${i}`] ?? parameters[i][1]
+  const parameters = DISTRIBUTIONS.find((d) => d[0] === kind)![2], param = (i: number) => text[`${kind}${i}`] ?? shownValue(parameters[i][1])
 
   const request = (): AnalysisRequest => {
     const r: Record<string, unknown> = { tool }

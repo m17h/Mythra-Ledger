@@ -8,6 +8,7 @@ import type { CellStyle, Comment, DefinedName, Hyperlink, SheetProps, Structural
 import type { WorkbookLink } from '@core/links'
 import type { ChangeOrigin, Workbook } from '@core/model/workbook'
 import type { CfResult } from '../grid/cf'
+import type { Region } from '@core/locale/region'
 
 export const TILE_ROWS = 64
 export const TILE_COLS = 32
@@ -142,6 +143,13 @@ export type HostRequest =
   | { type: 'saveDone'; epoch: number; jobId: number; commit: boolean; invalidate?: boolean }
   | { type: 'recoverySnapshot'; epoch: number; mode: 'full' }
   | { type: 'ping' }
+  /** The user's region changed (or differs from the US form at the start): texts are read and written that way. */
+  | { type: 'region'; region: Region }
+  /** Another window on the document: it talks to a core of its own over this port (host/views.ts). */
+  | { type: 'openView'; id: number; port: MessagePort }
+  | { type: 'closeView'; id: number }
+  /** First request of such a window: the document as it is now comes as a reset. */
+  | { type: 'attach' }
   /** In-process hosts only (tests): take ownership of an existing Workbook object. */
   | { type: 'adopt'; epoch: number; wb: Workbook }
   /** Run one hostable function and return its (serialized) result; read calls never mutate. */

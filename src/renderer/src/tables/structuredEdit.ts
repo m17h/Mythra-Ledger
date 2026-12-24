@@ -10,6 +10,7 @@ import { findTable, tableAt } from '@core/model/tables'
 import { escapeColumn, structuredRefFor, structuredToA1 } from '@core/engine/structured'
 import { parseStructured } from '@core/engine/parser'
 import { tokenize } from '@core/engine/tokenizer'
+import { invariantFormula, localFormula } from '@core/locale/formulaText'
 import type { ColoredRef } from '../formula/tokens'
 import { REF_COLORS } from '../formula/tokens'
 
@@ -18,7 +19,8 @@ interface EditPlace { sheetId: string; row: number; col: number }
 /** Reference text for a pointed range inside a table, or null for a plain reference. */
 export function pointText(sheet: Sheet, range: RangeAddress, edit: EditPlace): string | null {
   const t = tableAt(sheet, range.start.row, range.start.col)
-  return t ? structuredRefFor(t, range, edit.sheetId === sheet.id ? { row: edit.row, col: edit.col } : null) : null
+  const ref = t && structuredRefFor(t, range, edit.sheetId === sheet.id ? { row: edit.row, col: edit.col } : null)
+  return ref ? localFormula(ref) : null
 }
 
 /** The structured references of a formula being edited with the sheet and cells they cover. */
@@ -26,7 +28,7 @@ export function structuredRefs(wb: Workbook, text: string, edit: EditPlace): { s
   if (!text.startsWith('=') || !wb.sheets.some((s) => s.props.tables.length)) return []
   const out: { start: number; end: number; text: string; sheetId: string; range: RangeAddress }[] = []
   let at = 1
-  for (const tok of tokenize(text.slice(1))) {
+  for (const tok of tokenize(invariantFormula(text).slice(1))) {
     const start = at
     at += tok.text.length
     let spec: ReturnType<typeof parseStructured> | null = null
@@ -103,7 +105,7 @@ export function structuredCompletion(wb: Workbook, text: string, caret: number, 
   if (text[start] === '@') { at = true; start++ }
   const outerAt = nested && text[open[0] + 1] === '@'
   const prefix = text.slice(start, caret)
-  if (/[[\],]/.test(prefix)) return null
+  if (/[[\],;]/.test(prefix)) return null
   const low = prefix.replace(/'(.)/g, '$1').toLowerCase()
   const items: StructuredItem[] = []
   for (const c of t.columns) {

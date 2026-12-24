@@ -5,6 +5,7 @@
  */
 import { chartColor } from '../charts/colors'
 import { dashArray } from '../charts/shapes'
+import type { SlicerStyle } from '../slicers/types'
 import type { ThemeColors } from '../model/theme'
 import type { ImageDef } from '../model/types'
 import { outline, pathData, type FillShade, type Outline, type PathSegment } from './geometry'
@@ -26,6 +27,8 @@ export interface ShapeContext {
   editing?: boolean
   /** On screen: dark ink of shapes without a fill can be another one (`--shape-ink`), for a dark sheet behind them. */
   onSheet?: boolean
+  /** Slicer and timeline styles of the file. */
+  styles?: readonly SlicerStyle[]
 }
 
 /** The theme's text colour where the sheet is behind it, as for cells. */

@@ -20,6 +20,8 @@ import { useUi } from '../state/ui'
 import { Field, Modal, closeDialog } from '../dialogs/Modal'
 import { beginEdit } from '../editing/session'
 import { callAtCaret, listNavIndex, previewText, searchFunctions } from './logic'
+import { foreignSigns, invariantFormula, invariantInput, localFormula } from '@core/locale/formulaText'
+import { region } from '@core/locale/region'
 import './analysis.css'
 
 const MRU_KEY = 'cellar.functionMru'
@@ -70,7 +72,7 @@ export function openInsertFunction(category?: string): void {
   const doc = useDoc.getState()
   const shown = shownFormula(doc.workbook, doc.workbook.getSheet(doc.activeSheetId), doc.selection.active.row, doc.selection.active.col)
   if (shown !== undefined) {
-    const text = '=' + shown
+    const text = localFormula('=' + shown)
     const call = callAtCaret(text, 1)
     if (call && call.start === 1 && call.end === text.length && fnInfo(call.name)) return ui.openDialog({ type: 'functionArgs', name: call.name, args: call.args, replace: { start: 1, end: text.length } })
   }
@@ -171,7 +173,7 @@ export function InsertFunctionDialog({ initial }: { initial?: string }): React.J
       </div>
       {chosen && (
         <div className="fn-help ifn-help">
-          <div className="mono"><b>{chosen.signature}</b></div>
+          <div className="mono"><b>{region().list === ',' ? chosen.signature : chosen.signature.replaceAll(',', region().list)}</b></div>
           <div>{chosen.description}</div>
           <div className="muted small">{chosen.category}</div>
         </div>
@@ -184,14 +186,15 @@ type Evaluation = { ok: boolean; value?: CellValue | CellValue[][] }
 
 /** Evaluate preview texts (locally, or on the DocumentHost) and look results up by text. */
 function useEvaluations(texts: string[]): (text: string) => Evaluation {
-  const key = JSON.stringify(texts)
+  const asKept = texts.map((t) => invariantFormula(t))
+  const key = JSON.stringify(asKept)
   const { value } = useDocValue<Evaluation[]>(() => {
     const doc = useDoc.getState()
     const e = useUi.getState().editing
     const at = e ? { row: e.row, col: e.col } : doc.selection.active
     const sheetId = e?.sheetId ?? doc.activeSheetId
-    if (!hostFor(doc.workbook)) return texts.map((t) => evaluateText(doc.workbook, t, sheetId, at))
-    return docQuery<Evaluation[]>('evaluateMany', { texts, sheetId, at })
+    if (!hostFor(doc.workbook)) return asKept.map((t) => evaluateText(doc.workbook, t, sheetId, at))
+    return docQuery<Evaluation[]>('evaluateMany', { texts: asKept, sheetId, at })
   }, [key, useDoc.getState().version], [])
   return (text: string) => {
     const i = texts.indexOf(text)
@@ -213,7 +216,7 @@ export function FunctionArgsDialog({ name, args: initialArgs, replace }: { name:
     const vs = values.slice(0, rowCount)
     let end = vs.length
     while (end > 0 && !vs[end - 1]?.trim()) end--
-    return `${name}(${vs.slice(0, end).map((v) => v.trim()).join(',')})`
+    return `${name}(${vs.slice(0, end).map((v) => v.trim()).join(region().list)})`
   }
   const evaluate = useEvaluations([callText(), ...values.slice(0, rowCount).filter((v) => v.trim())])
   const result = evaluate(callText())
@@ -248,16 +251,17 @@ export function FunctionArgsDialog({ name, args: initialArgs, replace }: { name:
     const doc = useDoc.getState()
     const a = doc.selection.active
     const sheet = doc.workbook.getSheet(doc.activeSheetId)
-    const old = shownFormula(doc.workbook, sheet, a.row, a.col)
+    const kept = shownFormula(doc.workbook, sheet, a.row, a.col)
+    const old = kept === undefined ? undefined : localFormula(kept)
     const formula = replace && old !== undefined ? ('=' + old).slice(0, replace.start) + call + ('=' + old).slice(replace.end) : '=' + call
-    const err = doc.workbook.engine?.validate(formula.slice(1))
+    const err = foreignSigns(formula) ?? doc.workbook.engine?.validate(invariantInput(formula).slice(1))
     if (err) {
       // Let the user finish the formula in the cell, like Excel does with an incomplete call.
       closeDialog()
       setTimeout(() => beginEdit({ text: formula, mode: 'edit' }), 0)
       return false
     }
-    cmd.setCellInput(doc.workbook, doc.activeSheetId, a.row, a.col, formula, { label: 'Insert Function' })
+    cmd.setCellInput(doc.workbook, doc.activeSheetId, a.row, a.col, invariantInput(formula), { label: 'Insert Function' })
     return true
   }
   if (!info) {

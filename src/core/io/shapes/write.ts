@@ -11,6 +11,7 @@ import type { ArrowHead, Box, ObjectAnchor, ObjectProps, ShapeDef, ShapeFill, Sh
 import { DEFAULT_INSETS, TEXT_SIZE } from '../../shapes/render'
 import { colorXml, EMU_PT, solidXml } from '../drawingml'
 import { escapeXml } from '../ooxml'
+import { encodeXString } from '../strings'
 import { clone, elementsOf, kid, kidsNamed, local, merge3, parseEl, serialize, setAttr, walk, type El } from '../preserve/xml'
 import { geomXml } from './geom'
 
@@ -32,6 +33,8 @@ export interface WriteOptions {
   linked?: string
   /** Key of a picture's own bitmap, or of a picture used as a fill. */
   picture?: (src: string) => string | undefined
+  /** Slicers and timelines: which one of the file it shows. */
+  slicer?: { list: 'pivot' | 'table' | 'timeline'; name: string }
   /** Own style element: colours of text and lines need not be repeated on every run. */
   fresh?: boolean
 }
@@ -120,6 +123,21 @@ function xfrmXml(o: ObjectProps & Turned, w: WriteOptions, tag = 'a:xfrm', more 
 }
 const styleXml = (color: string | undefined, line: boolean) => `<xdr:style><a:lnRef idx="${line ? 1 : 0}"><a:schemeClr val="accent1"/></a:lnRef><a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor">${colorXml(color ?? 'tx1')}</a:fontRef></xdr:style>`
 
+/** Each kind for the programs that know it; the others show a box that says what is missing. */
+const SLICERS = {
+  pivot: { ns: 'a14="http://schemas.microsoft.com/office/drawing/2010/main"', uri: 'http://schemas.microsoft.com/office/drawing/2010/slicer', tag: 'sle:slicer', text: 'This shape represents a slicer. Slicers are supported in Excel 2010 or later.' },
+  table: { ns: 'sle15="http://schemas.microsoft.com/office/drawing/2012/slicer"', uri: 'http://schemas.microsoft.com/office/drawing/2010/slicer', tag: 'sle:slicer', text: 'This shape represents a table slicer. Table slicers are supported in Excel 2013 or later.' },
+  timeline: { ns: 'tsle="http://schemas.microsoft.com/office/drawing/2012/timeslicer"', uri: 'http://schemas.microsoft.com/office/drawing/2012/timeslicer', tag: 'tsle:timeslicer', text: 'Timeline: Works in Excel 2013 or higher. Do not move or resize.' }
+}
+function slicerXml(o: ShapeDef, w: WriteOptions, name: string): string {
+  const { ns, uri, tag, text } = SLICERS[w.slicer!.list], prefix = tag.slice(0, tag.indexOf(':'))
+  return `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:${ns} Requires="${ns.slice(0, ns.indexOf('='))}">` +
+    `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr>${namePart(o, w.id, name)}<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>${o.inGroup ? xfrmXml(o, w, 'xdr:xfrm') : '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>'}` +
+    `<a:graphic><a:graphicData uri="${uri}"><${tag} xmlns:${prefix}="${uri}" name="${escapeXml(encodeXString(w.slicer!.name))}"/></a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice>` +
+    `<mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr><xdr:spPr>${xfrmXml(o, w)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:prstClr val="white"/></a:solidFill><a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></xdr:spPr>` +
+    `<xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1100"/><a:t>${text}</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback></mc:AlternateContent>`
+}
+
 /** The element of an object. Groups come without their members: they go where <members/> stands. */
 export function objectXml(o: ShapeDef | ImageDef, w: WriteOptions, name = ''): string {
   if ('src' in o) {
@@ -131,6 +149,7 @@ export function objectXml(o: ShapeDef | ImageDef, w: WriteOptions, name = ''): s
     const s = o.space ?? { w: 0, h: 0 }
     return `<xdr:grpSp><xdr:nvGrpSpPr>${namePart(o, w.id, name)}<xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr>${xfrmXml(o, w, 'a:xfrm', `<a:chOff x="0" y="0"/><a:chExt cx="${emu(s.w)}" cy="${emu(s.h)}"/>`)}</xdr:grpSpPr><members/></xdr:grpSp>`
   }
+  if (o.kind === 'slicer' && w.slicer) return slicerXml(o, w, name)
   if (o.kind === 'control') {
     const worded = ['checkBox', 'optionButton', 'groupBox', 'label', 'button'].includes(o.control?.type ?? '')
     const spid = `<a:extLst><a:ext uri="{63B3BB69-23CF-44E3-9099-C40C66FF867C}"><a14:compatExt xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" spid="_x0000_s${w.id}"/></a:ext></a:extLst>`

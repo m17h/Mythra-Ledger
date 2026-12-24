@@ -1,4 +1,5 @@
 /** Data > Forecast Sheet: options with a live preview; Create makes the sheet. */
+import { boxNumber, typedNumber } from '@core/commands/boxText'
 import { useEffect, useState } from 'react'
 import * as core from '@core/commands'
 import { formatCellValue } from '@core/format'
@@ -20,8 +21,8 @@ export function ForecastDialog(): React.JSX.Element {
   const [auto, setAuto] = useState<'auto' | 'manual'>('auto'), [season, setSeason] = useState(''), [stats, setStats] = useState(false)
   const [missing, setMissing] = useState<'interpolate' | 'zeros'>('interpolate'), [aggregate, setAggregate] = useState(1), [chart, setChart] = useState<'line' | 'column'>('line'), [more, setMore] = useState(false)
   const [preview, setPreview] = useState<core.ForecastPreview | null>(null)
-  const show = (s: number, f = facts) => (f?.isDate ? toDate(s) : String(s))
-  const read = (text: string) => { const v = facts?.isDate ? fromDate(text) : text.trim() === '' ? NaN : Number(text); return facts?.isDate && Number.isFinite(v) ? v + (facts.last % 1) : v }
+  const show = (s: number, f = facts) => (f?.isDate ? toDate(s) : boxNumber(s))
+  const read = (text: string) => { const v = facts?.isDate ? fromDate(text) : typedNumber(text); return facts?.isDate && Number.isFinite(v) ? v + (facts.last % 1) : v }
   const take = (f: core.ForecastSetup) => { setFacts(f); setProblem(''); setEnd(show(f.end, f)); setStart(show(f.last, f)); setSeason(String(f.season)) }
 
   useEffect(() => {
@@ -34,10 +35,10 @@ export function ForecastDialog(): React.JSX.Element {
     call('forecastFacts', core.forecastFacts, [home, t, v], true).then(take, (e: unknown) => { setFacts(null); setPreview(null); setProblem(errorText(e)) })
   }
   const options = (): core.ForecastOptions => {
-    const e = read(end), s = read(start), conf = Number(level) / 100
+    const e = read(end), s = read(start), conf = typedNumber(level) / 100
     if (!Number.isFinite(e)) throw new Error('Type when the forecast ends.')
     if (!Number.isFinite(s)) throw new Error('Type when the forecast starts.')
-    return { timeline, values, end: e, start: s, confidence: bounds ? conf : null, season: auto === 'auto' ? 'auto' : season.trim() === '' ? NaN : Number(season), missing, aggregate, statistics: stats, chart }
+    return { timeline, values, end: e, start: s, confidence: bounds ? conf : null, season: auto === 'auto' ? 'auto' : typedNumber(season), missing, aggregate, statistics: stats, chart }
   }
   const key = JSON.stringify([facts && [facts.timeline, facts.values], end, start, bounds, level, auto, season, missing, aggregate])
   useEffect(() => {

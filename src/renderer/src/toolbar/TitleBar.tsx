@@ -13,6 +13,7 @@ import { focusGrid } from '../grid/controller'
 import { openMenu } from '../menus/menus'
 import { ClaudeLogo } from '../claude/ClaudeLogo'
 import { isReadOnly } from '../files/readOnly'
+import { useViews } from '../windows/state'
 import { untitledName } from '../recovery/autorecover'
 
 const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
@@ -73,7 +74,8 @@ export function TitleBar(): React.JSX.Element {
   const showClaude = useUi((s) => s.showClaude)
   const more = useRef<HTMLButtonElement>(null)
   useDoc((s) => s.version)
-  const name = `${filePath ? documentName(filePath) : untitledName(wb) ?? 'Book1'}${isReadOnly(wb) ? '  [Read-Only]' : ''}`
+  const { index, count, doc } = useViews()
+  const name = `${filePath ? documentName(filePath) : doc?.title ?? untitledName(wb) ?? 'Book1'}${count > 1 ? `:${index}` : ''}${doc?.readOnly || isReadOnly(wb) ? '  [Read-Only]' : ''}`
   return (
     <header className={`titlebar ${isMac ? 'mac' : ''}`}>
       <div className="qat" role="toolbar" aria-label="Quick Access Toolbar">

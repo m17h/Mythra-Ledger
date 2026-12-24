@@ -1,5 +1,6 @@
 /** The value list and date tree of the filter menu: what is ticked, and the criterion that makes. Pure. */
-import { inDateGroup, MONTHS, type FilterChoices } from '@core/commands/filterCriteria'
+import { inDateGroup, type FilterChoices } from '@core/commands/filterCriteria'
+import { region } from '@core/locale/region'
 import { dateToSerial } from '@core/model/dates'
 import type { ColumnFilter, DateGroup } from '@core/model/types'
 
@@ -54,7 +55,7 @@ export function dateTree(days: readonly Day[]): TreeNode[] {
     if (y?.id !== String(d.year)) years.push((y = { id: String(d.year), label: String(d.year), keys: [], children: [] }))
     const monthId = `${d.year}-${d.month}`
     let m = y.children[y.children.length - 1]
-    if (m?.id !== monthId) y.children.push((m = { id: monthId, label: MONTHS[d.month - 1], keys: [], children: [] }))
+    if (m?.id !== monthId) y.children.push((m = { id: monthId, label: region().months[d.month - 1], keys: [], children: [] }))
     m.children.push({ id: `${monthId}-${d.day}`, label: String(d.day).padStart(2, '0'), keys: [key], children: [] })
     m.keys.push(key)
     y.keys.push(key)
@@ -68,7 +69,7 @@ export function searchChoices(c: FilterChoices, search: string): FilterChoices {
   if (!q) return c
   return {
     ...c,
-    values: c.values.filter((v) => (v.text || '(Blanks)').toLowerCase().includes(q)),
-    days: c.days.filter((d) => String(d.year).includes(q) || MONTHS[d.month - 1].toLowerCase().includes(q) || String(d.day).padStart(2, '0') === q || d.text.toLowerCase().includes(q))
+    values: c.values.filter((v) => (v.shown ?? (v.text || '(Blanks)')).toLowerCase().includes(q)),
+    days: c.days.filter((d) => String(d.year).includes(q) || region().months[d.month - 1].toLowerCase().includes(q) || String(d.day).padStart(2, '0') === q || d.text.toLowerCase().includes(q))
   }
 }

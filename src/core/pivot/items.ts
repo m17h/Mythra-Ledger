@@ -1,6 +1,7 @@
 /** Pivot items: identity, display text and order of the values of a field. */
 import type { CellValue } from '../model/types'
-import { numberToText } from '../engine/values'
+import { numberText, numberToText } from '../engine/values'
+import { US, userRegion, type Region } from '../locale/region'
 import { formatValue } from '../format'
 import type { PivotAggregation, PivotValueField } from './types'
 
@@ -68,13 +69,14 @@ const LISTS = [
 export function customListOf(values: CellValue[]): Map<string, number> | null {
   const texts = values.filter((v): v is string => typeof v === 'string' && v !== '').map((v) => v.toLowerCase())
   if (texts.length < 2) return null
-  const list = LISTS.find((l) => texts.every((t) => l.includes(t)))
+  const r = userRegion()
+  const list = (r === US ? LISTS : [...LISTS, ...[r.monthsShort, r.months, r.daysShort, r.days].map((l) => l.map((x) => x.toLowerCase()))]).find((l) => texts.every((t) => l.includes(t)))
   return list ? new Map(list.map((x, i) => [x, i])) : null
 }
 
-/** Item text in the field's number format (dates mostly). */
-export function pivotItemText(v: CellValue, format?: string): string {
-  if (typeof v === 'number' && format && format !== 'General') return formatValue(v, format)
+/** Item text in the field's number format (dates mostly), as the user's region writes it. */
+export function pivotItemText(v: CellValue, format?: string, r: Region = userRegion()): string {
+  if (typeof v === 'number') return format && format !== 'General' ? formatValue(v, format, r) : numberText(v, r)
   return pivotItemLabel(v)
 }
 

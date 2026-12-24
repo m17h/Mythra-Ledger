@@ -2,6 +2,9 @@
  * Format pane, docked at the right while a chart is selected: the options of the element that is
  * selected in the chart (or picked in the box at the top). Every change is one undo step.
  */
+import { regionalFormats } from '../format/numfmt'
+import { typedNumber } from '@core/commands/boxText'
+import { invariantFormula, localCode, localFormula, typedCode } from '@core/locale/formulaText'
 import { useState } from 'react'
 import { X } from 'lucide-react'
 import { abilities, axisName, axisTitleOf, elementName, fillOf, isLineSeries, labelPositions, lineOf, listElements, parseElement, patchAxis, patchLabels, patchPoint, patchPointLabel, patchSeries, pointOf, setAxisTitle, setFill, setLine, setText, textOf, type ChartPatch } from '@core/charts/edit'
@@ -299,13 +302,13 @@ function BinOptions({ def, set }: Pick<P, 'def' | 'set'>): React.JSX.Element {
   )
 }
 
-const FORMATS: [string, string][] = [['', 'Linked to source'], ['General', 'General'], ['0', 'Number (1234)'], ['#,##0', 'Number (1,234)'], ['#,##0.00', 'Number (1,234.56)'], ['$#,##0', 'Currency ($1,234)'], ['0%', 'Percentage (12%)'], ['0.0%', 'Percentage (12.3%)'], ['m/d/yyyy', 'Date (3/14/2024)'], ['mmm yy', 'Month (Mar 24)'], ['0.00E+00', 'Scientific (1.23E+03)']]
+const US_FORMATS: [string, string][] = [['', 'Linked to source'], ['General', 'General'], ['0', 'Number (1234)'], ['#,##0', 'Number (1,234)'], ['#,##0.00', 'Number (1,234.56)'], ['$#,##0', 'Currency ($1,234)'], ['0%', 'Percentage (12%)'], ['0.0%', 'Percentage (12.3%)'], ['m/d/yyyy', 'Date (3/14/2024)'], ['mmm yy', 'Month (Mar 24)'], ['0.00E+00', 'Scientific (1.23E+03)']]
 function NumberFormat({ value, onSet }: { value: string | undefined; onSet: (v: string | undefined) => void }): React.JSX.Element {
-  const listed = FORMATS.some(([f]) => f === (value ?? '')), [custom, setCustom] = useState(!listed)
+  const FORMATS = regionalFormats(US_FORMATS), listed = FORMATS.some(([f]) => f === (value ?? '')), [custom, setCustom] = useState(!listed)
   return (
     <>
       <Choice label="Number format" value={custom || !listed ? '\u0000' : value ?? ''} options={[...FORMATS, ['\u0000', 'Custom']]} onPick={(v) => { if (v === '\u0000') setCustom(true); else { setCustom(false); onSet(v || undefined) } }} />
-      {(custom || !listed) && <TextField label="Format code" mono value={value ?? 'General'} onCommit={(v) => { if (!v.trim()) return 'Type a format code.'; onSet(v) }} />}
+      {(custom || !listed) && <TextField label="Format code" mono value={localCode(value ?? 'General')} onCommit={(v) => { if (!v.trim()) return 'Type a format code.'; onSet(typedCode(v, value)) }} />}
     </>
   )
 }
@@ -436,8 +439,9 @@ function ErrorOptions({ def, set, k, j }: P & { k: number; j: number }): React.J
   const bars = def.series[k]?.errorBars, b = bars?.[j]
   if (!b) return null
   const change = (patch: Partial<ErrorBars>) => set('Error bars', (d) => patchSeries(d, k, { errorBars: d.series[k].errorBars!.map((x, n) => (n === j ? (clean({ ...x, ...patch }) as ErrorBars) : x)) }))
-  const amount = (t: string): string | void => { const s = t.trim().replace(/^=/, ''); if (s && !parseSheetRange(s) && !/^\{[^{}]*\}$/.test(s) && !Number.isFinite(Number(s))) return 'Type a range, a number or a list such as {1,2,3}.' }
-  const stored = (t: string) => { const s = t.trim().replace(/^=/, ''); return !s ? undefined : Number.isFinite(Number(s)) ? `{${s}}` : s }
+  const kept = (t: string) => { const s = t.trim().replace(/^=/, ''), n = typedNumber(s); return Number.isFinite(n) ? String(n) : invariantFormula(s) }
+  const amount = (t: string): string | void => { const s = kept(t); if (s && !parseSheetRange(s) && !/^\{[^{}]*\}$/.test(s) && !Number.isFinite(Number(s))) return `Type a range, a number or a list such as ${localFormula('{1,2,3}')}.` }
+  const stored = (t: string) => { const s = kept(t); return !s ? undefined : Number.isFinite(Number(s)) ? `{${s}}` : s }
   const xy = def.type === 'scatter' || def.type === 'bubble', other = b.axis === 'x' ? 'y' : 'x'
   return (
     <Section title="Error Bar Options">
@@ -445,8 +449,8 @@ function ErrorOptions({ def, set, k, j }: P & { k: number; j: number }): React.J
       <Choice label="End style" value={b.noCap ? 'none' : 'cap'} options={[['cap', 'Cap'], ['none', 'No cap']]} onPick={(v) => change({ noCap: v === 'none' || undefined })} />
       <Choice label="Error amount" value={b.type} options={[['fixed', 'Fixed value'], ['percent', 'Percentage'], ['stdDev', 'Standard deviation(s)'], ['stdErr', 'Standard error'], ['custom', 'Custom']]} onPick={(type) => change({ type, value: type === 'fixed' ? 1 : type === 'percent' ? 5 : type === 'stdDev' ? 1 : undefined, plus: type === 'custom' ? '{1}' : undefined, minus: type === 'custom' ? '{1}' : undefined })} />
       {(b.type === 'fixed' || b.type === 'percent' || b.type === 'stdDev') && <NumberField label={b.type === 'percent' ? 'Percentage' : b.type === 'fixed' ? 'Fixed value' : 'Deviations'} value={b.value ?? (b.type === 'percent' ? 5 : 1)} min={0} onCommit={(value) => change({ value })} />}
-      {b.type === 'custom' && <TextField label="Positive value" mono value={b.plus ?? ''} onCommit={(t) => amount(t) ?? change({ plus: stored(t) })} />}
-      {b.type === 'custom' && <TextField label="Negative value" mono value={b.minus ?? ''} onCommit={(t) => amount(t) ?? change({ minus: stored(t) })} />}
+      {b.type === 'custom' && <TextField label="Positive value" mono value={localFormula(b.plus ?? '')} onCommit={(t) => amount(t) ?? change({ plus: stored(t) })} />}
+      {b.type === 'custom' && <TextField label="Negative value" mono value={localFormula(b.minus ?? '')} onCommit={(t) => amount(t) ?? change({ minus: stored(t) })} />}
       {xy && bars!.length < 2 && <button className="btn" onClick={() => set('Error bars', (d) => patchSeries(d, k, { errorBars: [...d.series[k].errorBars!.map((x) => ({ ...x, axis: x.axis ?? ('y' as const) })), { ...b, axis: other }] }))}>Add {other.toUpperCase()} error bars</button>}
     </Section>
   )

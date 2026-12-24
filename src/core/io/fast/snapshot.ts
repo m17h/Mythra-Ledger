@@ -1,6 +1,7 @@
 /** Comparable snapshot of everything user-visible in a workbook (ids -> names, style ids -> styles). */
 import type { Workbook } from '../../model/workbook'
 import { keyToAddress } from '../../model/address'
+import type { SlicerCache } from '../../slicers/types'
 
 type Json = any
 const stripIds = (v: Json): Json => {
@@ -22,14 +23,25 @@ function placedShapes(props: Json): Json {
   return props
 }
 
+/** What a slicer filters by name: ids differ from one import to the next. */
+function slicer(wb: Workbook, { id: _id, table, column, pivots, ...rest }: SlicerCache): Json {
+  const t = wb.sheets.flatMap(s => s.props.tables).find(x => x.id === table)
+  return { ...rest, table: t?.name, column: t?.columns.find(c => c.id === column)?.name, pivots: pivots?.map(p => wb.sheets.flatMap(s => s.props.pivots ?? []).find(x => x.id === p)?.name) }
+}
+function namedSlicers(wb: Workbook, p: Json): Json {
+  for (const s of p.shapes ?? []) if (s.slicer) s.slicer.cache = wb.props.slicers?.find(c => c.id === s.slicer.cache)?.name
+  for (const t of p.tables ?? []) for (const c of t.columns) delete c.id
+  return p
+}
+
 export function workbookSnapshot(wb: Workbook): Json {
   const style = (id: number | undefined) => JSON.stringify(wb.styles.get(id ?? 0))
   return {
-    props: wb.props,
+    props: { ...wb.props, ...(wb.props.slicers ? { slicers: wb.props.slicers.map(c => slicer(wb, c)) } : {}), ...(wb.props.customViews ? { customViews: wb.props.customViews.map(v => ({ ...v, sheetId: wb.getSheet(v.sheetId ?? '')?.name, sheets: Object.fromEntries(Object.entries(v.sheets).map(([id, s]) => [wb.getSheet(id)?.name, s])) })) } : {}) },
     names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })),
     sheets: wb.sheets.map(s => ({
       name: s.name,
-      props: stripIds(placedShapes(namedTables(wb, JSON.parse(JSON.stringify(s.props))))),
+      props: stripIds(placedShapes(namedTables(wb, namedSlicers(wb, JSON.parse(JSON.stringify(s.props)))))),
       cells: Object.fromEntries([...s.cells].sort((a, b) => a[0] - b[0]).map(([k, c]) => {
         const a = keyToAddress(k)
         return [`${a.row},${a.col}`, { value: c.value, formula: c.formula, arrayRange: c.arrayRange, spillParent: c.spillParent, style: style(c.styleId) }]
