@@ -12,6 +12,7 @@ import {
   anchorFor, boundsOf, boxInGroup, flatten, objectTree, placeAll, placementOf, pointAt, quarter, sheetAxes, unionOf, withPlacement,
   type Axes, type DrawingObject, type ObjectNode, type ObjectRef as DrawnRef, type Place, type Placed
 } from '../shapes/place'
+import { shapeLabel } from '../shapes/make'
 import { mapObjectRefs, qualifyRef } from '../shapes/refs'
 import type { Box, ObjectAnchor, Placement, ShapeDef } from '../shapes/types'
 import { liveData } from '../shapes/live'
@@ -137,7 +138,7 @@ export function defaultLabel(r: DrawnRef): string {
   if (s.textBox) return 'TextBox'
   const p = s.geom?.preset
   if (!p) return 'Freeform'
-  return ({ rect: 'Rectangle', ellipse: 'Oval', roundRect: 'Rectangle: Rounded Corners', triangle: 'Isosceles Triangle', rtTriangle: 'Right Triangle' } as Record<string, string>)[p] ?? p.replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase())
+  return shapeLabel(p)
 }
 /** "Oval 3": a name no object of the sheet has. */
 function freeName(taken: Set<string>, label: string): string {

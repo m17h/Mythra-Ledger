@@ -24,7 +24,7 @@ export const textEditor: { current: { look(patch: LookPatch): void; paras(patch:
 export const cssObject = (css: string): React.CSSProperties => Object.fromEntries(css.split(';').filter(Boolean).map((d) => { const i = d.indexOf(':'), k = d.slice(0, i).trim(); return [k.startsWith('-webkit-') ? 'Webkit' + k.slice(7).replace(/-(.)/g, (_, c: string) => c.toUpperCase()) : k.replace(/-(.)/g, (_, c: string) => c.toUpperCase()), d.slice(i + 1).trim()] }))
 const EMPTY: ShapeText = { paras: [{ runs: [] }] }
 
-export function TextEditor(p: { shape: ShapeDef; w: number; h: number; ctx: ShapeContext; typed?: string; all?: boolean; onDone: (text: ShapeText) => void }): React.JSX.Element {
+export function TextEditor(p: { shape: ShapeDef; w: number; h: number; ctx: ShapeContext; typed?: string; all?: boolean; /** Where in the window the caret goes. */ at?: { x: number; y: number }; onDone: (text: ShapeText) => void }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null), base = useRef<ShapeText>(p.shape.text?.paras.length ? p.shape.text : { ...p.shape.text, ...EMPTY })
   const range = useRef<TextRange>([0, 0]), pending = useRef<LookPatch | null>(null), done = useRef(p.onDone), changed = useRef(false)
   done.current = p.onDone
@@ -50,6 +50,8 @@ export function TextEditor(p: { shape: ShapeDef; w: number; h: number; ctx: Shap
     show(base.current, [0, 0])
     const end = textLength(base.current.paras)
     writeRange(el, p.typed === undefined && p.all ? [0, end] : [end, end])
+    const spot = p.at && document.caretRangeFromPoint?.(p.at.x, p.at.y)
+    if (spot && el.contains(spot.startContainer)) { const sel = document.getSelection()!; sel.removeAllRanges(); sel.addRange(spot) }
     if (p.typed) { document.execCommand('insertText', false, p.typed); changed.current = true }
     publish()
     textEditor.current = {

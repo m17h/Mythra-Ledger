@@ -167,7 +167,7 @@ export function ContextualTabs({ tab, collapsed }: { tab: RibbonTabId; collapsed
           role="tab"
           aria-selected={tab === id}
           className={`ribbon-tab contextual ${tab === id ? 'active' : ''}`}
-          onClick={() => useUi.getState().set({ ribbonTab: id, ribbonCollapsed: false })}
+          onClick={(e) => { useUi.getState().set({ ribbonTab: id, ribbonCollapsed: false }); if (e.detail) focusGrid() /* a mouse click: keys stay with the object */ }}
           onDoubleClick={() => useUi.getState().set({ ribbonCollapsed: !collapsed })}
         >
           {label}

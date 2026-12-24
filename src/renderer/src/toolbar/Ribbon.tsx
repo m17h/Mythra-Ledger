@@ -251,7 +251,7 @@ function HomeTab(): React.JSX.Element {
         </RStack>
         <RStack>
           <RDropdown icon={ArrowDownAZ} label="Sort & Filter" showLabel items={sortMenu} />
-          <RDropdown icon={Search} label="Find & Select" showLabel items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo'), m('Go To Special…', 'edit.goToSpecial'), sep, m('Formulas', 'edit.selectSpecial', { kind: 'formulas' }), m('Notes', 'edit.selectSpecial', { kind: 'notes' }), m('Conditional Formatting', 'edit.selectSpecial', { kind: 'conditionalFormats' }), m('Constants', 'edit.selectSpecial', { kind: 'constants' }), m('Data Validation', 'edit.selectSpecial', { kind: 'validation' }), m('Visible Cells Only', 'edit.selectVisible')]} />
+          <RDropdown icon={Search} label="Find & Select" showLabel items={() => [m('Find…', 'edit.find'), m('Replace…', 'edit.replace'), m('Go To…', 'edit.goTo'), m('Go To Special…', 'edit.goToSpecial'), m('Selection Pane…', 'object.selectionPane'), sep, m('Formulas', 'edit.selectSpecial', { kind: 'formulas' }), m('Notes', 'edit.selectSpecial', { kind: 'notes' }), m('Conditional Formatting', 'edit.selectSpecial', { kind: 'conditionalFormats' }), m('Constants', 'edit.selectSpecial', { kind: 'constants' }), m('Data Validation', 'edit.selectSpecial', { kind: 'validation' }), m('Visible Cells Only', 'edit.selectVisible')]} />
         </RStack>
       </RGroup>
     </>

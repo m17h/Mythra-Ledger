@@ -107,7 +107,7 @@ export function formatTextBox(label: string, patch: Partial<Omit<ShapeText, 'par
 }
 function given<T extends object>(o: T): T { for (const k of Object.keys(o) as (keyof T)[]) if (o[k] === undefined) delete o[k]; return o }
 
-export function editText(sheetId: string, id: string, opts: { typed?: string; all?: boolean } = {}): boolean {
+export function editText(sheetId: string, id: string, opts: { typed?: string; all?: boolean; at?: { x: number; y: number } } = {}): boolean {
   const r = objects.findObject(doc().wb, sheetId, id)
   if (!r || !hasText(r) || (r.obj as ShapeDef).textLink) return false
   if (useObjects.getState().selected?.id !== id || useObjects.getState().ids.length > 1) useObjects.getState().select({ sheetId, id, kind: 'shape' })

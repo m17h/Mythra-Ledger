@@ -27,7 +27,7 @@ export interface ItemProps {
   chosen: boolean
   selected: boolean
   dragging: boolean
-  editing: { typed?: string; all?: boolean } | null
+  editing: { typed?: string; all?: boolean; at?: { x: number; y: number } } | null
   onText: (s: ShapeDef, text: ShapeText) => void
 }
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -62,7 +62,7 @@ export const ObjectItem = memo(function ObjectItem(p: ItemProps): React.JSX.Elem
         <div className="obj-body" style={{ width: r2(w), height: r2(h), transform: zoom === 1 ? undefined : `scale(${zoom})` }}>
           <div className="obj-drawn" dangerouslySetInnerHTML={{ __html: html }} />
           {shape && hitPath({ ...shape, flipH: place.flipH, flipV: place.flipV }, w, h, zoom)}
-          {edited && <TextEditor shape={forEditor(edited)} w={w} h={h} ctx={p.ctx} typed={p.editing!.typed} all={p.editing!.all} onDone={(text) => p.onText(shape!, text)} />}
+          {edited && <TextEditor shape={forEditor(edited)} w={w} h={h} ctx={p.ctx} typed={p.editing!.typed} all={p.editing!.all} at={p.editing!.at} onDone={(text) => p.onText(shape!, text)} />}
         </div>
       )}
     </div>

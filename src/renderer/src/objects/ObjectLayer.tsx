@@ -205,14 +205,14 @@ export function ObjectLayer(): React.JSX.Element | null {
     if (!on || !editing) focus.current?.focus({ preventScroll: true })
     if (e.button === 2) return
     const moving = on ? mine : add && scene.byId.get(target)!.groups.at(-1) === scene.byId.get(selected?.id ?? '')?.groups.at(-1) ? [...mine, target] : [target], many = mine.length > 1
-    startDrag(e, 'move', target, moving, () => {
+    startDrag(e, 'move', target, moving, (u) => {
       if (!on) return
       if (add) { drop(target); return }
       const parts = [...hit.groups, id!], next = parts[parts.length - 1]
       // Again on a selected group: the member under the pointer. On one of several: only that one.
       if (next !== target) pick(next, false)
       else if (many) pick(target, false)
-      else if (t.closest('.obj-drawn > div') && hasText(hit.ref) && o.kind === 'shape') editText(sheetId, target)
+      else if (t.closest('.obj-drawn > div') && hasText(hit.ref) && o.kind === 'shape') editText(sheetId, target, { at: { x: u.clientX, y: u.clientY } })
     })
   }
 

@@ -21,7 +21,7 @@
 .obj-hit path { fill: none; stroke: transparent; pointer-events: stroke; }
 .obj-control:not(.selected) [data-part]:not([data-part='track']):active { filter: brightness(0.94); }
 .obj-chart { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
-.shape-text-editor { outline: none; cursor: text; user-select: text; caret-color: currentColor; }
+.shape-text-editor, .shape-text-editor:focus-visible { outline: none !important; cursor: text; user-select: text; caret-color: currentColor; }
 .chart-svg { display: block; overflow: hidden; font-family: Calibri, Carlito, 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif; user-select: none; }
 .chart-svg text { white-space: pre; }
 
@@ -53,6 +53,7 @@
 .obj-combo > div.active { background: #0f6cbd; color: #fff; }
 .obj-combo .none { padding: 3px 4px; color: #595959; }
 
+.shape-gallery, .wordart-gallery, .shape-looks { overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .shape-gallery { padding: 8px 10px 10px; width: 330px; box-sizing: border-box; }
 .shape-gallery h4 { margin: 8px 0 3px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .shape-gallery h4:first-child { margin-top: 0; }

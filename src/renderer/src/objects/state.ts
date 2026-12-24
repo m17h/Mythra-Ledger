@@ -44,7 +44,7 @@ interface ObjectsState {
   clipboard: ObjectClip | null
   tool: Tool | null
   /** Shape whose text is being edited in place; `typed` starts it with that text. */
-  editing: { sheetId: string; id: string; typed?: string; all?: boolean } | null
+  editing: { sheetId: string; id: string; typed?: string; all?: boolean; at?: { x: number; y: number } } | null
   pane: ObjectPane | null
   /** Part of the Format pane to show first. */
   section?: string
@@ -95,8 +95,12 @@ export function selectIds(sheetId: string, ids: readonly string[]): void {
 /** Select objects that a command just made; on the DocumentHost they may not be there yet. */
 export function selectMade(sheetId: string, ids: readonly string[], kind: ObjectKind): void {
   const id = ids.at(-1)
-  if (id) useObjects.getState().select({ sheetId, id, kind }, ids)
+  if (!id) return
+  made = { ids: new Set(ids), until: Date.now() + 3000 }
+  useObjects.getState().select({ sheetId, id, kind }, ids)
 }
+/** Objects a command on the DocumentHost is making: they are not gone, only not there yet. */
+let made: { ids: Set<string>; until: number } | null = null
 
 const TABS = new Set(['chartDesign', 'chartFormat', 'pictureFormat', 'shapeFormat'])
 let installed = false
@@ -114,7 +118,8 @@ export function installObjectSelectionTracking(): void {
     }
     // Deleted (or undone) objects drop their selection.
     if (s.version !== prev.version) {
-      const left = ids.filter((id) => findObject(s.workbook, cur.sheetId, id))
+      if (made && Date.now() > made.until) made = null
+      const left = ids.filter((id) => { const there = !!findObject(s.workbook, cur.sheetId, id); if (there) made?.ids.delete(id); return there || made?.ids.has(id) })
       if (left.length !== ids.length) selectIds(cur.sheetId, left)
     }
   })
