@@ -19,10 +19,10 @@ import { mergeStyle } from '@core/model/styles'
 import { checkboxSvg } from '../grid/checkbox'
 import { showsCheckbox } from '@core/commands/checkboxes'
 import { textLine } from '@core/model/rowHeight'
-import { autoInk, fontCss as canvasFont, formatted, fontFamily } from '../grid/render'
+import { autoInk, fitNumber, fontCss as canvasFont, formatted, fontFamily, NUMBER_ROOM } from '../grid/render'
 import { paintOf, paintSvg, type Paint } from '../grid/fills'
 import { runsOf, segments } from '@core/model/richText'
-import { fontNameOf } from '@core/model/theme'
+import { cssFamily, fontNameOf } from '@core/model/theme'
 import type { DeepReadonly } from '@core/model/styles'
 import { CfEvaluator } from '../grid/cf'
 import { overTable, tableLook } from '../grid/tableLook'
@@ -447,6 +447,11 @@ function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: numbe
     const need = parts.reduce<number | null>((n, s) => { const k = n === null ? null : widthOf(canvasFont(s.font ?? st.font ?? {}, ctx.wb, 1).font, s.text); return k === null ? null : n! + k }, 0)
     if (need && need > w - 6 - indent) scale = Math.max(0.3, (w - 6 - indent) / need)
   }
+  // A number too long for its column is shortened or hidden as on screen, never cut off: half a number is another one.
+  if (typeof cell.value === 'number' && !runs && !fv.fill && !wrap && !merged && !al.textRotation && !al.shrinkToFit) {
+    const { font } = canvasFont(st.font ?? {}, ctx.wb, 1)
+    if (widthOf(font, text) !== null) text = fitNumber(mctx!, font, cell.value, text, w - indent - NUMBER_ROOM, !st.numberFormat || st.numberFormat === 'General')
+  }
   // Lines as high as the rows allow for.
   const size = (st.font?.size ?? ctx.wb.props.defaultFont.size) * 4 / 3
   let inner: string
@@ -481,7 +486,7 @@ function headingsBlock(kind: 'cols' | 'rows', sheet: Sheet, segs: [number, numbe
 
 function runsHtml(runs: HfRun[], k = 1): string {
   return runs.map((r) => {
-    const css = `${r.font ? `font-family:'${esc(r.font)}';` : ''}${r.size ? `font-size:${r.size * k}pt;` : ''}${r.bold ? 'font-weight:bold;' : r.bold === false ? 'font-weight:normal;' : ''}${r.italic ? 'font-style:italic;' : ''}${r.underline ? 'text-decoration:underline;' : ''}${r.strike ? 'text-decoration:line-through;' : ''}${r.color ? `color:${esc(r.color)};` : ''}${r.vertAlign ? `vertical-align:${r.vertAlign === 'superscript' ? 'super' : 'sub'};font-size:smaller;` : ''}`
+    const css = `${r.font ? `font-family:${cssFamily(r.font, "'")};` : ''}${r.size ? `font-size:${r.size * k}pt;` : ''}${r.bold ? 'font-weight:bold;' : r.bold === false ? 'font-weight:normal;' : ''}${r.italic ? 'font-style:italic;' : ''}${r.underline ? 'text-decoration:underline;' : ''}${r.strike ? 'text-decoration:line-through;' : ''}${r.color ? `color:${esc(r.color)};` : ''}${r.vertAlign ? `vertical-align:${r.vertAlign === 'superscript' ? 'super' : 'sub'};font-size:smaller;` : ''}`
     return css ? `<span style="${css}">${esc(r.text)}</span>` : esc(r.text)
   }).join('')
 }

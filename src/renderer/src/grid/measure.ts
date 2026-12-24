@@ -16,8 +16,12 @@ export type Measure = { font: string; measureText(text: string): { width: number
 
 const widthOf = (ctx: Measure) => (font: string, text: string) => { ctx.font = font; return ctx.measureText(text).width }
 
+/** Room AutoFit leaves beside texts and beside numbers, as measured in Excel. */
+const BESIDE_TEXT = 8
+export const BESIDE_NUMBER = 5
+
 /** Column width (px at zoom 1) a cell's text needs. */
-export function textWidth(ctx: Measure, wb: Workbook, st: DeepReadonly<CellStyle>, text: string): number {
+export function textWidth(ctx: Measure, wb: Workbook, st: DeepReadonly<CellStyle>, text: string, beside = BESIDE_TEXT): number {
   const runs = runsOf(st, text)
   let w = 0
   if (runs) w = layoutRuns(text, runs, st.font, wb, 1, 1, fontCss, widthOf(ctx), null).w
@@ -25,7 +29,7 @@ export function textWidth(ctx: Measure, wb: Workbook, st: DeepReadonly<CellStyle
     ctx.font = cssFont(st, wb, 1).font
     for (const line of text.split('\n')) w = Math.max(w, ctx.measureText(line).width)
   }
-  return w + 8 + (st.alignment?.indent ?? 0) * 9
+  return w + beside + (st.alignment?.indent ?? 0) * 9
 }
 
 /** How the core measures text for rows that follow their contents (core/commands/autoHeight.ts). */
@@ -52,7 +56,7 @@ export function measureColumnWidthsWith(ctx: Measure, wb: Workbook, sheet: Sheet
       const st = wb.styles.get(cell.styleId)
       const text = pictureOf(cell.value) ? '' : formatted(cell, st.numberFormat).text
       if (!text) return
-      const w = textWidth(ctx, wb, st, text)
+      const w = textWidth(ctx, wb, st, text, typeof cell.value === 'number' ? BESIDE_NUMBER : undefined)
       if (w > (out.get(col) ?? 0)) out.set(col, w)
     })
   }

@@ -1,11 +1,18 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { standInFonts } from './fonts/standIn'
 import { followContents } from './grid/autofit'
+import { forgetTextWidths } from './grid/render'
+import { useDoc } from './state/doc'
 import './styles/app.css'
 import './styles/motion.css'
 
 followContents()
+void standInFonts(() => {
+  forgetTextWidths()
+  useDoc.setState((s) => ({ version: s.version + 1, layoutVersion: s.layoutVersion + 1 }))
+})
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

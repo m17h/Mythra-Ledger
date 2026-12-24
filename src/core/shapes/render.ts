@@ -7,7 +7,7 @@ import { chartColor } from '../charts/colors'
 import { gradientSvg, stopsSvg } from '../charts/gradient'
 import { dashArray } from '../charts/shapes'
 import type { SlicerStyle } from '../slicers/types'
-import type { ThemeColors } from '../model/theme'
+import { cssFamily, type ThemeColors } from '../model/theme'
 import type { ImageDef } from '../model/types'
 import { effectFilter, reflectionCss, shadowCss, textShadowCss } from './effects'
 import { outline, pathData, type FillShade, type Outline, type PathSegment } from './geometry'
@@ -41,7 +41,7 @@ export const contextOn = (s: Pick<ShapeDef, 'fill'>, ctx: ShapeContext): ShapeCo
 
 export const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const r2 = (n: number) => String(Math.round(n * 100) / 100)
-export const cssFont = (f: string): string => `'${f.replace(/['"\\;{}<>&]/g, '')}'`
+export const cssFont = (f: string): string => cssFamily(f, "'")
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36) }
 const IMAGE = /^data:image\/[a-z+.-]+;base64,[a-z0-9+/=]*$/i
 

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import type { CellStyle, NamedStyle, StylePart } from '@core/model/types'
 import { findCellStyle, isNormal, partKey, STYLE_PARTS } from '@core/model/cellStyles'
-import { resolveColor, THEME_SLOTS, type ThemeColors, type ThemeSlot } from '@core/model/theme'
+import { cssFamily, resolveColor, THEME_SLOTS, type ThemeColors, type ThemeSlot } from '@core/model/theme'
 import { colorLabel, SLOT_LABELS } from '@core/model/themes'
 import { cmd } from '../host/cmd'
 import { ctx } from '../commands/actions'
@@ -185,7 +185,7 @@ export function ThemeFontsDialog(): React.JSX.Element {
       <Field label="Heading font:"><input list="th-fonts" value={major} onChange={(e) => setMajor(e.target.value)} /></Field>
       <Field label="Body font:"><input list="th-fonts" value={minor} onChange={(e) => setMinor(e.target.value)} /></Field>
       <datalist id="th-fonts">{FONTS.map((f) => <option key={f} value={f} />)}</datalist>
-      <fieldset className="box"><legend>Sample</legend><div style={{ fontFamily: `"${major}"`, fontSize: 20 }}>Heading</div><div style={{ fontFamily: `"${minor}"` }}>Body text body text body text.</div></fieldset>
+      <fieldset className="box"><legend>Sample</legend><div style={{ fontFamily: cssFamily(major), fontSize: 20 }}>Heading</div><div style={{ fontFamily: cssFamily(minor) }}>Body text body text body text.</div></fieldset>
       <Field label="Name:"><input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></Field>
     </Modal>
   )

@@ -89,6 +89,13 @@ export function resolveColor(color: string | undefined, theme: ThemeColors = OFF
 export const fontNameOf = (f: Pick<FontStyle, 'name' | 'scheme'> | undefined, theme: WorkbookTheme): string | undefined =>
   f?.name ?? (f?.scheme ? theme[f.scheme] : undefined)
 
+/**
+ * A font name as CSS, with what stands in where it is not installed. Excel brings its default fonts along for itself
+ * only: Aptos Narrow has the digits of Calibri and letters about as wide, and Carlito (which the app has) is as wide as Calibri.
+ */
+export const cssFamily = (name: string, quote = '"'): string =>
+  `${quote}${name.replace(/['"\\;{}<>&]/g, '')}${quote}${/^(calibri( light)?|aptos( (narrow|display|light|semibold|extrabold|black))?)$/i.test(name) ? ',Calibri,Carlito' : ''}`
+
 const styles = new WeakMap<WorkbookTheme, WeakMap<object, object>>()
 
 /**

@@ -9,7 +9,7 @@ import { openMenu } from '../menus/menus'
 import { shortcutLabel, type MenuItem } from '../state/ui'
 import { focusGrid } from '../grid/controller'
 import { usePresence } from '../motion/presence'
-import { resolveColor } from '@core/model/theme'
+import { cssFamily, resolveColor } from '@core/model/theme'
 import { useDoc } from '../state/doc'
 import { ColorPalette } from './ColorPalette'
 import { FloatingLayer } from './FloatingLayer'
@@ -194,7 +194,7 @@ export function RCombo(props: { value: string; options: string[]; width: number;
         <FloatingLayer anchor={ref} onClose={() => setOpen(false)} matchWidth maxHeight={320} closing={presence.closing}>
         <ul className="rb-combo-list" role="listbox" ref={list}>
           {props.options.map((o) => (
-            <li key={o} role="option" aria-selected={o === props.value} className={o === props.value ? 'active' : ''} style={props.family ? { fontFamily: `"${props.family(o)}"` } : undefined} onMouseDown={(e) => { e.preventDefault(); commit(o) }}>
+            <li key={o} role="option" aria-selected={o === props.value} className={o === props.value ? 'active' : ''} style={props.family ? { fontFamily: cssFamily(props.family(o)) } : undefined} onMouseDown={(e) => { e.preventDefault(); commit(o) }}>
               {o}
             </li>
           ))}

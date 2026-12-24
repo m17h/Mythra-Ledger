@@ -8,7 +8,7 @@ import { Baseline, Bold, Italic, PaintBucket, Underline } from 'lucide-react'
 import { boxAt, isThread, noteBox, NOTE_FILL, NOTE_FONT, noteRect, type NoteLook } from '@core/comments'
 import { cellKey, formatAddress, keyToAddress } from '@core/model/address'
 import { segments } from '@core/model/richText'
-import { resolveColor } from '@core/model/theme'
+import { cssFamily, resolveColor } from '@core/model/theme'
 import type { Comment, FontStyle, NoteBox } from '@core/model/types'
 import type { Sheet } from '@core/model/sheet'
 import { cmd } from '../host/cmd'
@@ -103,7 +103,7 @@ function Words({ note, zoom }: { note: Comment; zoom: number }): React.JSX.Eleme
   if (!note.rich) return <>{note.text}</>
   return <>{segments(note.text, note.rich.runs).map((s, i) => {
     const f = s.font ?? {}
-    return <span key={i} style={{ fontFamily: f.name, fontSize: f.size && (f.size * 4 * zoom) / 3, fontWeight: f.bold ? 700 : undefined, fontStyle: f.italic ? 'italic' : undefined, textDecoration: [f.underline && 'underline', f.strike && 'line-through'].filter(Boolean).join(' ') || undefined, color: f.color && f.color !== '#000000' ? f.color : undefined, verticalAlign: f.vertAlign === 'superscript' ? 'super' : f.vertAlign === 'subscript' ? 'sub' : undefined }}>{s.text}</span>
+    return <span key={i} style={{ fontFamily: f.name && cssFamily(f.name), fontSize: f.size && (f.size * 4 * zoom) / 3, fontWeight: f.bold ? 700 : undefined, fontStyle: f.italic ? 'italic' : undefined, textDecoration: [f.underline && 'underline', f.strike && 'line-through'].filter(Boolean).join(' ') || undefined, color: f.color && f.color !== '#000000' ? f.color : undefined, verticalAlign: f.vertAlign === 'superscript' ? 'super' : f.vertAlign === 'subscript' ? 'sub' : undefined }}>{s.text}</span>
   })}</>
 }
 const lookOf = (note: Comment | undefined, zoom: number): React.CSSProperties => ({ fontSize: 12 * zoom, ...(note?.fill ? { background: note.fill, color: '#000000' } : {}) })
@@ -244,7 +244,7 @@ function NoteEditor({ place, note, zoom, onFill }: { place: CommentPlace; note: 
       <RColor icon={Baseline} label="Font Color" onPick={(c) => change({ color: plain(c) })} initial="#FF0000" noneLabel="Automatic" value={font.color} />
       <RColor icon={PaintBucket} label="Note Color" onPick={(c) => { const fill = plain(c) ?? null; setLook((l) => ({ ...l, fill })); onFill(fill) }} initial="#C8E6FF" noneLabel="Automatic" value={paint ?? NOTE_FILL} />
     </div>, document.body)}
-    <textarea ref={box} className="cm-note-words" aria-label={`Note on ${formatAddress(place)}`} defaultValue={text.current} maxLength={32767} spellCheck={false} style={{ fontFamily: font.name, fontSize: ((font.size ?? NOTE_FONT.size) * 4 * zoom) / 3, fontWeight: font.bold ? 700 : undefined, fontStyle: font.italic ? 'italic' : undefined, textDecoration: font.underline ? 'underline' : undefined, color: font.color && font.color !== '#000000' ? font.color : undefined }}
+    <textarea ref={box} className="cm-note-words" aria-label={`Note on ${formatAddress(place)}`} defaultValue={text.current} maxLength={32767} spellCheck={false} style={{ fontFamily: font.name && cssFamily(font.name), fontSize: ((font.size ?? NOTE_FONT.size) * 4 * zoom) / 3, fontWeight: font.bold ? 700 : undefined, fontStyle: font.italic ? 'italic' : undefined, textDecoration: font.underline ? 'underline' : undefined, color: font.color && font.color !== '#000000' ? font.color : undefined }}
       onChange={(e) => { text.current = e.target.value }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation()

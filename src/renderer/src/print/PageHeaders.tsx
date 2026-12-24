@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { Bold, Italic, Underline } from 'lucide-react'
 import { formatHeaderFooter, joinSections, putLook, readFields, showFields, splitSections, takeLook, type HfRun, type Section, type SectionLook } from '@core/print/headerFooter'
 import { headerKind, pageOfCell } from '@core/print/pageGrid'
+import { cssFamily } from '@core/model/theme'
 import type { PrintSettings } from '@core/model/types'
 import { focusGrid, gridCtl, subscribeViewport, viewportTick } from '../grid/controller'
 import { papers } from '../grid/pageLayout'
@@ -28,7 +29,7 @@ const INSET = 0.7
 
 const px = (pt: number, k: number) => (pt * 4 * k) / 3
 const styleOf = (r: Partial<HfRun>, k: number): React.CSSProperties => ({
-  fontFamily: r.font, fontSize: r.size && px(r.size, k), fontWeight: r.bold === undefined ? undefined : r.bold ? 700 : 400, fontStyle: r.italic ? 'italic' : undefined,
+  fontFamily: r.font && cssFamily(r.font), fontSize: r.size && px(r.size, k), fontWeight: r.bold === undefined ? undefined : r.bold ? 700 : 400, fontStyle: r.italic ? 'italic' : undefined,
   textDecoration: [r.underline && 'underline', r.strike && 'line-through'].filter(Boolean).join(' ') || undefined, color: r.color, verticalAlign: r.vertAlign === 'superscript' ? 'super' : r.vertAlign === 'subscript' ? 'sub' : undefined
 })
 const lookStyle = (l: SectionLook, k: number): React.CSSProperties => styleOf({ font: l.font, size: l.size ?? 11, bold: l.bold, italic: l.italic, underline: !!l.underline, strike: l.strike, color: l.color && /^[0-9A-F]{6}$/.test(l.color) ? `#${l.color}` : undefined }, k)

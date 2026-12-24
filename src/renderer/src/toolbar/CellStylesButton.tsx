@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { Paintbrush } from 'lucide-react'
 import type { NamedStyle } from '@core/model/types'
 import { isNormal, styleGallery } from '@core/model/cellStyles'
-import { resolveStyle } from '@core/model/theme'
+import { cssFamily, resolveStyle } from '@core/model/theme'
 import { run } from '../commands/registry'
 import { useDoc } from '../state/doc'
 import { selectedSheet } from '../state/selectors'
@@ -19,7 +19,7 @@ export function styleCss(s: NamedStyle, theme: Parameters<typeof resolveStyle>[1
   const { font: f = {}, fill, border: b = {} } = resolveStyle(s.style, theme)
   const edge = (e: { style: keyof typeof width; color?: string } | undefined) => e && `${width[e.style]}px ${e.style === 'double' ? 'double' : 'solid'} ${e.color ?? '#000000'}`
   return {
-    background: mainColor(fill) ?? '#ffffff', color: f.color ?? '#000000', fontFamily: f.name && `"${f.name}"`, fontSize: f.size ? Math.min(17, f.size * 1.1) : undefined,
+    background: mainColor(fill) ?? '#ffffff', color: f.color ?? '#000000', fontFamily: f.name && cssFamily(f.name), fontSize: f.size ? Math.min(17, f.size * 1.1) : undefined,
     fontWeight: f.bold ? 700 : undefined, fontStyle: f.italic ? 'italic' : undefined, textDecoration: [f.underline && 'underline', f.strike && 'line-through'].filter(Boolean).join(' ') || undefined,
     borderTop: edge(b.top), borderBottom: edge(b.bottom), borderLeft: edge(b.left), borderRight: edge(b.right)
   }

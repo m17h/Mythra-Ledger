@@ -3,6 +3,7 @@
  */
 import { useMemo, useState } from 'react'
 import { cmd } from '../host/cmd'
+import { cssFamily } from '@core/model/theme'
 import type { BorderEdge, BorderStyle, CellStyle } from '@core/model/types'
 import { formatCellValue } from '@core/format'
 import { protectionOf } from '@core/model/protection'
@@ -261,7 +262,7 @@ export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCan
             </div>
             <fieldset className="box" style={{ gridColumn: '1 / span 2' }}>
               <legend>Preview</legend>
-              <div className="fc-sample" style={{ fontFamily: `"${familyOf(fontLabel(f, wb.theme, wb.props.defaultFont.name))}", sans-serif`, fontSize: `${Math.min(36, f.size ?? 11)}pt`, fontWeight: f.bold ? 'bold' : undefined, fontStyle: f.italic ? 'italic' : undefined, textDecoration: [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].join(' ') || undefined, color: wb.color(f.color) }}>
+              <div className="fc-sample" style={{ fontFamily: `${cssFamily(familyOf(fontLabel(f, wb.theme, wb.props.defaultFont.name)))}, sans-serif`, fontSize: `${Math.min(36, f.size ?? 11)}pt`, fontWeight: f.bold ? 'bold' : undefined, fontStyle: f.italic ? 'italic' : undefined, textDecoration: [f.underline ? 'underline' : '', f.strike ? 'line-through' : ''].join(' ') || undefined, color: wb.color(f.color) }}>
                 {f.vertAlign ? <>Aa{f.vertAlign === 'superscript' ? <sup>BbCc</sup> : <sub>BbCc</sub>}YyZz</> : 'AaBbCcYyZz'}
               </div>
             </fieldset>

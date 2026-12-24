@@ -27,7 +27,7 @@ import { drawPreview, type PagePreview } from './pagePreview'
 import { showsCheckbox } from '@core/commands/checkboxes'
 import { layoutRuns, type RichBlock } from './richLayout'
 import { runsOf, type Runs } from '@core/model/richText'
-import { fontNameOf, tintColor } from '@core/model/theme'
+import { cssFamily, fontNameOf, tintColor } from '@core/model/theme'
 import type { DeepReadonly } from '@core/model/styles'
 import { cellRect, colX, filterButtonRect, frozenSize, pageParts, panes, rowY, paneRangeRect, visibleRangeBounds, rangeRect, type Pane, type Rect, type Viewport } from './layout'
 
@@ -154,8 +154,7 @@ export function formatted(cell: Cell, fmt: string | undefined): FormattedValue {
 const FALLBACK_FONTS = '"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif'
 export function fontFamily(name: string | undefined, def: string): string {
   const n = name || def
-  const extra = /^calibri$/i.test(n) ? 'Calibri, Carlito, ' : ''
-  return `"${n.replace(/"/g, '')}", ${extra}${FALLBACK_FONTS}`
+  return `${cssFamily(n)}, ${FALLBACK_FONTS}`
 }
 
 export function fontPx(pt: number, zoom: number): number {
@@ -226,6 +225,12 @@ export function wrapLines(ctx: Pick<CanvasRenderingContext2D, 'font'> & { measur
   if (wrapCache.size > 5000) wrapCache.clear()
   wrapCache.set(key, out)
   return out
+}
+
+/** Fonts arrived: texts are measured again. */
+export function forgetTextWidths(): void {
+  measureCache.clear()
+  wrapCache.clear()
 }
 
 // ---------------------------------------------------------------------------
@@ -700,20 +705,23 @@ function drawFilterButton(ctx: CanvasRenderingContext2D, r: Rect, filtered: bool
   }
 }
 
+/** Numbers may use nearly all of their column: Excel (measured) shows them until about 2 pixels are left. */
+export const NUMBER_ROOM = 2
 /** Shrink a General-format number's display until it fits; returns '###' when impossible. */
-function fitNumber(ctx: CanvasRenderingContext2D, font: string, value: number, text: string, avail: number, general: boolean): string {
+export function fitNumber(ctx: Parameters<typeof measure>[0], font: string, value: number, text: string, avail: number, general: boolean): string {
+  const local = (t: string) => t.replace('.', region().decimal)
   if (measure(ctx, font, text) <= avail) return text
   if (general) {
     const abs = Math.abs(value)
     if (abs >= 1e-4 && abs < 1e11) {
       const intDigits = Math.max(1, Math.floor(Math.log10(abs || 1)) + 1)
       for (let d = Math.max(0, 10 - intDigits); d >= 0; d--) {
-        const t = String(Number(value.toFixed(d)))
+        const t = local(String(Number(value.toFixed(d))))
         if (measure(ctx, font, t) <= avail) return t
       }
     }
     for (let d = 5; d >= 0; d--) {
-      const t = value.toExponential(d).replace(/e\+?(-?)(\d)$/, 'E+$10$2').replace('E+-', 'E-').replace(/e/, 'E')
+      const t = local(value.toExponential(d).replace(/e\+?(-?)(\d)$/, 'E+$10$2').replace('E+-', 'E-').replace(/e/, 'E'))
       if (measure(ctx, font, t) <= avail) return t
     }
   }
@@ -883,7 +891,7 @@ function drawCellText(
     const n = Math.max(1, Math.floor(availW / unit))
     text = text.repeat(n)
   }
-  if (isNumber && !isMerge) text = fitNumber(ctx, font, cell.value as number, text, availW, !fmt || fmt === 'General')
+  if (isNumber && !isMerge) text = fitNumber(ctx, font, cell.value as number, text, rc.w - indent - iconW - NUMBER_ROOM * zoom, !fmt || fmt === 'General')
   const tw = measure(ctx, font, text)
   const baseY =
     valign === 'top'
@@ -902,7 +910,9 @@ function drawCellText(
   } else if (!visible) return
 
   let tx: number
-  if (halign === 'right') tx = rc.x + rc.w - pad - tw - indent
+  // A number that just fits stands between the lines of its cell.
+  if (isNumber && tw > availW && !isMerge) tx = halign === 'right' ? rc.x + (rc.w - indent - tw) / 2 : rc.x + indent + iconW + (rc.w - indent - iconW - tw) / 2
+  else if (halign === 'right') tx = rc.x + rc.w - pad - tw - indent
   else if (halign === 'center') tx = rc.x + (rc.w - tw) / 2
   else tx = rc.x + pad + indent + iconW
   const needsClip = tw > right - left - pad * 2 || baseY - px < rc.y || isMerge
