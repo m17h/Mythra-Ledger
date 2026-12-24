@@ -25,14 +25,15 @@ export const NEEDS: Record<string, Need> = {
   delete: 'unprotected', 'delete.rows': 'allowDeleteRows', 'delete.cols': 'allowDeleteColumns', 'delete.cells': ['allowDeleteRows', 'allowDeleteColumns'],
   formulas: 'free', data: 'unprotected', 'data.sortAsc': 'allowSort', 'data.sortDesc': 'allowSort', 'data.sortCustom': 'allowSort', 'data.sortBySelected': 'allowSort',
   'data.filterMenu': 'allowAutoFilter', 'data.clearFilter': 'allowAutoFilter', 'data.reapplyFilter': 'allowAutoFilter', 'data.filterBySelected': 'allowAutoFilter',
-  'data.refreshAll': 'free', 'data.goalSeek': 'free', 'data.scenarios': 'free', 'data.solver': 'free', 'data.forecastSheet': 'free', 'data.outlineSymbols': 'free', 'data.flashFill': 'free', 'data.analysis': 'free', 'data.consolidate': 'free', 'data.quickAnalysis': 'free', 'data.validation': 'unprotected',
+  'data.refreshAll': 'free', 'data.editLinks': 'free', 'data.fromText': 'free', 'data.fromWorkbook': 'free', 'data.fromJson': 'free', 'data.fromSqlite': 'free', 'data.fromFolder': 'free', 'data.fromWeb': 'free', 'data.fromTable': 'free', 'data.appendQueries': 'free', 'data.mergeQueries': 'free', 'data.queries': 'free', 'data.refresh': 'free', 'data.cancelRefresh': 'free', 'data.queryProperties': 'free', 'data.forgetTrust': 'free',
+  'data.goalSeek': 'free', 'data.scenarios': 'free', 'data.solver': 'free', 'data.forecastSheet': 'free', 'data.outlineSymbols': 'free', 'data.flashFill': 'free', 'data.analysis': 'free', 'data.consolidate': 'free', 'data.quickAnalysis': 'free', 'data.validation': 'unprotected',
   pivot: 'allowPivotTables', 'pivot.select': 'free', table: 'unprotected', 'table.select': 'free', sparkline: 'unprotected',
   chart: 'allowEditObjects', object: 'allowEditObjects', picture: 'allowEditObjects', control: 'allowEditObjects', 'object.openLink': 'free', 'object.selectionPane': 'free',
   'insert.shape': 'allowEditObjects', 'insert.textBox': 'allowEditObjects', 'insert.control': 'allowEditObjects', 'insert.chartSheet': 'structure', 'insert.checkbox': 'allowFormatCells',
   comments: 'allowEditObjects', 'comments.next': 'free', 'comments.prev': 'free', 'comments.pane': 'free', notes: 'allowEditObjects', 'notes.next': 'free', 'notes.prev': 'free'
 }
 /** Of the free ones, those that change the document: a workbook marked as final has them off too. */
-const EDITS = /^(?:edit\.(?:cut|paste|clear|delete|fill|insert|replace|editCell|undo|redo|formatPainter)|insert\.|formulas\.(?:autosum|defineName|createNames|calcMode)|data\.|layout\.|theme\.|style\.|review\.(?:spelling|new|delete|protectWorkbook|editRanges)|view\.freeze|view\.unfreeze|sheet\.protect|review\.protectSheet)/
+const EDITS = /^(?:edit\.(?:cut|paste|clear|delete|fill|insert|replace|editCell|undo|redo|formatPainter)|insert\.|formulas\.(?:autosum|defineName|createNames|calcMode)|data\.(?!queries$|cancelRefresh|forgetTrust)|layout\.|theme\.|style\.|review\.(?:spelling|new|delete|protectWorkbook|editRanges)|view\.freeze|view\.unfreeze|sheet\.protect|review\.protectSheet)/
 
 const needOf = (id: string): Need => NEEDS[id] ?? NEEDS[id.slice(0, id.indexOf('.'))] ?? 'free'
 

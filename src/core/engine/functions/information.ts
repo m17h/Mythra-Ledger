@@ -139,7 +139,7 @@ define(C, [
       if (v === null || typeof v === 'number') return 1
       if (typeof v === 'string') return 2
       if (typeof v === 'boolean') return 4
-      return 16
+      return isErr(v) ? 16 : 128 // (a picture)
     }
   },
   {

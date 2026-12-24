@@ -5,15 +5,17 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowLeftRight, Brain, CalendarRange, ChartNoAxesCombined, ChartSpline, Columns3, Database, Eraser, Files, Grid2x2, Group, Heading, LayoutList, ListMinus, ListPlus, ListTree, MousePointerClick, Move, Palette,
-  RefreshCw, Rows3, Settings2, Sigma, SquareFunction, SquarePen, SquarePlus, Table2, Target, Ungroup, Zap
+  ArrowLeftRight, Brain, CalendarRange, ChartNoAxesCombined, ChartSpline, Columns3, Database, DatabaseZap, Eraser, Files, FileText, Globe, Grid2x2, Group, Heading, LayoutList, Link2, ListMinus, ListPlus, ListTree, MousePointerClick, Move, Palette,
+  RefreshCw, Rows3, Settings2, Sigma, SquareFunction, SquarePen, SquarePlus, Table2, TableProperties, Target, Ungroup, Zap
 } from 'lucide-react'
 import { PIVOT_STYLE_GROUPS, pivotCellStyle, pivotStyle, pivotStyleLabel } from '@core/pivot/styles'
 import type { PivotDef, PivotStyleOptions } from '@core/pivot/types'
 import { useActivePivot } from './pivotCalls'
 import { useDoc } from '../state/doc'
 import { useUi, type MenuItem, type UiState } from '../state/ui'
-import { RButton, RDropdown, RStack } from '../toolbar/controls'
+import { RButton, RDropdown, RSplit, RStack } from '../toolbar/controls'
+import { getDataMenu } from '../data/getDataMenu'
+import { useQueries } from '../data/queries'
 import { AdaptiveGroup as RGroup } from '../toolbar/AdaptiveRibbon'
 import { useAnalysis } from './analysisActions'
 import { run } from '../commands/registry'
@@ -27,11 +29,30 @@ export function PivotTableButton(): React.JSX.Element {
   return <RButton icon={Table2} label="PivotTable" command="insert.pivotTable" large title="PivotTable: summarize data in a table you can rearrange" />
 }
 
-/** Data › Queries & Connections: Refresh All. */
+/** Data › Get & Transform Data. */
+export function GetDataGroup(): React.JSX.Element {
+  return (
+    <RGroup label="Get & Transform Data" icon={DatabaseZap}>
+      <RDropdown icon={DatabaseZap} label="Get Data" large items={getDataMenu} title="Get Data: load a file, folder, web address, database or table, clean it up, and refresh it whenever it changes" />
+      <RStack>
+        <RButton icon={FileText} label="From Text/CSV" command="data.fromText" showLabel />
+        <RButton icon={Globe} label="From Web" command="data.fromWeb" showLabel />
+        <RButton icon={TableProperties} label="From Table/Range" command="data.fromTable" showLabel />
+      </RStack>
+    </RGroup>
+  )
+}
+
+/** Data › Queries & Connections: Refresh All, the pane, links. */
 export function QueriesGroup(): React.JSX.Element {
+  const pane = useQueries((s) => s.pane)
   return (
     <RGroup label="Queries & Connections" icon={RefreshCw}>
-      <RButton icon={RefreshCw} label="Refresh All" command="data.refreshAll" large title="Refresh All (Ctrl+Alt+F5): update every PivotTable in the workbook" />
+      <RSplit icon={RefreshCw} label="Refresh All" command="data.refreshAll" large items={(): MenuItem[] => [{ label: 'Refresh All', command: 'data.refreshAll', shortcut: 'Mod+Alt+F5' }, { label: 'Refresh', command: 'data.refresh', shortcut: 'Alt+F5' }, { label: 'Cancel Refresh', command: 'data.cancelRefresh' }, { separator: true }, { label: 'Query Properties…', command: 'data.queryProperties' }]} />
+      <RStack>
+        <RButton icon={Database} label="Queries & Connections" command="data.queries" active={pane} showLabel title="Queries & Connections: what is loaded from outside, when, and from where" />
+        <RButton icon={Link2} label="Workbook Links" command="data.editLinks" showLabel title="Workbook Links: other workbooks that formulas refer to; update, change or break them" />
+      </RStack>
     </RGroup>
   )
 }

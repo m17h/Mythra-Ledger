@@ -4,7 +4,9 @@
  */
 import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
-import type { BorderEdge, Cell, CellStyle, CellValue, FontStyle } from '@core/model/types'
+import { showLinks } from '@core/links'
+import { pictureOf, type BorderEdge, type Cell, type CellStyle, type CellValue, type FontStyle } from '@core/model/types'
+import { drawCellPicture } from './cellPictures'
 import { isFormulaHidden } from '@core/model/protection'
 import type { Workbook } from '@core/model/workbook'
 import { formatCellValue, type FormattedValue } from '@core/format'
@@ -728,7 +730,7 @@ function drawCellText(
   const al = st.alignment ?? {}
   const fmt = st.numberFormat
   let fv: FormattedValue
-  if (p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col)) fv = { text: '=' + cell.formula, align: 'left' }
+  if (p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col)) fv = { text: '=' + showLinks(wb.links, cell.formula), align: 'left' }
   else if (p.showFormulas && typeof cell.value === 'number') fv = { text: String(cell.value), align: 'right' }
   else fv = viewportFormatted(sheet, row, col, cell, fmt)
   let text = fv.text
@@ -779,6 +781,8 @@ function drawCellText(
     iconW += foldWidth(zoom)
   }
   if (!text) return
+  const pic = p.showFormulas && cell.formula !== undefined ? undefined : pictureOf(cell.value)
+  if (pic && (!visible || drawCellPicture(ctx, wb, pic, { x: rc.x + iconW, y: rc.y, w: rc.w - iconW, h: rc.h }, zoom, h === 'left' || h === 'right' ? h : 'center', valign === 'top' || valign === 'bottom' ? valign : 'middle'))) return
   if (showsCheckbox(st, cell.value) && !(p.showFormulas && cell.formula !== undefined)) {
     if (!visible) return
     ctx.save()

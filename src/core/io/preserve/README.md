@@ -84,17 +84,17 @@ What later work replaces:
 | Charts: what `ChartDef` does not say (effects, gradients, 3-D rotation, shapes inside) | the chart part; an edited chart is merged into it (`../chartMerge.ts`) | extend `ChartDef`, `chartRead.ts` and `chartWrite.ts`; shorten `chartDetails` |
 | Map charts | the `chartex` part and its anchor, not shown | nothing planned |
 | Notes: what `Comment` does not say (font tables, shape style) | `PreservedNote`: the XML of the note and of its box | nothing planned |
-| External links | `externalLink` parts, `[1]` left in formulas | claim the parts once the engine reads them |
+| Links to programs (DDE, OLE) | `externalLink` parts; links to workbooks are in the model (`../linksXml.ts`) | nothing planned |
+| Queries in M that cannot be translated, connections of other kinds | the DataMashup part, `connections.xml`, `queryTables`; `../queriesXml.ts` merges into them | extend `query/m/read.ts` |
 
 ## What is not kept
 
 Each of these produces a line in the warning before the save: what a chart part cannot keep when the type of the chart changes (3-D view, effects), PivotTables cut by an edit and slicers without their
-source, digital signatures, change history of legacy shared workbooks, linked data types and
-pictures in cells, pictures no Excel file can hold, macros when saving as .xlsx, and everything in
+source, digital signatures, change history of legacy shared workbooks, linked data types,
+pictures no Excel file can hold, macros when saving as .xlsx, and everything in
 files in the Strict Open XML format or with damaged relationships.
 
-Known limits without a warning: formulas that refer to other workbooks keep their last value and are
-not recalculated here; a duplicated sheet has no copies of its slicers and timelines, and
+Known limits without a warning: a duplicated sheet has no copies of its slicers and timelines, and
 its tables have only what the model knows; what an opened file had already lost (its signature, say) is not
 remembered in a document recovered by AutoRecover.
 

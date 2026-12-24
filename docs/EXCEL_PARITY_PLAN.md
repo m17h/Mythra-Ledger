@@ -70,8 +70,14 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Colour filters keep the old colour after a change of theme. Custom Sort is not stored in tables.
 - Modifying the Normal style changes the font only. Outline symbols on/off is not stored.
 - Duplicated sheets do not copy slicers. Pivots: "merge and center labels" and custom styles are not shown.
-- Quick Analysis has no preview on hover. Consolidate cannot browse to other workbooks (wave 5A).
-- Formulas to other workbooks keep their last value (wave 5A).
+- Quick Analysis has no preview on hover.
+- `.xls`, `.xlsb` and `.ods`: formulas to other workbooks become values when such a file is opened.
+- Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,
+  no pages that build their tables with scripts, no proxy of the system. M beyond the common steps is kept, not run.
+- Nothing free and without an account answers STOCKHISTORY, TRANSLATE, DETECTLANGUAGE or data types (stocks, places):
+  they show #BLOCKED!, or the value of the file. Linked data types become plain values on save, with a warning.
+- Pictures in cells come from IMAGE or a file; there is no Insert > Place in Cell yet. How Excel shows the ones
+  saved here could not be seen: under automation it does not show its own either.
 - Map charts are kept in files but not shown. Chart gradients show as their first colour.
 - Shapes: bevels, glow, 3-D and WordArt warps are kept but not drawn; no smart guides; form controls cannot be
   grouped here. Objects do not go with cut cells or sorted rows. ActiveX controls are only a frame.
@@ -92,6 +98,8 @@ instance and close only that one:
 - `... -File scripts/excel/check.ps1 a.xlsx b.xlsx` opens files and reports errors, repairs and counts.
 - `make-charts.ps1 out.xlsx` and `check-charts.ps1 file.xlsx [-Png folder]` do the same for charts, one line per chart.
 - `make-shapes.ps1 out.xlsx` and `check-shapes.ps1 file.xlsx [-Sheet name]` do it for shapes, form controls, checkboxes, comments and notes.
+- `make-data.ps1 folder [address]` and `check-data.ps1 [-Refresh] file.xlsx` do it for links, connections, queries, IMAGE
+  and WEBSERVICE; `run-queries.ps1` runs M in Excel; `node serve-data.mjs 5231` is the test server for them.
 Any change to file output must be checked this way: open a real Excel file, save it with our writer,
 and have Excel accept the result. Run one Excel script at a time, with a time limit (Start-Process +
 WaitForExit); if it hangs, stop only the EXCEL process the script started. Extend the fixture script

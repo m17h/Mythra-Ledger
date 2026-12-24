@@ -13,6 +13,7 @@ import type { Workbook } from '../model/workbook'
 import { parseInput } from './input'
 import { verifiedTranslator } from './translateFast'
 import type { CmdOpts } from './index'
+import { typedFormula } from './links'
 import type { Runs } from '../model/richText'
 import { typedStyle } from './richText'
 import { tableBox } from '../model/dataTable'
@@ -422,6 +423,7 @@ export function fillSelectionInput(wb: Workbook, sheetId: string, ranges: RangeA
   wb.transact(
     opts?.label ?? 'Fill selection',
     () => {
+      if (parsed.formula !== undefined) parsed.formula = typedFormula(wb, parsed.formula)
       for (const r of ranges) {
         const rows = r.end.row - r.start.row + 1
         const cols = r.end.col - r.start.col + 1

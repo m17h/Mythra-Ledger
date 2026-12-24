@@ -5,6 +5,7 @@
  */
 import { MAX_COLS, type RangeAddress } from '@core/model/address'
 import * as commands from '@core/commands'
+import { linkOutline } from '@core/links'
 import { Sheet } from '@core/model/sheet'
 import { Workbook, newId, type ChangeSet } from '@core/model/workbook'
 import { createEngine, getEngine, setLoadHint } from '@core/engine'
@@ -104,8 +105,11 @@ export class HostCore {
     // Clipboard snapshots belong to the document they were copied from.
     this.clips.clear()
     if (!wb.engine) createEngine(wb)
+    if (this.wb !== wb) this.wb?.online.listen(null)
     this.wb = wb
     this.epoch++
+    const epoch = this.epoch
+    wb.online.listen((keys) => this.out.post({ push: 'wants', epoch, keys }, []))
     this.client.clear()
     this.sentStyles = 0
     this.sentNotes.clear()
@@ -192,6 +196,7 @@ export class HostCore {
       meta.sheets = wb.sheets.map((s) => this.sheetMeta(s, { props: true, lines: !!this.opts.fullSync || s === first, notes: true }))
       meta.names = structuredClone(wb.names)
       meta.props = structuredClone(wb.props)
+      meta.links = { list: linkOutline(wb.links), folder: wb.folder }
       return meta
     }
     if (!cs) return meta
@@ -200,6 +205,7 @@ export class HostCore {
       meta.names = structuredClone(wb.names)
       meta.props = structuredClone(wb.props)
     }
+    if (cs.links) meta.links = { list: linkOutline(wb.links), folder: wb.folder }
     const structural = new Set(cs.structural.map((s) => s.sheetId))
     const sheets: SheetMeta[] = []
     for (const sheet of wb.sheets) {
@@ -469,6 +475,7 @@ export class HostCore {
         if (req.name === 'copy') return { value: this.reply({ value: this.copy(req) }) }
         const format = (req.arg as { format?: 'xlsx' | 'xlsm' } | undefined)?.format
         if (req.name === 'fileFacts') return fileFacts(this.wb, { format }).then((value) => ({ value: this.reply({ value }) }))
+        if (req.name === 'fileConnections') return import('@core/io/queriesXml').then((m) => m.fileConnections(this.wb)).then((value) => ({ value: this.reply({ value }) }))
         if (req.name === 'exportOds') return import('@core/io/foreign/odsExport').then((m) => m.exportOds(this.wb, { activeSheetId: this.ctxOf(req).sheetId })).then((value) => ({ value: this.reply({ value }), transfer: [value.bytes.buffer as ArrayBuffer] }))
         if (req.name === 'exportXlsx') return exportXlsx(this.wb, { format }).then((bytes) => ({ value: this.reply({ value: bytes }), transfer: [bytes.buffer as ArrayBuffer] }))
         if (req.name === 'sheetLines') {
@@ -756,7 +763,7 @@ function changeLite(cs: ChangeSet): ChangeLite {
     cells.push([id, [...keys]])
   }
   return {
-    cells, truncated: truncated || undefined, layout: [...cs.layout], sheetProps: [...cs.sheetProps], sheetList: cs.sheetList, names: cs.names,
+    cells, truncated: truncated || undefined, layout: [...cs.layout], sheetProps: [...cs.sheetProps], sheetList: cs.sheetList, names: cs.names, links: cs.links,
     structural: cs.structural.map((s) => ({ ...s, ids: undefined, dropped: undefined }) as StructuralChange)
   }
 }

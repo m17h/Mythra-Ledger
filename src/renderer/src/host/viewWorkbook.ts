@@ -15,6 +15,7 @@ import { Sheet } from '@core/model/sheet'
 import { StyleTable } from '@core/model/styles'
 import { Workbook, type ChangeListener, type ChangeOrigin, type ChangeSet } from '@core/model/workbook'
 import type { CellStyle, CellValue } from '@core/model/types'
+import { readLinks } from '@core/links'
 import { translateFormulaText } from '@core/engine/adjust'
 import { FormulaSyntaxError, parseFormula } from '@core/engine/parser'
 import { encodeArg } from './modules'
@@ -114,7 +115,7 @@ export class ViewSheet extends Sheet {
 function localValidate(formula: string): string | null {
   const f = formula.startsWith('=') ? formula.slice(1) : formula
   try {
-    parseFormula(f)
+    parseFormula(readLinks([], f, () => false).formula)
     return null
   } catch (e) {
     if (e instanceof FormulaSyntaxError) return `${e.message} (at character ${e.position + 1})`
@@ -174,6 +175,7 @@ export class ViewWorkbook extends Workbook {
     }
     if (meta.names) this.names = meta.names
     if (meta.props) this.props = meta.props
+    if (meta.links) { this.links = meta.links.list; this.folder = meta.links.folder }
     this.hist = meta.history
   }
 

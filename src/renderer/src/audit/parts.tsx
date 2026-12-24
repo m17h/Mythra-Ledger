@@ -9,7 +9,7 @@ import { drawIcon } from '../grid/render'
 import { useDoc } from '../state/doc'
 import './audit.css'
 
-export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+export { errorText } from '../state/helpers'
 export const activeSheetId = (): string => useDoc.getState().activeSheetId
 
 /** "=Sheet2!$A$1:$B$9" for a range, without the sheet when it is the active one. */

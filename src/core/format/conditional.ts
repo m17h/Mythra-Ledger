@@ -8,7 +8,7 @@ import type { Sheet } from '../model/sheet'
 import { mergeStyle } from '../model/styles'
 import { resolveColor, resolveStyle } from '../model/theme'
 import type { CellStyle, CellValue, ConditionalFormat, ConditionalFormatRule } from '../model/types'
-import { isError } from '../model/types'
+import { errorText, isError } from '../model/types'
 import type { Workbook } from '../model/workbook'
 
 /** What the rules make of a cell, in real colours (theme colours are already resolved). */
@@ -28,7 +28,7 @@ function keyOf(v: CellValue): string | null {
   if (typeof v === 'string') return 's:' + v.toLowerCase()
   if (typeof v === 'number') return 'n:' + v
   if (typeof v === 'boolean') return 'b:' + v
-  return 'e:' + v.code
+  return 'e:' + errorText(v)
 }
 
 function scalar(v: CellValue | CellValue[][]): CellValue {

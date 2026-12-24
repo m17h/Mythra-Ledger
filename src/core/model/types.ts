@@ -1,3 +1,4 @@
+import type { QueryDef } from '../query/types'
 import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
@@ -28,6 +29,23 @@ export interface ErrorValue {
   type: 'error'
   code: ErrorCode
   message?: string
+  /**
+   * The cell holds a picture (IMAGE). In a file such a cell is the error #VALUE! with a rich value
+   * beside it, and anything that calculates with it gets that error: so it is one here, but for
+   * what knows about pictures (`pictureOf`).
+   */
+  picture?: CellPicture
+}
+
+/** How IMAGE fits a picture into its cell: 0 whole picture, 1 fill the cell, 2 its own size, 3 the given size. */
+export interface CellPicture {
+  /** Its address; the bytes are in `Workbook.online.pictures`. */
+  src: string
+  alt?: string
+  sizing: 0 | 1 | 2 | 3
+  /** In pixels, for sizing 3 (one of them may be missing). */
+  height?: number
+  width?: number
 }
 
 /**
@@ -39,6 +57,21 @@ export type CellValue = number | string | boolean | null | ErrorValue
 export function isError(v: unknown): v is ErrorValue {
   return typeof v === 'object' && v !== null && (v as ErrorValue).type === 'error'
 }
+
+export const pictureOf = (v: unknown): CellPicture | undefined => (isError(v) ? v.picture : undefined)
+
+export const pictureValue = (picture: CellPicture): ErrorValue => ({ type: 'error', code: '#VALUE!', picture })
+
+/** What stands for a picture where only text can: its alternative text, as in Excel's CSV files. */
+export const pictureText = (p: CellPicture): string => p.alt || 'Picture'
+
+/** An error or picture as one string (tiles, blocks of a save), and back. */
+export const errorText = (v: ErrorValue): string => (v.picture ? `${v.code}\u0001${JSON.stringify(v.picture)}` : v.code)
+export function errorFromText(text: string): ErrorValue {
+  const at = text.indexOf('\u0001')
+  return at < 0 ? { type: 'error', code: text as ErrorCode } : { type: 'error', code: text.slice(0, at) as ErrorCode, picture: JSON.parse(text.slice(at + 1)) as CellPicture }
+}
+export const sameError = (a: ErrorValue, b: ErrorValue): boolean => a.code === b.code && (a.picture === b.picture || (!!a.picture && !!b.picture && errorText(a) === errorText(b)))
 
 export function makeError(code: ErrorCode, message?: string): ErrorValue {
   return message ? { type: 'error', code, message } : { type: 'error', code }
@@ -377,7 +410,7 @@ export interface TableDef {
    * `totalsFunction`: OOXML name (sum, average, count, countNums, max, min, stdDev, var, custom, none);
    * `totalsFormula`: the formula of a 'custom' one; `totalsLabel`: text in the totals cell instead.
    */
-  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string }[]
+  columns: { name: string; totalsFunction?: string; totalsFormula?: string; totalsLabel?: string; calculatedFormula?: string; /** The column of the query that fills it; absent for the user's own. */ query?: string }[]
   headerRow: boolean
   totalsRow: boolean
   styleName?: string
@@ -689,6 +722,10 @@ export interface WorkbookProps {
   fileSharing?: FileSharing
   /** Marked as final: editing starts with "Edit Anyway" (the _MarkAsFinal property of the file). */
   final?: boolean
+  /** When the workbook opens, links to other workbooks are not updated, or without asking. Absent: ask. */
+  updateLinks?: 'never' | 'always'
+  /** Get Data: where tables come from and how they are cleaned up (core/query). */
+  queries?: QueryDef[]
 }
 
 /** Kinds of formatting a cell style can include, as in Excel's Style dialog. */

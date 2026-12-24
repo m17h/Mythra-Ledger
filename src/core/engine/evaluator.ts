@@ -8,6 +8,7 @@
  */
 import type { ErrorValue, TableDef } from '../model/types'
 import type { Workbook } from '../model/workbook'
+import type { OnlineAnswer, OnlineKey } from '../online'
 import { MAX_COLS, MAX_ROWS } from '../model/address'
 import type { Node, NodeOf, StructSpec } from './parser'
 import type { RefInfo } from './tokenizer'
@@ -19,6 +20,7 @@ import {
   MISSING,
   RefValue,
   compareScalars,
+  lookupEquals,
   numEq,
   toNumber,
   toText,
@@ -83,6 +85,8 @@ export interface EngineHost {
   gridValues?(area: Area, rows: number, cols: number): Scalar[] | null
   /** A result depending only on the contents of `areas` and `key`, cached until they change. */
   memoResult?(areas: Area[], key: string, compute: () => number | ErrorValue): number | ErrorValue
+  /** What the web answered; undefined: not known yet, and asked for when a cell is being calculated. */
+  answer?(key: OnlineKey): OnlineAnswer | undefined
   /** Current date-time serial (NOW). */
   now(): number
   random(): number
@@ -418,6 +422,8 @@ function arith(op: string, a: Scalar, b: Scalar): Scalar {
 function compareOp(op: string, a: Scalar, b: Scalar): Scalar {
   if (isErr(a)) return a
   if (isErr(b)) return b
+  if (typeof a === 'object' && a && typeof b === 'object' && b && (op === '=' || op === '<>')) return lookupEquals(a, b) === (op === '=')
+  if ((typeof a === 'object' && a) || (typeof b === 'object' && b)) return op === '=' ? false : op === '<>' ? true : ERR.VALUE
   const c = compareScalars(a, b)
   switch (op) {
     case '=':
@@ -447,7 +453,8 @@ export function scalarBinary(op: string, a: Scalar, b: Scalar): Scalar {
     case '&': {
       if (isErr(a)) return a
       if (isErr(b)) return b
-      return (toText(a) as string) + (toText(b) as string)
+      const x = toText(a), y = toText(b)
+      return isErr(x) ? x : isErr(y) ? y : x + y
     }
     default:
       return compareOp(op, a, b)

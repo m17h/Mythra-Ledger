@@ -14,6 +14,7 @@ import { registerAnalysisActions } from '../analysis/analysisActions'
 import { registerTableActions } from '../tables/tableActions'
 import { registerAuditActions } from '../audit/auditActions'
 import { registerWhatIfActions } from '../whatif/whatifActions'
+import { registerDataActions } from '../data/dataActions'
 import { NEEDS } from './guard'
 import { allCommands, getCommand, isEnabled, run, setErrorReporter } from '../commands/registry'
 import { moveActive, moveAfterCommit, selectCell } from '../commands/nav'
@@ -29,7 +30,7 @@ vi.stubGlobal('document', { querySelector: () => null })
 const said: string[] = []
 beforeAll(() => {
   registerActions(); registerFeatureActions(); registerProtectionActions()
-  registerObjectActions(); registerCommentActions(); registerAnalysisActions(); registerTableActions(); registerAuditActions(); registerWhatIfActions()
+  registerObjectActions(); registerCommentActions(); registerAnalysisActions(); registerTableActions(); registerAuditActions(); registerWhatIfActions(); registerDataActions()
   setErrorReporter((_id, m) => said.push(m))
   useSpinHash(spinHash)
 })

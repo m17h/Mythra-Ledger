@@ -423,7 +423,7 @@ export class Keeper {
   }
 
   /** Workbook part, its relationships and the package-level ones. */
-  async workbook(w: { sheets: { id: string; name: string; state: string; rid: string }[]; names: string; calc: string; rels: OutRel[]; pivotCaches?: string }): Promise<{ xml: string; rels: OutRel[]; root: OutRel[] }> {
+  async workbook(w: { sheets: { id: string; name: string; state: string; rid: string }[]; names: string; calc: string; rels: OutRel[]; pivotCaches?: string; externals?: { rid?: string; part?: string }[] }): Promise<{ xml: string; rels: OutRel[]; root: OutRel[] }> {
     const book = this.kept.book, ctx: PartContext = { sheetId: '', adj: this.history.adjuster(), copy: false }
     const rels = [...w.rels]
     const ids = new Map<string, string>()
@@ -486,10 +486,16 @@ export class Keeper {
     for (const e of book.elements) {
       const el = parseEl(e.xml)
       if (e.tag === 'calcPr') { parts.find((p) => p.tag === 'calcPr')!.xml = w.calc.replace('/>', `${attrText(el.attrs)}/>`); continue }
+      if (e.tag === 'workbookPr') setAttr(el, 'updateLinks', this.wb.props.updateLinks)
       if (e.tag === 'bookViews') for (const v of elementsOf(el)) { setAttr(v, 'activeTab', position(this.activeSheet()) || undefined); delete v.attrs.firstSheet }
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
       if (!this.linkIds(el, ids, relPrefix)) continue
       parts.push({ tag: e.tag, xml: serialize(el) })
+    }
+    if (this.wb.props.updateLinks && !parts.some((p) => p.tag === 'workbookPr')) parts.push({ tag: 'workbookPr', xml: `<workbookPr updateLinks="${this.wb.props.updateLinks}"/>` })
+    if (w.externals?.length) {
+      const refs = w.externals.map((e) => e.rid ?? ids.get(book.rels.find((r) => r.part === e.part)?.id ?? '')).filter(Boolean)
+      parts.push({ tag: 'externalReferences', xml: `<externalReferences>${refs.map((id) => `<externalReference xmlns:r="${REL.office}" r:id="${id}"/>`).join('')}</externalReferences>` })
     }
     if (w.pivotCaches) {
       const had = parts.find((p) => p.tag === 'pivotCaches')

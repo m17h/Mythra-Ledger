@@ -43,8 +43,8 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     resolve: { alias },
     // ioHost.js: the background-save utility process (src/main/io/ioHost), forked by main;
-    // ioXmlWorker.js: its worker_threads XML renderer.
-    build: { rollupOptions: { input: { index: resolve(import.meta.dirname, 'src/main/index.ts'), ioHost: resolve(import.meta.dirname, 'src/main/io/ioHost/host.ts'), ioXmlWorker: resolve(import.meta.dirname, 'src/main/io/ioHost/xmlWorker.ts') } } }
+    // ioXmlWorker.js: its worker_threads XML renderer; sqliteHost.js: reads SQLite databases.
+    build: { rollupOptions: { input: { index: resolve(import.meta.dirname, 'src/main/index.ts'), ioHost: resolve(import.meta.dirname, 'src/main/io/ioHost/host.ts'), ioXmlWorker: resolve(import.meta.dirname, 'src/main/io/ioHost/xmlWorker.ts'), sqliteHost: resolve(import.meta.dirname, 'src/main/data/sqliteHost.ts') } } }
   },
   preload: { plugins: [externalizeDepsPlugin()], resolve: { alias } },
   renderer: {

@@ -1,10 +1,11 @@
 /** Data > What-If Analysis: Data Table and Scenario Manager; Data > Consolidate. */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as core from '@core/commands'
 import type { Scenario } from '@core/model/types'
 import { formatRange } from '@core/model/address'
 import { permits, protectionOf } from '@core/model/protection'
 import type { Workbook } from '@core/model/workbook'
+import { isOutside, pickReference, readReferences } from '../data/references'
 import { Field, Modal } from '../dialogs/Modal'
 import { useDoc } from '../state/doc'
 import { call, Check, Choices, Problem, Radio, refText, showSheet, usePicker, useTask } from './parts'
@@ -157,7 +158,14 @@ export function ConsolidateDialog(): React.JSX.Element {
   const past = lastConsolidate.get(useDoc.getState().workbook)?.get(home)
   const [fn, setFn] = useState(past?.fn ?? 'sum'), [ref, setRef] = useState(''), [refs, setRefs] = useState<string[]>(past?.refs ?? []), [at, setAt] = useState(0)
   const [top, setTop] = useState(past?.topLabels ?? false), [left, setLeft] = useState(past?.leftLabels ?? false), [link, setLink] = useState(past?.link ?? false)
-  const bad = (text: string) => !core.parsePlaces(useDoc.getState().workbook, home, text)
+  const bad = (text: string) => !core.parsePlaces(useDoc.getState().workbook, home, text) && !isOutside(text)
+  const [browsing, setBrowsing] = useState(false)
+  // Like Excel, the path goes into the box and the cells are typed after it.
+  const browse = () => task.go(async () => {
+    setBrowsing(true)
+    try { const p = await pickReference(); if (p) { setRef(p); setTimeout(() => { const box = refBox.current; box?.focus(); box?.setSelectionRange(p.length, p.length) }, 0) } } finally { setBrowsing(false) }
+  })
+  const refBox = useRef<HTMLInputElement>(null)
   const add = () => {
     if (!ref.trim()) return
     if (bad(ref)) return task.setError(`"${ref.trim()}" is not a valid reference.`)
@@ -168,8 +176,8 @@ export function ConsolidateDialog(): React.JSX.Element {
   const ok = () => task.go(async () => {
     const list = ref.trim() && !refs.includes(ref.trim()) ? [...refs, ref.trim()] : refs
     const o: core.ConsolidateOptions = { fn, refs: list, topLabels: top, leftLabels: left, link }
-    const out = await call('consolidate', core.consolidate, [home, active, o])
-    const wb = useDoc.getState().workbook
+    const wb = useDoc.getState().workbook, books = await readReferences(wb, list)
+    const out = await call('consolidate', core.consolidate, [home, active, books.length ? { ...o, books } : o])
     lastConsolidate.set(wb, (lastConsolidate.get(wb) ?? new Map<string, core.ConsolidateOptions>()).set(home, o))
     showSheet(home, out)
     task.close()
@@ -178,8 +186,8 @@ export function ConsolidateDialog(): React.JSX.Element {
     <Modal title="Consolidate" width={480} modeless onOk={ok}>
       <Field label="Function:"><select value={fn} onChange={(e) => setFn(e.target.value)}>{core.SUBTOTAL_FUNCTIONS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select></Field>
       <div className="wi-side">
-        <Field label="Reference:"><input autoFocus {...pick(ref, setRef)} onKeyDown={(e) => { if (e.key === 'Enter' && ref.trim()) { e.preventDefault(); e.stopPropagation(); add() } }} /></Field>
-        <div className="wi-buttons" style={{ paddingTop: 18 }}><button className="btn" disabled={!ref.trim()} onClick={add}>Add</button></div>
+        <Field label="Reference:"><input ref={refBox} autoFocus {...pick(ref, setRef)} onKeyDown={(e) => { if (e.key === 'Enter' && ref.trim()) { e.preventDefault(); e.stopPropagation(); add() } }} /></Field>
+        <div className="wi-buttons" style={{ paddingTop: 18 }}><button className="btn" disabled={browsing || !window.api?.data} onClick={browse} title="Take data from another workbook">Browse…</button><button className="btn" disabled={!ref.trim()} onClick={add}>Add</button></div>
         <div>
           <span className="field-label">All references:</span>
           <Choices label="All references" items={refs} at={Math.min(at, refs.length - 1)} onPick={setAt} height={96} />

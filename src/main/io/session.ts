@@ -18,6 +18,7 @@ import { isQuitPending } from '../quitState'
 import { documentLocks } from '../locks'
 import { encryptPackage } from '../crypto/office'
 import { isOpenable, OPENABLE, WORKBOOK } from '../../shared/fileTypes'
+import { announceSaved } from '../data'
 
 interface Session extends DocumentState { ready: boolean; pending: string[]; commands: AppCommand[]; bypassClose: boolean; checking: boolean }
 const sessions = new Map<number, Session>()
@@ -212,6 +213,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     const chunks = await sealed([bytes], encrypt)
     await atomicWrite(valid, chunks); openedFiles.record(win.id, valid, contentHash(chunks))
     if (notice) win.webContents.send('io:save-notice', notice)
+    announceSaved(valid, win.id)
     await addRecent(valid); return valid
   })
   // Uncompressed package parts from the renderer: zipped here with parallel native deflate
@@ -227,6 +229,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
     const chunks = await sealed(zip.chunks, encrypt)
     await atomicWrite(file, chunks); openedFiles.record(win.id, file, contentHash(chunks))
     if (notice) win.webContents.send('io:save-notice', notice)
+    announceSaved(file, win.id)
     await addRecent(file); return file
   })
   // Background save: the renderer sends a snapshot (skeleton parts + encoded cell blocks); the
@@ -243,6 +246,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
       if (result.sha256) openedFiles.record(win.id, file, result.sha256)
       else openedFiles.forget(win.id) // older io-host: use a snapshot, never a guessed file base
       if (result.notice) win.webContents.send('io:save-notice', result.notice)
+      announceSaved(file, win.id)
       await addRecent(file)
       return { path: file, result }
     } catch (error) {
@@ -260,6 +264,7 @@ export function registerFileIpc(createWindow: () => BrowserWindow): void {
       const win = BrowserWindow.fromId?.(windowId)
       if (notice && win && !win.isDestroyed()) win.webContents.send('io:save-notice', notice)
     }
+    announceSaved(path, windowId ?? -1)
     void addRecent(path)
   })
   ipcMain.handle('files:io-port', async event => connectWindowPort(owner(event)))

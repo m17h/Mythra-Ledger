@@ -25,11 +25,11 @@ import { focusGrid } from '../grid/controller'
 import { ClaudeLogo } from '../claude/ClaudeLogo'
 import { PageLayoutTab, ReviewTab } from './FeatureTabs'
 import { ContextualTabBody, ContextualTabs, InsertObjectGroups, type RibbonTabId } from '../objects/ObjectTabs'
-import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, QueriesGroup } from '../analysis/AnalysisTabs'
+import { AnalyzeGroup, FlashFillButton, ForecastGroup, PivotContextualTab, PivotTabBody, PivotTableButton, GetDataGroup, QueriesGroup } from '../analysis/AnalysisTabs'
 import { filterButtonsOn } from '../grid/tableLook'
 import { CellStylesButton } from './CellStylesButton'
 import { FormatAsTableButton, OutlineGroup, TableContextualTab, TableTabBody } from '../tables/TableTab'
-import { Combine, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
+import { Combine, Globe, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 
@@ -309,7 +309,10 @@ function FormulasTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Calculation" icon={Calculator} compact>
         <RDropdown icon={Calculator} label={`Calculation: ${calcMode === 'manual' ? 'Manual' : calcMode === 'autoNoTable' ? 'No Tables' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: calcMode === 'automatic' }), m('Automatic Except for Data Tables', 'formulas.calcMode', 'autoNoTable', { checked: calcMode === 'autoNoTable' }), m('Manual', 'formulas.calcMode', 'manual', { checked: calcMode === 'manual' })]} />
-        <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" large />
+        <RStack>
+          <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" showLabel />
+          <RButton icon={Globe} label="Calculate Everything" title="Calculate every formula and read web addresses again" command="formulas.recalcAll" showLabel />
+        </RStack>
       </RGroup>
     </>
   )
@@ -319,6 +322,7 @@ function DataTab(): React.JSX.Element {
   const af = useDoc((s) => filterButtonsOn(selectedSheet(s), s.selection.active))
   return (
     <>
+      <GetDataGroup />
       <QueriesGroup />
       <RGroup label="Sort & Filter" icon={Filter}>
         <RStack>

@@ -9,7 +9,8 @@ import { hostFor } from '../host/current'
 import type * as cmdTypes from '@core/commands'
 import type { PivotDef } from '@core/pivot/types'
 import { changedRangeIntersects } from '../grid/changeIntersection'
-import { register } from '../commands/registry'
+import { isEnabled, register, run } from '../commands/registry'
+import { loadedQueries, refreshByHand } from '../data/queries'
 import { useDoc, onDocChange } from '../state/doc'
 import { useUi } from '../state/ui'
 import { selectRange } from '../commands/nav'
@@ -56,9 +57,13 @@ function flashFill(): void {
 
 async function refreshAll(): Promise<void> {
   const { wb } = ctx()
+  // Queries first: PivotTables made from their tables then have the new rows.
+  const queries = loadedQueries(wb)
+  if (queries.length) await refreshByHand(queries.map((q) => q.id))
+  if (useDoc.getState().workbook !== wb) return
   const all = cmd.allPivots(wb).filter((p) => !p.pivot.readOnly)
   if (!all.length) {
-    useUi.getState().set({ status: 'Nothing to refresh' })
+    if (!queries.length) useUi.getState().set({ status: 'Nothing to refresh' })
     return
   }
   // Like Excel, growing over existing data needs an explicit "replace contents" confirmation.
@@ -325,7 +330,8 @@ export function registerAnalysisActions(): void {
     D('pivot.refresh', 'Refresh', () => {
       const hit = activePivot()
       if (hit) return refreshOne(hit.sheetId, hit.pivot)
-    }, 'Alt+F5', canEdit),
+      if (isEnabled('data.refresh')) run('data.refresh')
+    }, 'Alt+F5', () => canEdit() || isEnabled('data.refresh')),
     D('pivot.fieldList', 'Field List', () => useAnalysis.setState((s) => ({ fieldListHidden: !s.fieldListHidden }))),
     ...pivotCommands(D),
     D('pivot.changeSource', 'Change Data Source…', () => {

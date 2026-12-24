@@ -18,9 +18,11 @@ import {
   type CellAddress,
   type RangeAddress
 } from '../model/address'
+import { typedFormula } from './links'
+import { showLinks, type WorkbookLink } from '../links'
 import { Sheet } from '../model/sheet'
 import { toCellData, newId, type ChangeOrigin, type Workbook } from '../model/workbook'
-import type { BorderEdge, Cell, CellData, CellStyle, CellValue, Comment, ConditionalFormat, DataValidation, Hyperlink, SheetProps, StructuralChange, TableDef } from '../model/types'
+import { pictureText, type BorderEdge, type Cell, type CellData, type CellStyle, type CellValue, type Comment, type ConditionalFormat, type DataValidation, type Hyperlink, type SheetProps, type StructuralChange, type TableDef } from '../model/types'
 import { formatRefInfo, tokenize } from '../engine/tokenizer'
 import { parseInput, type ParseInputOptions } from './input'
 import { assertBandAllowed, assertPermitted, assertStructure, assertUnlocked, assertUnprotected, isFormulaHidden, permits, protectionOf } from '../model/protection'
@@ -77,6 +79,9 @@ export * from './analysisTools'
 export * from './quickAnalysis'
 export * from './whatifForms'
 export * from './protection'
+export * from './links'
+export * from './online'
+export * from './queries'
 
 export interface CmdOpts {
   origin?: ChangeOrigin
@@ -147,6 +152,7 @@ function writeInput(wb: Workbook, sheetId: string, row: number, col: number, inp
   if (data.formula === undefined) delete data.formula
   // TABLE is only made by the Data Table command (Excel: "That function isn't valid.").
   else if (isTableFormula(data.formula)) throw new Error(TYPED_TABLE)
+  else data.formula = typedFormula(wb, data.formula)
   wb.setCell(sheetId, row, col, data)
 }
 
@@ -1427,13 +1433,13 @@ export function moveRange(wb: Workbook, fromSheetId: string, from: RangeAddress,
  * number format so dates, times and percentages are shown the way Excel's formula bar does
  * ("1/2/2024", "1:30:00 PM", "5%") instead of raw serials; the text re-parses to the same value.
  */
-export function editText(cell: Cell | undefined, numberFormat?: string): string {
+export function editText(cell: Cell | undefined, numberFormat?: string, links?: readonly WorkbookLink[]): string {
   if (!cell) return ''
-  if (cell.formula !== undefined) return '=' + cell.formula
+  if (cell.formula !== undefined) return '=' + showLinks(links, cell.formula)
   const v = cell.value
   if (v === null) return ''
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-  if (typeof v === 'object') return v.code
+  if (typeof v === 'object') return v.picture ? pictureText(v.picture) : v.code
   if (typeof v === 'string') {
     const looksParsed = parseInput(v)
     return looksParsed.value !== v || looksParsed.formula !== undefined ? "'" + v : v

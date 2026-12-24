@@ -5,6 +5,7 @@
  */
 import type { CellAddress, RangeAddress } from '@core/model/address'
 import type { CellStyle, Comment, DefinedName, Hyperlink, SheetProps, StructuralChange, WorkbookProps } from '@core/model/types'
+import type { WorkbookLink } from '@core/links'
 import type { ChangeOrigin, Workbook } from '@core/model/workbook'
 import type { CfResult } from '../grid/cf'
 
@@ -100,6 +101,8 @@ export interface MetaDelta {
   styles?: { from: number; list: CellStyle[]; explicit: number[] }
   names?: DefinedName[]
   props?: WorkbookProps
+  /** Links to other workbooks, without the values read from them. */
+  links?: { list: WorkbookLink[]; folder?: string }
   history: HistoryState
   calcMode?: string
 }
@@ -153,6 +156,7 @@ export interface ChangeLite {
   sheetProps: string[]
   sheetList: boolean
   names: boolean
+  links?: boolean
   structural: StructuralChange[]
 }
 
@@ -174,6 +178,8 @@ export type HostPush =
   | { push: 'progress'; epoch: number; loaded: number; total: number; name: string | null }
   | { push: 'tiles'; epoch: number; revision: number; tiles: Tile[] }
   | { push: 'status'; epoch: number; text: string | null }
+  /** Cells wait for these answers from the web (core/online). */
+  | { push: 'wants'; epoch: number; keys: string[] }
 
 export function isHostPush(data: unknown): data is HostPush {
   return !!data && typeof data === 'object' && typeof (data as { push?: unknown }).push === 'string'

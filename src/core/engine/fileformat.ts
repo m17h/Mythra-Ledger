@@ -101,16 +101,16 @@ export function needsFilePrefix(formula: string): boolean {
 
 /**
  * References to other workbooks: files say [1]Sheet1!A1 (a number per externalLink part). The model
- * holds them quoted, '[1]Sheet1'!A1, which every scanner here reads as a sheet name; unquoted, the
+ * holds them quoted, '[1]Sheet1'!A1 and '[1]'!Name, which every scanner here reads as a sheet name; unquoted, the
  * A1 would be taken for one on the formula's own sheet and move with it.
  */
-const EXTERNAL_IN_FILE = /"(?:[^"]|"")*"|'(?:[^']|'')*'|(?<![\w\]\[@.])\[(\d+)\]([\w.:\u0080-\uFFFF]+)!/g
-const EXTERNAL_IN_MODEL = /"(?:[^"]|"")*"|'\[(\d+)\]([A-Za-z_][A-Za-z_.]*\d*)'!/g
+const EXTERNAL_IN_FILE = /"(?:[^"]|"")*"|'(?:[^']|'')*'|(?<![\w\]\[@.])\[(\d+)\]([\w.:\u0080-\uFFFF]*)!/g
+const EXTERNAL_IN_MODEL = /"(?:[^"]|"")*"|'\[(\d+)\]((?:[A-Za-z_][A-Za-z_.]*\d*)?)'!/g
 const quoteExternal = (f: string) => f.replace(EXTERNAL_IN_FILE, (m, n: string | undefined, sheet: string) => (n === undefined ? m : `'[${n}]${sheet}'!`))
 const unquoteExternal = (f: string) => f.replace(EXTERNAL_IN_MODEL, (m, n: string | undefined, sheet: string) => (n === undefined || /^(?:[A-Z]{1,3}\d+|R\d*C?\d*|C\d*)$/i.test(sheet) ? m : `[${n}]${sheet}!`))
 
-/** A formula that reads another workbook ('[1]Sheet1'!A1 or [1]!Name): its value can only be kept. */
-export const isExternalFormula = (formula: string): boolean => formula.includes('[') && /'\[\d+\][^'\[\]]+'!|(?<![\w\]\[@.])\[\d+\]!/.test(formula)
+/** A formula that reads another workbook ('[1]Sheet1'!A1 or '[1]'!Name); see links/. */
+export const isExternalFormula = (formula: string): boolean => formula.includes('[') && /'\[\d+\](?:[^'\[\]]|'')*'!|(?<![\w\]\[@.])\[\d+\]!/.test(formula)
 
 /** Cellar formula (no leading "=") -> OOXML formula text with `_xlfn.` / `_xlpm.` prefixes. */
 export function toFileFormula(formula: string): string {

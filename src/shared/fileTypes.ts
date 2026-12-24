@@ -12,3 +12,7 @@ export const isOpenable = (path: string): boolean => WORKBOOK.test(path) || TEMP
 /** The type to write for a workbook path. */
 export const workbookFormat = (path: string): 'xlsx' | 'xlsm' => (/\.xlsm$/i.test(path) ? 'xlsm' : 'xlsx')
 export const stripExtension = (name: string): string => name.replace(/\.(xlsx|xlsm|xltx|xltm|xls|xlt|xlsb|ods|ots|csv|tsv)$/i, '')
+/** Text a query can read. */
+export const TEXT_SOURCE = /\.(csv|tsv|txt|prn|json|xml|html?)$/i
+/** SQLite databases. */
+export const DATABASE = /\.(db|db3|sqlite|sqlite3)$/i
