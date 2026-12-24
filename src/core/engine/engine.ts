@@ -37,7 +37,10 @@ import { isTableFormula } from '../model/dataTable'
 import { RangeGroup as RangeGroup_, RangeIndex, type TarjanFields } from './depindex'
 import { Ctx, evalNode, finalizeResult, resolveStructured, type EngineHost, type TableHit } from './evaluator'
 import { isExternalFormula } from './fileformat'
-import { FormulaSyntaxError, parseFormula, type Node } from './parser'
+import { FormulaSyntaxError, parseFormula, tryParse, type Node } from './parser'
+import { isBookLink, sameName } from '../links/model'
+import { linkRefs, nameFormula, readLinks } from '../links/text'
+import { shadowSheet } from '../links/cache'
 import { ERR as ERR_, isErr as isErr_, Matrix as Matrix_, type Area, type Scalar } from './values'
 import { getFunction } from './functions/registry'
 import { adjustFormulaText, translateFormulaText } from './adjust'
@@ -3049,6 +3052,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     for (const g of this.groupSet) g.removed = true
     this.groupSet.clear()
     this.dirtyGroups.clear()
+    this.buildLinks()
     this.buildNames()
     this.buildTables()
     // Hinted groups (importer: shared formulas): their members get no FNode of their own.
@@ -3676,7 +3680,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   validate(formula: string): string | null {
     const f = formula.startsWith('=') ? formula.slice(1) : formula
     try {
-      parseFormula(f)
+      parseFormula(readLinks([], f, () => false).formula)
       return null
     } catch (e) {
       if (e instanceof FormulaSyntaxError) return `${e.message} (at character ${e.position + 1})`
@@ -3752,6 +3756,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   /** Direct precedents of a formula cell (for trace-precedents arrows). */
   getPrecedents(sheetId: string, row: number, col: number): PrecedentRef[] {
+    // (cells of other workbooks are nowhere to go to)
+    return this.precedentsOf(sheetId, row, col).filter((p) => this.workbook.getSheet(p.sheetId))
+  }
+  private precedentsOf(sheetId: string, row: number, col: number): PrecedentRef[] {
     const host = this.states.get(sheetId)
     const n = host?.nodeAt(row, col)
     if (!n) {
@@ -4055,7 +4063,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   /** lookupName without noting the use of another workbook for the formula being calculated. */
   lookupNameQuietly(name: string, sheetId: string): { ast: Node | null; external?: boolean } | undefined {
     const u = name.toUpperCase()
-    return this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(`|${u}`)
+    return this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(sheetId.startsWith('ext') ? `${sheetId.split('_')[0]}|${u}` : `|${u}`)
   }
 
   /** Syntax error message for a formula cell that failed to parse. */
@@ -4148,6 +4156,13 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   }
 
   sheetIdsBetween(a: string, b: string): string[] | undefined {
+    const link = /^\[(\d+)\](.*)$/s.exec(a)
+    if (link) {
+      const all = this.workbook.links[Number(link[1]) - 1]?.sheets ?? []
+      const at = [link[2], b].map((name) => all.findIndex((s) => sameName(s.name, name)))
+      if (at.includes(-1)) return undefined
+      return all.slice(Math.min(...at), Math.max(...at) + 1).flatMap((s) => this.sheetByName.get(`${link[0].slice(0, link[0].length - link[2].length)}${s.name}`.toLowerCase()) ?? [])
+    }
     const ia = this.workbook.sheets.findIndex((s) => s.name.toLowerCase() === a.toLowerCase())
     const ib = this.workbook.sheets.findIndex((s) => s.name.toLowerCase() === b.toLowerCase())
     if (ia < 0 || ib < 0) return undefined
@@ -4175,7 +4190,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   lookupName(name: string, sheetId: string): { ast: Node | null } | undefined {
     const u = name.toUpperCase()
-    const hit = this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(`|${u}`)
+    const hit = this.nameMap.get(`${sheetId}|${u}`) ?? this.nameMap.get(sheetId.startsWith('ext') ? `${sheetId.split('_')[0]}|${u}` : `|${u}`)
     if (hit?.external) this.usedExternal = true
     return hit
   }
@@ -4352,6 +4367,38 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     return `${sheet.name}\u0001${JSON.stringify(tables)}\u0001${JSON.stringify(sheet.props.merges)}`
   }
 
+  /** The values kept of other workbooks become sheets that references resolve to; they have no formulas. */
+  private buildLinks(): void {
+    this.workbook.links.forEach((l, i) => {
+      if (l.other) return
+      for (const [j, s] of l.sheets.entries()) {
+        if (!s.cells || s.missing) continue
+        const id = `ext${i + 1}_${j}`
+        const ss = new SheetState(shadowSheet(s.cells, id, `[${i + 1}]${s.name}`))
+        for (const k of ss.sheet.cells.keys()) {
+          const r = Math.floor(k / MAX_COLS)
+          ss.added(r, k - r * MAX_COLS)
+        }
+        this.states.set(id, ss)
+        this.sheetByName.set(ss.sheet.name.toLowerCase(), id)
+      }
+      this.sheetByName.set(`[${i + 1}]`, `ext${i + 1}`)
+    })
+  }
+
+  /** Does a formula refer to another workbook whose values were never read? Its own last value is all there is. */
+  unreadLinks(formula: string): boolean {
+    if (!isExternalFormula(formula)) return false
+    const refs = linkRefs(formula)
+    if (!refs.length) return true
+    return refs.some(({ link, sheets }) => {
+      const l = this.workbook.links[link - 1]
+      if (!isBookLink(l)) return true
+      if (!sheets) return !l.names.length
+      return sheets.split(':').some((name) => { const s = l.sheets.find((x) => sameName(x.name, name)); return !s?.cells })
+    })
+  }
+
   private buildNames(): void {
     this.nameMap.clear()
     for (const def of this.workbook.names) {
@@ -4362,8 +4409,19 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
       } catch {
         ast = null
       }
-      this.nameMap.set(`${def.scopeSheetId ?? ''}|${def.name.toUpperCase()}`, { def, ast, external: isExternalFormula(def.formula) })
+      this.nameMap.set(`${def.scopeSheetId ?? ''}|${def.name.toUpperCase()}`, { def, ast, external: this.unreadLinks(def.formula) })
     }
+    this.workbook.links.forEach((l, i) => {
+      if (l.other) return
+      for (const n of l.names) {
+        const at = n.sheet === undefined ? -1 : l.sheets.findIndex((s) => sameName(s.name, n.sheet!))
+        const formula = nameFormula(n.refersTo ?? '#REF!', i + 1)
+        const hit = { def: { name: n.name, formula } as DefinedName, ast: tryParse(formula).ast ?? null, external: this.unreadLinks(formula) }
+        const u = n.name.toUpperCase()
+        if (n.sheet === undefined || !this.nameMap.has(`ext${i + 1}|${u}`)) this.nameMap.set(`ext${i + 1}|${u}`, hit)
+        if (at >= 0) this.nameMap.set(`ext${i + 1}_${at}|${u}`, hit)
+      }
+    })
   }
 
   private buildTables(): void {
@@ -4378,7 +4436,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const n = new FNode(ss, sheet.rows.id(row), sheet.cols.id(col), cell.formula!)
     n.srcTok = this.tok
     n.astTok = this.tok
-    n.external = isExternalFormula(n.formula)
+    n.external = this.unreadLinks(n.formula)
     if (cell.arrayRange) n.arrayRange = cell.arrayRange
     // Fast path: one parse and one dependency walk per formula shape.
     const shape = scanShape(n.formula)

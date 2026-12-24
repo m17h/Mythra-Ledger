@@ -49,7 +49,7 @@ export function beginEdit(opts: { text?: string; mode?: 'enter' | 'edit'; source
     void ui.showMessage('Mythra Ledger', MARKED_FINAL)
     return false
   }
-  const original = isFormulaHidden(doc.workbook, sheet, row, col) ? '' : shownText(sheet, row, col, cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat))
+  const original = isFormulaHidden(doc.workbook, sheet, row, col) ? '' : shownText(sheet, row, col, cmd.editText(sheet.getCell(row, col), doc.workbook.styles.get(sheet.styleIdAt(row, col)).numberFormat, doc.workbook.links))
   const text = opts.text ?? original
   // Formatting inside the text; an apostrophe shown in front of the text is not part of it.
   const own = opts.text === undefined ? cmd.cellRuns(doc.workbook, sheet.id, row, col) : undefined

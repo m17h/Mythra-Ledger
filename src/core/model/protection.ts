@@ -7,6 +7,7 @@ import { MAX_COLS, MAX_ROWS, rangeContains, type RangeAddress } from './address'
 import type { Sheet } from './sheet'
 import type { PasswordCheck, ProtectedRange, SheetProps, SheetProtection } from './types'
 import type { Workbook } from './workbook'
+import { showLinks } from '../links/text'
 
 export const PROTECTED_CELL = 'The cell or chart you’re trying to change is on a protected sheet. To make a change, unprotect the sheet. You might be requested to enter a password.'
 export const PROTECTED_WORKBOOK = 'Workbook is protected and cannot be changed.'
@@ -79,10 +80,10 @@ export function isFormulaHidden(wb: Workbook, sheet: Sheet, row: number, col: nu
   return !!protectionOf(sheet) && wb.styles.get(sheet.styleIdAt(row, col)).protection?.hidden === true
 }
 
-/** The formula of a cell for showing it to somebody; undefined for values and for hidden formulas. */
+/** The formula of a cell for showing it to somebody (links with their paths); undefined for values and for hidden formulas. */
 export function shownFormula(wb: Workbook, sheet: Sheet | undefined, row: number, col: number): string | undefined {
   const f = sheet?.getCell(row, col)?.formula
-  return f !== undefined && isFormulaHidden(wb, sheet!, row, col) ? undefined : f
+  return f !== undefined && isFormulaHidden(wb, sheet!, row, col) ? undefined : f && showLinks(wb.links, f)
 }
 
 /**

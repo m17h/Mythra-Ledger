@@ -423,7 +423,7 @@ export class Keeper {
   }
 
   /** Workbook part, its relationships and the package-level ones. */
-  async workbook(w: { sheets: { id: string; name: string; state: string; rid: string }[]; names: string; calc: string; rels: OutRel[]; pivotCaches?: string }): Promise<{ xml: string; rels: OutRel[]; root: OutRel[] }> {
+  async workbook(w: { sheets: { id: string; name: string; state: string; rid: string }[]; names: string; calc: string; rels: OutRel[]; pivotCaches?: string; externals?: { rid?: string; part?: string }[] }): Promise<{ xml: string; rels: OutRel[]; root: OutRel[] }> {
     const book = this.kept.book, ctx: PartContext = { sheetId: '', adj: this.history.adjuster(), copy: false }
     const rels = [...w.rels]
     const ids = new Map<string, string>()
@@ -490,6 +490,10 @@ export class Keeper {
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
       if (!this.linkIds(el, ids, relPrefix)) continue
       parts.push({ tag: e.tag, xml: serialize(el) })
+    }
+    if (w.externals?.length) {
+      const refs = w.externals.map((e) => e.rid ?? ids.get(book.rels.find((r) => r.part === e.part)?.id ?? '')).filter(Boolean)
+      parts.push({ tag: 'externalReferences', xml: `<externalReferences>${refs.map((id) => `<externalReference xmlns:r="${REL.office}" r:id="${id}"/>`).join('')}</externalReferences>` })
     }
     if (w.pivotCaches) {
       const had = parts.find((p) => p.tag === 'pivotCaches')

@@ -25,7 +25,7 @@ export function formulaDisplay(s: DocState): string {
   const at = sheet.mergeAt(a.row, a.col)?.start ?? a
   const style = s.workbook.styles.get(sheet.styleIdAt(at.row, at.col))
   if (isFormulaHidden(s.workbook, sheet, at.row, at.col)) return ''
-  return shownText(sheet, at.row, at.col, cmd.editText(sheet.cells.peek(cellKey(at.row, at.col)), style.numberFormat))
+  return shownText(sheet, at.row, at.col, cmd.editText(sheet.cells.peek(cellKey(at.row, at.col)), style.numberFormat, s.workbook.links))
 }
 
 export function sheetTabDisplay(s: DocState): string {

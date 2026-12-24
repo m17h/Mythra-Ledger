@@ -4,6 +4,7 @@
  */
 import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
+import { showLinks } from '@core/links'
 import type { BorderEdge, Cell, CellStyle, CellValue, FontStyle } from '@core/model/types'
 import { isFormulaHidden } from '@core/model/protection'
 import type { Workbook } from '@core/model/workbook'
@@ -728,7 +729,7 @@ function drawCellText(
   const al = st.alignment ?? {}
   const fmt = st.numberFormat
   let fv: FormattedValue
-  if (p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col)) fv = { text: '=' + cell.formula, align: 'left' }
+  if (p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col)) fv = { text: '=' + showLinks(wb.links, cell.formula), align: 'left' }
   else if (p.showFormulas && typeof cell.value === 'number') fv = { text: String(cell.value), align: 'right' }
   else fv = viewportFormatted(sheet, row, col, cell, fmt)
   let text = fv.text

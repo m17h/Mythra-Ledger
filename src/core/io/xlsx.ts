@@ -19,6 +19,7 @@ import { readCentralDirectory } from './fast/zipReader'
 import { sparklinesFromXml, writeSparklinesXml } from './sparklinesXml'
 import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './shapes/read'
 import { isPlainNote } from '../comments'
+import { importLinks } from './linksXml'
 import { sheetAxes, type Axes } from '../shapes/place'
 import { NOTE_FONT, readComments, settleNote, sidecarNotes, type FileNote } from './commentsXml'
 import { plainDrawing } from './shapes/plain'
@@ -758,6 +759,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
     wb.setNames(nativeNames)
     keep.finish()
   })
+  if (wb.preserved) await importLinks(wb)
   // PivotTables of the file: their parts are kept above, these are the live definitions.
   if (wb.preserved || pivotMarks.size) await (await import('./pivot/read')).addNativePivots(wb, ctx.styleSource ?? StyleSource.of(stylesXml), pivotMarks)
   linkPivotCharts(wb, pivotCharts)
@@ -807,7 +809,7 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => !!wb.links.length || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(props: Workbook['props']): Workbook['props'] {

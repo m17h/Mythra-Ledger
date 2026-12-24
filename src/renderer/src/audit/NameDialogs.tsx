@@ -1,5 +1,6 @@
 /** Name Manager, New / Edit Name, Create from Selection and Paste Name. */
 import { useState } from 'react'
+import { showLinks } from '@core/links'
 import type { CreateNamesFrom } from '@core/commands'
 import type { DefinedName } from '@core/model/types'
 import { cmd } from '../host/cmd'
@@ -24,7 +25,7 @@ export function NamesDialog(): React.JSX.Element {
   const picked = names.find((n) => same(idOf(n), sel))
   const [refers, setRefers] = useState('')
   const [err, setErr] = useState('')
-  const pick = (n: DefinedName) => { setSel(idOf(n)); setRefers('=' + n.formula); setErr('') }
+  const pick = (n: DefinedName) => { setSel(idOf(n)); setRefers('=' + showLinks(wb.links, n.formula)); setErr('') }
   const edit = (n?: DefinedName) => useUi.getState().openDialog({ type: 'defineName', ...(n ? { edit: idOf(n) } : {}) })
   const saveRef = () => {
     if (!picked) return
@@ -52,7 +53,7 @@ export function NamesDialog(): React.JSX.Element {
             {names.map((n) => (
               <tr key={n.name + (n.scopeSheetId ?? '')} className={same(idOf(n), sel) ? 'active' : ''} onClick={() => pick(n)} onDoubleClick={() => edit(n)}>
                 <td>{n.name}</td>
-                <td className="mono">={n.formula}</td>
+                <td className="mono">={showLinks(wb.links, n.formula)}</td>
                 <td>{n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name ?? '?' : 'Workbook'}</td>
                 <td>{n.comment}</td>
               </tr>
@@ -63,7 +64,7 @@ export function NamesDialog(): React.JSX.Element {
       <Field label="Refers to:">
         <span className="row gap">
           <input className="mono flex" disabled={!picked} value={refers} onChange={(e) => setRefers(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); saveRef() } }} />
-          <button className="btn" disabled={!picked || refers === '=' + picked.formula} onClick={saveRef}>Apply</button>
+          <button className="btn" disabled={!picked || refers === '=' + showLinks(wb.links, picked.formula)} onClick={saveRef}>Apply</button>
         </span>
       </Field>
       {err && <div className="error-text" role="alert">{err}</div>}
@@ -89,7 +90,7 @@ export function DefineNameDialog({ edit }: { edit?: NameId }): React.JSX.Element
   const [name, setName] = useState(old?.name ?? '')
   const [scope, setScope] = useState(old?.scopeSheetId ?? '')
   const [comment, setComment] = useState(old?.comment ?? '')
-  const [refers, setRefers] = useState(() => (old ? '=' + old.formula : qualifyRefs('=' + rangeText(lastRange()))))
+  const [refers, setRefers] = useState(() => (old ? '=' + showLinks(wb.links, old.formula) : qualifyRefs('=' + rangeText(lastRange()))))
   const [err, setErr] = useState('')
   const pick = useRangePicker()
   const back = () => { if (edit) useUi.getState().openDialog({ type: 'names' }); else closeDialog() }

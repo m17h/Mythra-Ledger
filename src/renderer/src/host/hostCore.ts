@@ -5,6 +5,7 @@
  */
 import { MAX_COLS, type RangeAddress } from '@core/model/address'
 import * as commands from '@core/commands'
+import { linkOutline } from '@core/links'
 import { Sheet } from '@core/model/sheet'
 import { Workbook, newId, type ChangeSet } from '@core/model/workbook'
 import { createEngine, getEngine, setLoadHint } from '@core/engine'
@@ -192,6 +193,7 @@ export class HostCore {
       meta.sheets = wb.sheets.map((s) => this.sheetMeta(s, { props: true, lines: !!this.opts.fullSync || s === first, notes: true }))
       meta.names = structuredClone(wb.names)
       meta.props = structuredClone(wb.props)
+      meta.links = { list: linkOutline(wb.links), folder: wb.folder }
       return meta
     }
     if (!cs) return meta
@@ -200,6 +202,7 @@ export class HostCore {
       meta.names = structuredClone(wb.names)
       meta.props = structuredClone(wb.props)
     }
+    if (cs.links) meta.links = { list: linkOutline(wb.links), folder: wb.folder }
     const structural = new Set(cs.structural.map((s) => s.sheetId))
     const sheets: SheetMeta[] = []
     for (const sheet of wb.sheets) {
@@ -756,7 +759,7 @@ function changeLite(cs: ChangeSet): ChangeLite {
     cells.push([id, [...keys]])
   }
   return {
-    cells, truncated: truncated || undefined, layout: [...cs.layout], sheetProps: [...cs.sheetProps], sheetList: cs.sheetList, names: cs.names,
+    cells, truncated: truncated || undefined, layout: [...cs.layout], sheetProps: [...cs.sheetProps], sheetList: cs.sheetList, names: cs.names, links: cs.links,
     structural: cs.structural.map((s) => ({ ...s, ids: undefined, dropped: undefined }) as StructuralChange)
   }
 }

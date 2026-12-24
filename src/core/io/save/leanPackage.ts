@@ -46,6 +46,7 @@ import type { OutPart } from '../preserve/parts'
 import { plainDrawing } from '../shapes/plain'
 import { isThread } from '../../comments'
 import { sheetAxes, type Axes } from '../../shapes/place'
+import { LINK_REL, linkPart } from '../linksXml'
 import { textPrint } from '../../model/richText'
 import { noteAnchor, NOTE_RPR, Persons, REL_PERSON, REL_THREADED, sidecarNotes, threadNote, threadsXml, TYPE_PERSON, TYPE_THREADED } from '../commentsXml'
 import { BAG_PART, BAG_REL, BAG_TYPE, BAG_XML } from '../featureBag'
@@ -475,10 +476,20 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     ...(pivots?.bookRels() ?? [])
   ]
   const rootRels: typeof wbRels = [{ id: 'rId1', type: `${REL}/officeDocument`, target: 'xl/workbook.xml' }, { id: 'rId2', type: `${PKG_REL}/metadata/core-properties`, target: 'docProps/core.xml' }, { id: 'rId3', type: `${REL}/extended-properties`, target: 'docProps/app.xml' }]
-  let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
+  // Links to other workbooks, in the order of their numbers in the formulas.
+  const externals = wb.links.map((l, i) => {
+    if (l.other) return { part: l.other.part }
+    const name = `xl/externalLinks/externalLink${i + 1}.xml`, { xml, rels } = linkPart(l, wb.folder)
+    zip.file(name, xml)
+    zip.file(`xl/externalLinks/_rels/externalLink${i + 1}.xml.rels`, relsXml(rels))
+    types.push(`<Override PartName="/${name}" ContentType="${CT}.externalLink+xml"/>`)
+    wbRels.push({ id: `rIdCellarLink${i + 1}`, type: LINK_REL, target: name.slice(3) })
+    return { rid: `rIdCellarLink${i + 1}` }
+  })
+  let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${externals.length ? `<externalReferences>${externals.map(e => `<externalReference r:id="${e.rid}"/>`).join('')}</externalReferences>` : ''}${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
   let theme: { xml: string | Uint8Array; rels: typeof wbRels } = { xml: themeToXml(wb.theme), rels: [] }
   if (keep) {
-    const book = await keep.workbook({ sheets: tabs, names: allNames, calc, rels: wbRels, pivotCaches: pivots?.bookEntries() })
+    const book = await keep.workbook({ sheets: tabs, names: allNames, calc, rels: wbRels, pivotCaches: pivots?.bookEntries(), externals })
     workbook = HEAD + book.xml
     wbRels = book.rels
     rootRels.push(...book.root)

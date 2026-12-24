@@ -52,6 +52,6 @@ export function watchRows(wb: Workbook): WatchRow[] {
     const ref = plain(`${s.name}!$${colToLetters(col)}$${row + 1}`)
     const name = wb.names.find((n) => plain(n.formula) === ref)?.name ?? ''
     const value = c && c.value !== null ? formatCellValue(c.value, wb.styles.get(s.styleIdAt(row, col)).numberFormat).text : ''
-    return { sheetId: s.id, sheet: s.name, row, col, name, value, formula: shownFormula(wb, s, row, col) === undefined ? '' : '=' + c!.formula }
+    return { sheetId: s.id, sheet: s.name, row, col, name, value, formula: shownFormula(wb, s, row, col) === undefined ? '' : '=' + shownFormula(wb, s, row, col) }
   }))
 }

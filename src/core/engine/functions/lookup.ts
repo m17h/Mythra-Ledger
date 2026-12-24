@@ -6,6 +6,7 @@ import type { Ctx } from '../evaluator'
 import { colLetters } from '../tokenizer'
 import { quoteSheetName } from '../../model/address'
 import { define } from './registry'
+import { showLinks } from '../../links/text'
 import { pivotAt, pivotLookup } from '../../pivot/getPivotData'
 import {
   ERR,
@@ -387,6 +388,8 @@ define(C, [
       }
       const p = tryParse(text)
       if (!p.ast || !isRefNode(p.ast)) throw ERR.REF
+      // Text cannot reach into another workbook (Excel: only while that one is open).
+      if (/'?\[[^\]]*\][^\[\]]*!/.test(text)) throw ERR.REF
       const v = ctx.eval(p.ast)
       if (v instanceof RefValue) return v
       if (isErr(v)) return v.code === '#NAME?' ? ERR.REF : v
@@ -520,7 +523,7 @@ define(C, [
       const a = (r as RefValue).areas[0]
       const f = ctx.host.getFormula(a.sheetId, a.r1, a.c1)
       if (f === undefined || ctx.host.formulaHidden(a.sheetId, a.r1, a.c1)) throw ERR.NA
-      return '=' + f
+      return '=' + showLinks(ctx.host.workbook.links, f)
     }
   },
   {
