@@ -13,9 +13,9 @@
  *   the state at the snapshot.
  */
 import { MAX_COLS } from '../../model/address'
-import type { Sheet } from '../../model/sheet'
+import { SNAP_ERR, type Sheet } from '../../model/sheet'
 import type { Workbook, ChangeSet } from '../../model/workbook'
-import type { Cell, CellValue } from '../../model/types'
+import { errorText, isError, pictureOf, sameError, type Cell, type CellValue, type ErrorValue } from '../../model/types'
 import { formatAddress, formatRange, parseRange } from '../../model/address'
 import { BLOCK_ROWS, encodeBlock, encodeSnapshot, type StoreBlockSnapshot } from './blocks'
 import type { BlockRef } from './assemble'
@@ -31,6 +31,8 @@ interface BlockState {
   /** Dynamic anchors (A1) of this block, and spill extents contributed by its spill cells. */
   anchors: string[]
   spills: [string, number, number][]
+  /** Pictures in its cells (errorText). */
+  pictures: string[]
 }
 
 interface SheetState {
@@ -44,7 +46,7 @@ interface SheetState {
 type StoreSheet = Sheet & { blockRevision?: (b: number) => number; snapshotBlock?: (b: number) => StoreBlockSnapshot }
 const revisionOf = (sheet: Sheet, b: number): number => { const f = (sheet as StoreSheet).blockRevision; return f ? f.call(sheet, b) : -1 }
 
-const sameValue = (a: CellValue, b: CellValue) => a === b || (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && (a as { code?: string }).code === (b as { code?: string }).code) || (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b))
+const sameValue = (a: CellValue, b: CellValue) => a === b || (isError(a) && isError(b) && sameError(a, b)) || (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b))
 
 /** One in-flight snapshot's copy-on-write capture. */
 interface Pending { blocks: Map<string, Set<number>>; before: Map<string, Map<number, Cell | undefined>> }
@@ -54,6 +56,8 @@ export interface SheetSnapshot {
   blocks: BlockRef[]
   dynamic: string[]
   ranges: Record<string, string>
+  /** Pictures in cells (errorText). */
+  pictures: string[]
 }
 
 export interface MirrorSnapshot {
@@ -283,8 +287,9 @@ export class SaveMirror {
           }
           // Dynamic arrays: union over all blocks (anchors + spill extents).
           const dynamic = new Set<string>()
-          const ranges: Record<string, string> = {}
+          const ranges: Record<string, string> = {}, pictures = new Set<string>()
           for (const s of states.values()) {
+            for (const p of s.pictures) pictures.add(p)
             for (const a of s.anchors) dynamic.add(a)
             for (const [parent, r, c] of s.spills) {
               dynamic.add(parent)
@@ -293,7 +298,7 @@ export class SaveMirror {
               ranges[parent] = formatRange({ start, end: { row: Math.max(r, prior?.end.row ?? r), col: Math.max(c, prior?.end.col ?? c) } })
             }
           }
-          out.push({ sheetId: sheet.id, blocks: refs, dynamic: [...dynamic], ranges })
+          out.push({ sheetId: sheet.id, blocks: refs, dynamic: [...dynamic], ranges, pictures: [...pictures] })
         }
         unhook?.(); unhook = null
         return out
@@ -328,11 +333,12 @@ function describeSnapshot(key: string, revision: number, sheet: Sheet, block: nu
     const c = sheet.cells.get(k)
     if (c) { keys.push(k); cells.push(c) }
   }
-  return describe(key, revision, keys, cells)
+  const pictures = snap.strings.filter((s) => s.includes('\u0001{'))
+  return { ...describe(key, revision, keys, cells), pictures: snap.tags.includes(SNAP_ERR) ? pictures : [] }
 }
 
 function describe(key: string, revision: number, keys: number[], cells: Cell[]): BlockState {
-  const formulaCells: Cell[] = [], formulaValues: CellValue[] = [], anchors: string[] = [], spills: [string, number, number][] = []
+  const formulaCells: Cell[] = [], formulaValues: CellValue[] = [], anchors: string[] = [], spills: [string, number, number][] = [], pictures = new Set<string>()
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i]
     const r = Math.floor(keys[i] / MAX_COLS), col = keys[i] - r * MAX_COLS
@@ -340,9 +346,10 @@ function describe(key: string, revision: number, keys: number[], cells: Cell[]):
       formulaCells.push(c); formulaValues.push(c.value)
       if (!c.arrayRange && DYNAMIC_FN.test(c.formula)) anchors.push(formatAddress({ row: r, col }))
     }
+    if (pictureOf(c.value)) pictures.add(errorText(c.value as ErrorValue))
     if (c.spillParent) spills.push([formatAddress(c.spillParent), r, col])
   }
-  return { key, revision, formulaCells, formulaValues, anchors, spills }
+  return { key, revision, formulaCells, formulaValues, anchors, spills, pictures: [...pictures] }
 }
 
 function bucketByBlock(sheet: Sheet, blocks: Set<number>, before: Map<number, Cell | undefined> | undefined): Map<number, number[]> {

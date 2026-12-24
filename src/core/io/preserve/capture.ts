@@ -22,6 +22,7 @@ import type { StyleSource } from './styles'
 import type { ObjectProps } from '../../shapes/types'
 import type { ReadDrawing } from '../shapes/read'
 import { emptyPackage, type PreservedForeignSheet, type PreservedLoss, type PreservedObject, type PreservedPackage, type PreservedRel, type PreservedSheet } from './types'
+import { READ_VALUES } from '../richValuesXml'
 import { attr, elementEnd, elementsOf, kid, kidsNamed, local, parseEl, serialize, sliceKids, walk, type El, type Slices } from './xml'
 
 const NO_ROOT: Slices = { open: { name: '', attrs: {}, kids: [] }, kids: [] }
@@ -109,7 +110,7 @@ export class Capture {
       wanted.add(r.part)
       for (const d of c.rels(r.part)) if (d.part && /^chart(Ex)?$/.test(relKind(d.type))) wanted.add(d.part)
     }
-    for (const r of c.rels('xl/workbook.xml')) if (r.part && relKind(r.type) === 'person') wanted.add(r.part)
+    for (const r of c.rels('xl/workbook.xml')) if (r.part && /^(person|rdRichValueStructure)$/.test(relKind(r.type))) wanted.add(r.part)
     for (const name of wanted) c.texts.set(name, await c.text(name))
     return c
   }
@@ -395,9 +396,9 @@ export class Capture {
     for (const r of wbRels) {
       const kind = relKind(r.type)
       if (kind === 'revisionHeaders') this.lose({ kind: 'revisions', message: 'The change history of this shared workbook' })
-      if (/^rd[A-Z]/.test(kind) || kind === 'richData') this.lose(DATA_TYPES)
+      // Pictures in cells are in the model (richValuesXml.ts); other rich values are not.
+      if (kind === 'richData' || (kind === 'rdRichValueStructure' && [...(this.texts.get(r.part ?? '') ?? '').matchAll(/<(?:[\w.-]+:)?s\s[^>]*?\bt="([^"]*)"/g)].some((m) => !READ_VALUES.has(m[1])))) this.lose(DATA_TYPES)
     }
-    if (/<(?:[\w.-]+:)?valueMetadata\b/.test(this.texts.get('xl/metadata.xml') ?? '')) this.lose(DATA_TYPES)
     // People other than the authors of comments (those who are mentioned), and accounts.
     const persons = personsIn(this.texts.get(wbRels.find((r) => relKind(r.type) === 'person')?.part ?? '') ?? '')
     if (persons.length) {
@@ -406,7 +407,7 @@ export class Capture {
     }
     // A feature property bag with nothing but checkboxes in it is written afresh.
     const bag = (kind: string) => kind === 'FeaturePropertyBag' && this.styles.bag?.plain
-    book.rels = this.keepRels(wbRels.filter((r) => !bag(relKind(r.type)) && !CLAIMED.workbook.has(relKind(r.type)) && !/^rd[A-Z]|^richData/.test(relKind(r.type)) && !book.foreign.some((f) => f.rel.id === r.id)))
+    book.rels = this.keepRels(wbRels.filter((r) => !bag(relKind(r.type)) && !CLAIMED.workbook.has(relKind(r.type)) && !/^rd[A-Z]|^rich(Data|ValueRel)/.test(relKind(r.type)) && !book.foreign.some((f) => f.rel.id === r.id)))
     if (book.rels.some((r) => relKind(r.type) === 'vbaProject')) out.macros = true
     const rootRels = this.rels('')
     if (rootRels.some((r) => relKind(r.type) === 'origin')) this.lose({ kind: 'signature', message: 'The digital signature (it is only valid for the unchanged file)' })
@@ -437,7 +438,7 @@ export class Capture {
 const STRICT = 'strict'
 /** Part names are case-insensitive, and percent-encoded in some archives but not in others. */
 const norm = (n: string): string => { try { return decodeURIComponent(n).toLowerCase() } catch { return n.toLowerCase() } }
-const DATA_TYPES: PreservedLoss = { kind: 'data-types', message: 'Linked data types and pictures placed inside cells (their cells keep the shown value)' }
+const DATA_TYPES: PreservedLoss = { kind: 'data-types', message: 'Linked data types (their cells keep the shown value)' }
 const MODEL_RULES = new Set(['cellIs', 'expression', 'beginsWith', 'endsWith', 'notContainsText', 'containsText', 'top10', 'aboveAverage', 'duplicateValues', 'uniqueValues', 'containsBlanks', 'notContainsBlanks', 'colorScale', 'dataBar', 'iconSet'])
 const RULE_TRIVIA = new Set(['dxfId', 'priority', 'uid'])
 const PICTURE_TRIVIA = new Set(['id', 'name', 'x', 'y', 'cx', 'cy', 'embed', 'cstate', 'descr', 'uid'])

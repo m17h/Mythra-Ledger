@@ -10,7 +10,7 @@
  */
 import { MAX_COLS, colToLetters, formatRange } from '../../model/address'
 import type { Cell } from '../../model/types'
-import { isError } from '../../model/types'
+import { errorFromText, errorText, isError } from '../../model/types'
 import { escapeXml } from '../ooxml'
 import { fileError } from '../fileErrors'
 import { encodeXString } from '../strings'
@@ -70,7 +70,7 @@ export function encodeBlock(key: string, block: number, keys: ArrayLike<number>,
     if (v === null || v === undefined) vkind[i] = V_NULL
     else if (typeof v === 'number') { if (Number.isFinite(v)) { vkind[i] = V_NUM; num[i] = v } else vkind[i] = V_NONFINITE }
     else if (typeof v === 'boolean') { vkind[i] = V_BOOL; num[i] = v ? 1 : 0 }
-    else if (isError(v)) { vkind[i] = V_ERR; str[i] = add(v.code) }
+    else if (isError(v)) { vkind[i] = V_ERR; str[i] = add(errorText(v)) }
     else { vkind[i] = V_STR; str[i] = add(String(v)) }
     let f = 0
     if (c.formula !== undefined) { f |= B_FORMULA; fml[i] = add(c.formula) }
@@ -161,6 +161,8 @@ export interface BlockXmlContext {
   dynamicRanges: Record<string, string>
   /** Content of <is> for a text with formatting inside it. */
   rich?: (styleId: number, text: string) => string | undefined
+  /** Pictures in cells: the value (errorText) -> `vm`. */
+  pictures?: ReadonlyMap<string, number>
 }
 
 export interface BlockXml {
@@ -211,7 +213,8 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
       const s = xf ? ` s="${xf}"` : ''
       const vk = b.vkind[j]
       const isStr = vk === V_STR
-      const vText = vk === V_NUM ? String(b.num[j]) : vk === V_BOOL ? (b.num[j] ? '1' : '0') : vk === V_ERR ? fileError(strings[b.str[j]], (b.flags[j] & B_FORMULA) !== 0) : vk === V_NONFINITE ? '#NUM!' : isStr ? strings[b.str[j]] : null
+      const err = vk === V_ERR ? strings[b.str[j]] : '', pic = ctx.pictures?.get(err), vm = pic === undefined ? '' : ` vm="${pic}"`
+      const vText = vk === V_NUM ? String(b.num[j]) : vk === V_BOOL ? (b.num[j] ? '1' : '0') : vk === V_ERR ? fileError(errorFromText(err).code, (b.flags[j] & B_FORMULA) !== 0) : vk === V_NONFINITE ? '#NUM!' : isStr ? strings[b.str[j]] : null
       if (isStr && vText!.length > 32767) { longStringCount++; if (longStrings.length < 20) longStrings.push({ address: ref, length: vText!.length }) }
       if (b.flags[j] & B_FORMULA) {
         const t = vText === null ? '' : isStr ? 'str' : vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''
@@ -225,13 +228,13 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
         if (dyn) hasDynamic = true
         const f = text(ctx.formulaToFile(strings[b.fml[j]]))
         const fTag = isArray ? `<f t="array" ref="${strings[b.arr[j]]}">` : dyn ? `<f t="array" ref="${escapeXml(ctx.dynamicRanges[ref] ?? ref)}" aca="1">` : '<f>'
-        buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${dyn ? ' cm="1"' : ''}>${fTag}${f}</f>${vText === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(vText)) : vText}</v>`}</c>`
+        buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${dyn ? ' cm="1"' : ''}${vm}>${fTag}${f}</f>${vText === null ? '' : `<v>${t === 'str' ? escapeXml(encodeXString(vText)) : vText}</v>`}</c>`
       } else if (vText === null) buf += `<c r="${ref}"${s}/>`
       else if (isStr && ctx.rich && (inner = ctx.rich(sid, vText)) !== undefined) buf += `<c r="${ref}"${s} t="inlineStr"><is>${inner}</is></c>`
       else if (isStr) buf += `<c r="${ref}"${s} t="inlineStr"><is><t${/^\s|\s$/.test(vText) ? ' xml:space="preserve"' : ''}>${escapeXml(encodeXString(vText))}</t></is></c>`
       else {
         const t = vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''
-        buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}><v>${vText}</v></c>`
+        buf += `<c r="${ref}"${s}${t ? ` t="${t}"` : ''}${vm}><v>${vText}</v></c>`
       }
     }
     buf += '</row>'

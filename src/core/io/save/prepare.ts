@@ -84,7 +84,7 @@ export function beginHostSave(wb: Workbook, mirror: SaveMirror, opts: { yieldFn?
     request: async () => {
       const sheets: SheetSnapshot[] = await snap.encode(yieldFn, opts.budgetMs)
       const bySheet = new Map(sheets.map(s => [s.sheetId, s]))
-      const dynamicFor = (id: string) => ({ dynamic: bySheet.get(id)?.dynamic ?? [], ranges: bySheet.get(id)?.ranges ?? {} })
+      const dynamicFor = (id: string) => ({ dynamic: bySheet.get(id)?.dynamic ?? [], ranges: bySheet.get(id)?.ranges ?? {}, pictures: bySheet.get(id)?.pictures ?? [] })
       const blocks = Object.fromEntries(sheets.map(s => [s.sheetId, s.blocks]))
       if (lean) {
         const { parts, hostSheets } = await exportLeanParts(shadow, dynamicFor, { format: opts.format })

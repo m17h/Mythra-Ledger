@@ -48,6 +48,7 @@ import { isThread } from '../../comments'
 import { sheetAxes, type Axes } from '../../shapes/place'
 import { LINK_REL, linkPart } from '../linksXml'
 import { writeQueries, type QueryPackage } from '../queriesXml'
+import { richPackage, type RichPackage } from '../richValuesXml'
 import { textPrint } from '../../model/richText'
 import { noteAnchor, NOTE_RPR, Persons, REL_PERSON, REL_THREADED, sidecarNotes, threadNote, threadsXml, TYPE_PERSON, TYPE_THREADED } from '../commentsXml'
 import { BAG_PART, BAG_REL, BAG_TYPE, BAG_XML } from '../featureBag'
@@ -249,7 +250,11 @@ export function pictureAnchor(image: SheetProps['images'][number], n: number, re
 const relsXml = (rels: { id: string; type: string; target: string; external?: boolean }[]) =>
   `${HEAD}<Relationships xmlns="${PKG_REL}">${rels.map(r => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escapeXml(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`
 
-const METADATA_XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xlrd="http://schemas.microsoft.com/office/spreadsheetml/2017/richdata" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>'
+/** xl/metadata.xml: dynamic arrays (`cm="1"`) and pictures in cells (`vm`). */
+function metadataXml(dynamic: boolean, rich: RichPackage | null): string {
+  const types = [...(dynamic ? ['<metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/>'] : []), ...(rich ? [rich.metadata.type] : [])]
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><metadata xmlns="${MAIN}" xmlns:xlrd="http://schemas.microsoft.com/office/spreadsheetml/2017/richdata" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="${types.length}">${types.join('')}</metadataTypes>${dynamic ? '<futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata>' : ''}${rich?.metadata.future ?? ''}${dynamic ? '<cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata>' : ''}${rich?.metadata.values(types.length) ?? ''}</metadata>`
+}
 
 /** Pictures a workbook file can hold as they are (others are turned into PNG when inserted). */
 export const IMAGE_SRC = /^data:image\/(png|jpeg|jpg|gif|bmp);base64,/
@@ -268,7 +273,7 @@ const SIDECAR_REL = (i: number) => `rId${i + 4}`
  * The package (all parts; worksheets' cell data comes from the io-host) + one host sheet per
  * worksheet. `dynamicFor` gives each sheet's dynamic-array anchors/ranges from the save snapshot.
  */
-export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string) => { dynamic: Iterable<string>; ranges: Record<string, string> }, opts: LeanOptions = {}): Promise<{ parts: XlsxPart[]; hostSheets: HostSheet[] }> {
+export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string) => { dynamic: Iterable<string>; ranges: Record<string, string>; pictures?: Iterable<string> }, opts: LeanOptions = {}): Promise<{ parts: XlsxPart[]; hostSheets: HostSheet[] }> {
   const format = opts.format ?? (wb.preserved?.macros ? 'xlsm' : 'xlsx')
   const zip = new JSZip() // in-memory part map for the shared builders (charts)
   const types: string[] = []
@@ -294,6 +299,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   // eventually collides with a later picture sheet (and silently overwrites its drawing/rels).
   const chartCounter = { chart: 0, drawing: 0 }
   const counters = { media: 0, comments: 0, table: 0 }
+  const cellPictures = new Set<string>()
   const persons = new Persons(wb.preserved?.persons)
   const tableIds = new Set<number>()
   const tableParts = new Map<string, string>()
@@ -333,6 +339,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     const d = dynamicFor(sheet.id)
     for (const a of d.dynamic) dynamic.add(a)
     Object.assign(ranges, d.ranges)
+    for (const p of d.pictures ?? []) cellPictures.add(p)
     // Anchors from the save snapshot are dynamic by construction (the live sheet may have moved on).
     for (const _ of d.dynamic) { hasDynamic = true; break }
     for (const a of dynamic) { const at = parseAddress(a), c = at && sheet.getCell(at.row, at.col); if (c?.formula !== undefined && !c.arrayRange) hasDynamic = true }
@@ -469,10 +476,16 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   const newBag = !wb.preserved?.styles?.bag && wb.styles.all().some(s => s.checkbox)
   if (newBag) { zip.file(BAG_PART, BAG_XML); types.push(`<Override PartName="/${BAG_PART}" ContentType="${BAG_TYPE}"/>`) }
   if (persons.size) { zip.file('xl/persons/person.xml', persons.xml()); types.push(`<Override PartName="/xl/persons/person.xml" ContentType="${TYPE_PERSON}"/>`) }
+  const inCells = richPackage([...cellPictures], wb.online.pictures)
+  for (const p of inCells?.parts ?? []) zip.file(p.name, p.data)
+  for (const t of inCells?.types ?? []) types.push(`<Override PartName="/${t.name}" ContentType="${t.type}"/>`)
+  for (const e of inCells?.extensions ?? []) defaults.add(e)
+  const hasMetadata = hasDynamic || !!inCells
   let wbRels: { id: string; type: string; target: string; external?: boolean }[] = [
     { id: 'rId1', type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: 'rId2', type: `${REL}/styles`, target: 'styles.xml' },
-    ...(hasDynamic ? [{ id: 'rId3', type: `${REL}/sheetMetadata`, target: 'metadata.xml' }] : []),
+    ...(inCells?.rels ?? []),
+    ...(hasMetadata ? [{ id: 'rId3', type: `${REL}/sheetMetadata`, target: 'metadata.xml' }] : []),
     ...(persons.size ? [{ id: 'rIdCellarPersons', type: REL_PERSON, target: 'persons/person.xml' }] : []),
     ...(newBag ? [{ id: 'rIdCellarBag', type: BAG_REL, target: BAG_PART.slice(3) }] : []),
     ...tabs.map((t, i) => (chartSheets.has(t.id) ? { id: t.rid, type: REL_CHARTSHEET, target: chartSheets.get(t.id)!.slice(3) } : { id: t.rid, type: `${REL}/worksheet`, target: `worksheets/sheet${i + 1}.xml` })),
@@ -504,9 +517,9 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   // Remaining parts from the map; tables in number order (their concatenation is signed).
   const natural = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true })
   const enc = new TextEncoder()
-  const part = (name: string, data: string | Uint8Array): XlsxPart => ({ name, data: typeof data === 'string' ? enc.encode(data) : data, ...(/\.(png|jpe?g|gif)$/i.test(name) ? { store: true } : {}) })
+  const part = (name: string, data: string | Uint8Array): XlsxPart => ({ name, data: typeof data === 'string' ? enc.encode(data) : data, ...(/\.(png|jpe?g|gif|webp)$/i.test(name) ? { store: true } : {}) })
   const others: XlsxPart[] = []
-  for (const name of Object.keys(zip.files).filter(f => !zip.files[f].dir && f !== '[Content_Types].xml')) others.push(part(name, /\.(png|jpe?g|gif|bmp)$/i.test(name) ? await zip.file(name)!.async('uint8array') : await zip.file(name)!.async('string')))
+  for (const name of Object.keys(zip.files).filter(f => !zip.files[f].dir && f !== '[Content_Types].xml')) others.push(part(name, /\.(png|jpe?g|gif|bmp|webp|ico)$/i.test(name) ? await zip.file(name)!.async('uint8array') : await zip.file(name)!.async('string')))
   const keptParts: OutPart[] = [...(keep?.out.parts ?? []), ...(pivots?.parts ?? [])]
   for (const k of keptParts) others.push({ name: k.name, data: k.data, ...(k.store ? { store: true } : {}) })
   if (wb.props.queries || keep) {
@@ -530,8 +543,8 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   splitString(json).forEach((text, i) => metaRows.push(inline(i + 2, text)))
   const sidecarXml = `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}"><dimension ref="A1:A${metaRows.length}"/><sheetData>${metaRows.join('')}</sheetData>${DEFAULT_PAGE}</worksheet>`
 
-  const mediaTypes: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', vml: 'application/vnd.openxmlformats-officedocument.vmlDrawing' }
-  const contentTypes = `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...defaults].sort().map(e => `<Default Extension="${e}" ContentType="${mediaTypes[e]}"/>`).join('')}<Override PartName="/xl/workbook.xml" ContentType="${WORKBOOK_TYPE[format]}"/>${tabs.map((t, i) => (chartSheets.has(t.id) ? '' : `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`)).join('')}<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>${hasDynamic ? `<Override PartName="/xl/metadata.xml" ContentType="${CT}.sheetMetadata+xml"/>` : ''}${types.join('')}${keptParts.filter(k => k.contentType).map(k => `<Override PartName="/${escapeXml(k.name)}" ContentType="${escapeXml(k.contentType)}"/>`).join('')}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`
+  const mediaTypes: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', ico: 'image/x-icon', vml: 'application/vnd.openxmlformats-officedocument.vmlDrawing' }
+  const contentTypes = `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...defaults].sort().map(e => `<Default Extension="${e}" ContentType="${mediaTypes[e]}"/>`).join('')}<Override PartName="/xl/workbook.xml" ContentType="${WORKBOOK_TYPE[format]}"/>${tabs.map((t, i) => (chartSheets.has(t.id) ? '' : `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`)).join('')}<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>${hasMetadata ? `<Override PartName="/xl/metadata.xml" ContentType="${CT}.sheetMetadata+xml"/>` : ''}${types.join('')}${keptParts.filter(k => k.contentType).map(k => `<Override PartName="/${escapeXml(k.name)}" ContentType="${escapeXml(k.contentType)}"/>`).join('')}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
   const ownCore = wb.preserved?.core ?? []
   const created = ownCore.some(x => x.startsWith('<dcterms:created')) ? '' : `<dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created>`
@@ -544,9 +557,9 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   if (theme.rels.length) parts.push(part('xl/theme/_rels/theme1.xml.rels', relsXml(theme.rels)))
   for (const st of sheetState) {
     parts.push({ name: st.path, data: [], hostSheet: st.sheet.id })
-    hostSheets.push({ sheetId: st.sheet.id, sheetName: st.sheet.name, path: st.path, head: st.head, tail: st.tail, xf, nativeRows: [...st.rows], dynamic: [...st.dynamic], dynamicRanges: st.ranges, ...(rich ? { rich } : {}) })
+    hostSheets.push({ sheetId: st.sheet.id, sheetName: st.sheet.name, path: st.path, head: st.head, tail: st.tail, xf, nativeRows: [...st.rows], dynamic: [...st.dynamic], dynamicRanges: st.ranges, ...(rich ? { rich } : {}), ...(inCells ? { pictures: inCells.vm } : {}) })
   }
   parts.push(part(`xl/worksheets/sheet${n + 1}.xml`, sidecarXml), ...others)
-  if (hasDynamic) parts.push(part('xl/metadata.xml', METADATA_XML))
+  if (hasMetadata) parts.push(part('xl/metadata.xml', metadataXml(hasDynamic, inCells)))
   return { parts: applyFinal(parts, !!wb.props.final), hostSheets }
 }

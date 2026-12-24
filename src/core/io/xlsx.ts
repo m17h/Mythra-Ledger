@@ -21,6 +21,7 @@ import { openDrawing, readDrawing, themeFormats, type DrawingSource } from './sh
 import { isPlainNote } from '../comments'
 import { importLinks } from './linksXml'
 import { importQueries, savedQueries } from './queriesXml'
+import { importRichValues, richCells, type RichCell } from './richValuesXml'
 import { sheetAxes, type Axes } from '../shapes/place'
 import { NOTE_FONT, readComments, settleNote, sidecarNotes, type FileNote } from './commentsXml'
 import { plainDrawing } from './shapes/plain'
@@ -288,6 +289,8 @@ export interface SheetCellSource {
   rawXml: string
   /** Cells carrying a `cm` (dynamic array) attribute, with their formula's spill `ref`. */
   dynamic: { address: string; ref?: string }[]
+  /** Cells that point at a rich value (a picture in the cell). */
+  rich?: RichCell[]
   /** Already-created sheet (progressive open); otherwise one is created. */
   sheet?: Sheet
   /** Load rows + cells (inside the import transaction). */
@@ -437,6 +440,7 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
   return {
     rawXml,
     dynamic,
+    rich: richCells(rawXml),
     notes: side.notes.get(ws.name),
     // ExcelJS only knows links of cells that have content.
     linkTarget: ref => formulaLinks.get(ref)?.target ?? ws.getCell(ref).hyperlink ?? side.links.get(ws.name)?.get(linkIds().get(ref) ?? ''),
@@ -587,6 +591,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   const pivotMarks = new Map<string, string>()
   /** Charts of PivotTables by the names in the file: chart id -> table. */
   const pivotCharts = new Map<string, { sheet: string; name: string }>()
+  const richLists: { sheetId: string; list: RichCell[] }[] = []
   const final = readFinal(await source.zip.file('docProps/custom.xml')?.async('string'))
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
@@ -731,6 +736,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       wb.setSheetProp(sheet.id, 'merges', [...p.merges])
       // mergeCharts puts the native ones last, in file order.
       const charts = p.charts.slice(p.charts.length - native.length)
+      if (cells.rich?.length) richLists.push({ sheetId: sheet.id, list: cells.rich })
       keep.sheet(sheet, { xml: cells.rawXml, charts: native.map((n, i) => ({ native: n, id: charts[i].id })), drawing: drawn }, wb.props.defaultFont)
     }
     // Chart sheets, at their place among the tabs.
@@ -760,6 +766,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
     wb.setNames(nativeNames)
     keep.finish()
   })
+  await importRichValues(wb, source.zip, richLists).catch(e => console.warn('Could not read the pictures in cells:', e))
   if (wb.preserved) await importLinks(wb)
   await importQueries(wb, meta?.props?.queries)
   // PivotTables of the file: their parts are kept above, these are the live definitions.
@@ -792,6 +799,8 @@ export interface HostSheet {
   dynamicRanges: Record<string, string>
   /** Texts with formatting inside them (only in workbooks that have any). */
   rich?: RichTexts
+  /** Pictures in cells: the value (errorText) -> number of its rich value. */
+  pictures?: [string, number][]
 }
 
 export interface HostModeOptions {
@@ -811,7 +820,7 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(wb: Workbook): Workbook['props'] {

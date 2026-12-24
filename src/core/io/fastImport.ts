@@ -358,6 +358,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
         rawXml: raw,
         markedRows,
         dynamic: end?.dynamic ?? [],
+        rich: end?.rich,
         rowSignature: ws.state === 'veryHidden' ? undefined : end?.rowSignature,
         merges: merges.get(i),
         notes: comments.get(i),
