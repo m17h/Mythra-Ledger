@@ -30,7 +30,7 @@ import {
   orderSelected, pasteObject, selectAllObjects, turnSelected, ungroupSelected
 } from './objectEdit'
 import { wrapTextCommands } from './textCommands'
-import { startTool, toolFor } from './insert'
+import { addPicture, pasteCellsPicture, startTool, toolFor } from './insert'
 import type { ShapeDef } from '@core/shapes/types'
 import { deleteSelectedElement, dressed, editChart, insertPivotChart, openFormat, registerChartActions } from '../charts/chartActions'
 import { keepLooks, plainVariant, retype } from '../charts/chartData'
@@ -208,10 +208,14 @@ export async function insertPicture(): Promise<void> {
   const k = Math.min(1, maxW / w, maxH / h)
   w = Math.round(w * k)
   h = Math.round(h * k)
-  const { wb, sheetId, sel } = doc()
-  const id = newId('image')
-  objects.addImage(wb, sheetId, { src, name: file.name, anchor: anchorFor(sel.active.row, sel.active.col, w, h), id })
-  selectAndShow(sheetId, id, 'image', 'pictureFormat')
+  addPicture({ src, name: file.name }, w, h)
+}
+/** A picture on the system clipboard, put on the sheet. */
+export async function pastePictureFile(file: Blob): Promise<void> {
+  try {
+    const { src, width, height } = await preparePicture(file.type, new Uint8Array(await file.arrayBuffer()))
+    addPicture({ src }, width, height, 'Paste picture')
+  } catch (e) { msg(e instanceof Error ? e.message : String(e)) }
 }
 
 export function openChartDialog(sheetId: string, chartId: string | undefined, page: 'type' | 'data' = 'type'): void {
@@ -388,6 +392,7 @@ export function registerObjectActions(): void {
   const hasObject = () => !!selectedObjects() && !doc().sheet.props.chartSheet
   /** The one selected object when it can carry a link. */
   const linkable = () => { const s = selectedObject(); return s && s.kind !== 'chart' ? (s.obj as ShapeDef) : null }
+  const canPastePicture = () => { const u = useUi.getState(); return !u.editing && !!u.clip && !u.clip.cut && !doc().sheet?.props.chartSheet }
   const hasSpark = () => selectedSparklineGroups().length > 0
   const sel = () => selectedObject()
   register([
@@ -402,6 +407,8 @@ export function registerObjectActions(): void {
     },
     { id: 'insert.recommendedChart', label: 'Recommended Charts', run: () => void insertChart({}), shortcut: 'Alt+F1' },
     { id: 'insert.picture', label: 'Pictures', run: () => insertPicture() },
+    { id: 'edit.pastePicture', label: 'Paste Picture', run: () => pasteCellsPicture(false), enabled: canPastePicture },
+    { id: 'edit.pasteLinkedPicture', label: 'Paste Linked Picture', run: () => pasteCellsPicture(true), enabled: canPastePicture },
     { id: 'insert.sparkline', label: 'Sparklines', run: (arg) => useUi.getState().openDialog({ type: 'sparklines', sparkType: (arg as SparklineType) ?? 'line' } as never) },
     // chart design
     { id: 'chart.changeType', label: 'Change Chart Type', run: () => withChart((sid, c) => openChartDialog(sid, c.id, 'type')), enabled: hasChart },

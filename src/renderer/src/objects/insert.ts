@@ -1,15 +1,18 @@
 /** Putting new shapes, text boxes, WordArt, controls and pictures of cells on the sheet. */
+import { colToLetters, quoteSheetName, type CellAddress } from '@core/model/address'
+import type { ImageDef } from '@core/model/types'
 import { newId } from '@core/model/workbook'
 import { newControl } from '@core/shapes/controls'
 import { newWordArt, shapeLabel, newShape, type NewShape } from '@core/shapes/make'
-import { sheetAxes, type Place } from '@core/shapes/place'
+import { anchorFor, sheetAxes, type Place } from '@core/shapes/place'
 import type { ControlType, ShapeDef, TextLook } from '@core/shapes/types'
 import { objectsCmd as objects } from '../host/cmd'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { gridCtl } from '../grid/controller'
 import { fitText } from './measure'
-import { attempt } from './objectEdit'
+import { attempt, say } from './objectEdit'
+import { cellsPng } from '../print/cellsPicture'
 import { selectMade, useObjects, type Tool } from './state'
 
 const doc = () => { const d = useDoc.getState(); return { wb: d.workbook, sheetId: d.activeSheetId, sheet: d.workbook.getSheet(d.activeSheetId)!, sel: d.selection } }
@@ -51,6 +54,28 @@ export function insertWordArt(l: TextLook): void {
   const shape = newWordArt(l), at = middle(500, 90), { size } = fitText({ ...shape, id: '', anchor: { from: { row: 0, col: 0 }, to: { row: 0, col: 0 } } } as ShapeDef, shape.text!, at, look())
   const id = insertShape(shape, middle(size?.w ?? at.w, size?.h ?? at.h), 'WordArt')
   useObjects.setState({ editing: { sheetId: doc().sheetId, id, all: true } })
+}
+
+/** Put a picture at the active cell and select it. Like Excel's, it moves with the cells and keeps its size. */
+export function addPicture(pic: Pick<ImageDef, 'src' | 'name' | 'source'>, w: number, h: number, label?: string): string {
+  const { wb, sheetId, sheet, sel } = doc(), axes = sheetAxes(sheet), id = newId('image')
+  const anchor = anchorFor({ anchor: { from: { row: 0, col: 0 }, to: { row: 0, col: 0 } } }, { x: axes.cols.offset(sel.active.col), y: axes.rows.offset(sel.active.row), w, h }, axes, 1, 'move')
+  attempt(() => {
+    objects.addImage(wb, sheetId, { ...pic, anchor, id }, label ? { label } : undefined)
+    selectMade(sheetId, [id], 'image')
+    useUi.getState().set({ ribbonTab: 'pictureFormat', ribbonCollapsed: false })
+  })
+  return id
+}
+/** Paste the copied cells as a picture; `linked` keeps showing them as they are. */
+export async function pasteCellsPicture(linked: boolean): Promise<void> {
+  const clip = useUi.getState().clip, { wb } = doc(), from = clip && wb.getSheet(clip.sheetId)
+  if (!clip || !from) return
+  try {
+    const { src, w, h } = await cellsPng(wb, from, clip.range, useDoc.getState().version)
+    const abs = (a: CellAddress) => `$${colToLetters(a.col)}$${a.row + 1}`, { start, end } = clip.range
+    addPicture({ src, ...(linked ? { source: `${quoteSheetName(from.name)}!${abs(start)}:${abs(end)}` } : {}) }, w, h, linked ? 'Paste linked picture' : 'Paste picture')
+  } catch (e) { say(e) }
 }
 export const controlTool = (type: ControlType, label: string): Tool => ({ kind: 'control', type, label })
 export function controlShape(type: ControlType): NewShape & { w: number; h: number } { return newControl(type) }

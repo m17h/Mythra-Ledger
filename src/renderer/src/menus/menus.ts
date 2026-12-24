@@ -22,6 +22,8 @@ function pasteItems(): MenuItem[] {
     { label: 'Transpose', command: 'edit.pasteTranspose' },
     { label: 'Paste Link', command: 'edit.pasteAs', arg: { link: true }, disabled: !hasClip },
     { label: 'Keep Source Column Widths', command: 'edit.pasteAs', arg: { mode: 'allAndColumnWidths' }, disabled: !hasClip },
+    { label: 'Picture', command: 'edit.pastePicture', disabled: !hasClip },
+    { label: 'Linked Picture', command: 'edit.pasteLinkedPicture', disabled: !hasClip },
     { label: 'Paste Special…', command: 'edit.pasteSpecial', shortcut: 'Mod+Alt+V' }
   ]
 }
