@@ -677,7 +677,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       p.charts.slice(p.charts.length - native.length).forEach((c, i) => { if (native[i].pivot && !c.pivot?.id) pivotCharts.set(c.id, native[i].pivot!) })
       // Shapes, pictures and where charts stand: the drawing says it all.
       const inFile = p.charts.slice(p.charts.length - native.length), drawingOf = drawings.get(ws.name)
-      const drawn = drawingOf ? readDrawing(drawingOf, sheet, base.theme, native.map((n, i) => ({ rel: n.rel, id: inFile[i].id }))) : null
+      const drawn = drawingOf ? readDrawing(drawingOf, sheet, base.theme, native.map((n, i) => ({ rel: n.rel, id: inFile[i].id })), rawXml) : null
       if (drawn) {
         // Without shapes the order is the sidecar's, unless the file turns out to have more (capture.ts).
         const place = <T extends { z?: number }>({ z, ...o }: T) => (drawn.shapes.length ? { ...o, z } : o)

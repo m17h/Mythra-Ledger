@@ -131,6 +131,11 @@ export function objectXml(o: ShapeDef | ImageDef, w: WriteOptions, name = ''): s
     const s = o.space ?? { w: 0, h: 0 }
     return `<xdr:grpSp><xdr:nvGrpSpPr>${namePart(o, w.id, name)}<xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr>${xfrmXml(o, w, 'a:xfrm', `<a:chOff x="0" y="0"/><a:chExt cx="${emu(s.w)}" cy="${emu(s.h)}"/>`)}</xdr:grpSpPr><members/></xdr:grpSp>`
   }
+  if (o.kind === 'control') {
+    const worded = ['checkBox', 'optionButton', 'groupBox', 'label', 'button'].includes(o.control?.type ?? '')
+    const spid = `<a:extLst><a:ext uri="{63B3BB69-23CF-44E3-9099-C40C66FF867C}"><a14:compatExt xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" spid="_x0000_s${w.id}"/></a:ext></a:extLst>`
+    return `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${w.id}"${at('name', o.name ?? name)}${at('descr', o.alt)} hidden="1">${spid}</xdr:cNvPr><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr bwMode="auto"><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXml(o.fill, w)}${lineXml(o.line)}</xdr:spPr>${worded ? textXml(o.text, w) : ''}</xdr:sp>`
+  }
   if (o.kind === 'line') {
     const end = (tag: string, e: { id: string; site: number } | undefined) => { const id = e && w.fileId?.(e.id); return id === undefined ? '' : `<a:${tag} id="${id}" idx="${e!.site}"/>` }
     const ends = end('stCxn', o.ends?.start) + end('endCxn', o.ends?.end)

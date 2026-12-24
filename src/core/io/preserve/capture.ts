@@ -182,7 +182,8 @@ export class Capture {
     const legacy = ws.kids.find((k) => k.tag === 'legacyDrawing')
     const legacyId = legacy && idAttr(parseEl(legacy.xml))
     this.legacyDrawing(sheet, rels, legacyId, out)
-    out.rels = this.keepRels(rels.filter((r) => !CLAIMED.sheet.has(relKind(r.type)) && r.id !== legacyId))
+    const own = this.controls(out)
+    out.rels = this.keepRels(rels.filter((r) => !CLAIMED.sheet.has(relKind(r.type)) && r.id !== legacyId && !own.has(r.id)))
     if (out.rels.length || out.cf.length || out.drawing || out.vml || out.notes.length) significant = true
     if (significant) this.significant = true
     this.out.sheets.set(sheet.id, out)
@@ -232,7 +233,12 @@ export class Capture {
   private drawing(sheet: Sheet, rels: PreservedRel[], out: PreservedSheet, src: SheetSource): void {
     const part = rels.find((r) => relKind(r.type) === 'drawing')?.part
     const xml = part && this.texts.get(part), drawn = src.drawing, p = sheet.props
-    if (!xml || !drawn) return
+    if (!drawn) return
+    if (!part || !xml) {
+      // Controls of the legacy drawing alone.
+      if (drawn.shapes.length) out.drawing = { root: {}, objects: drawn.objects, frames: [], rels: [] }
+      return
+    }
     let significant = drawn.shapes.length > 0
     const images = new Map(drawn.images.map((im) => [im.id, im])), made = new Set<string>()
     const objects = drawn.objects.map((o): PreservedObject => {
@@ -259,6 +265,34 @@ export class Capture {
     // Bitmaps and links the model has are not held twice.
     const keep = this.rels(part).filter((r) => !made.has(r.id) && (!/^(image|hyperlink)$/.test(relKind(r.type)) || texts.includes(`"${r.id}"`)))
     out.drawing = { root: { ...(root.attrs.xmlns ? { xmlns: root.attrs.xmlns } : {}), ...prefixed(root) }, objects, frames: drawn.frames, rels: this.keepRels(keep) }
+  }
+
+  /** Form controls the model has: takes them out of what is kept elsewhere; their relationships. */
+  private controls(out: PreservedSheet): Set<string> {
+    const mine = new Set((out.drawing?.objects ?? []).flatMap((o) => (o.control ? [o.control.n] : []))), rels = new Set<string>()
+    if (!mine.size) return rels
+    if (out.vml) {
+      out.vml.shapes = out.vml.shapes.filter((s) => { const n = /\bo:spid=["']_x0000_s(\d+)["']/.exec(s)?.[1] ?? /\bid=["']_x0000_s(\d+)["']/.exec(s)?.[1]; return !n || s.startsWith('<v:shapetype') || !mine.has(Number(n)) })
+      if (out.vml.shapes.every((s) => s.startsWith('<v:shapetype'))) out.vml.shapes = []
+    }
+    out.opaque = out.opaque.flatMap((o) => {
+      if (!/<(?:[\w.-]+:)?controls\b/.test(o.xml)) return [o]
+      const root = parseEl(o.xml)
+      let left = 0
+      walk(root, (e) => {
+        if (local(e.name) !== 'controls') return
+        e.kids = elementsOf(e).filter((k) => {
+          let n = 0, rel: string | undefined
+          walk(k, (c) => { if (local(c.name) === 'control') { n = Number(c.attrs.shapeId); rel = idAttr(c) } })
+          if (!mine.has(n)) return true
+          if (rel) rels.add(rel)
+          return false
+        })
+        left += e.kids.length
+      })
+      return left ? [{ tag: o.tag, xml: serialize(root) }] : []
+    })
+    return rels
   }
 
   private legacyDrawing(sheet: Sheet, rels: PreservedRel[], legacyId: string | undefined, out: PreservedSheet): void {

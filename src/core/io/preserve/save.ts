@@ -11,6 +11,9 @@ import type { ChartDef, Comment, ConditionalFormat, ConditionalFormatRule, Image
 import { mapChartRefs } from '../../charts/refs'
 import { boxOf, cornersNow, flatten, objectTree, placeInGroup, sheetAxes, type ObjectNode, type ObjectRef, type Place } from '../../shapes/place'
 import type { ObjectAnchor, ShapeDef } from '../../shapes/types'
+import { rectToAnchor } from '../../charts/anchor'
+import { CONTROL_NAMES, optionPlaces, type OptionPlace } from '../../shapes/controls'
+import { CONTROL_NS, CONTROL_SHAPETYPE, controlEntry, controlParts, type ControlNow, type RawControl } from '../shapes/controls'
 import { chartFingerprint, chartFrameXml, chartParts, chartSpaceXml, newChartSheet, CT_DRAWING } from '../chartsXml'
 import { objectKey, objectProps } from '../shapes/read'
 import { frameXml, groupBase, mergeObject, mergeProps, objectXml, setBox, type WriteOptions } from '../shapes/write'
@@ -192,6 +195,8 @@ export class Keeper {
   }
 
   nextIdmap(): number { return ++this.idmap }
+  private controlParts = 0
+  nextControl(): number { return ++this.controlParts }
 
   tableId(own: number | undefined, taken: Set<number>): number {
     let id = own && !taken.has(own) ? own : 1
@@ -201,7 +206,8 @@ export class Keeper {
   }
 
   private xlsx = () => this.opts.format === 'xlsx'
-  get dropsMacros(): boolean { return this.xlsx() }
+  /** Names of macros stay unless the macros themselves are left out: an .xlsx can name those of another workbook. */
+  get dropsMacros(): boolean { return this.xlsx() && this.kept.macros }
 
   /** Point a slicer or timeline at its PivotTables as they are named now, and list the items they have. */
   private syncSlicer(root: El): boolean {
@@ -803,7 +809,15 @@ export class SheetKeeper {
       elementsOf(el).forEach((v, i) => { setAttr(v, 'tabSelected', active && i === 0 ? 1 : undefined) })
       return serialize(el)
     }
-    if (!raw) return `${HEAD}${startTag({ xmlns: MAIN, ...open.attrs })}${kids.map((k) => (k.tag === 'sheetViews' ? selected(k.xml) : k.xml)).join('')}</worksheet>`
+    rels.push(...this.controls.map((c) => c.rel))
+    const controls = this.controls.length ? this.controls.map((c) => c.entry).join('') : undefined
+    const list = (inner: string) => `<mc:AlternateContent${Object.entries(CONTROL_NS).map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')}><mc:Choice Requires="x14"><controls>${inner}</controls></mc:Choice></mc:AlternateContent>`
+    const rank = (t: string) => { const i = SHEET_ORDER.indexOf(t); return i < 0 ? SHEET_ORDER.length - 1.5 : i }
+    if (!raw) {
+      const all = kids.map((k) => ({ tag: k.tag, xml: k.tag === 'sheetViews' ? selected(k.xml) : k.xml }))
+      if (controls) { const at = all.findIndex((k) => rank(k.tag) > rank('controls')); all.splice(at < 0 ? all.length : at, 0, { tag: 'controls', xml: list(controls) }) }
+      return `${HEAD}${startTag({ xmlns: MAIN, ...open.attrs })}${all.map((k) => k.xml).join('')}</worksheet>`
+    }
     const prefixes = new Set(['r', ...Object.entries(raw.root).filter(([, v]) => v === REL.office).map(([k]) => k.slice(6))])
     const out = kids.filter((k) => !MERGED_SHEET_ELEMENTS.has(k.tag) && k.tag !== 'extLst')
     const texts = [...raw.merge.map((m) => m.raw), ...raw.opaque.map((o) => o.xml), ...raw.ext.map((x) => x.xml)].join('\n')
@@ -829,6 +843,7 @@ export class SheetKeeper {
       for (const a of Object.keys(el.attrs)) if (a.includes(':') && prefixes.has(a.split(':')[0])) { await linked(el); if (!this.ids.has(m.raw.match(/:id="([^"]*)"/)?.[1] ?? '')) delete el.attrs[a]; break }
       out.push({ tag, xml: tag === 'sheetViews' ? selected(serialize(el)) : serialize(el) })
     }
+    let listed = false
     for (const o of raw.opaque) {
       if (this.origin.copy && o.tag === 'customSheetViews') continue // views are identified by GUID
       const el = parseEl(o.xml)
@@ -838,8 +853,14 @@ export class SheetKeeper {
       if (this.origin.copy) walk(el, (e) => { if (/^(control|oleObject)$/.test(local(e.name)) && e.attrs.shapeId) setAttr(e, 'shapeId', this.legacyId(Number(e.attrs.shapeId))) })
       if (!(await linked(el))) continue
       const tag = o.tag === 'AlternateContent' ? local(elementsOf(elementsOf(el)[0])[0]?.name ?? '') : o.tag
+      if (tag === 'controls' && controls) {
+        // Controls that are only kept (ActiveX) stand in the same list as ours.
+        walk(el, (e) => { if (local(e.name) === 'controls') e.kids.push(...elementsOf(parseEl(list(controls)))[0].kids.filter(isEl).flatMap((k) => k.kids)) })
+        listed = true
+      }
       out.push({ tag, xml: serialize(el) })
     }
+    if (controls && !listed) out.push({ tag: 'controls', xml: list(controls) })
     const ext: string[] = []
     for (const x of raw.ext) {
       const uri = x.uri.toUpperCase()
@@ -852,7 +873,6 @@ export class SheetKeeper {
     const own = kids.find((k) => k.tag === 'extLst')
     if (own) ext.push(...sliceKids(own.xml).kids.map((k) => k.xml))
     if (ext.length) out.push({ tag: 'extLst', xml: `<extLst>${ext.join('')}</extLst>` })
-    const rank = (t: string) => { const i = SHEET_ORDER.indexOf(t); return i < 0 ? SHEET_ORDER.length - 1.5 : i }
     const sorted = out.map((k, i) => ({ k, i })).sort((a, b) => rank(a.k.tag) - rank(b.k.tag) || a.i - b.i)
     return `${HEAD}${startTag({ xmlns: MAIN, ...raw.root, ...open.attrs })}${sorted.map((s) => s.k.xml).join('')}</worksheet>`
   }
@@ -924,6 +944,7 @@ export class SheetKeeper {
       walk(el, (e) => { if (local(e.name) === 'cNvPr') { usedIds.add(Number(e.attrs.id) || 0); usedNames.add(attr(e, 'name') ?? '') } })
       fileIds.set(o.id, Number(findName(el)?.attrs.id) || 0)
     }
+    for (const s of props.shapes ?? []) if (s.kind === 'control') fileIds.set(s.id, this.controlNumber(rawOf.get(s.id)?.control))
     const freeId = (n: number) => { while (usedIds.has(n)) n++; usedIds.add(n); return n }
     const all = flatten(nodes)
     for (const { obj } of all) if (obj.name) usedNames.add(obj.name)
@@ -947,6 +968,8 @@ export class SheetKeeper {
       walk(el, (e) => { for (const v of Object.values(e.attrs)) if (/^(pic|link):/.test(v)) ids.set(v, v) })
       return this.k.linkIds(el, ids, new Set([...prefixes, ...prefixesOf(el, REL.office)]))
     }
+    let optionsNow: Record<string, OptionPlace> | undefined
+    const options = () => (optionsNow ??= optionPlaces(props, axes))
     const bitmaps = new Map<string, string>(), targets = new Map<string, string>()
     const bitmap = (src: string): string => {
       let id = bitmaps.get(src)
@@ -984,10 +1007,10 @@ export class SheetKeeper {
         el = clone(had)
         if (kind === 'image') { (was as ImageDef).src = ''; (now as ImageDef).src = '' }
         if (raw.was !== JSON.stringify(JSON.parse(objectKey(obj)))) {
-          if (kind === 'shape' && (obj.kind === 'other' || obj.kind === 'control')) mergeProps(el, was, now, opts)
+          if (kind === 'shape' && obj.kind === 'other') mergeProps(el, was, now, opts)
           else el = alternates(el, (e) => mergeObject(e, was, now, opts))
         }
-        if (twin) {
+        if (twin && !(kind === 'shape' && obj.kind === 'control')) {
           const own = findName(el)
           if (own) { setAttr(own, 'id', String(opts.id)); own.kids = own.kids.filter((k) => !isEl(k) || local(k.name) !== 'extLst') }
         }
@@ -996,9 +1019,16 @@ export class SheetKeeper {
           walk(el, (e) => { if (e.attrs.textlink) setAttr(e, 'textlink', this.adj.formula(attr(e, 'textlink')!)) })
         }
       } else if (kind === 'image' || obj.kind !== 'other') {
-        el = parseEl(objectXml(obj, { ...opts, fresh: true }, freeName(...defaultName(n.ref), opts.id - 1)))
+        el = parseEl(objectXml(obj, { ...opts, fresh: true }, obj.name ?? freeName(...defaultName(n.ref), kind === 'shape' && obj.kind === 'control' ? opts.id & 1023 : opts.id - 1)))
       }
       if (!el) return undefined
+      if (kind === 'shape' && obj.kind === 'control') {
+        const first = options()[obj.id]?.index === 1, s: ShapeDef = { ...obj, control: { ...obj.control!, first: first || undefined } }, corners = obj.group ? rectToAnchor(place, axes.cols, axes.rows, 1) : cornersNow(obj.anchor, axes)
+        this.control(raw?.control, { s: this.k.dropsMacros ? { ...s, macro: undefined } : s, n: opts.id, name: attr(findName(el), 'name') ?? '', corners, box: place, z: this.controls.length + 1, theme: wb.theme.colors })
+        walk(el, (e) => { if (local(e.name) === 'compatExt') setAttr(e, 'spid', `_x0000_s${opts.id}`); if (local(e.name) === 'cNvPr') setAttr(e, 'id', String(opts.id)) })
+        // The program that knows its number shows it, all others leave it out.
+        if (local(el.name) !== 'AlternateContent' && base) el = forA14(el)
+      }
       if (kind !== 'chart' && had && !(await linkAll(el))) {
         if (kind === 'shape' && (obj.kind === 'other' || obj.kind === 'group')) {
           this.k.lose('object', `Drawing objects whose content is missing in the file (${obj.kind === 'other' ? obj.other!.what : 'group'})`, this.sheet.name)
@@ -1026,15 +1056,17 @@ export class SheetKeeper {
       const place: Place = { ...boxOf(obj, axes), rot: turn.rot ?? 0, flipH: !!turn.flipH, flipV: !!turn.flipV }
       const el = await make(n, undefined, place)
       if (!el) continue
-      const root = parseEl(f?.xml ?? frameXml(cornersNow(obj.anchor, axes), obj))
+      const control = turn.kind === 'control'
+      let root = parseEl(f?.xml ?? frameXml(cornersNow(obj.anchor, axes), obj))
+      if (!f && control && local(el.name) !== 'AlternateContent') root = forA14(root)
       if (f) {
         let holder = root
         walk(root, (e, parent) => { if (e.name === 'object' && parent) holder = parent })
-        if (f.anchor !== JSON.stringify(obj.anchor)) { placeAnchor(holder, cornersNow(obj.anchor, axes)); alternates(el, (e) => { setBox(e, place); return e }) }
+        if (f.anchor !== JSON.stringify(obj.anchor)) { placeAnchor(holder, cornersNow(obj.anchor, axes)); if (!control) alternates(el, (e) => { setBox(e, place); return e }) }
         const data = kid(holder, 'clientData')
         if (data && f.locked !== (obj.locked !== false)) setAttr(data, 'fLocksWithSheet', obj.locked === false ? 0 : undefined)
         if (data && f.print !== !obj.noPrint) setAttr(data, 'fPrintsWithSheet', obj.noPrint ? 0 : undefined)
-      } else alternates(el, (e) => { setBox(e, place); return e })
+      } else if (!control) alternates(el, (e) => { setBox(e, place); return e })
       walk(root, (e) => { e.kids = e.kids.map((k) => (isEl(k) && k.name === 'object' ? el : k)) })
       anchors.push(serialize(root))
     }
@@ -1163,10 +1195,29 @@ export class SheetKeeper {
     return this.origin.copy ? text.replace(/\b_x0000_s(\d+)\b/g, (_m, id: string) => `_x0000_s${this.legacyId(Number(id))}`) : text
   }
 
-  get hasVml(): boolean { return !!this.raw?.vml }
+  // ---- form controls ------------------------------------------------------------------------------------
+
+  /** What drawing() made of the form controls: the worksheet's part of them and their legacy shapes. */
+  private controls: { entry: string; vml: string; rel: OutRel }[] = []
+  private controlBlock = 0
+  private controlCount = 0
+  /** Number of a control: that of the file; new ones and those of a copied sheet count in a block of their own. */
+  private controlNumber(raw: RawControl | undefined): number {
+    if (raw && !this.origin.copy) return raw.n
+    if (!this.controlBlock || this.controlCount > 1000) { this.controlBlock = this.k.nextIdmap(); this.controlCount = 0; this.controlBlocks.push(this.controlBlock) }
+    return this.controlBlock * 1024 + ++this.controlCount
+  }
+  private controlBlocks: number[] = []
+  private control(raw: RawControl | undefined, now: ControlNow): void {
+    const id = `rIdCellarControl${this.controls.length + 1}`, { entry, prop, vml } = controlParts(raw, now, id), part = this.k.out.free(`xl/ctrlProps/ctrlProp${this.k.nextControl()}.xml`)
+    this.k.out.add(part, prop, 'application/vnd.ms-excel.controlproperties+xml')
+    this.controls.push({ entry: controlEntry(entry), vml, rel: { id, type: `${REL.office}/ctrlProp`, target: `../${part.slice(3)}` } })
+  }
+
+  get hasVml(): boolean { return !!this.raw?.vml?.shapes.length || !!this.controls.length }
   /** Shapes of controls and embedded objects for the sheet's VML drawing, with their relationships. */
   async vml(part: string): Promise<{ root: string; shapes: string; idmaps: number[]; rels: OutRel[] } | undefined> {
-    const v = this.raw?.vml
+    const mine = this.controls.map((c) => c.vml).join(''), v = this.raw?.vml ?? (mine ? { root: VML_ROOT, shapes: [], idmaps: [], rels: [] } : undefined)
     if (!v) return undefined
     const rels: OutRel[] = []
     for (const r of v.rels) { const o = await this.k.out.relate(r, r.id, part, this.ctx); if (o) rels.push(o) }
@@ -1182,7 +1233,7 @@ export class SheetKeeper {
           return tag + [this.adj.line('col', a[0], false), a[1], this.adj.line('row', a[2], false), a[3], this.adj.line('col', a[4], true), a[5], this.adj.line('row', a[6], true), a[7]].join(', ')
         })
     }).join('')
-    return { root: v.root, shapes, idmaps: v.idmaps.map((b) => this.legacyId(b * 1024) >> 10), rels }
+    return { root: v.root, shapes: (mine && !shapes.includes('id="_x0000_t201"') ? CONTROL_SHAPETYPE : '') + shapes + mine, idmaps: [...new Set([...v.idmaps.map((b) => this.legacyId(b * 1024) >> 10), ...this.controlBlocks])], rels }
   }
 }
 
@@ -1205,8 +1256,12 @@ function findName(el: El): El | undefined {
 
 function setName(el: El, name: string): void { const e = findName(el); if (e) setAttr(e, 'name', name) }
 
+/** An element of the drawing only programs that know form controls there look at. */
+const forA14 = (el: El): El => ({ name: 'mc:AlternateContent', attrs: { 'xmlns:mc': NS_MC }, kids: [{ name: 'mc:Choice', attrs: { 'xmlns:a14': 'http://schemas.microsoft.com/office/drawing/2010/main', Requires: 'a14' }, kids: [el] }, { name: 'mc:Fallback', attrs: {}, kids: [] }] })
+const VML_ROOT = '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">'
+
 /** What a new object without a name is called in the file. */
-const defaultName = (r: ObjectRef): [string] => [r.kind === 'image' ? 'Picture' : r.kind === 'chart' ? 'Chart' : r.obj.kind === 'group' ? 'Group' : r.obj.kind === 'line' ? 'Connector' : r.obj.textBox ? 'TextBox' : 'Shape']
+const defaultName = (r: ObjectRef): [string] => [r.kind === 'image' ? 'Picture' : r.kind === 'chart' ? 'Chart' : r.obj.kind === 'control' ? CONTROL_NAMES[r.obj.control!.type] : r.obj.kind === 'group' ? 'Group' : r.obj.kind === 'line' ? 'Connector' : r.obj.textBox ? 'TextBox' : 'Shape']
 
 /** Every version of an object an element holds (newer programs read the choice, older ones the fallback). */
 function alternates(el: El, change: (e: El) => El): El {

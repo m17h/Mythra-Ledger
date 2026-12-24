@@ -9,7 +9,7 @@ import type { Sheet } from '../../model/sheet'
 import type { WorkbookTheme } from '../../model/theme'
 import { newId } from '../../model/workbook'
 import type { ImageDef } from '../../model/types'
-import { sheetAxes, type Axes } from '../../shapes/place'
+import { placeAll, sheetAxes, withPlacement, type Axes } from '../../shapes/place'
 import { anchorRect, rectToAnchor } from '../../charts/anchor'
 import type { ArrowHead, ArrowSize, ArrowType, Box, ObjectAnchor, ObjectProps, ShapeDef, ShapeFill, ShapeLine, ShapeShadow, ShapeText, TextLook, TextPara, TextRun, Turned } from '../../shapes/types'
 import type { DashStyle } from '../../charts/types'
@@ -17,6 +17,7 @@ import { colorOf, DASHES, EMU_PT } from '../drawingml'
 import { elements, unescapeXml } from '../ooxml'
 import { child, children, findAll, local, parseXml, type XNode } from '../xmlTree'
 import { elementsOf, isEl, parseEl, serialize, sliceKids, walk, type El } from '../preserve/xml'
+import { controlSources, readControl, vmlPlacement, type ControlSource, type RawControl } from './controls'
 import { readGeom } from './geom'
 
 const PX = 9525
@@ -35,6 +36,9 @@ export interface DrawingSource {
   /** Drawings SmartArt was last shown with, by the relationship id of its data. */
   diagrams: Map<string, string>
   theme: ThemeFormats
+  /** Legacy drawings of the sheet, and the properties of its form controls, by relationship id. */
+  vml: Map<string, string>
+  controls: Map<string, string>
 }
 /** Formats of a theme that shapes refer to by number. */
 export interface ThemeFormats { fills: XNode[]; lines: XNode[]; effects: XNode[] }
@@ -63,10 +67,16 @@ const MIME: Record<string, string> = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gi
 
 /** The drawing of a worksheet with everything reading it needs. */
 export async function openDrawing(zip: JSZip, sheetPath: string, theme: ThemeFormats): Promise<DrawingSource | null> {
-  const drawing = [...(await relsOf(zip, sheetPath)).values()].find((r) => kindOf(r) === 'drawing')
-  if (!drawing) return null
-  const part = resolve(sheetPath, drawing.target), xml = await zip.file(part)?.async('string')
-  if (!xml) return null
+  const sheetRels = [...(await relsOf(zip, sheetPath))], drawing = sheetRels.map(([, r]) => r).find((r) => kindOf(r) === 'drawing'), vml = new Map<string, string>(), controls = new Map<string, string>()
+  for (const [id, r] of sheetRels) {
+    const kind = kindOf(r)
+    if (r.external || (kind !== 'vmlDrawing' && kind !== 'ctrlProp')) continue
+    const text = await zip.file(resolve(sheetPath, r.target))?.async('string')
+    if (text && kind === 'ctrlProp') controls.set(id, text)
+    else if (text && text.includes('_x0000_t201')) vml.set(id, text)
+  }
+  const part = drawing && resolve(sheetPath, drawing.target), xml = part && await zip.file(part)?.async('string')
+  if (!part || !xml) return vml.size ? { xml: '', rels: new Map(), pictures: new Map(), diagrams: new Map(), theme, vml, controls } : null
   const rels = await relsOf(zip, part), pictures = new Map<string, string>(), diagrams = new Map<string, string>(), loaded = new Map<string, string>()
   for (const [id, r] of rels) {
     if (r.external) continue
@@ -82,7 +92,7 @@ export async function openDrawing(zip: JSZip, sheetPath: string, theme: ThemeFor
       if (text) diagrams.set(id, text)
     }
   }
-  return { xml, rels, pictures, diagrams, theme }
+  return { xml, rels, pictures, diagrams, theme, vml, controls }
 }
 
 // ---------------------------------------------------------------------------
@@ -90,7 +100,7 @@ export async function openDrawing(zip: JSZip, sheetPath: string, theme: ThemeFor
 // ---------------------------------------------------------------------------
 
 /** An object of the file: its element (a group's without its members), and the model made of it. */
-export interface ReadObject { id: string; type: 'shape' | 'image' | 'chart'; xml: string; was: string; /** Relationship of a chart's part. */ rel?: string }
+export interface ReadObject { id: string; type: 'shape' | 'image' | 'chart'; xml: string; was: string; /** Relationship of a chart's part. */ rel?: string; control?: RawControl }
 /** The anchor of an object that is in no group, with <object/> where the object stands. */
 export interface ReadFrame { id: string; xml: string; anchor: string; locked: boolean; print: boolean }
 export interface ReadDrawing {
@@ -116,7 +126,7 @@ const clean = <T extends object>(o: T): T => { for (const k of Object.keys(o) as
 
 export interface ReadContext { source: Pick<DrawingSource, 'rels' | 'pictures' | 'diagrams' | 'theme'>; theme: WorkbookTheme }
 
-export function readDrawing(source: DrawingSource, sheet: Sheet, theme: WorkbookTheme, charts: { rel: string; id: string }[]): ReadDrawing {
+export function readDrawing(source: DrawingSource, sheet: Sheet, theme: WorkbookTheme, charts: { rel: string; id: string }[], sheetXml = ''): ReadDrawing {
   const out: ReadDrawing = { images: [], shapes: [], charts: new Map(), objects: [], frames: [] }
   const ctx: ReadContext = { source, theme }
   let axes: Axes | undefined
@@ -124,7 +134,9 @@ export function readDrawing(source: DrawingSource, sheet: Sheet, theme: Workbook
   /** Shape numbers of the file, for the ends of connectors. */
   const ids = new Map<string, string>()
   const free = [...charts]
+  const controls = source.vml.size ? controlSources(sheetXml, source.vml, source.controls) : new Map<number, ControlSource>()
   let z = 0
+  const raws = new Map<string, ControlSource>()
 
   /** Takes the object in `outer` into the model; undefined when there is none. */
   const take = (outer: El, place: Pick<ObjectProps, 'group' | 'inGroup'> & { anchor: ObjectAnchor }, z: number, parentFill?: ShapeFill): string | undefined => {
@@ -146,6 +158,17 @@ export function readDrawing(source: DrawingSource, sheet: Sheet, theme: Workbook
     if (tag === 'sp' && !findAll(nv!, 'compatExt').length) {
       const style = child(n, 'style'), look = readFormat(spPr, style, ctx, parentFill), nvSp = child(nv, 'cNvSpPr')
       return add({ id: newId('shape'), kind: 'shape', ...base, ...turned, geom: readGeom(spPr) ?? { preset: 'rect' }, ...look, text: readText(child(n, 'txBody'), style, ctx), textBox: yes(nvSp?.attrs.txBox) || undefined, textLink: n.attrs.textlink || undefined })
+    }
+    if (tag === 'sp') {
+      const num = Number(/_x0000_s(\d+)/.exec(findAll(nv!, 'compatExt')[0].attrs.spid ?? '')?.[1]), src = controls.get(num), c = src && readControl(src), tx = child(n, 'txBody')
+      if (c) {
+        controls.delete(num)
+        // The hidden shape has the text; that it is hidden and has no macro says nothing.
+        const { fill, line } = readFormat(spPr, undefined, ctx)
+        const id = add({ id: newId('shape'), kind: 'control', ...base, name: c.name ?? base.name, hidden: c.hidden, macro: c.macro, noPrint: c.noPrint, locked: c.locked, fill, line, text: tx ? readText(tx, undefined, ctx) : c.text, control: c.control })
+        raws.set(id, src)
+        return id
+      }
     }
     if (tag === 'cxnSp') {
       const end = (t: string) => { const c = child(child(nv, 'cNvCxnSpPr'), t); return c ? { id: c.attrs.id, site: Number(c.attrs.idx) || 0 } : undefined }
@@ -187,7 +210,7 @@ export function readDrawing(source: DrawingSource, sheet: Sheet, theme: Workbook
     return add({ id: newId('shape'), kind: 'other', ...base, ...turned, other: readOther(outer, n, ctx) })
   }
 
-  for (const k of sliceKids(source.xml).kids) {
+  for (const k of source.xml ? sliceKids(source.xml).kids : []) {
     let root: El
     try { root = parseEl(k.xml) } catch { continue }
     const holder = findAnchor(root)
@@ -207,6 +230,20 @@ export function readDrawing(source: DrawingSource, sheet: Sheet, theme: Workbook
     if (other?.space && !other.space.w) { const b = anchorRect(def.anchor!, ax().cols, ax().rows, 1); other.space = { w: b.w, h: b.h } }
     holder.kids = holder.kids.map((e) => (e === object ? { name: 'object', attrs: {}, kids: [] } : e))
     out.frames.push({ id, xml: serialize(root), anchor: JSON.stringify(def.anchor), locked, print })
+  }
+  // Controls the drawing does not have: files of Excel 2007.
+  for (const src of controls.values()) {
+    const c = readControl(src)
+    if (!c?.anchor) continue
+    const box = anchorRect(c.anchor, ax().cols, ax().rows, 1)
+    const def: ShapeDef = clean({ id: newId('shape'), kind: 'control', anchor: withPlacement(c.anchor, vmlPlacement(src.vml!), box), z: z++, name: c.name, hidden: c.hidden, macro: c.macro, noPrint: c.noPrint, locked: c.locked, text: c.text, control: c.control })
+    out.shapes.push(def)
+    out.objects.push({ id: def.id, type: 'shape', xml: '', was: objectKey(def) })
+    raws.set(def.id, src)
+  }
+  for (const p of raws.size ? placeAll({ charts: [], images: [], shapes: out.shapes }, ax()) : []) {
+    const src = raws.get(p.ref.obj.id), s = p.ref.obj as ShapeDef
+    if (src) out.objects.find((o) => o.id === s.id)!.control = { n: src.n, entry: src.entry, prop: src.prop, vml: src.vml, state: JSON.stringify({ s, name: s.name ?? '', corners: s.anchor, box: { x: p.place.x, y: p.place.y, w: p.place.w, h: p.place.h } }) }
   }
   for (const s of out.shapes) {
     if (!s.ends) continue

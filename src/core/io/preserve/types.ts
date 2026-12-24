@@ -4,6 +4,7 @@
  * three. See README.md in this folder for how a later feature takes ("claims") something over.
  */
 import type { Workbook } from '../../model/workbook'
+import type { RawControl } from '../shapes/controls'
 
 /** A relationship of a preserved part (or of the workbook / a sheet / a drawing). */
 export interface PreservedRel {
@@ -38,6 +39,8 @@ export interface PreservedObject {
   /** Charts: relationship of the part, and the definition read from it. */
   rel?: string
   chart?: string
+  /** Form controls: what the worksheet, the properties part and the legacy drawing say. */
+  control?: RawControl
 }
 /** The anchor of an object that is in no group; <object/> stands where the object goes. */
 export interface PreservedFrame { id: string; xml: string; anchor: string; locked: boolean; print: boolean }

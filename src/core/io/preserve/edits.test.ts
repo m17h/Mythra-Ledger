@@ -409,7 +409,7 @@ describe('claiming preserved content', { timeout: 60_000 }, () => {
     claimPart(wb, keptParts(wb, null, 'pivotCacheDefinition')[0])
     claimPart(wb, keptParts(wb, null, 'slicerCache')[0])
     claimPart(wb, keptParts(wb, data, 'slicer')[0])
-    expect((wb.getSheet(data)!.props.shapes ?? []).filter((s) => s.kind === 'other').map((s) => s.z)).toEqual([4, 5, 6, 7, 8])
+    expect((wb.getSheet(data)!.props.shapes ?? []).filter((s) => s.kind === 'other').map((s) => s.z)).toEqual([4, 5, 6, 7])
     claimElement(wb, data, 'protectedRanges')
     claimElement(wb, null, 'workbookProtection')
     claimExt(wb, data, '{78C0D931-6437-407D-A8EE-F0AAD7539E65}')

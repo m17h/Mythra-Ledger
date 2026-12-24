@@ -16,7 +16,7 @@ import { shapeLabel } from '../shapes/make'
 import { mapObjectRefs, qualifyRef } from '../shapes/refs'
 import type { Box, ObjectAnchor, Placement, ShapeDef } from '../shapes/types'
 import { liveData } from '../shapes/live'
-import { useControl, type ControlAct } from '../shapes/controls'
+import { CONTROL_NAMES, linkedCell, useControl, type ControlAct } from '../shapes/controls'
 import { setCellInput, type CmdOpts } from './index'
 
 export type ObjectKind = 'chart' | 'image' | 'shape'
@@ -133,7 +133,7 @@ export function defaultLabel(r: DrawnRef): string {
   const s = r.obj
   if (s.kind === 'group') return 'Group'
   if (s.kind === 'other') return s.other?.what ?? 'Object'
-  if (s.kind === 'control') return ({ checkBox: 'Check Box', optionButton: 'Option Button', groupBox: 'Group Box', listBox: 'List Box', comboBox: 'Drop Down', scrollBar: 'Scroll Bar', spinner: 'Spinner', label: 'Label', button: 'Button' } as const)[s.control?.type ?? 'button']
+  if (s.kind === 'control') return CONTROL_NAMES[s.control?.type ?? 'button']
   if (s.kind === 'line') return /^(bent|curved)Connector/.test(s.geom?.preset ?? '') ? 'Connector' : 'Straight Connector'
   if (s.textBox) return 'TextBox'
   const p = s.geom?.preset
@@ -630,7 +630,7 @@ export function operateControl(wb: Workbook, sheetId: string, id: string, act: C
     const mine = live.options[id]?.group
     if (s.control!.type === 'optionButton') for (const o of sheet.props.shapes ?? []) if (o.id !== id && o.control?.checked && live.options[o.id]?.group === mine) edits.set(o.id, { ...o, control: { ...o.control, checked: false } })
     if (JSON.stringify(s.control) !== JSON.stringify((edits.get(id) as ShapeDef).control) || edits.size > 1) put(wb, sheetId, edits)
-    const at = used.cell !== undefined && s.control!.cell ? parseSheetRange(s.control!.cell) : null, on = at && (at.sheet ? wb.getSheetByName(at.sheet) : sheet)
+    const cell = linkedCell(s, live), at = used.cell !== undefined && cell ? parseSheetRange(cell) : null, on = at && (at.sheet ? wb.getSheetByName(at.sheet) : sheet)
     if (at && on) setCellInput(wb, on.id, at.range.start.row, at.range.start.col, typeof used.cell === 'boolean' ? (used.cell ? 'TRUE' : 'FALSE') : String(used.cell))
   }, origin(opts))
 }

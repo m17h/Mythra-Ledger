@@ -9,8 +9,11 @@ import { placeAll, type Axes, type Place } from './place'
 import { esc, parasHtml, shapeHtml, shownText, type ShapeContext } from './render'
 import type { ControlDef, ControlType, ShapeDef, ShapeText } from './types'
 
+/** What Excel calls controls of each kind. */
+export const CONTROL_NAMES: Record<ControlType, string> = { checkBox: 'Check Box', optionButton: 'Option Button', groupBox: 'Group Box', listBox: 'List Box', comboBox: 'Drop Down', scrollBar: 'Scroll Bar', spinner: 'Spinner', label: 'Label', button: 'Button' }
+
 /** Option buttons work in groups: those inside one group box, and the rest of the sheet. */
-export interface OptionPlace { group: string; index: number; size: number }
+export interface OptionPlace { group: string; index: number; size: number; /** The linked cell of the group: that of the first button that has one. */ cell?: string }
 export function optionPlaces(p: Pick<SheetProps, 'charts' | 'images' | 'shapes'>, axes: Axes): Record<string, OptionPlace> {
   const placed = placeAll({ charts: [], images: [], shapes: p.shapes }, axes).flatMap((x) => (x.ref.kind === 'shape' && x.ref.obj.control ? [{ s: x.ref.obj, p: x.place }] : []))
   const boxes = placed.filter((x) => x.s.control!.type === 'groupBox'), groups = new Map<string, string[]>()
@@ -20,13 +23,15 @@ export function optionPlaces(p: Pick<SheetProps, 'charts' | 'images' | 'shapes'>
     const box = boxes.filter((b) => x >= b.p.x && x <= b.p.x + b.p.w && y >= b.p.y && y <= b.p.y + b.p.h).sort((a, b) => a.p.w * a.p.h - b.p.w * b.p.h)[0]?.s.id ?? ''
     groups.set(box, [...(groups.get(box) ?? []), s.id])
   }
-  return Object.fromEntries([...groups].flatMap(([group, ids]) => ids.map((id, i) => [id, { group, index: i + 1, size: ids.length }])))
+  return Object.fromEntries([...groups].flatMap(([group, ids]) => { const cell = ids.map((id) => placed.find((x) => x.s.id === id)!.s.control!.cell).find(Boolean); return ids.map((id, i) => [id, { group, index: i + 1, size: ids.length, ...(cell ? { cell } : {}) }]) }))
 }
+/** The cell a control is linked to; option buttons share that of their group. */
+export const linkedCell = (s: Pick<ShapeDef, 'id' | 'control'>, live: Pick<LiveData, 'options'>): string | undefined => (s.control!.type === 'optionButton' ? live.options[s.id]?.cell : undefined) ?? s.control!.cell
 
 export interface ControlState { checked?: boolean | 'mixed'; selected?: number; value?: number }
 /** What a control shows now. */
 export function controlState(s: Pick<ShapeDef, 'id' | 'control'>, live: LiveData): ControlState {
-  const c = s.control!, linked = c.cell !== undefined && c.cell in live.values, v = linked ? live.values[c.cell!] : undefined, n = typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : v === null || v === undefined || v === '' ? 0 : Number(v)
+  const c = s.control!, cell = linkedCell(s, live), linked = cell !== undefined && cell in live.values, v = linked ? live.values[cell] : undefined, n = typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : v === null || v === undefined || v === '' ? 0 : Number(v)
   if (c.type === 'checkBox') return { checked: !linked ? c.checked ?? false : typeof v === 'object' && v !== null ? 'mixed' : typeof v === 'string' ? /^true$/i.test(v) : !!v }
   if (c.type === 'optionButton') return { checked: linked ? Math.trunc(n) === live.options[s.id]?.index : c.checked === true }
   if (c.type === 'listBox' || c.type === 'comboBox') return { selected: linked ? Math.max(0, Math.trunc(n) || 0) : c.selected ?? 0 }
