@@ -11,7 +11,7 @@ import type { Sheet } from '@core/model/sheet'
 import { cmd } from '../host/cmd'
 import { hostFor } from '../host/current'
 import { focusGrid, focusKeeper, gridCtl, subscribeViewport, viewportTick } from '../grid/controller'
-import { cellRect, panes, type Pane, type Viewport } from '../grid/layout'
+import { cellInPane, cellRect, panes, type Pane, type Viewport } from '../grid/layout'
 import { openMenu } from '../menus/menus'
 import { paneShift } from '../objects/placement'
 import { axesAt1 } from '../objects/scene'
@@ -38,7 +38,7 @@ export function CommentLayer(): React.JSX.Element | null {
   const there = open && sheet.comments.get(cellKey(open.row, open.col))
   return (
     <>
-      {shown.length > 0 && <div className="cm-layer">{panes(vp).map((p, i) => <NotePane key={i} vp={vp} pane={p} sheet={sheet} shown={shown} used={mine} />)}</div>}
+      {shown.length > 0 && <div className="cm-layer">{panes(vp).map((p, i) => <NotePane key={i} vp={vp} {...onPage(vp, p, shown)} sheet={sheet} used={mine} />)}</div>}
       {open && !there && !open.hover && <Card vp={vp} place={open}><ThreadView place={open} comment={undefined} onClose={close} /></Card>}
       {open && there && isThread(there) && !pane && <Card vp={vp} place={open} hover={open.hover}><ThreadView place={open} comment={there} write={open.write} onClose={open.hover ? undefined : close} /></Card>}
       {open?.hover && there && !isThread(there) && !there.visible && !allNotes && !samePlace(mine, open) && <Card vp={vp} place={open} hover quiet><NoteTip note={there} zoom={vp.geom.zoom} /></Card>}
@@ -113,11 +113,17 @@ function NoteTip({ note, zoom }: { note: Comment; zoom: number }): React.JSX.Ele
   )
 }
 
+/** In Page Layout view a note lies whole beside its cell, over margins and the next page. */
+const onPage = <T extends { place: CommentPlace }>(vp: Viewport, pane: Pane, shown: T[]): { pane: Pane; shown: T[] } => {
+  const { headerW: x, headerH: y } = vp.geom
+  return pane.page ? { pane: { ...pane, clip: { x, y, w: vp.width - x, h: vp.height - y } }, shown: shown.filter(({ place }) => cellInPane(vp, pane, place.row, place.col)) } : { pane, shown }
+}
+
 function NotePane({ vp, pane, sheet, shown, used }: { vp: Viewport; pane: Pane; sheet: Sheet; shown: { place: CommentPlace; note: Comment | undefined }[]; used: (CommentPlace & { edit?: boolean }) | null }): React.JSX.Element {
-  const { tx, ty } = paneShift(vp, pane.frozenRows, pane.frozenCols), ox = pane.clip.x - tx, oy = pane.clip.y - ty
+  const { tx, ty } = paneShift(vp, pane), ox = pane.clip.x - tx, oy = pane.clip.y - ty
   return (
     <div className="obj-sel-pane" style={{ left: pane.clip.x, top: pane.clip.y, width: pane.clip.w, height: pane.clip.h }}>
-      {shown.map(({ place, note }) => <NoteOnSheet key={`${place.row},${place.col}`} vp={vp} pane={pane} sheet={sheet} place={place} note={note} used={samePlace(used, place)} edit={samePlace(used, place) && !!used?.edit && place.row < vp.geom.frozenRows === pane.frozenRows && place.col < vp.geom.frozenCols === pane.frozenCols} ox={ox} oy={oy} />)}
+      {shown.map(({ place, note }) => <NoteOnSheet key={`${place.row},${place.col}`} vp={vp} pane={pane} sheet={sheet} place={place} note={note} used={samePlace(used, place)} edit={samePlace(used, place) && !!used?.edit && cellInPane(vp, pane, place.row, place.col)} ox={ox} oy={oy} />)}
     </div>
   )
 }

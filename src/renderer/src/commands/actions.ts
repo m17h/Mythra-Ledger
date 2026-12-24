@@ -384,6 +384,8 @@ function clearWhat(what: cmdTypes.ClearWhat, label: string): void {
   })
 }
 
+/** Page Layout view shows no frozen or split panes. */
+const notOnPages = (): boolean => ctx().sheet.props.view !== 'pageLayout'
 function freezeAtActive(): void {
   const { sheet, sel } = ctx()
   if (sheet.props.freeze && (sheet.props.freeze.rows || sheet.props.freeze.cols)) {
@@ -508,15 +510,17 @@ export function registerActions(): void {
       let w = 0, h = 0
       for (let c = r.start.col; c <= Math.min(r.end.col, r.start.col + 500); c++) w += sheet.colWidth(c)
       for (let i = r.start.row; i <= Math.min(r.end.row, r.start.row + 2000); i++) h += sheet.rowHeight(i)
-      const z = Math.min((vp.width - vp.geom.headerW - 20) / Math.max(1, w), (vp.height - vp.geom.headerH - 20) / Math.max(1, h))
+      // On pages the cells are scaled as they print.
+      const by = vp.geom.pages ? vp.geom.zoom / vp.geom.pages.zoom : 1
+      const z = Math.min((vp.width - vp.geom.headerW - 20) / Math.max(1, w * by), (vp.height - vp.geom.headerH - 20) / Math.max(1, h * by))
       setZoom(Math.max(0.1, Math.min(4, z)))
       revealCell(r.start)
     }),
-    D('view.freezePanes', 'Freeze Panes', () => freezeAtActive()),
+    D('view.freezePanes', 'Freeze Panes', () => freezeAtActive(), undefined, notOnPages),
     D('view.unfreezePanes', 'Unfreeze Panes', () => setViewProp('freeze', undefined)),
-    D('view.freezeTopRow', 'Freeze Top Row', () => setViewProp('freeze', { rows: 1, cols: 0 })),
-    D('view.freezeFirstCol', 'Freeze First Column', () => setViewProp('freeze', { rows: 0, cols: 1 })),
-    D('view.split', 'Split', () => toggleSplit()),
+    D('view.freezeTopRow', 'Freeze Top Row', () => setViewProp('freeze', { rows: 1, cols: 0 }), undefined, notOnPages),
+    D('view.freezeFirstCol', 'Freeze First Column', () => setViewProp('freeze', { rows: 0, cols: 1 }), undefined, notOnPages),
+    D('view.split', 'Split', () => toggleSplit(), undefined, notOnPages),
     D('view.toggleGridlines', 'Gridlines', () => setViewProp('showGridlines', !ctx().sheet.props.showGridlines)),
     D('view.toggleHeaders', 'Headings', () => setViewProp('showHeaders', !ctx().sheet.props.showHeaders)),
     D('view.toggleFormulaBar', 'Formula Bar', () => useUi.getState().set({ showFormulaBar: !useUi.getState().showFormulaBar })),

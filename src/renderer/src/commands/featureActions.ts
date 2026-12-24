@@ -27,7 +27,8 @@ export function setPrint(patch: Partial<PrintSettings>): void {
 }
 
 /** View > Workbook Views. */
-export function showSheetView(view: SheetViewMode | undefined): void {
+export async function showSheetView(view: SheetViewMode | undefined): Promise<void> {
+  if (view === 'pageLayout' && (ctx().sheet.props.freeze || ctx().sheet.props.split) && await useUi.getState().showMessage('Mythra Ledger', 'Page Layout view cannot show frozen or split panes. If you go on, the panes of this sheet are unfrozen.', ['OK', 'Cancel']) !== 'OK') return
   const { wb, sheet } = ctx(), patch = viewModePatch(sheet.props, view)
   useUi.getState().set({ showPageBreaks: false })
   if (Object.keys(patch).length) cmd.setSheetView(wb, sheet.id, patch)
@@ -75,6 +76,7 @@ export function registerFeatureActions(): void {
     D('layout.printHeadings', 'Print Headings', () => setPrint({ headings: !ctx().sheet.props.print?.headings || undefined })),
     D('view.normal', 'Normal', () => showSheetView(undefined), undefined, cells),
     D('view.pageBreaks', 'Page Break Preview', () => showSheetView(ctx().sheet.props.view === 'pageBreakPreview' ? undefined : 'pageBreakPreview'), undefined, cells),
+    D('view.pageLayout', 'Page Layout', () => showSheetView('pageLayout'), undefined, cells),
     D('review.spelling', 'Spelling…', () => startSpelling(), 'F7', notEditing),
     D('review.newComment', 'New Comment', () => { run('comments.new') }, undefined, notEditing),
     D('review.newNote', 'New Note', () => { run('notes.edit') }, undefined, notEditing),

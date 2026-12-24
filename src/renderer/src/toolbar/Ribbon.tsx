@@ -37,7 +37,7 @@ import { customViewsBlocked } from '@core/commands'
 import { switchMenu } from '../windows/windowActions'
 import { useViews } from '../windows/state'
 import { viewsApi } from '../windows/windows'
-import { AppWindow, ArrowUpDown, Bookmark, Columns2, Combine, Globe, Layers, LayoutGrid, RotateCcw, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
+import { AppWindow, ArrowUpDown, Bookmark, Columns2, Combine, FileText, Globe, Layers, LayoutGrid, RotateCcw, SeparatorHorizontal, SlidersHorizontal } from 'lucide-react'
 import { AuditButtons, NameButtons, WatchButton } from '../audit/FormulaTabParts'
 
 
@@ -416,6 +416,7 @@ function ViewTab(): React.JSX.Element {
       <RGroup label="Workbook Views" icon={Lock} compact>
         <RButton icon={Rows3} label="Normal" command="view.normal" active={!sheet.view} large />
         <RButton icon={SeparatorHorizontal} label="Page Break Preview" command="view.pageBreaks" active={sheet.view === 'pageBreakPreview'} large />
+        <RButton icon={FileText} label="Page Layout" command="view.pageLayout" active={sheet.view === 'pageLayout'} large />
         <RButton icon={Bookmark} label="Custom Views" command="view.customViews" title={blocked ?? 'Keep and show ways of showing the workbook'} large />
       </RGroup>
     </>

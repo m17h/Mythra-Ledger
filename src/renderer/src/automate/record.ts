@@ -11,6 +11,7 @@ import type { PrintSettings } from '@core/model/types'
 import type { Sheet } from '@core/model/sheet'
 import { useDoc } from '../state/doc'
 import { paneCtls } from '../grid/controller'
+import { visibleSpan } from '../grid/layout'
 import { hostFor } from '../host/current'
 import { docQuery } from '../host/route'
 import { listen, unlisten, type TappedCall } from '../host/tap'
@@ -60,7 +61,8 @@ const names = (s: Session, kind: string): string => { const n = (s.counts.get(ki
 /** What the (upper left) grid shows first. */
 function first(sheetId: string): { row: number; col: number } | undefined {
   const vp = sheetId === useDoc.getState().activeSheetId ? paneCtls.get('tl')?.viewport() : undefined
-  return !vp ? undefined : { row: vp.geom.rows.indexAt(vp.geom.rows.offset(vp.geom.frozenRows) + vp.scrollY), col: vp.geom.cols.indexAt(vp.geom.cols.offset(vp.geom.frozenCols) + vp.scrollX) }
+  const span = vp && visibleSpan(vp)
+  return !span ? undefined : { row: span.rows.first, col: span.cols.first }
 }
 function facts(s: Session): Facts {
   const doc = useDoc.getState(), wb = doc.workbook

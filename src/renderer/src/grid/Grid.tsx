@@ -9,9 +9,9 @@ const { autoFill } = fillCmd
 import { useDoc } from '../state/doc'
 import { useUi, modKey } from '../state/ui'
 import { useSettings } from '../state/settings'
-import { pageBreaksFor, pagePreviewOf } from '../print/pageBreaks'
+import { pageBreaksFor, pageGeometry, pagePreviewOf } from '../print/pageBreaks'
 import { draggedArea, lineAt, linePx, previewCursor, previewHit, type PreviewHit } from './pagePreview'
-import { buildAxes, cellRect, frozenSize, hitTest, keepFirst, rangeRect, rowHeaderWidth, scrollExtent, scrollToReveal, visibleSpan, filterButtonRect, visibleRangeBounds, onRangeBorder, type Viewport, type Hit } from './layout'
+import { buildAxes, cellRect, frozenSize, hitTest, keepScrolled, rangeRect, rowHeaderWidth, scrollExtent, scrollLimit, scrollToReveal, visibleSpan, filterButtonRect, visibleRangeBounds, onRangeBorder, type Viewport, type Hit } from './layout'
 import { drawGrid, drawHeaders, LIGHT_THEME, mergeRect, type Theme } from './render'
 import { drawOverlay, fillHandleRect } from './overlay'
 import { filterButtonsAt, sheetFilterButtons } from './tableLook'
@@ -51,6 +51,7 @@ import { ChartSheetView } from '../charts/ChartSheetView'
 import { ObjectLayer } from '../objects/ObjectLayer'
 import { CommentLayer, hoverCard, leaveCard } from '../comments/CommentLayer'
 import { Exit } from '../motion/Exit'
+import { PageHeaders } from '../print/PageHeaders'
 import { Scrollbar } from './Scrollbar'
 import { copySelection, pasteClipboard } from '../clipboard/clipboard'
 import { watchDpr } from './dpr'
@@ -147,6 +148,11 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
     const zoom = sheet.props.zoom || 1
     const { rows, cols } = buildAxes(sheet, zoom, layoutVersion)
     const showHeaders = sheet.props.showHeaders
+    if (sheet.props.view === 'pageLayout') {
+      const paged = pageGeometry(sheet, useDoc.getState().version, layoutVersion)
+      const headerH = showHeaders ? Math.round(20 * zoom) : 0, headerW = showHeaders ? rowHeaderWidth(paged.pages.rows.lineAt(scroll.current.y + size.h), zoom) : 0
+      return { geom: { ...paged, headerW, headerH, frozenRows: 0, frozenCols: 0 }, width: size.w, height: size.h, scrollX: scroll.current.x, scrollY: scroll.current.y }
+    }
     const headerH = showHeaders && !place?.bottom ? Math.round(20 * zoom) : 0
     const approxLast = rows.indexAt((place ? lowestScroll(scroll.current.y) : scroll.current.y) + rows.offset(sheet.props.freeze?.rows ?? 0) + size.h)
     const headerW = showHeaders && !place?.right ? rowHeaderWidth(approxLast, zoom) : 0
@@ -156,11 +162,8 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   }, [sheet, layoutVersion, size.w, size.h, place?.right, place?.bottom, !place])
 
   const clampScroll = useCallback((vp: Viewport, x: number, y: number) => {
-    const g = vp.geom
-    const f = frozenSize(g)
-    const maxX = Math.max(0, g.cols.total - g.cols.offset(g.frozenCols) - (vp.width - g.headerW - f.w))
-    const maxY = Math.max(0, g.rows.total - g.rows.offset(g.frozenRows) - (vp.height - g.headerH - f.h))
-    return { x: Math.max(0, Math.min(maxX, x)), y: Math.max(0, Math.min(maxY, y)) }
+    const max = scrollLimit(vp)
+    return { x: Math.max(0, Math.min(max.x, x)), y: Math.max(0, Math.min(max.y, y)) }
   }, [])
 
   // --------------------------------------------------------------------------
@@ -187,7 +190,9 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
     if (host) {
       // DocumentHost: tell it which tiles are on screen (cheap when unchanged).
       const span = visibleSpan(vp)
-      host.setViewport(st.sheet.id, span.rows.first, span.rows.last, span.cols.first, span.cols.last, vp.geom.frozenRows, vp.geom.frozenCols, id)
+      // Titles repeated on each page are on screen as frozen lines are.
+      const p = vp.geom.pages, titles = (t: readonly [number, number] | null | undefined) => (t ? t[1] + 1 : 0)
+      host.setViewport(st.sheet.id, span.rows.first, span.rows.last, span.cols.first, span.cols.last, vp.geom.frozenRows || titles(p?.rows.titles), vp.geom.frozenCols || titles(p?.cols.titles), id)
     }
     const theme = themeRef.current
     if (p.base && baseRef.current) {
@@ -210,7 +215,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
         editingCell: st.editing && st.editing.sheetId === st.sheet.id ? { row: st.editing.row, col: st.editing.col } : null,
         cf: cfRef.current.ev,
         pageBreaks: pageBreaksFor(st.sheet, useDoc.getState().version),
-        preview: st.sheet.props.view === 'pageBreakPreview' ? pagePreviewOf(st.sheet, useDoc.getState().version) : null,
+        preview: st.sheet.props.view ? pagePreviewOf(st.sheet, useDoc.getState().version) : null,
         now,
         filterButtons: sheetFilterButtons(st.sheet)
       })
@@ -332,16 +337,16 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   }, [])
 
   // The first row and column shown stay where they are when those before them change their size.
-  const axesRef = useRef<{ sheetId: string; zoom: number; geom: Viewport['geom'] } | null>(null)
+  const axesRef = useRef<{ sheetId: string; geom: Viewport['geom'] } | null>(null)
   useLayoutEffect(() => {
     const was = axesRef.current, { geom } = computeViewport()
-    axesRef.current = { sheetId: sheet.id, zoom: geom.zoom, geom }
-    if (!was || was.sheetId !== sheet.id || was.zoom !== geom.zoom || was.geom.frozenRows !== geom.frozenRows || was.geom.frozenCols !== geom.frozenCols) return
-    const at = scroll.current, next = { x: keepFirst(was.geom.cols, geom.cols, geom.frozenCols, at.x), y: keepFirst(was.geom.rows, geom.rows, geom.frozenRows, at.y) }
+    axesRef.current = { sheetId: sheet.id, geom }
+    if (!was || was.sheetId !== sheet.id) return
+    const at = scroll.current, next = { x: keepScrolled(was.geom, geom, 'cols', at.x), y: keepScrolled(was.geom, geom, 'rows', at.y) }
     if (next.x === at.x && next.y === at.y) return
     scroll.current = next
     setScrollState(next)
-  }, [sheet, layoutVersion, computeViewport])
+  }, [sheet, layoutVersion, computeViewport, sheet.props.zoom, sheet.props.view, sheet.props.print])
 
   // restore per-sheet scroll on sheet switch
   useEffect(() => {
@@ -650,6 +655,8 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
       if (placeRef.current) activatePane(sheet.id, placeRef.current.id)
     }
 
+    // A margin or the space between pages.
+    if (hit.zone === 'outside') return
     if (hit.zone === 'corner') {
       st.setSelection({ active: sel.active, ranges: [{ start: { row: 0, col: 0 }, end: { row: MAX_ROWS - 1, col: MAX_COLS - 1 } }] })
       return
@@ -755,7 +762,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
     let c = 'cell'
     if (hit.zone === 'colHeader') c = hit.resizeCol >= 0 ? 'col-resize' : 's-resize'
     else if (hit.zone === 'rowHeader') c = hit.resizeRow >= 0 ? 'row-resize' : 'e-resize'
-    else if (hit.zone === 'corner') c = 'default'
+    else if (hit.zone === 'corner' || hit.zone === 'outside') c = 'default'
     else {
       const sel = doc().selection
       const fh = fillHandleRect(vp, sel), page = pageHit(vp, x, y)
@@ -922,7 +929,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
     if (!vp) return
     const { x, y } = localPoint(e)
     const hit = hitTest(vp, x, y)
-    if (useUi.getState().editing) return
+    if (useUi.getState().editing || hit.zone === 'outside') return
     const items = hit.zone === 'colHeader' ? colHeaderMenu() : hit.zone === 'rowHeader' ? rowHeaderMenu() : cellMenu()
     openMenu(e.clientX, e.clientY, items)
   }, [])
@@ -1046,7 +1053,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   void forceRender
 
   const take = () => { forgetVisited(); activatePane(sheet.id, id) }
-  const splittable = !sheet.props.freeze && !sheet.props.chartSheet
+  const splittable = !sheet.props.freeze && sheet.props.view !== 'pageLayout' && !sheet.props.chartSheet
   return (
     <PaneContext value={paneContext}>
     <div className="grid-wrap" data-pane={place && id} onPointerDownCapture={place && (() => { if (!useUi.getState().editing) take() })}>
@@ -1095,6 +1102,7 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
         </div>
         {active && <span id="grid-active-description" className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>}
         {active && editing && editing.sheetId === sheet.id && <CellEditor />}
+        {sheet.props.view === 'pageLayout' && <PageHeaders />}
         <ObjectLayer />
         {active && <>
           <CommentLayer />

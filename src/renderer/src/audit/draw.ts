@@ -1,7 +1,7 @@
 /** Tracer arrows and error triangles on the grid's overlay canvas, and hit tests for the arrows. */
 import type { CellAddress, RangeAddress } from '@core/model/address'
 import type { CellCheck, TraceArrow } from '@core/commands'
-import { cellInPane, cellRect, panes, paneRangeRect, type Rect, type Viewport } from '../grid/layout'
+import { cellInPane, cellRect, panes, paneRangeRect, rangeRect, type Rect, type Viewport } from '../grid/layout'
 
 export interface AuditColors { blue: string; red: string; other: string; mark: string }
 export const LIGHT_COLORS: AuditColors = { blue: '#2563eb', red: '#dc2626', other: '#1f2937', mark: '#107c41' }
@@ -28,6 +28,7 @@ const ICON = 14
 
 function placed(vp: Viewport, r: RangeAddress): Rect {
   const g = vp.geom
+  if (g.pages) return rangeRect(vp, r)
   const pane = { frozenRows: r.start.row < g.frozenRows, frozenCols: r.start.col < g.frozenCols } as Parameters<typeof paneRangeRect>[2]
   return paneRangeRect(vp, r, pane)
 }
@@ -35,6 +36,7 @@ function placed(vp: Viewport, r: RangeAddress): Rect {
 /** The cell area without the frozen panes, unless one of the cells is in them. */
 function clipFor(vp: Viewport, cells: CellAddress[]): Rect {
   const g = vp.geom
+  if (g.pages) return { x: g.headerW, y: g.headerH, w: vp.width - g.headerW, h: vp.height - g.headerH }
   const all = panes(vp)
   const main = all[all.length - 1]
   if (!main) return { x: g.headerW, y: g.headerH, w: 0, h: 0 }

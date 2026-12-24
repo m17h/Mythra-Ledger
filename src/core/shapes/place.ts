@@ -16,7 +16,7 @@ export interface Axes { cols: AxisLike; rows: AxisLike }
 export interface Place extends Box { rot: number; flipH: boolean; flipV: boolean }
 
 /** Column and row positions of a sheet at zoom 1. */
-export function sheetAxes(sheet: Sheet): Axes {
+export function sheetAxes(sheet: Sheet): { rows: Axis; cols: Axis } {
   const sizes = (custom: Iterable<[number, number]>, hidden: Iterable<number>) => {
     const out: [number, number][] = [...custom]
     for (const i of hidden) out.push([i, 0])

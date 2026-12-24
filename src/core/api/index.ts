@@ -298,6 +298,8 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'freeze_panes': {
       const a = toolRegistry[name].schema.parse(raw), s = sheetFor(ctx, a.sheet), some = a.rows || a.cols
       if (a.split && some && s.props.chartSheet) throw new Error('A chart sheet cannot be split.')
+      // Page Layout view shows no panes.
+      if (some && s.props.view === 'pageLayout') for (const [k, v] of Object.entries(cmd.viewModePatch(s.props, undefined))) wb.setSheetProp(s.id, k as keyof SheetProps, v as never)
       const split = a.split ? cmd.splitAfter(s, { rows: a.rows, cols: a.cols, to: { row: Math.min(a.rows, MAX_ROWS - 1), col: Math.min(a.cols, MAX_COLS - 1) } }, s.props) : undefined
       wb.setSheetProp(s.id, 'freeze', some && !a.split ? { rows: a.rows, cols: a.cols } : undefined)
       if (split || s.props.split) wb.setSheetProp(s.id, 'split', split)

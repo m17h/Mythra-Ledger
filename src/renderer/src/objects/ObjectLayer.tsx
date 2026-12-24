@@ -22,7 +22,7 @@ import { modKey, useUi } from '../state/ui'
 import { runMacro } from '../automate/automateActions'
 import { focusGrid, gridCtl, subscribeViewport, viewportTick } from '../grid/controller'
 import { usePane } from '../grid/panes'
-import { panes, type Pane, type Viewport } from '../grid/layout'
+import { cellRect, panes, type Pane, type Viewport } from '../grid/layout'
 import { followHyperlink } from '../commands/actions'
 import { run } from '../commands/registry'
 import { openMenu } from '../menus/menus'
@@ -263,7 +263,7 @@ export function ObjectLayer(): React.JSX.Element | null {
   const over = overOf(now.items)
   const list = panes(vp), dragging = preview ? new Set(preview.d.changes.map((c) => c.id)) : null, usesCells = hasLive(sheet)
   const originOf = (pane: Pane) => {
-    const { tx, ty } = paneShift(vp, pane.frozenRows, pane.frozenCols), left = pane.clip.x - tx, top = pane.clip.y - ty
+    const { tx, ty } = paneShift(vp, pane), left = pane.clip.x - tx, top = pane.clip.y - ty
     return { ox: Math.max(0, Math.floor(left / TILE - 1)) * TILE, oy: Math.max(0, Math.floor(top / TILE - 1)) * TILE, left, top }
   }
   const renderPane = (pane: Pane, i: number) => {
@@ -271,7 +271,7 @@ export function ObjectLayer(): React.JSX.Element | null {
     const view = { x, y, w: pane.clip.w + STEP, h: pane.clip.h + STEP }
     const items = now.items.filter((p) => !p.hidden && !(p.ref.kind === 'shape' && p.ref.obj.kind === 'group') && (touches(p, view) || editing?.id === p.ref.obj.id))
     return (
-      <div key={`${pane.frozenRows}${pane.frozenCols}`} className="obj-pane" data-pane={i} style={{ left: pane.clip.x, top: pane.clip.y, width: pane.clip.w, height: pane.clip.h }}>
+      <div key={pane.page ? `${pane.page.row},${pane.page.col}` : `${pane.frozenRows}${pane.frozenCols}`} className="obj-pane" data-pane={i} style={{ left: pane.clip.x, top: pane.clip.y, width: pane.clip.w, height: pane.clip.h }}>
         <div className="obj-shift" style={{ transform: `translate(${ox - left}px,${oy - top}px)` }}>
           {items.map((p) => {
             const o = p.ref.obj, id = o.id, uses = p.ref.kind === 'shape' && usesCells && (!!p.ref.obj.textLink || !!p.ref.obj.control || !!p.ref.obj.slicer)
@@ -325,6 +325,7 @@ function focusLabel(placed: readonly Placed[]): string {
 /** A place on the sheet (px at zoom 1) in the grid's box; the scrolling part counts for what is not frozen. */
 function screenOf(vp: Viewport, at1: ReturnType<typeof axesAt1>, p: { x: number; y: number }): { x: number; y: number } {
   const g = vp.geom, col = at1.cols.indexAt(Math.max(0, p.x)), row = at1.rows.indexAt(Math.max(0, p.y))
-  const { tx, ty } = paneShift(vp, row < g.frozenRows, col < g.frozenCols)
+  if (g.pages) { const r = cellRect(vp, row, col); return { x: r.x + (p.x - at1.cols.offset(col)) * g.zoom, y: r.y + (p.y - at1.rows.offset(row)) * g.zoom } }
+  const { tx, ty } = paneShift(vp, { frozenRows: row < g.frozenRows, frozenCols: col < g.frozenCols })
   return { x: g.cols.offset(col) + (p.x - at1.cols.offset(col)) * g.zoom + tx, y: g.rows.offset(row) + (p.y - at1.rows.offset(row)) * g.zoom + ty }
 }

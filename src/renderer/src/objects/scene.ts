@@ -3,6 +3,7 @@ import { boundsOf, placeAll, sheetAxes, type Axes, type Placed } from '@core/sha
 import type { Box } from '@core/shapes/types'
 import type { Sheet } from '@core/model/sheet'
 import type { SheetProps } from '@core/model/types'
+import type { PageAxis } from '@core/print/pageGrid'
 import { frozenSize, type SheetGeometry, type Viewport } from '../grid/layout'
 
 type Drawn = Pick<SheetProps, 'charts' | 'images' | 'shapes'>
@@ -33,6 +34,11 @@ export function axesAt1(sheet: Sheet, geom: SheetGeometry): Axes {
 /** A point of the grid's box (px) as a place on the sheet at zoom 1. */
 export function toSheet(vp: Viewport, at1: Axes, x: number, y: number): { x: number; y: number } {
   const g = vp.geom, f = frozenSize(g)
+  if (g.pages) {
+    // On the nearest page; its margins belong to its first and last lines.
+    const on = (pos: number, pages: PageAxis, own: Axes['cols']) => { const i = pages.lineAt(pos), k = pages.pageOf(i), d = (pos - pages.at(i)) / g.zoom; return own.offset(i) + (i === pages.starts[k] && i > 0 ? Math.max(0, d) : i === 0 ? d : Math.min(d, own.size(i))) }
+    return { x: on(x - g.headerW + vp.scrollX, g.pages.cols, at1.cols), y: on(y - g.headerH + vp.scrollY, g.pages.rows, at1.rows) }
+  }
   const one = (pos: number, header: number, frozen: number, count: number, scroll: number, axis: SheetGeometry['cols'], own: Axes['cols']) => {
     const l = pos - header, px = l < frozen ? l : l - frozen + axis.offset(count) + scroll, i = axis.indexAt(Math.max(0, px))
     return px < 0 ? px / g.zoom : own.offset(i) + Math.min((px - axis.offset(i)) / g.zoom, own.size(i))

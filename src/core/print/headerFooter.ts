@@ -163,3 +163,39 @@ export const HF_PRESETS: string[] = [
   '&C&A, Page &P',
   '&C&A&RPage &P'
 ]
+
+// ----- editing a section in place ------------------------------------------------------------
+
+/** Look of a whole section: the codes in front of its first word. */
+export interface SectionLook { font?: string; bold?: boolean; italic?: boolean; size?: number; underline?: 'U' | 'E'; strike?: boolean; vert?: 'X' | 'Y'; /** RRGGBB, or a theme colour as in the file. */ color?: string }
+
+/** Take the codes of its look off a raw section. Codes further on stay in the text. */
+export function takeLook(raw: string): { look: SectionLook; text: string } {
+  const look: SectionLook = {}
+  let rest = raw, m: RegExpExecArray | null
+  for (;;) {
+    if ((m = /^&"([^",]*)(?:,([^"]*))?"/.exec(rest))) { if (m[1] && m[1] !== '-') look.font = m[1]; look.bold = /bold/i.test(m[2] ?? '') || undefined; look.italic = /italic/i.test(m[2] ?? '') || undefined }
+    else if ((m = /^&(\d{1,3}) ?/.exec(rest))) look.size = Number(m[1])
+    else if ((m = /^&[Kk]([0-9A-Fa-f]{6}|\d{2}[+-]\d{3})/.exec(rest))) look.color = m[1].toUpperCase()
+    else if ((m = /^&[Bb]/.exec(rest))) look.bold = !look.bold || undefined
+    else if ((m = /^&[Ii]/.exec(rest))) look.italic = !look.italic || undefined
+    else if ((m = /^&([UuEe])/.exec(rest))) { const u = m[1].toUpperCase() as 'U' | 'E'; look.underline = look.underline === u ? undefined : u }
+    else if ((m = /^&[Ss]/.exec(rest))) look.strike = !look.strike || undefined
+    else if ((m = /^&([XxYy])/.exec(rest))) { const v = m[1].toUpperCase() as 'X' | 'Y'; look.vert = look.vert === v ? undefined : v }
+    else break
+    rest = rest.slice(m[0].length)
+  }
+  return { look: Object.fromEntries(Object.entries(look).filter(([, v]) => v !== undefined)), text: rest }
+}
+export function putLook(look: SectionLook, text: string): string {
+  if (!text) return ''
+  const style = [look.bold && 'Bold', look.italic && 'Italic'].filter(Boolean).join(' ')
+  const codes = (look.font || style ? `&"${look.font ?? '-'},${style || 'Regular'}"` : '') + (look.underline ? `&${look.underline}` : '') + (look.strike ? '&S' : '') + (look.vert ? `&${look.vert}` : '') + (look.color ? `&K${look.color}` : '')
+  // After a size or a colour, digits of the text itself need a space before them, as Excel puts it.
+  return look.size ? `${codes}&${look.size}${/^\d/.test(text) ? ' ' : ''}${text}` : codes + text
+}
+
+/** Fields as Excel shows them while a header is edited. */
+const FIELDS: [string, string][] = [['P', 'Page'], ['N', 'Pages'], ['D', 'Date'], ['T', 'Time'], ['Z', 'Path'], ['F', 'File'], ['A', 'Tab'], ['G', 'Picture']]
+export const showFields = (raw: string): string => raw.replace(/&(&|[A-Za-z])/g, (all, c: string) => { const f = FIELDS.find(([k]) => k === c.toUpperCase()); return f ? `&[${f[1]}]` : all })
+export const readFields = (shown: string): string => shown.replace(/&\[([A-Za-z]+)\]/g, (all, name: string) => { const f = FIELDS.find(([, n]) => n.toLowerCase() === name.toLowerCase()); return f ? `&${f[0]}` : all })

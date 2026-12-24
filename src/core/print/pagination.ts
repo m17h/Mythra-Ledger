@@ -3,7 +3,7 @@
  *
  * Sizes are CSS px at 96 dpi (the model's row heights and column widths are CSS px at zoom 1), so a
  * Letter page is 816 × 1056 px. Rules follow Excel:
- *  - the print area (or the used range) is split into pages along rows and columns; each area of a
+ *  - the print area (or everything from A1 to the last cell used) is split into pages along rows and columns; each area of a
  *    multi-area print range starts on a new page;
  *  - manual page breaks start a new page unless a Fit To scaling is active (Excel ignores them then);
  *  - "Fit to W × H pages" picks the largest whole-percent scale ≤ 100% that fits (0 = automatic);
@@ -123,8 +123,9 @@ export function printAreas(sheet: SheetExtent, print: PrintSettings | undefined,
     return opts.areas.map((a) => clipToContent(a, used)).filter((a): a is RangeAddress => !!a)
   }
   if (!opts.ignorePrintArea && print?.printArea) return allPrintAreas(print)
+  // Without a print area Excel prints from A1, empty lines before the first cell used included.
   const used = usedPrintRange(sheet)
-  return used ? [used] : []
+  return used ? [{ start: { row: 0, col: 0 }, end: used.end }] : []
 }
 
 export function isFitToPage(print: PrintSettings | undefined): boolean {
@@ -191,9 +192,9 @@ export function paginate(sheet: SheetExtent, print: PrintSettings | undefined, o
   const areas = printAreas(sheet, print, opts)
   const base: Base = { paper, margins, content, heading: headingSize(areas), areas, titleRows: print?.printTitlesRows ?? null, titleCols: print?.printTitlesCols ?? null, overThenDown: print?.pageOrder === 'overThenDown' }
   const done = (scale: number, b: AreaBands[]): PageLayout => ({ ...base, scale, bands: b, pageCount: countOf(b) })
-  if (!areas.length) return done(1, [])
+  const scale = isFitToPage(print) ? 1 : Math.min(4, Math.max(0.1, (print?.scale ?? 100) / 100))
+  if (!areas.length) return done(scale, [])
   if (!isFitToPage(print)) {
-    const scale = Math.min(4, Math.max(0.1, (print?.scale ?? 100) / 100))
     return done(scale, bandsAt(sheet, print, areas, scale, true, base))
   }
   const wide = print?.fitToWidth ?? 0, tall = print?.fitToHeight ?? 0

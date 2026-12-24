@@ -23,7 +23,7 @@ import type { OwnViews, ViewWorkbook } from '../host/viewWorkbook'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { keepView, registerCustomViews, removeView, showView } from './customViews'
-import { toLines, toPx } from './syncScroll'
+import { toLines, toPx } from '../grid/layout'
 import { applyView, captureView, isWindowView } from './viewState'
 import { endViews, serve } from './windows'
 

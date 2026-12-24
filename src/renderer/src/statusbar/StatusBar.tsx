@@ -3,7 +3,7 @@
  */
 import { useShallow } from 'zustand/react/shallow'
 import { selectedSheet } from '../state/selectors'
-import { Minus, Plus, Rows3, SeparatorHorizontal } from 'lucide-react'
+import { FileText, Minus, Plus, Rows3, SeparatorHorizontal } from 'lucide-react'
 import { formatCellValue } from '@core/format'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
@@ -13,9 +13,17 @@ import { setZoom } from '../commands/actions'
 import { canPoint } from '../editing/session'
 import { cellRefText, useAudit } from '../audit/state'
 import '../audit/audit.css'
+import { pageOfCell } from '@core/print/pageGrid'
+import { pagePreviewOf } from '../print/pageBreaks'
 import { useSelectionStats } from './selectionStats'
 
-const VIEWS = [[undefined, 'Normal', 'view.normal', Rows3], ['pageBreakPreview', 'Page Break Preview', 'view.pageBreaks', SeparatorHorizontal]] as const
+const VIEWS = [[undefined, 'Normal', 'view.normal', Rows3], ['pageLayout', 'Page Layout', 'view.pageLayout', FileText], ['pageBreakPreview', 'Page Break Preview', 'view.pageBreaks', SeparatorHorizontal]] as const
+
+/** The page the active cell prints on. */
+function PageHint(): React.JSX.Element | null {
+  const place = useDoc(useShallow((s) => { const a = s.selection.active; return pageOfCell(pagePreviewOf(selectedSheet(s), s.version).layout, a.row, a.col) }))
+  return place && <span className="status-hint">{`Page ${place.index + 1} of ${place.count}`}</span>
+}
 
 export function StatusBar(): React.JSX.Element {
   const { zoom, view, chart, protectedSheet, manual, fmt } = useDoc(useShallow((s) => {
@@ -40,6 +48,7 @@ export function StatusBar(): React.JSX.Element {
       {status && <span className="status-hint">{status}</span>}
       {protectedSheet && <span className="status-hint">Protected</span>}
       <CircularHint />
+      {view && !chart && <PageHint />}
       {manual && <span className="status-hint">Manual calculation</span>}
       <span className="status-spacer" />
       {multiple && <SelectionSummary fmt={fmt} />}

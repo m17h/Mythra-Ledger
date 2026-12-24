@@ -175,3 +175,28 @@
 .th-sample > span { padding: 8px 6px; font-size: 12px; }
 .th-sample i { display: flex; margin-top: 6px; }
 .th-sample b { flex: 1; height: 12px; }
+
+/* ---------------- Page Layout view: headers and footers in place ---------------- */
+.pl-layer { position: absolute; right: 0; bottom: 0; overflow: hidden; pointer-events: none; font-family: Calibri, Carlito, 'Segoe UI', Arial, sans-serif; line-height: 1.2; }
+.pl-hf { position: absolute; display: flex; gap: 4px; }
+.pl-hf.open { z-index: 2; }
+.pl-footer { align-items: flex-end; }
+.pl-section { flex: 1 1 0; min-width: 0; min-height: inherit; padding: 0 2px; border: 1px solid transparent; border-radius: 2px; background: transparent; color: var(--grid-text); font: inherit; white-space: pre-wrap; overflow: hidden; pointer-events: auto; cursor: text; display: flex; align-items: flex-start; }
+.pl-section > span { white-space: pre-wrap; }
+.pl-footer .pl-section { align-items: flex-end; }
+.pl-section.pl-center { justify-content: center; text-align: center; }
+.pl-section.pl-right { justify-content: flex-end; text-align: right; }
+.pl-section:hover:not(:disabled) { background: var(--accent-soft, rgba(33, 115, 70, 0.12)); border-color: var(--accent); }
+.pl-add { opacity: 0; color: var(--text-muted); }
+.pl-hf:hover .pl-add { opacity: 1; }
+.pl-edit { flex: 1 1 0; min-width: 0; position: relative; pointer-events: auto; }
+.pl-edit textarea { display: block; width: 100%; box-sizing: border-box; min-height: 18px; padding: 0 2px; resize: none; overflow: hidden; border: 1px solid var(--accent); border-radius: 2px; outline: 1px solid var(--accent); background: var(--grid-bg); color: var(--grid-text); font-family: inherit; line-height: 1.2; }
+.pl-edit.pl-center textarea { text-align: center; }
+.pl-edit.pl-right textarea { text-align: right; }
+.pl-tools { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22); font: 12px 'Segoe UI', system-ui, sans-serif; }
+.pl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pl-tools .btn { padding: 3px 8px; font-size: 12px; }
+.pl-tools .icon-btn[aria-pressed='true'] { background: var(--accent-soft, rgba(33, 115, 70, 0.16)); }
+.pl-tools select { padding: 2px 4px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
+.pl-check { display: inline-flex; align-items: center; gap: 5px; margin-right: 8px; white-space: nowrap; }
+.pl-check input { accent-color: var(--accent); }

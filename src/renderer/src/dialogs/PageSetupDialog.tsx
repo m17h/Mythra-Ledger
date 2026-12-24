@@ -10,7 +10,7 @@ import { region } from '@core/locale/region'
 import { printCmd } from '../host/cmd'
 const { replacePrintSettings } = printCmd
 import { DEFAULT_MARGINS, PAPERS, marginsOf, pageSizeInches, paperOf, type Margins } from '@core/print/paper'
-import { HF_PRESETS, formatHeaderFooter, headerFooterLabel, joinSections, sectionText, splitSections, type Section } from '@core/print/headerFooter'
+import { HF_PRESETS, formatHeaderFooter, headerFooterLabel, joinSections, readFields, sectionText, showFields, splitSections, type Section } from '@core/print/headerFooter'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { Modal, closeDialog } from './Modal'
@@ -73,11 +73,11 @@ function HfEditor({ value, onChange }: { value: string | undefined; onChange(v: 
       <div className="ps-hf-custom">
         {(['left', 'center', 'right'] as Section[]).map((k) => (
           <label key={k}>{k === 'left' ? 'Left section:' : k === 'center' ? 'Center section:' : 'Right section:'}
-            <textarea value={parts[k]} onFocus={() => setFocus(k)} onChange={(e) => setPart(k, e.target.value)} spellCheck={false} />
+            <textarea value={showFields(parts[k])} onFocus={() => setFocus(k)} onChange={(e) => setPart(k, readFields(e.target.value))} spellCheck={false} />
           </label>
         ))}
       </div>
-      <div className="ps-hint">Codes: &amp;P page, &amp;N pages, &amp;D date, &amp;T time, &amp;F file, &amp;A sheet, &amp;B bold, &amp;I italic, &amp;&amp; ampersand.</div>
+      <div className="ps-hint">Other codes: &amp;B bold, &amp;I italic, &amp;U underline, &amp;14 size, &amp;&amp; for an ampersand. Bold, size and fields are easier to set in Page Layout view.</div>
     </div>
   )
 }
@@ -108,7 +108,7 @@ export function PageSetupDialog({ tab: initialTab }: { tab?: Tab }): React.JSX.E
     const next: PrintSettings = { ...d }
     // Several areas separated by commas, like Excel's "A1:C10,E1:F10".
     const ranges = referenceParts(area).map((t) => parseRange(t.replace(/^.*!/, '').replace(/\$/g, '')))
-    if (ranges.some((r) => !r)) { setTab('sheet'); setError('The print area must be a range such as A1:F40 (separate several areas with “${region().list}”).'); return false }
+    if (ranges.some((r) => !r)) { setTab('sheet'); setError(`The print area must be a range such as A1:F40 (separate several areas with “${region().list}”).`); return false }
     const valid = ranges.filter((r): r is NonNullable<typeof r> => !!r)
     next.printArea = valid[0]
     next.extraPrintAreas = valid.length > 1 ? valid.slice(1) : undefined

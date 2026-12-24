@@ -151,6 +151,17 @@ src/renderer/src/    React UI
 - Custom views (`commands/customViews.ts`, `customWorkbookViews` in files) are refused while the workbook has a
   table, as in Excel.
 
+## Page Break Preview and Page Layout view
+- `SheetProps.view` names the view, `viewZooms` the zoom of the ones not shown (`commands/view.ts viewModePatch`);
+  files keep both in `<sheetView>` (`io/viewXml.ts`). The pages always come from `print/pagination.ts`.
+- Page Break Preview: `grid/pagePreview.ts` draws and finds breaks and edges; dropping one is a command
+  (`commands/print.ts movePageBreak`, `resizePrintArea`).
+- Page Layout view is the same grid: `geom.pages` (`print/pageGrid.ts PageAxis`) places the lines on papers over the
+  whole sheet, and each page on screen is a pane with a viewport of its own (`Pane.page`). Whatever draws per pane and
+  uses `colX`, `rowY`, `paneRangeRect` or `paneShift` works there; never compute with `scrollX` and axis offsets.
+  `geom.zoom` includes the print scale, `geom.pages.zoom` is that of the paper. Nothing is frozen or split.
+- Headers and footers are edited in `renderer/print/PageHeaders.tsx`; raw codes stay in the file's form.
+
 ## Several windows
 - A document has one owner, the window that opened it: it holds the workbook, saves it, recovers it and has the
   file lock. Every other window attaches to it (`main/windows/views.ts` hands it a MessagePort) and runs a

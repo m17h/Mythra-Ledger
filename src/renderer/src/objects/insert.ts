@@ -10,6 +10,7 @@ import { objectsCmd as objects } from '../host/cmd'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { gridCtl } from '../grid/controller'
+import { visibleSpan } from '../grid/layout'
 import { fitText } from './measure'
 import { attempt, say } from './objectEdit'
 import { cellsPng } from '../print/cellsPicture'
@@ -45,7 +46,7 @@ function middle(w: number, h: number): Place {
   const { sheet, sel } = doc(), axes = sheetAxes(sheet), vp = gridCtl.current?.viewport()
   let x = axes.cols.offset(sel.active.col), y = axes.rows.offset(sel.active.row)
   if (vp) {
-    const g = vp.geom, c = g.cols.indexAt(vp.scrollX + g.cols.offset(g.frozenCols) + 1), r = g.rows.indexAt(vp.scrollY + g.rows.offset(g.frozenRows) + 1)
+    const g = vp.geom, { cols: { first: c }, rows: { first: r } } = visibleSpan(vp)
     x = axes.cols.offset(c) + Math.max(8, (vp.width / g.zoom - w) / 2); y = axes.rows.offset(r) + Math.max(8, (vp.height / g.zoom - h) / 3)
   }
   return { x, y, w, h, rot: 0, flipH: false, flipV: false }

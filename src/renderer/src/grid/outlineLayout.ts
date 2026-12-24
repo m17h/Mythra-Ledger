@@ -4,7 +4,7 @@
  */
 import type { RowColGroup } from '@core/model/types'
 import { isCollapsed, maxOutlineLevel, normalizeGroups, summaryLine } from '@core/model/outline'
-import type { Viewport } from './layout'
+import { pageParts, type Viewport } from './layout'
 
 export interface OutlineBar {
   group: RowColGroup
@@ -101,6 +101,12 @@ export function outlineLayout(vp: Viewport, axis: 'row' | 'col', groups: readonl
 
   const panes: OutlinePane[] = []
   const room = Math.max(0, total - header)
+  // On pages: a strip beside each, as the row headings stand.
+  if (g.pages) {
+    const parts = pageParts(vp)
+    for (const { body: b } of axis === 'row' ? parts.rows : parts.cols) if (b) panes.push(pane(b.at, b.size, b.first, b.last, b.scroll + b.at - header))
+    return { slot, thickness: levels * slot + 4, levels, panes }
+  }
   if (frozen > 0 && frozenPx > 0) panes.push(pane(header, Math.min(frozenPx, room), 0, frozen - 1, 0))
   if (room > frozenPx) panes.push(pane(header + frozenPx, room - frozenPx, frozen, Number.MAX_SAFE_INTEGER, frozenPx + scroll))
   return { slot, thickness: levels * slot + 4, levels, panes }

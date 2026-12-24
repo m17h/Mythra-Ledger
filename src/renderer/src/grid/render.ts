@@ -21,13 +21,14 @@ import { drawFold, foldAt, foldRect, foldWidth, hasPivotMarks, pivotButtonAt } f
 import { drawPaint, isDark, mainColor, paintOf, type Paint } from './fills'
 import { boxIn, drawCheckbox } from './checkbox'
 import type { BreakLines } from '../print/pageBreaks'
+import { drawPapers, drawUnused, titlePanes } from './pageLayout'
 import { drawPreview, type PagePreview } from './pagePreview'
 import { showsCheckbox } from '@core/commands/checkboxes'
 import { layoutRuns, type RichBlock } from './richLayout'
 import { runsOf, type Runs } from '@core/model/richText'
 import { fontNameOf, tintColor } from '@core/model/theme'
 import type { DeepReadonly } from '@core/model/styles'
-import { cellRect, colX, filterButtonRect, frozenSize, panes, rowY, paneRangeRect, visibleRangeBounds, rangeRect, type Pane, type Rect, type Viewport } from './layout'
+import { cellRect, colX, filterButtonRect, frozenSize, pageParts, panes, rowY, paneRangeRect, visibleRangeBounds, rangeRect, type Pane, type Rect, type Viewport } from './layout'
 
 export interface Theme {
   bg: string
@@ -95,7 +96,7 @@ export interface RenderParams {
   filterButtons: FilterButtons | FilterButtons[] | null
   /** Normal view after a page break was inserted: first row/column of each new printed page. */
   pageBreaks?: BreakLines | null
-  /** View › Page Break Preview. */
+  /** View › Page Break Preview and Page Layout. */
   preview?: PagePreview | null
 }
 
@@ -384,14 +385,16 @@ export function drawGrid(ctx: CanvasRenderingContext2D, p: RenderParams): { anim
   const g = vp.geom
   ctx.fillStyle = theme.bg
   ctx.fillRect(0, 0, vp.width, vp.height)
-  for (const pane of panes(vp)) drawPane(ctx, p, pane)
+  if (g.pages) drawPapers(ctx, vp, theme.bg, isDark(theme.bg))
+  for (const pane of g.pages ? [...panes(vp), ...titlePanes(vp)] : panes(vp)) drawPane(ctx, pane.page ? { ...p, vp: pane.page.vp } : p, pane)
   // frozen pane separator lines
   const f = frozenSize(g)
   ctx.fillStyle = theme.frozenLine
   if (g.frozenRows > 0) ctx.fillRect(g.headerW, g.headerH + f.h - 1, vp.width - g.headerW, 1)
   if (g.frozenCols > 0) ctx.fillRect(g.headerW + f.w - 1, g.headerH, 1, vp.height - g.headerH)
   if (p.pageBreaks) drawPageBreaks(ctx, p)
-  if (p.preview) drawPreview(ctx, vp, p.preview, isDark(theme.bg))
+  if (p.preview && g.pages) drawUnused(ctx, vp, p.preview.layout, !!p.sheet.props.print?.printArea, isDark(theme.bg))
+  else if (p.preview) drawPreview(ctx, vp, p.preview, isDark(theme.bg))
   if (p.headers !== false && (g.headerH > 0 || g.headerW > 0)) drawHeaders(ctx, p)
   return { animating: false }
 }
@@ -1053,7 +1056,7 @@ function colLabel(c: number): string {
 export function drawHeaders(ctx: CanvasRenderingContext2D, p: Pick<RenderParams, 'vp' | 'theme' | 'selection'>): void {
   const { vp, theme, selection } = p
   const g = vp.geom
-  const zoom = g.zoom
+  const zoom = g.pages?.zoom ?? g.zoom, pages = g.pages && pageParts(vp)
   const f = frozenSize(g)
   const font = `${(11 * zoom).toFixed(1)}px ${FALLBACK_FONTS}`
   const ranges = selection.ranges
@@ -1070,7 +1073,8 @@ export function drawHeaders(ctx: CanvasRenderingContext2D, p: Pick<RenderParams,
     ctx.fillStyle = theme.headerBg
     ctx.fillRect(g.headerW, 0, vp.width - g.headerW, g.headerH)
     const segments: { first: number; last: number; x: number; w: number }[] = []
-    for (const pane of panes(vp)) {
+    if (pages) for (const { body: b } of pages.cols) { if (b) segments.push({ ...b.lines, x: b.at, w: b.size }) }
+    else for (const pane of panes(vp)) {
       if (segments.some((s) => s.x === pane.clip.x)) continue
       segments.push({ ...pane.cols, x: pane.clip.x, w: pane.clip.w })
     }
@@ -1107,7 +1111,8 @@ export function drawHeaders(ctx: CanvasRenderingContext2D, p: Pick<RenderParams,
     ctx.fillStyle = theme.headerBg
     ctx.fillRect(0, g.headerH, g.headerW, vp.height - g.headerH)
     const segs: { first: number; last: number; y: number; h: number }[] = []
-    for (const pane of panes(vp)) {
+    if (pages) for (const { body: b } of pages.rows) { if (b) segs.push({ ...b.lines, y: b.at, h: b.size }) }
+    else for (const pane of panes(vp)) {
       if (segs.some((s) => s.y === pane.clip.y)) continue
       segs.push({ ...pane.rows, y: pane.clip.y, h: pane.clip.h })
     }

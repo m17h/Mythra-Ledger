@@ -46,7 +46,7 @@ export function openFormat(element?: string): void {
 /** Is a chart sheet showing? It has no cells, so most commands have nothing to work on. */
 export const onChartSheet = (): boolean => !!doc().sheet?.props.chartSheet
 const ON_CHART_SHEET = /^(file|sheet|chart|claude|app|view|nav|recovery|help)\./
-const NOT_THERE = new Set(['view.freezePanes', 'view.unfreezePanes', 'view.freezeTopRow', 'view.freezeFirstCol', 'view.showFormulas', 'view.zoomSelection', 'sheet.protect', 'view.pageBreaks'])
+const NOT_THERE = new Set(['view.freezePanes', 'view.unfreezePanes', 'view.freezeTopRow', 'view.freezeFirstCol', 'view.showFormulas', 'view.zoomSelection', 'view.split', 'sheet.protect', 'view.pageBreaks', 'view.normal', 'view.pageLayout'])
 const ALSO = new Set(['edit.undo', 'edit.redo', 'edit.copy', 'edit.paste', 'edit.cancel', 'insert.sheet', 'delete.sheet', 'pivot.refresh', 'pivot.fieldList', 'data.refreshAll'])
 export const allowedOnChartSheet = (id: string): boolean => (ON_CHART_SHEET.test(id) && !NOT_THERE.has(id)) || ALSO.has(id)
 

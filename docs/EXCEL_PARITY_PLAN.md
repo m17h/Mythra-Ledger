@@ -82,7 +82,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   no Hide/Unhide; no pointing at cells in another window while writing a formula. Commands for files, data and Claude
   act in the first window, and so do saved actions and version history; opening another file or restoring a whole
   version there closes its other windows.
-- Page Break Preview only draws the breaks (they cannot be dragged); there is no Page Layout view.
+- Page Layout view has no rulers; pictures in headers are kept, not shown.
 - Custom views: chart sheets have no part in views made here; protected sheets skip print settings and hidden rows.
 - Regional formats: no Indian digit grouping, AM/PM is always English, formats 15 to 17 keep their order, counts in
   messages and labels of number groups in PivotTables are in the US form. macOS: only language and region are read,
