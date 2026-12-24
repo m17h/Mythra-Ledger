@@ -7,7 +7,7 @@ import { BlockCache } from '../zipWriter'
 import { HostState, buildHostZip } from './hostCore'
 
 it('cannot reuse a known block key from another window or document', async () => {
-  const wb = new Workbook(), parts = await exportLeanParts(wb, () => ({ dynamic: [], ranges: {} }))
+  const wb = new Workbook(), parts = await exportLeanParts(wb, () => ({ dynamic: [], ranges: {}, hasDynamic: false }))
   const id = wb.sheets[0].id, state = new HostState()
   const block = encodeBlock('known-key', 0, [0], [{ value: 'SECRET' }], () => 0)
   const request = { ...parts, docId: 'victim', namespace: 'window:1', path: 'unused', blocks: { [id]: [block] } }

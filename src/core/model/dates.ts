@@ -13,7 +13,7 @@ export function dateToSerial(year: number, month: number, day: number): number {
   const ms = Date.UTC(year, month - 1, day)
   let serial = Math.round((ms - EPOCH) / MS_PER_DAY)
   if (serial <= 60) serial -= 1 // before 1900-03-01: shift for the phantom Feb 29
-  if (year === 1900 && month === 2 && day === 29) return 60
+  if (year === 1900 && ((month === 2 && day === 29) || (month === 3 && day === 0))) return 60
   return serial
 }
 

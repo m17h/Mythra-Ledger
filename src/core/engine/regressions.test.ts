@@ -76,10 +76,10 @@ describe('engine regressions', () => {
 })
 
 describe('open-ended references INDEX picks from (seed 100730)', () => {
-  it('INDEX(E:G,4) spills E4:G4 even into its own open-ended reference: it never consults E:G\'s extent', () => {
+  it('INDEX(E:G,4,0) spills E4:G4 even into its own open-ended reference: it never consults E:G\'s extent', () => {
     // Excel: C2 shows 0, 0, 0 over C2:E2. E2 lies in E:G, but INDEX only reads E4:G4, so the spill
     // is not circular (engine rule 5); it used to be flagged circular (0, no spill).
-    const t = book({ F2: 2, C2: '=INDEX(E:G,4)', E4: 7 })
+    const t = book({ F2: 2, C2: '=INDEX(E:G,4,0)', E4: 7 })
     expect([t.get('C2'), t.get('D2'), t.get('E2')]).toEqual([7, 0, 0])
     expect((t.wb.engine as unknown as { getCircularReferences(): unknown[] }).getCircularReferences()).toEqual([])
   })

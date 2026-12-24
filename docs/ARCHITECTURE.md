@@ -243,9 +243,16 @@ Check with `scripts/excel/make-data.ps1`, `check-data.ps1`, `run-queries.ps1`; `
 3. Computed formula values are written by the engine into `cell.value` and are not in history.
    `wb.engine.onChange(changeSet)` runs after every commit, before listeners.
 4. Indices are 0-based internally; A1 notation only at boundaries (UI text, formulas, Claude tools).
-5. Formulas are stored WITHOUT the leading `=`.
+5. Formulas are stored WITHOUT the leading `=`, as Excel shows them and as dynamic arrays: `@` is written out. In files an
+   ordinary formula means something else (implicit intersection); only `io/fileFormulas.ts` and `engine/intersect.ts` translate.
+   Never pass the text of a file's formula to the model, or the other way round, without them.
 6. Dates are Excel serial numbers (1900 system, with the 1900-02-29 bug) — see `model/dates.ts`.
 7. Sizes are CSS px at zoom 1: default col width 64px, default row height 20px.
+
+## Functions
+What Excel answers is the specification. `engine/fixtures/functions.json` and `ets.json` hold its answers to about 17,000
+calls; `scripts/excel/oracle.ps1` asks the installed Excel for more (its header explains the question file). A new or changed
+function gets cases there (`scripts/excel/function-cases.mjs`), and its arguments an entry in `engine/functionArgs.ts`.
 
 ## Seams between modules (contracts)
 - `createEngine(wb)` / `listFunctions()` — `src/core/engine/index.ts` (engine)

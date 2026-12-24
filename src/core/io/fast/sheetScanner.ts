@@ -130,6 +130,8 @@ export interface ScannerOptions {
   firstRows?: number
   blockRows?: number
   onSlab: (slab: Slab) => void
+  /** Text of an ordinary cell formula -> model formula (io/fileFormulas.ts). Default: as it is. */
+  formula?: (text: string) => string
 }
 
 type State = 'head' | 'data' | 'tail'
@@ -158,11 +160,13 @@ export class SheetScanner {
   readonly counters: ScanCounters = { cells: 0, rows: 0, formulas: 0, shared: 0, uncached: 0 }
   private firstRows: number
   private blockRows: number
+  private plain: (text: string) => string
 
   constructor(private opts: ScannerOptions) {
     this.slab = new SlabBuilder(opts.sheet)
     this.firstRows = opts.firstRows ?? 64
     this.blockRows = opts.blockRows ?? 4096
+    this.plain = opts.formula ?? fromFileFormula
   }
 
   push(text: string): void {
@@ -377,7 +381,7 @@ export class SheetScanner {
       let formula: string | undefined = fText || undefined
       if (shareType === 'shared' && fAttrs.si !== undefined) {
         if (fAttrs.ref !== undefined) {
-          formula = formula ? fromFileFormula(formula) : undefined
+          formula = formula ? this.plain(formula) : undefined
           if (formula) {
             this.shared.set(fAttrs.si, { formula, row, col })
             this.sharedMasters.push({ row, col, ref: fAttrs.ref, formula })
@@ -387,7 +391,7 @@ export class SheetScanner {
           formula = master ? translateFormulaText(master.formula, { row: master.row, col: master.col }, { row, col }) : undefined
           if (master) this.counters.shared++
         }
-      } else if (formula) formula = fromFileFormula(formula)
+      } else if (formula) formula = a.cm === undefined && shareType !== 'array' ? this.plain(formula) : fromFileFormula(formula)
       isFormula = !!(fText || shareType)
       if (formula) {
         b.fml[i] = b.addString(formula)

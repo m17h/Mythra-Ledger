@@ -1,13 +1,14 @@
 /** Math & Trig functions. */
 import { rowIsFiltered } from '../../model/tables'
 import type { Ctx } from '../evaluator'
-import { roundHalfAway } from '../values'
+import { power, roundHalfAway } from '../values'
 import { define } from './registry'
 import {
   ERR,
   isErr,
   Matrix,
   RefValue,
+  addInNumbers,
   check,
   collectNumbers,
   compileCriteria,
@@ -47,6 +48,7 @@ export function roundDigits(x: number, d: number, mode: 'half' | 'up' | 'down'):
   if (mode === 'half') return roundHalfAway(x, d)
   const sign = x < 0 ? -1 : 1
   const ax = Math.abs(x)
+  if (d > 300) return x
   const f = Math.pow(10, Math.abs(d))
   const scaled = clean(d >= 0 ? ax * f : ax / f)
   const r = mode === 'up' ? Math.ceil(scaled) : Math.floor(scaled)
@@ -102,6 +104,18 @@ function sumifs(sumRange: Value, pairs: [Value, Scalar][], ctx: Ctx, strict = fa
     )
     return ksum(xs)
   })
+}
+
+const isCell = (r: RefValue): boolean => !!r.single && r.single.r1 === r.single.r2 && r.single.c1 === r.single.c2
+
+/** Excel gives up on MOD when the quotient is this large. */
+const MOD_LIMIT = 1125900000000
+
+/** Angles beyond this are #NUM! */
+const inRange = (x: number) => Math.abs(x) < 2 ** 27
+const limited = (f: (x: number) => number) => (x: number) => {
+  if (!inRange(x)) throw ERR.NUM
+  return f(x)
 }
 
 /** SUBTOTAL/AGGREGATE dispatch. */
@@ -200,25 +214,25 @@ function filteredRow(ctx: Ctx) {
   }
 }
 
-function toRoman(n: number): string {
-  const table: [number, string][] = [
-    [1000, 'M'],
-    [900, 'CM'],
-    [500, 'D'],
-    [400, 'CD'],
-    [100, 'C'],
-    [90, 'XC'],
-    [50, 'L'],
-    [40, 'XL'],
-    [10, 'X'],
-    [9, 'IX'],
-    [5, 'V'],
-    [4, 'IV'],
-    [1, 'I']
-  ]
-  let s = ''
-  for (const [v, r] of table) while (n >= v) ((s += r), (n -= v))
-  return s
+/** Roman numerals; the higher the form, the shorter (499: CDXCIX, LDVLIV, XDIX, VDIV, ID). */
+function toRoman(n: number, form: number): string {
+  const chars = 'MDCLXVI'
+  const values = [1000, 500, 100, 50, 10, 5, 1]
+  let out = ''
+  for (let i = 0; i < values.length; i += 2) {
+    const digit = Math.floor(n / values[i])
+    if (digit % 5 === 4) {
+      const above = digit === 4 ? i - 1 : i - 2
+      let k = i
+      for (let step = 0; step < form && k < values.length - 1 && values[above] - values[k + 1] <= n; step++) k++
+      out += chars[k] + chars[above]
+      n += values[k] - values[above]
+    } else {
+      out += (digit > 4 ? chars[i - 1] : '') + chars[i].repeat(digit % 5)
+      n %= values[i]
+    }
+  }
+  return out
 }
 
 function matrixNumbers(v: Value, ctx: Ctx): Matrix {
@@ -298,23 +312,31 @@ define(C, [
     desc: 'Returns the percentage that a subset makes up of a given data set.',
     kinds: 'a',
     fn: ([a, b], ctx) => {
-      const total = ksum(collectNumbers([b], ctx))
+      const sumOf = (v: Value) => {
+        try {
+          return ksum(collectNumbers([v], ctx))
+        } catch (e) {
+          if (isErr(e) && (v instanceof RefValue || v instanceof Matrix)) throw ERR.NUM
+          throw e
+        }
+      }
+      const total = sumOf(b)
       if (total === 0) throw ERR.DIV0
-      return ksum(collectNumbers([a], ctx)) / total
+      return sumOf(a) / total
     }
   },
   {
     name: 'SUMIF',
     sig: 'SUMIF(range, criteria, [sum_range])',
     desc: 'Adds the cells specified by a given condition or criteria.',
-    kinds: 'ava',
+    kinds: 'aea',
     fn: ([range, crit, sumRange], ctx) => sumifs(sumRange ?? range, [[range, crit]], ctx)
   },
   {
     name: 'SUMIFS',
     sig: 'SUMIFS(sum_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Adds the cells specified by a given set of conditions or criteria.',
-    kinds: 'a(av)',
+    kinds: 'a(ae)',
     fn: (args, ctx) => {
       if (args.length % 2 === 0) throw ERR.VALUE
       const pairs: [Value, Scalar][] = []
@@ -328,7 +350,9 @@ define(C, [
     desc: 'Returns the sum of the products of corresponding ranges or arrays.',
     kinds: 'a',
     fn: (args, ctx) => {
+      for (const a of args) if (isErr(a)) throw a
       const ms = args.map((a: Value) => ctx.matrix(a))
+      for (const m of ms) for (const v of m.data) if (isErr(v)) throw v
       const R = ms[0].rows
       const Cc = ms[0].cols
       for (const m of ms) if (m.rows !== R || m.cols !== Cc) throw ERR.VALUE
@@ -386,7 +410,7 @@ define(C, [
     name: 'PRODUCT',
     sig: 'PRODUCT(number1, [number2], ...)',
     desc: 'Multiplies all the numbers given as arguments.',
-    kinds: 'a',
+    kinds: 'b',
     fn: (args, ctx) => check(S.product(collectNumbers(args, ctx)))
   },
   { name: 'ABS', sig: 'ABS(number)', desc: 'Returns the absolute value of a number.', fn: ([x]) => Math.abs(num(x)) },
@@ -428,9 +452,10 @@ define(C, [
       const n = num(a)
       const d = num(b)
       if (d === 0) throw ERR.DIV0
-      const q = Math.floor(snap(n / d))
-      const r = n - d * q
-      return Math.abs(r) < 1e-14 * Math.abs(d) ? 0 : clean(r)
+      if (Math.abs(n / d) >= MOD_LIMIT) throw ERR.NUM
+      const r = n % d
+      if (r === 0 || r < 0 === d < 0) return r || 0
+      return r + d === d ? 0 : r + d
     }
   },
   {
@@ -442,7 +467,7 @@ define(C, [
       const y = num(b)
       if (x === 0 && y === 0) throw ERR.NUM
       if (x === 0 && y < 0) throw ERR.DIV0
-      return check(Math.pow(x, y))
+      return check(power(x, y))
     }
   },
   {
@@ -458,6 +483,7 @@ define(C, [
   {
     name: 'SQRTPI',
     sig: 'SQRTPI(number)',
+    kinds: 'x',
     desc: 'Returns the square root of (number * pi).',
     fn: ([x]) => {
       const v = num(x)
@@ -509,6 +535,7 @@ define(C, [
   {
     name: 'RANDBETWEEN',
     sig: 'RANDBETWEEN(bottom, top)',
+    kinds: 'x',
     desc: 'Returns a random number between the numbers you specify.',
     volatile: true,
     fn: ([a, b], ctx) => {
@@ -531,6 +558,7 @@ define(C, [
   {
     name: 'FACTDOUBLE',
     sig: 'FACTDOUBLE(number)',
+    kinds: 'x',
     desc: 'Returns the double factorial of a number.',
     fn: ([x]) => {
       const n = Math.trunc(num(x))
@@ -560,6 +588,7 @@ define(C, [
       const k = Math.trunc(num(b))
       if (n < 0 || k < 0) throw ERR.NUM
       if (k === 0) return 1
+      if (n === 0) throw ERR.NUM
       return check(combin(n + k - 1, k))
     }
   },
@@ -567,9 +596,9 @@ define(C, [
     name: 'GCD',
     sig: 'GCD(number1, [number2], ...)',
     desc: 'Returns the greatest common divisor.',
-    kinds: 'a',
+    kinds: 'z',
     fn: (args, ctx) => {
-      const xs = collectNumbers(args, ctx).map((x) => {
+      const xs = addInNumbers(args, ctx).map((x) => {
         if (x < 0) throw ERR.NUM
         return Math.trunc(x)
       })
@@ -580,9 +609,9 @@ define(C, [
     name: 'LCM',
     sig: 'LCM(number1, [number2], ...)',
     desc: 'Returns the least common multiple.',
-    kinds: 'a',
+    kinds: 'z',
     fn: (args, ctx) => {
-      const xs = collectNumbers(args, ctx).map((x) => {
+      const xs = addInNumbers(args, ctx).map((x) => {
         if (x < 0) throw ERR.NUM
         return Math.trunc(x)
       })
@@ -605,18 +634,21 @@ define(C, [
   {
     name: 'CEILING.MATH',
     sig: 'CEILING.MATH(number, [significance], [mode])',
+    kinds: 'vov',
     desc: 'Rounds a number up, to the nearest integer or to the nearest multiple of significance.',
     fn: ([a, b, m]) => clean(ceilingMath(num(a), numOr(b, 1), numOr(m, 0)))
   },
   {
     name: 'CEILING.PRECISE',
     sig: 'CEILING.PRECISE(number, [significance])',
+    kinds: 'vo',
     desc: 'Rounds a number up to the nearest integer or to the nearest multiple of significance, regardless of sign.',
     fn: ([a, b]) => clean(ceilingMath(num(a), numOr(b, 1), 0))
   },
   {
     name: 'ISO.CEILING',
     sig: 'ISO.CEILING(number, [significance])',
+    kinds: 'vo',
     desc: 'Rounds a number up, to the nearest integer or to the nearest multiple of significance.',
     fn: ([a, b]) => clean(ceilingMath(num(a), numOr(b, 1), 0))
   },
@@ -635,25 +667,28 @@ define(C, [
   {
     name: 'FLOOR.MATH',
     sig: 'FLOOR.MATH(number, [significance], [mode])',
+    kinds: 'vov',
     desc: 'Rounds a number down, to the nearest integer or to the nearest multiple of significance.',
     fn: ([a, b, m]) => clean(floorMath(num(a), numOr(b, 1), numOr(m, 0)))
   },
   {
     name: 'FLOOR.PRECISE',
     sig: 'FLOOR.PRECISE(number, [significance])',
+    kinds: 'vo',
     desc: 'Rounds a number down to the nearest integer or to the nearest multiple of significance, regardless of sign.',
     fn: ([a, b]) => clean(floorMath(num(a), numOr(b, 1), 0))
   },
   {
     name: 'MROUND',
     sig: 'MROUND(number, multiple)',
+    kinds: 'x',
     desc: 'Returns a number rounded to the desired multiple.',
     fn: ([a, b]) => {
       const x = num(a)
       const m = num(b)
       if (m === 0) return 0
       if ((x > 0 && m < 0) || (x < 0 && m > 0)) throw ERR.NUM
-      return clean(roundHalfAway(clean(x / m), 0) * m)
+      return Math.floor(x / m + 0.5) * m
     }
   },
   {
@@ -681,6 +716,7 @@ define(C, [
   {
     name: 'QUOTIENT',
     sig: 'QUOTIENT(numerator, denominator)',
+    kinds: 'x',
     desc: 'Returns the integer portion of a division.',
     fn: ([a, b]) => {
       const d = num(b)
@@ -690,9 +726,9 @@ define(C, [
   },
   { name: 'DEGREES', sig: 'DEGREES(angle)', desc: 'Converts radians to degrees.', fn: ([x]) => (num(x) * 180) / Math.PI },
   { name: 'RADIANS', sig: 'RADIANS(angle)', desc: 'Converts degrees to radians.', fn: ([x]) => (num(x) * Math.PI) / 180 },
-  trig('SIN', 'Returns the sine of an angle.', Math.sin),
-  trig('COS', 'Returns the cosine of an angle.', Math.cos),
-  trig('TAN', 'Returns the tangent of an angle.', Math.tan),
+  trig('SIN', 'Returns the sine of an angle.', Math.sin, inRange),
+  trig('COS', 'Returns the cosine of an angle.', Math.cos, inRange),
+  trig('TAN', 'Returns the tangent of an angle.', Math.tan, inRange),
   trig('ASIN', 'Returns the arcsine of a number in radians, in the range -Pi/2 to Pi/2.', Math.asin, (x) => x >= -1 && x <= 1),
   trig('ACOS', 'Returns the arccosine of a number, in radians in the range 0 to Pi.', Math.acos, (x) => x >= -1 && x <= 1),
   trig('ATAN', 'Returns the arctangent of a number in radians, in the range -Pi/2 to Pi/2.', Math.atan),
@@ -704,11 +740,11 @@ define(C, [
   trig('ATANH', 'Returns the inverse hyperbolic tangent of a number.', Math.atanh, (x) => x > -1 && x < 1),
   trig('ACOT', 'Returns the arccotangent of a number.', (x) => Math.PI / 2 - Math.atan(x)),
   trig('ACOTH', 'Returns the inverse hyperbolic cotangent of a number.', (x) => 0.5 * Math.log((x + 1) / (x - 1)), (x) => Math.abs(x) > 1),
-  recip('COT', 'Returns the cotangent of an angle.', Math.tan),
+  recip('COT', 'Returns the cotangent of an angle.', limited(Math.tan)),
   recip('COTH', 'Returns the hyperbolic cotangent of a number.', Math.tanh),
-  recip('CSC', 'Returns the cosecant of an angle.', Math.sin),
+  recip('CSC', 'Returns the cosecant of an angle.', limited(Math.sin)),
   recip('CSCH', 'Returns the hyperbolic cosecant of an angle.', Math.sinh),
-  recip('SEC', 'Returns the secant of an angle.', Math.cos),
+  recip('SEC', 'Returns the secant of an angle.', limited(Math.cos)),
   recip('SECH', 'Returns the hyperbolic secant of an angle.', Math.cosh),
   {
     name: 'ATAN2',
@@ -734,7 +770,7 @@ define(C, [
       // 1-11 ignore rows hidden by a filter; 101-111 ignore all hidden rows
       const opts: CollectOpts = { skipSubtotals: true, skipRow: fnNum > 100 ? hiddenRow(ctx) : filteredRow(ctx) }
       if (base === 3) return countA(refs, ctx, opts)
-      const xs = collectNumbers(refs, ctx, opts)
+      const xs = collectNumbers(refs, ctx, base === 2 ? { ...opts, ignoreErrors: true } : opts)
       return check(aggregateBy(base, xs))
     }
   },
@@ -742,9 +778,9 @@ define(C, [
     name: 'AGGREGATE',
     sig: 'AGGREGATE(function_num, options, ref1, [ref2], ...)',
     desc: 'Returns an aggregate in a list or database, with options to ignore hidden rows and error values.',
-    kinds: 'vva',
+    kinds: 'vvb',
     usesHidden: true,
-    fn: ([f, o, ...refs], ctx) => {
+    fn: ([f, o, ...refs], ctx): Value => {
       const fnNum = Math.trunc(num(f))
       const opt = o === null || o === undefined ? 0 : Math.trunc(num(o))
       if (fnNum < 1 || fnNum > 19 || opt < 0 || opt > 7) throw ERR.VALUE
@@ -753,28 +789,43 @@ define(C, [
         skipRow: opt === 1 || opt === 3 || opt === 5 || opt === 7 ? hiddenRow(ctx) : undefined,
         ignoreErrors: opt === 2 || opt === 3 || opt === 6 || opt === 7
       }
-      let k: number | undefined
-      let data = refs
       if (fnNum >= 14) {
         if (refs.length < 2) throw ERR.VALUE
-        k = num(ctx.scalar(refs[refs.length - 1]))
-        data = refs.slice(0, -1)
+        if (refs[0] === undefined || refs.length > 2) throw ERR.VALUE
+        const list = refs[1] ?? null
+        if (list instanceof RefValue ? !isCell(list) : false) throw ERR.VALUE
+        if (isErr(refs[0])) throw refs[0]
+        // One value of its own is no list
+        const values = refs[0] instanceof RefValue || refs[0] instanceof Matrix ? collectNumbers([refs[0]], ctx, opts) : []
+        const of = (v: Scalar): Scalar => {
+          try {
+            return check(aggregateBy(fnNum, values, num(v)))
+          } catch (e) {
+            if (isErr(e)) return e
+            throw e
+          }
+        }
+        if (list instanceof Matrix) return list.map(of)
+        return of(ctx.scalar(list))
       }
-      if (fnNum === 3) return countA(data, ctx, opts)
-      return check(aggregateBy(fnNum, collectNumbers(data, ctx, opts), k))
+      const wrong = refs.find((x) => !(x instanceof RefValue))
+      if (refs.some((x) => !(x instanceof RefValue))) throw isErr(wrong) ? wrong : ERR.VALUE
+      if (fnNum === 3) return countA(refs, ctx, opts)
+      return check(aggregateBy(fnNum, collectNumbers(refs, ctx, fnNum === 2 ? { ...opts, ignoreErrors: true } : opts)))
     }
   },
   {
     name: 'MULTINOMIAL',
     sig: 'MULTINOMIAL(number1, [number2], ...)',
     desc: 'Returns the multinomial of a set of numbers.',
-    kinds: 'a',
+    kinds: 'z',
     fn: (args, ctx) => {
-      const xs = collectNumbers(args, ctx).map((x) => {
+      const xs = addInNumbers(args, ctx).map((x) => {
         if (x < 0) throw ERR.NUM
         return Math.trunc(x)
       })
       const total = xs.reduce((a, b) => a + b, 0)
+      if (total > 170) throw ERR.NUM
       let lg = gammaln(total + 1)
       for (const x of xs) lg -= gammaln(x + 1)
       return Math.round(Math.exp(lg))
@@ -784,15 +835,18 @@ define(C, [
     name: 'SERIESSUM',
     sig: 'SERIESSUM(x, n, m, coefficients)',
     desc: 'Returns the sum of a power series based on the formula.',
-    kinds: 'vvva',
+    kinds: 'xxxz',
     fn: ([x, n, m, coefs], ctx) => {
       const xv = num(x)
       const nv = num(n)
       const mv = num(m)
+      if (xv === 0) throw ERR.NUM
       const cs = ctx.matrix(coefs).data
+      const wrong = cs.find(isErr)
+      if (wrong) return wrong
       let s = 0
       cs.forEach((c, i) => {
-        if (isErr(c)) throw c
+        if (c === null) return
         if (typeof c !== 'number') throw ERR.VALUE
         s += c * Math.pow(xv, nv + i * mv)
       })
@@ -803,10 +857,11 @@ define(C, [
     name: 'ROMAN',
     sig: 'ROMAN(number, [form])',
     desc: 'Converts an arabic numeral to roman, as text.',
-    fn: ([x]) => {
+    fn: ([x, f]) => {
       const n = Math.trunc(num(x))
-      if (n < 0 || n > 3999) throw ERR.VALUE
-      return toRoman(n)
+      const form = f === false ? 4 : f === true ? 0 : intOr(f, 0)
+      if (n < 0 || n > 3999 || form < 0 || form > 4) throw ERR.VALUE
+      return toRoman(n, form)
     }
   },
   {
@@ -913,14 +968,16 @@ define(C, [
   },
   {
     name: 'SEQUENCE',
+    kinds: 'o',
     sig: 'SEQUENCE(rows, [columns], [start], [step])',
     desc: 'Generates a list of sequential numbers in an array, such as 1, 2, 3, 4.',
     fn: ([r, c, s, st]) => {
-      const R = Math.trunc(numOr(r === null ? undefined : r, 1))
-      const Cc = Math.trunc(numOr(c === null ? undefined : c, 1))
-      const start = numOr(s === null ? undefined : s, 1)
-      const step = numOr(st === null ? undefined : st, 1)
-      if (R < 1 || Cc < 1) throw ERR.CALC
+      const R = Math.trunc(numOr(r, 1))
+      const Cc = Math.trunc(numOr(c, 1))
+      const start = numOr(s, 1)
+      const step = numOr(st, 1)
+      if (R < 0 || Cc < 0) throw ERR.VALUE
+      if (R === 0 || Cc === 0) throw ERR.CALC
       if (R * Cc > 1_048_576 * 16) throw ERR.NUM
       return Matrix.build(R, Cc, (i, j) => start + (i * Cc + j) * step)
     }

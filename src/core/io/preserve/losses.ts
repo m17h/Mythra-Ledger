@@ -26,7 +26,7 @@ export async function saveLosses(wb: Workbook, opts: { format?: FileFormat } = {
   const losses: SaveLoss[] = []
   if (kept?.macros && opts.format === 'xlsx') losses.push({ ...MACROS })
   for (const l of kept?.lost ?? []) losses.push({ ...l, sheets: l.sheets && [...l.sheets] })
-  await exportLeanParts(standIn(wb, new Set(wb.sheets.map((s) => s.id))), () => ({ dynamic: [], ranges: {} }), { format: opts.format, losses })
+  await exportLeanParts(standIn(wb, new Set(wb.sheets.map((s) => s.id))), () => ({ dynamic: [], ranges: {}, hasDynamic: false }), { format: opts.format, losses })
   return merged(losses)
 }
 

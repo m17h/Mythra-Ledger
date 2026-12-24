@@ -18,7 +18,8 @@ function sales(): TestBook {
 describe('forecast sheet', () => {
   it('starts from the data around the selection', () => {
     const b = sales()
-    expect(cmd.forecastSetup(b.wb, b.sheetId, R('B5'))).toMatchObject({ timeline: 'Sheet1!$A$1:$A$25', values: 'Sheet1!$B$1:$B$25', names: ['Month', 'Sales'], season: 12, last: dateToSerial(2025, 12, 1), end: dateToSerial(2026, 12, 1), isDate: true, format: 'mmm yyyy' })
+    // (Excel finds a season only when it fits 2.5 times into the series: not a year in two.)
+    expect(cmd.forecastSetup(b.wb, b.sheetId, R('B5'))).toMatchObject({ timeline: 'Sheet1!$A$1:$A$25', values: 'Sheet1!$B$1:$B$25', names: ['Month', 'Sales'], season: 1, last: dateToSerial(2025, 12, 1), end: dateToSerial(2026, 8, 1), isDate: true, format: 'mmm yyyy' })
     expect(() => cmd.forecastSetup(b.wb, b.sheetId, R('H20'))).toThrow(/Select a timeline/)
   })
 

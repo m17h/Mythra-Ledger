@@ -186,6 +186,12 @@ describe('trusting cached values on open', () => {
   })
 })
 
+it('both importers read the results 0, FALSE, "" and errors of formulas', async () => {
+  const file = await rawPackage('<row r="1"><c r="A1"><f>B9</f><v>0</v></c><c r="B1" t="b"><f>1=2</f><v>0</v></c><c r="C1" t="str"><f>""</f><v></v></c><c r="D1" t="e"><f>1/0</f><v>#DIV/0!</v></c><c r="E1"><f>B9*2</f></c><c r="F1"><f t="shared" ref="F1:G1" si="0">H9*2</f><v>0</v></c><c r="G1"><f t="shared" si="0"/><v>0</v></c><c r="H1"><f t="array" ref="H1">SUM(B9:C9*2)</f><v>0</v></c></row>')
+  const { classic, fast } = await both(file)
+  for (const wb of [classic, fast]) expect([0, 1, 2, 3, 4, 5, 6, 7].map((c) => wb.sheets[0].getValue(0, c))).toEqual([0, false, '', { type: 'error', code: '#DIV/0!' }, null, 0, 0, 0])
+})
+
 describe('fast importer: cases the classic importer gets wrong', () => {
   for (const empty of [false, true]) it(`shows the selected ${empty ? 'empty' : 'populated'} sheet before an earlier unselected sheet`, async () => {
     const base = await rawPackage('<row r="1"><c r="A1"><v>100</v></c></row>')

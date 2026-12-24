@@ -8,7 +8,7 @@ const corpus = [
   'A1:.A9', 'SUM(A1.:.A9)', 'Sheet1!A1.:A9', '"XLOOKUP("&A1', "'My Sheet'!A1*2", 'CONCAT(A1,"x")', 'MY.FUNC(1)',
   'T.TEST(A1:A4,B1:B4,2,1)', 'STDEV.S(A:A)', 'ABC.XLOOKUP(1)', 'SUM (A1)', 'IFS(A1>0,1,TRUE,0)', 'TEXTJOIN(",",TRUE,A1:A4)',
   '_xlfn._xlws.FILTER(A1:A9,B1:B9)', '_xlfn._TRO_ALL(A1:A9)', '_xlpm.x+1', 'LET(_xlpm.x,1,_xlpm.x)', '"unterminated', '((', '', 'TRUE',
-  'SEQUENCE(3)#', 'A1#', 'Table1[Col]', 'SUMIFS(C:C,A:A,"<>",B:B,">"&D1)', 'é(1)', 'NOW()'
+  'Table1[Col]', 'SUMIFS(C:C,A:A,"<>",B:B,">"&D1)', 'é(1)', 'NOW()'
 ]
 
 function randomFormula(rand: () => number): string {
@@ -19,6 +19,7 @@ function randomFormula(rand: () => number): string {
   return s
 }
 
+// (v1 wrote the operators # and @ into files, where they are functions: intersect.test.ts covers those)
 describe('file-formula fast path', () => {
   it('matches the full tokenizing conversion exactly', () => {
     let seed = 42

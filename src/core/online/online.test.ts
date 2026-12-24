@@ -163,6 +163,7 @@ describe('IMAGE', () => {
     const ev = (f: string) => b.engine.evaluate(f, b.id, { row: 20, col: 20 })
     expect(pictureOf(b.get('B1'))?.alt).toBe('Logo')
     expect(ev('=TYPE(A1)')).toBe(128)
+    expect(ev('=COUNTIF(A1:A2,A1)')).toBe(1)
     for (const f of ['ISERROR(A1)', 'ISTEXT(A1)', 'ISBLANK(A1)', 'ISNUMBER(A1)', 'ISERR(A1)', 'A1=B2', 'A1=5']) expect(ev(`=${f}`), f).toBe(false)
     expect(ev('=A1=B1')).toBe(true)
     expect(ev('=COUNTA(A1)')).toBe(1)

@@ -83,14 +83,14 @@ export function quartileExc(xs: number[], q: number): number {
 
 export function large(xs: number[], k: number): number {
   const kk = Math.ceil(k)
-  if (!xs.length || kk < 1 || kk > xs.length) throw ERR.NUM
+  if (!xs.length || k < 1 || kk > xs.length) throw ERR.NUM
   const s = Array.from(sortedCopy(xs))
   return s[s.length - kk]
 }
 
 export function small(xs: number[], k: number): number {
-  const kk = Math.ceil(k)
-  if (!xs.length || kk < 1 || kk > xs.length) throw ERR.NUM
+  const kk = Math.trunc(k)
+  if (!xs.length || kk < 1 || k > xs.length) throw ERR.NUM
   const s = Array.from(sortedCopy(xs))
   return s[kk - 1]
 }

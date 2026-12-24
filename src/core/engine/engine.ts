@@ -169,6 +169,9 @@ function depPlan(t: Node): DepPlan | null {
         return true
       }
       case 'unary':
+        // "@" of a range depends on one cell of it, not the range: the general walk knows
+        if (node.op === '@' && !(node.arg.type === 'ref' && node.arg.ref.kind === 'cell')) return false
+        return walk(node.arg)
       case 'postfix':
         return walk(node.arg)
       case 'bin':
@@ -4600,6 +4603,42 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
   }
 
 
+  /**
+   * Precedents of "@range": the one cell in the formula's row or column. Without this, `=@A:A` in column A's
+   * neighbour would recalculate with every cell of the column, and a total above its own column be circular.
+   * False: not a plain range of the formula's own sheet, take everything it mentions.
+   */
+  private collectIntersected(n: FNode, node: Node, sheetId: string, depth: number): boolean {
+    let a: Area | null = null
+    if (node.type === 'ref') {
+      const r = node.ref
+      if (r.kind === 'error' || r.sheet2 !== undefined || r.trim) return false
+      const id = r.sheet === undefined ? sheetId : this.sheetIdByName(r.sheet)
+      if (id) a = { sheetId: id, r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 }
+    } else if (node.type === 'struct') {
+      n.usesTable = true
+      const x = resolveStructured(node.spec, this, n.ss.id, n.row, n.col)
+      if (!isErr(x)) a = x
+    } else if (node.type === 'name' && depth <= 20) {
+      const id = node.sheet !== undefined ? this.sheetIdByName(node.sheet) : sheetId
+      const ast = id === undefined ? null : this.lookupName(node.name, id)?.ast
+      if (ast?.type !== 'ref') return false
+      n.usesName = true
+      return this.collectIntersected(n, ast, sheetId, depth + 1)
+    }
+    if (!a) return false
+    if (a.sheetId !== n.ss.id) {
+      // rows of two sheets move apart when only one of them is edited
+      n.positional = true
+      return false
+    }
+    if (a.r1 === a.r2 && a.c1 === a.c2) this.addAreaDep(n, a)
+    else if (a.c1 === a.c2) {
+      if (n.row >= a.r1 && n.row <= a.r2) this.addAreaDep(n, { ...a, r1: n.row, r2: n.row })
+    } else if (a.r1 === a.r2 && n.col >= a.c1 && n.col <= a.c2) this.addAreaDep(n, { ...a, c1: n.col, c2: n.col })
+    return true
+  }
+
   /** Walk an AST collecting static precedents. `sheetId` is the sheet unqualified refs resolve to. */
   private collectDeps(n: FNode, node: Node, sheetId: string, depth: number): void {
     switch (node.type) {
@@ -4693,6 +4732,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         for (const a of node.args) this.collectDeps(n, a, sheetId, depth)
         return
       case 'unary':
+        if (node.op === '@' && this.collectIntersected(n, node.arg, sheetId, depth)) return
+        this.collectDeps(n, node.arg, sheetId, depth)
+        return
       case 'postfix':
         this.collectDeps(n, node.arg, sheetId, depth)
         return

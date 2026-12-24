@@ -1,5 +1,5 @@
 /** Date & Time functions (1900 date system, including the 1900-02-29 quirk). */
-import { parseInput } from '../../commands/input'
+import { parseDateTimeText, parseInput } from '../../commands/input'
 import { dateToSerial, serialToParts } from '../../model/dates'
 import type { Ctx } from '../evaluator'
 import { define } from './registry'
@@ -53,7 +53,7 @@ function addMonths(serial: number, months: number, endOfMonth: boolean): number 
   const total = p.year * 12 + (p.month - 1) + Math.trunc(months)
   const y = Math.floor(total / 12)
   const m = (total % 12) + 1
-  if (endOfMonth) return makeDate(y, m, daysInMonth(y, m))
+  if (endOfMonth) return makeDate(y, m, daysInMonth(y, m)) || fail()
   return makeDate(y, m, Math.min(p.day, daysInMonth(y, m)))
 }
 
@@ -62,11 +62,15 @@ function weekday0(serial: number): number {
   return (Math.floor(serial) + 6) % 7
 }
 
+function fail(): never {
+  throw ERR.NUM
+}
+
 function weekendMask(w: Scalar | undefined): boolean[] {
   // index 0 = Monday ... 6 = Sunday
-  if (w === undefined || w === null) return [false, false, false, false, false, true, true]
+  if (w === undefined) return [false, false, false, false, false, true, true]
   if (typeof w === 'string') {
-    if (!/^[01]{7}$/.test(w) || w === '1111111') throw ERR.VALUE
+    if (!/^[01]{7}$/.test(w)) throw ERR.VALUE
     return w.split('').map((c) => c === '1')
   }
   const code = Math.trunc(num(w))
@@ -111,8 +115,9 @@ function networkDays(start: number, end: number, mask: boolean[], hol: Set<numbe
 
 function workday(start: number, days: number, mask: boolean[], hol: Set<number>): number {
   let d = start
+  if (mask.every((x) => x)) throw ERR.VALUE
   const step = days >= 0 ? 1 : -1
-  let left = Math.abs(Math.trunc(days))
+  let left = Math.abs(Math.floor(days))
   let guard = 0
   while (left > 0) {
     d += step
@@ -177,6 +182,13 @@ function parseDateText(t: string): number {
   return p.value
 }
 
+/** Date or time in a text; a plain number is neither. */
+function dateTimeText(t: Scalar | undefined): number {
+  const p = typeof t === 'string' ? parseDateTimeText(t.trim()) : null
+  if (!p) throw ERR.VALUE
+  return p.value
+}
+
 define(C, [
   {
     name: 'DATE',
@@ -196,9 +208,11 @@ define(C, [
     sig: 'TIME(hour, minute, second)',
     desc: 'Converts hours, minutes, and seconds given as numbers to an Excel serial number, formatted with a time format.',
     fn: ([h, m, s]) => {
-      const total = Math.trunc(num(h)) * 3600 + Math.trunc(num(m)) * 60 + Math.trunc(num(s))
-      if (total < 0) throw ERR.NUM
-      return (total % 86400) / 86400
+      const parts = [h, m, s].map((v) => Math.trunc(num(v)))
+      const total = parts[0] * 3600 + parts[1] * 60 + parts[2]
+      if (total < 0 || parts.some((v) => v > 32767)) throw ERR.NUM
+      const days = total / 86400
+      return days - Math.floor(days)
     }
   },
   { name: 'YEAR', sig: 'YEAR(serial_number)', desc: 'Returns the year of a date, an integer in the range 1900-9999.', fn: ([v]) => displayParts(serialArg(v)).year },
@@ -254,6 +268,7 @@ define(C, [
   {
     name: 'WEEKNUM',
     sig: 'WEEKNUM(serial_number, [return_type])',
+    kinds: 'xy',
     desc: 'Returns the week number in the year.',
     fn: ([v, t]) => {
       const serial = dayArg(v)
@@ -277,12 +292,14 @@ define(C, [
   {
     name: 'EDATE',
     sig: 'EDATE(start_date, months)',
+    kinds: 'x',
     desc: 'Returns the serial number of the date that is the indicated number of months before or after the start date.',
     fn: ([s, m]) => addMonths(dayArg(s), num(m), false)
   },
   {
     name: 'EOMONTH',
     sig: 'EOMONTH(start_date, months)',
+    kinds: 'x',
     desc: 'Returns the serial number of the last day of the month before or after a specified number of months.',
     fn: ([s, m]) => addMonths(dayArg(s), num(m), true)
   },
@@ -318,12 +335,9 @@ define(C, [
           return d
         }
         case 'YD': {
-          let y = pb.year
-          let start = dateToSerial(y, pa.month, Math.min(pa.day, daysInMonth(y, pa.month)))
-          if (start > b) {
-            y--
-            start = dateToSerial(y, pa.month, Math.min(pa.day, daysInMonth(y, pa.month)))
-          }
+          // 29 February is 1 March in other years
+          let start = dateToSerial(pb.year, pa.month, pa.day)
+          if (start > b) start = dateToSerial(pb.year - 1, pa.month, pa.day)
           return b - start
         }
       }
@@ -335,8 +349,7 @@ define(C, [
     sig: 'DATEVALUE(date_text)',
     desc: 'Converts a date in the form of text to a number that represents the date in Microsoft Excel date-time code.',
     fn: ([t]) => {
-      if (typeof t !== 'string') throw ERR.VALUE
-      return Math.floor(parseDateText(t))
+      return Math.floor(dateTimeText(t))
     }
   },
   {
@@ -344,8 +357,7 @@ define(C, [
     sig: 'TIMEVALUE(time_text)',
     desc: 'Converts a text time to an Excel serial number for a time, a number from 0 (12:00:00 AM) to 0.999988426 (11:59:59 PM).',
     fn: ([t]) => {
-      if (typeof t !== 'string') throw ERR.VALUE
-      const v = parseDateText(t)
+      const v = dateTimeText(t)
       return v - Math.floor(v)
     }
   },
@@ -353,29 +365,35 @@ define(C, [
     name: 'NETWORKDAYS',
     sig: 'NETWORKDAYS(start_date, end_date, [holidays])',
     desc: 'Returns the number of whole workdays between two dates.',
-    kinds: 'vva',
+    kinds: 'xxz',
     fn: ([s, e, h], ctx) => networkDays(dayArg(s), dayArg(e), weekendMask(undefined), holidaySet(h, ctx))
   },
   {
     name: 'NETWORKDAYS.INTL',
     sig: 'NETWORKDAYS.INTL(start_date, end_date, [weekend], [holidays])',
     desc: 'Returns the number of whole workdays between two dates with custom weekend parameters.',
-    kinds: 'vvva',
-    fn: ([s, e, w, h], ctx) => networkDays(dayArg(s), dayArg(e), weekendMask(w), holidaySet(h, ctx))
+    kinds: 'xxoz',
+    fn: ([s, e, w, h], ctx) => {
+      if (isErr(w)) throw ERR.VALUE
+      return networkDays(dayArg(s), dayArg(e), weekendMask(w), holidaySet(h, ctx))
+    }
   },
   {
     name: 'WORKDAY',
     sig: 'WORKDAY(start_date, days, [holidays])',
     desc: 'Returns the serial number of the date before or after a specified number of workdays.',
-    kinds: 'vva',
+    kinds: 'xxz',
     fn: ([s, d, h], ctx) => workday(dayArg(s), num(d), weekendMask(undefined), holidaySet(h, ctx))
   },
   {
     name: 'WORKDAY.INTL',
     sig: 'WORKDAY.INTL(start_date, days, [weekend], [holidays])',
     desc: 'Returns the serial number of the date before or after a specified number of workdays with custom weekend parameters.',
-    kinds: 'vvva',
-    fn: ([s, d, w, h], ctx) => workday(dayArg(s), num(d), weekendMask(w), holidaySet(h, ctx))
+    kinds: 'xxoz',
+    fn: ([s, d, w, h], ctx) => {
+      if (isErr(w)) throw ERR.NUM
+      return workday(dayArg(s), num(d), weekendMask(w), holidaySet(h, ctx))
+    }
   },
   {
     name: 'DAYS',
@@ -393,7 +411,8 @@ define(C, [
     fn: ([s, e, m]) => {
       const a = partsOf(dayArg(s))
       const b = partsOf(dayArg(e))
-      const european = m !== undefined && m !== null && !!num(m)
+      if (typeof m === 'string') throw ERR.VALUE
+      const european = !!numOr(m, 0)
       let d1 = a.day
       let d2 = b.day
       let m2 = b.month
@@ -420,6 +439,7 @@ define(C, [
   {
     name: 'YEARFRAC',
     sig: 'YEARFRAC(start_date, end_date, [basis])',
+    kinds: 'xxy',
     desc: 'Returns the year fraction representing the number of whole days between start_date and end_date.',
     fn: ([s, e, b]) => {
       const basis = Math.trunc(numOr(b, 0))
@@ -430,14 +450,10 @@ define(C, [
 ])
 
 function isoWeek(serial: number): number {
-  const p = partsOf(serial)
-  const d = new Date(Date.UTC(p.year, p.month - 1, p.day))
-  const day = (d.getUTCDay() + 6) % 7 // Monday = 0
-  d.setUTCDate(d.getUTCDate() - day + 3) // Thursday of this week
-  const firstThursday = new Date(Date.UTC(d.getUTCFullYear(), 0, 4))
-  const fday = (firstThursday.getUTCDay() + 6) % 7
-  firstThursday.setUTCDate(firstThursday.getUTCDate() - fday + 3)
-  return 1 + Math.round((d.getTime() - firstThursday.getTime()) / (7 * 86400000))
+  // Week days as Excel counts them, also before the fictitious 29 February 1900.
+  const thursday = serial - ((weekday0(serial) + 6) % 7) + 3
+  if (thursday < 1) return 52
+  return 1 + Math.floor((thursday - dateToSerial(partsOf(thursday).year, 1, 1)) / 7)
 }
 
 export { daysInMonth, isLeap, partsOf, makeDate, addMonths }

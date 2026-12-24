@@ -17,10 +17,9 @@ import { SNAP_ERR, type Sheet } from '../../model/sheet'
 import type { Workbook, ChangeSet } from '../../model/workbook'
 import { errorText, isError, pictureOf, sameError, type Cell, type CellValue, type ErrorValue } from '../../model/types'
 import { formatAddress, formatRange, parseRange } from '../../model/address'
-import { BLOCK_ROWS, encodeBlock, encodeSnapshot, type StoreBlockSnapshot } from './blocks'
+import { modelFormulas } from '../fileFormulas'
+import { BLOCK_ROWS, encodeBlock, encodeSnapshot, hasDynamicFormula, type StoreBlockSnapshot } from './blocks'
 import type { BlockRef } from './assemble'
-
-const DYNAMIC_FN = /(?:^|[^A-Z0-9_.])(?:_xlfn\.)?(?:_xlws\.)?(SEQUENCE|FILTER|UNIQUE|SORT|SORTBY|RANDARRAY|TAKE|DROP|TOCOL|TOROW|HSTACK|VSTACK|CHOOSECOLS|CHOOSEROWS|WRAPCOLS|WRAPROWS|EXPAND)\s*\(/i
 
 interface BlockState {
   key: string
@@ -28,8 +27,9 @@ interface BlockState {
   revision: number
   formulaCells: Cell[]
   formulaValues: CellValue[]
-  /** Dynamic anchors (A1) of this block, and spill extents contributed by its spill cells. */
-  anchors: string[]
+  /** Some formula of this block is a dynamic array. */
+  dynamic?: boolean
+  /** Spill extents contributed by the spill cells of this block. */
   spills: [string, number, number][]
   /** Pictures in its cells (errorText). */
   pictures: string[]
@@ -54,8 +54,11 @@ interface Pending { blocks: Map<string, Set<number>>; before: Map<string, Map<nu
 export interface SheetSnapshot {
   sheetId: string
   blocks: BlockRef[]
+  /** Cells whose results spill, and how far. */
   dynamic: string[]
   ranges: Record<string, string>
+  /** The sheet has dynamic arrays (spilling or not). */
+  hasDynamic: boolean
   /** Pictures in cells (errorText). */
   pictures: string[]
 }
@@ -199,6 +202,8 @@ export class SaveMirror {
       plans.push({ sheet, st, encode, keep, revs: new Map(encode.map(b => [b, revisionOf(sheet, b)])), bounds, rowStyles: new Map(sheet.rowStyles), colStyles: new Map(sheet.colStyles) })
     }
     this.pending = pending
+    // The names as they are now decide which formulas are dynamic arrays.
+    const write = modelFormulas(this.wb)
     const fresh = new Map<string, Map<number, BlockState>>()
     // Snapshot isolation: copy-on-write above only sees cells.set/delete. Structural shifts
     // (row/column orders), bulk writes (sort) and engine value writes bypass it, so the first
@@ -243,14 +248,15 @@ export class SaveMirror {
           for (const b of allBlocks) {
             if (!enc.has(b)) { const known = st.blocks.get(b)!; refs.push({ ref: known.key, block: b }); states.set(b, known); continue }
             const rowStyles = plan.rowStyles, colStyles = plan.colStyles
+            const toFile = (f: string) => write(f, sheet.id)
             const revAtSnapshot = plan.revs.get(b) ?? -1
             done.get(sheet.id)!.add(b)
             const fz = frozen.get(sheet.id)?.get(b)
             if (fz) {
               // Frozen before a mutation reached the document: exactly the snapshot state.
               const key = `${this.docId}:${sheet.id}:${b}:${++this.counter}`
-              const block = encodeSnapshot(key, b, fz.snap, (r, col, own) => own || (rowStyles.size || colStyles.size ? rowStyles.get(r) ?? colStyles.get(col) ?? 0 : 0))
-              if (block.n) { states.set(b, { ...fz.state, key }); refs.push(block) }
+              const block = encodeSnapshot(key, b, fz.snap, (r, col, own) => own || (rowStyles.size || colStyles.size ? rowStyles.get(r) ?? colStyles.get(col) ?? 0 : 0), toFile)
+              if (block.n) { states.set(b, { ...fz.state, key, dynamic: hasDynamicFormula(block) }); refs.push(block) }
               if (yieldFn && performance.now() - t0 > budgetMs) { await yieldFn(); t0 = performance.now() }
               continue
             }
@@ -260,8 +266,8 @@ export class SaveMirror {
             if (snapshotBlock && revAtSnapshot >= 0 && revisionOf(sheet, b) === revAtSnapshot && !before()?.size) {
               const snap = snapshotBlock.call(sheet, b)
               const key = `${this.docId}:${sheet.id}:${b}:${++this.counter}`
-              const block = encodeSnapshot(key, b, snap, (r, col, own) => own || (rowStyles.size || colStyles.size ? rowStyles.get(r) ?? colStyles.get(col) ?? 0 : 0))
-              if (block.n) { states.set(b, describeSnapshot(key, revAtSnapshot, sheet, b, snap)); refs.push(block) }
+              const block = encodeSnapshot(key, b, snap, (r, col, own) => own || (rowStyles.size || colStyles.size ? rowStyles.get(r) ?? colStyles.get(col) ?? 0 : 0), toFile)
+              if (block.n) { states.set(b, { ...describeSnapshot(key, revAtSnapshot, sheet, b, snap), dynamic: hasDynamicFormula(block) }); refs.push(block) }
               if (yieldFn && performance.now() - t0 > budgetMs) { await yieldFn(); t0 = performance.now() }
               continue
             }
@@ -280,17 +286,16 @@ export class SaveMirror {
               for (let r = r0; r <= r1; r++) for (let c = plan.bounds.start.col; c <= plan.bounds.end.col; c++) pick(r * MAX_COLS + c)
             }
             const key = `${this.docId}:${sheet.id}:${b}:${++this.counter}`
-            const block = encodeBlock(key, b, keys, cells, (r, col, c) => c.styleId || (rowStyles.size || colStyles.size ? rowStyles.get(r) ?? colStyles.get(col) ?? 0 : 0))
+            const block = encodeBlock(key, b, keys, cells, (r, col, c) => c.styleId || (rowStyles.size || colStyles.size ? rowStyles.get(r) ?? colStyles.get(col) ?? 0 : 0), toFile)
             // Empty blocks are never sent, so they never become "known" (re-checked next time).
-            if (block.n) { states.set(b, describe(key, revAtSnapshot, keys, cells)); refs.push(block) }
+            if (block.n) { states.set(b, { ...describe(key, revAtSnapshot, keys, cells), dynamic: hasDynamicFormula(block) }); refs.push(block) }
             if (yieldFn && performance.now() - t0 > budgetMs) { await yieldFn(); t0 = performance.now() }
           }
-          // Dynamic arrays: union over all blocks (anchors + spill extents).
+          // Spill extents: union over all blocks.
           const dynamic = new Set<string>()
           const ranges: Record<string, string> = {}, pictures = new Set<string>()
           for (const s of states.values()) {
             for (const p of s.pictures) pictures.add(p)
-            for (const a of s.anchors) dynamic.add(a)
             for (const [parent, r, c] of s.spills) {
               dynamic.add(parent)
               const prior = ranges[parent] ? parseRange(ranges[parent]) : null
@@ -298,7 +303,7 @@ export class SaveMirror {
               ranges[parent] = formatRange({ start, end: { row: Math.max(r, prior?.end.row ?? r), col: Math.max(c, prior?.end.col ?? c) } })
             }
           }
-          out.push({ sheetId: sheet.id, blocks: refs, dynamic: [...dynamic], ranges, pictures: [...pictures] })
+          out.push({ sheetId: sheet.id, blocks: refs, dynamic: [...dynamic], ranges, pictures: [...pictures], hasDynamic: dynamic.size > 0 || [...states.values()].some(s => s.dynamic) })
         }
         unhook?.(); unhook = null
         return out
@@ -338,18 +343,15 @@ function describeSnapshot(key: string, revision: number, sheet: Sheet, block: nu
 }
 
 function describe(key: string, revision: number, keys: number[], cells: Cell[]): BlockState {
-  const formulaCells: Cell[] = [], formulaValues: CellValue[] = [], anchors: string[] = [], spills: [string, number, number][] = [], pictures = new Set<string>()
+  const formulaCells: Cell[] = [], formulaValues: CellValue[] = [], spills: [string, number, number][] = [], pictures = new Set<string>()
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i]
     const r = Math.floor(keys[i] / MAX_COLS), col = keys[i] - r * MAX_COLS
-    if (c.formula !== undefined) {
-      formulaCells.push(c); formulaValues.push(c.value)
-      if (!c.arrayRange && DYNAMIC_FN.test(c.formula)) anchors.push(formatAddress({ row: r, col }))
-    }
+    if (c.formula !== undefined) { formulaCells.push(c); formulaValues.push(c.value) }
     if (pictureOf(c.value)) pictures.add(errorText(c.value as ErrorValue))
     if (c.spillParent) spills.push([formatAddress(c.spillParent), r, col])
   }
-  return { key, revision, formulaCells, formulaValues, anchors, spills, pictures: [...pictures] }
+  return { key, revision, formulaCells, formulaValues, spills, pictures: [...pictures] }
 }
 
 function bucketByBlock(sheet: Sheet, blocks: Set<number>, before: Map<number, Cell | undefined> | undefined): Map<number, number[]> {

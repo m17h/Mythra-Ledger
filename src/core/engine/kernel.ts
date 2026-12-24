@@ -284,18 +284,18 @@ function compileLookup(node: FuncNode, at: { i: number }): K | null {
       const key = keyArg(a[0], at)
       const table = areaArg(a[1], at)
       return (e) => {
-        const v = key(e)
+        let v = key(e)
         if (v === FALLBACK) return v
         if (isErr(v)) return v
         const t = table(e)
         if (t === null || t === FALLBACK) return FALLBACK
-        if (col < 1) return ERR.VALUE
-        if (col > t.c2 - t.c1 + 1) return ERR.REF
-        if (v === null) return ERR.NA
+        if (v === null) v = 0 // a blank key looks for 0
         const k = exactKey(v, true)
         if (k === FALLBACK || !e.host.exactMatch) return FALLBACK
         const r = e.host.exactMatch({ sheetId: t.sheetId, r1: t.r1, c1: t.c1, r2: t.r2, c2: t.c1 }, k, false)
         if (r < 0) return ERR.NA
+        if (col < 1) return ERR.VALUE
+        if (col > t.c2 - t.c1 + 1) return ERR.REF
         const out = e.host.readCell(t.sheetId, t.r1 + r, t.c1 + col - 1)
         return out === null ? FALLBACK : out
       }
@@ -305,11 +305,11 @@ function compileLookup(node: FuncNode, at: { i: number }): K | null {
       const key = keyArg(a[0], at)
       const arr = areaArg(a[1], at)
       return (e) => {
-        const v = key(e)
+        let v = key(e)
         if (v === FALLBACK || isErr(v)) return v
         const t = arr(e)
         if (t === null || t === FALLBACK || t.c1 !== t.c2 || t.r1 === t.r2) return FALLBACK
-        if (v === null) return ERR.NA
+        if (v === null) v = 0 // a blank key looks for 0
         const k = exactKey(v, true)
         if (k === FALLBACK || !e.host.exactMatch) return FALLBACK
         const r = e.host.exactMatch(t, k, false)

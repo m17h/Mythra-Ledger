@@ -9,7 +9,7 @@ const QUOTED = `'(?:[^']|'')*'`
 const TEXT = `"(?:[^"]|"")*"`
 /** A quoted sheet prefix of the model: number, sheets ('' in front of a name of that workbook). */
 const BY_NUMBER = new RegExp(`${TEXT}|'\\[(\\d+)\\]((?:[^'\\[\\]]|'')*)'!`, 'g')
-const BY_PATH = new RegExp(`${TEXT}|(${QUOTED})!|(?<![\\w\\]\\[@.\\u0080-\\uFFFF])(\\[[^\\[\\]'"]+\\][\\w.\\u0080-\\uFFFF]*(?::[\\w.\\u0080-\\uFFFF]+)?)!|(?<![\\w\\]\\[@.\\u0080-\\uFFFF'!])([\\w.\\-\\u0080-\\uFFFF]+\\.(?:xl[a-z]{1,3}|ods|csv|txt))!`, 'gi')
+const BY_PATH = new RegExp(`${TEXT}|(${QUOTED})!|(?<![\\w\\]\\[.\\u0080-\\uFFFF]|\\[@)(\\[[^\\[\\]'"]+\\][\\w.\\u0080-\\uFFFF]*(?::[\\w.\\u0080-\\uFFFF]+)?)!|(?<![\\w\\]\\[.\\u0080-\\uFFFF'!]|\\[@)([\\w.\\-\\u0080-\\uFFFF]+\\.(?:xl[a-z]{1,3}|ods|csv|txt))!`, 'gi')
 const BOOK_FILE = /\.(?:xl[a-z]{1,3}|ods|csv|txt|numbers)$/i
 
 /** The numbers of the links a formula uses (with the sheet part of each reference). */

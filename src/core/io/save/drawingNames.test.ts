@@ -14,7 +14,7 @@ it('allocates pictures and charts in one drawing namespace beyond 100 drawings',
       sheet.props.images = [{ id: 'image', anchor, src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=' }]
     }
   })
-  const { parts } = await exportLeanParts(wb, () => ({ dynamic: [], ranges: {} }))
+  const { parts } = await exportLeanParts(wb, () => ({ dynamic: [], ranges: {}, hasDynamic: false }))
   const text = new Map(parts.filter(p => p.data instanceof Uint8Array).map(p => [p.name, new TextDecoder().decode(p.data as Uint8Array)]))
   const targets = wb.sheets.map((_, i) => /Target="\.\.\/drawings\/([^\"]+)"/.exec(text.get(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`)!)![1])
   expect(new Set(targets).size).toBe(103)

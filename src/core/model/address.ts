@@ -124,7 +124,9 @@ export function parseSheetRange(text: string): { sheet?: string; range: RangeAdd
 
 /** Quote a sheet name for use in a reference when needed. */
 export function quoteSheetName(name: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) && !parseAddress(name) ? name : `'${name.replace(/'/g, "''")}'`
+  // Names that read as something else need quotes too: TRUE, R1C1, C
+  const plain = /^[\p{L}_][\p{L}\p{N}_.]*$/u.test(name) && !/^(true|false|r\d*(c\d*)?|c\d*)$/i.test(name) && !parseAddress(name)
+  return plain ? name : `'${name.replace(/'/g, "''")}'`
 }
 
 export function rangeContains(range: RangeAddress, addr: CellAddress): boolean {

@@ -13,7 +13,7 @@
  */
 import { Workbook } from '../../model/workbook'
 import { Sheet } from '../../model/sheet'
-import { copyNativeExtras, exportXlsxParts, type HostSheet } from '../xlsx'
+import { copyNativeExtras, knownSpills, exportXlsxParts, type HostSheet } from '../xlsx'
 import { exportLimits, yieldToEventLoop } from '../sheetWriter'
 import type { SaveMirror, MirrorSnapshot, SheetSnapshot } from './mirror'
 import type { BlockRef } from './assemble'
@@ -84,7 +84,10 @@ export function beginHostSave(wb: Workbook, mirror: SaveMirror, opts: { yieldFn?
     request: async () => {
       const sheets: SheetSnapshot[] = await snap.encode(yieldFn, opts.budgetMs)
       const bySheet = new Map(sheets.map(s => [s.sheetId, s]))
-      const dynamicFor = (id: string) => ({ dynamic: bySheet.get(id)?.dynamic ?? [], ranges: bySheet.get(id)?.ranges ?? {}, pictures: bySheet.get(id)?.pictures ?? [] })
+      const dynamicFor = (id: string) => {
+        const s = bySheet.get(id), sheet = wb.getSheet(id)
+        return { dynamic: s?.dynamic ?? [], ranges: { ...(sheet && knownSpills(wb, sheet)), ...s?.ranges }, hasDynamic: s?.hasDynamic ?? false, pictures: s?.pictures ?? [] }
+      }
       const blocks = Object.fromEntries(sheets.map(s => [s.sheetId, s.blocks]))
       if (lean) {
         const { parts, hostSheets } = await exportLeanParts(shadow, dynamicFor, { format: opts.format })

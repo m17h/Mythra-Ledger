@@ -32,7 +32,6 @@ import {
 } from './helpers'
 import * as S from './stats'
 import { parseNumber } from '../values'
-import { invertMatrix } from './math'
 import {
   betaI,
   chi2Cdf,
@@ -112,6 +111,10 @@ function countA(args: Value[], ctx: Ctx): number {
   return n
 }
 
+function fail(): never {
+  throw ERR.NUM
+}
+
 function pos(x: number): number {
   if (!(x > 0)) throw ERR.NUM
   return x
@@ -122,94 +125,179 @@ function prob(p: number, open = true): number {
   return p
 }
 
-/** Least squares fit. xs: n rows of k predictors. Returns coefficients [b0(const), b1..bk] and stats. */
+const dot = (a: number[], b: number[]): number => ksum(a.map((v, i) => v * b[i]))
+
+/**
+ * Least squares fit. xs: n rows of k predictors. Returns coefficients [b0(const), b1..bk] and stats.
+ * By orthogonal columns (largest first), so a predictor that depends on others is found and left out: its coefficient
+ * and error are 0, as in Excel.
+ */
 function regress(ys: number[], xs: number[][], withConst: boolean) {
   const n = ys.length
   const k = xs[0]?.length ?? 0
-  const p = k + (withConst ? 1 : 0)
-  const X = xs.map((row) => (withConst ? [1, ...row] : row.slice()))
-  // normal equations
-  const XtX = Array.from({ length: p }, (_, i) => Array.from({ length: p }, (_, j) => ksum(X.map((r) => r[i] * r[j]))))
-  const Xty = Array.from({ length: p }, (_, i) => ksum(X.map((r, t) => r[i] * ys[t])))
-  const inv = invertMatrix(XtX)
-  if (!inv) throw ERR.NUM
-  const beta = inv.map((row) => ksum(row.map((v, j) => v * Xty[j])))
-  const fitted = X.map((r) => ksum(r.map((v, j) => v * beta[j])))
-  const ssresid = ksum(ys.map((y, t) => (y - fitted[t]) ** 2))
+  const column = (j: number) => xs.map((r) => r[j])
+  const centre = Array.from({ length: k }, (_, j) => (withConst ? mean(column(j)) : 0))
   const ymean = withConst ? mean(ys) : 0
-  const sstotal = ksum(ys.map((y) => (y - ymean) ** 2))
+  const y = ys.map((v) => v - ymean)
+  const cols = centre.map((m, j) => column(j).map((v) => v - m))
+  const size = cols.map((c) => Math.sqrt(dot(c, c)))
+  const scale = Array.from({ length: k }, (_, j) => Math.sqrt(dot(column(j), column(j))))
+  const q: number[][] = []
+  const used: number[] = []
+  /** How much of each unit vector is in the columns: cols[used[i]] = sum over h of r[h][i] * q[h] */
+  const r: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0))
+  const rest = new Set(cols.keys())
+  const parts = cols.map(() => new Array<number>(k).fill(0))
+  while (rest.size) {
+    let best = -1
+    let norm = 0
+    for (const j of rest) {
+      const len = Math.sqrt(dot(cols[j], cols[j]))
+      if (len > norm && len > 1e-11 * size[j] && len > 1e-14 * scale[j]) [best, norm] = [j, len]
+    }
+    if (best < 0 || used.length === n) break
+    rest.delete(best)
+    const h = used.length
+    used.push(best)
+    const unit = cols[best].map((v) => v / norm)
+    q.push(unit)
+    for (let i = 0; i < h; i++) r[i][h] = parts[best][i]
+    r[h][h] = norm
+    // twice, against rounding
+    for (const j of rest)
+      for (let pass = 0; pass < 2; pass++) {
+        const d = dot(unit, cols[j])
+        parts[j][h] += d
+        cols[j] = cols[j].map((v, i) => v - d * unit[i])
+      }
+  }
+  const m = used.length
+  // back substitution: r * beta = q' * y, and the inverse of r for the errors
+  const solve = (rhs: number[]): number[] => {
+    const out = new Array<number>(m).fill(0)
+    for (let i = m - 1; i >= 0; i--) {
+      let v = rhs[i]
+      for (let j = i + 1; j < m; j++) v -= r[i][j] * out[j]
+      out[i] = v / r[i][i]
+    }
+    return out
+  }
+  const slopes = new Array<number>(k).fill(0)
+  solve(q.map((u) => dot(u, y))).forEach((v, i) => (slopes[used[i]] = v))
+  const inverse = used.map((_, c) => solve(used.map((__, i) => (i === c ? 1 : 0))))
+  const spread = new Array<number>(k).fill(0)
+  used.forEach((j, i) => (spread[j] = ksum(inverse.map((c) => c[i] ** 2))))
+  const xbar = used.map((j) => centre[j])
+  const beta = withConst ? [ymean - dot(slopes, centre), ...slopes] : slopes
+  const sstotal = dot(y, y)
+  const resid = y.map((v, t) => v - ksum(slopes.map((b, j) => b * (xs[t][j] - centre[j]))))
+  let ssresid = dot(resid, resid)
+  if (ssresid < 1e-30 * sstotal) ssresid = 0
   const ssreg = sstotal - ssresid
-  const df = n - p
+  const df = n - m - (withConst ? 1 : 0)
+  const s2 = df > 0 ? ssresid / df : 0
   const r2 = sstotal === 0 ? 1 : ssreg / sstotal
-  const sey = df > 0 ? Math.sqrt(ssresid / df) : NaN
-  const se = inv.map((row, i) => (df > 0 ? Math.sqrt((row[i] * ssresid) / df) : NaN))
-  const F = df > 0 && k > 0 ? ssreg / k / (ssresid / df) : NaN
+  const sey = Math.sqrt(s2)
+  const se = spread.map((v) => Math.sqrt(v * s2))
+  if (withConst) se.unshift(Math.sqrt(s2 * (1 / n + ksum(inverse.map((c) => dot(c, xbar) ** 2)))))
+  const F = s2 > 0 && m > 0 ? ssreg / m / s2 : NaN
   return { beta, se, r2, sey, F, df, ssreg, ssresid, withConst, k }
 }
 
+/** Numbers of a range or array of regression data; anything else in it is #VALUE!. */
+function regressionNumbers(m: Matrix): number[] {
+  return m.data.map((v) => {
+    if (isErr(v)) throw v
+    if (typeof v !== 'number') throw ERR.VALUE
+    return v
+  })
+}
+
 /** Parse known_y / known_x into regression inputs. */
-function regressionData(ky: Value, kx: Value | undefined, ctx: Ctx): { ys: number[]; xs: number[][]; xByCol: boolean; ky: Matrix } {
+function regressionData(ky: Value | undefined, kx: Value | undefined, ctx: Ctx): { ys: number[]; xs: number[][]; ky: Matrix } {
+  if (isErr(ky)) throw ky
+  if (isErr(kx)) throw kx
+  if (ky === undefined) throw ERR.VALUE
   const my = ctx.matrix(ky)
-  const ys = my.data.map((v) => {
-    if (isErr(v)) throw v
-    if (typeof v !== 'number') throw ERR.VALUE
-    return v
-  })
-  const n = ys.length
-  let xs: number[][]
-  let xByCol = my.cols === 1
-  if (kx === undefined || kx === null) {
-    xs = ys.map((_, i) => [i + 1])
-  } else {
-    const mx = ctx.matrix(kx)
-    const nums = mx.data.map((v) => {
-      if (isErr(v)) throw v
-      if (typeof v !== 'number') throw ERR.VALUE
-      return v
-    })
-    if (mx.rows === my.rows && mx.cols === my.cols && (my.rows === 1 || my.cols === 1)) {
-      xs = nums.map((v) => [v])
-    } else if (my.cols === 1 && mx.rows === n) {
-      xs = Array.from({ length: n }, (_, i) => nums.slice(i * mx.cols, (i + 1) * mx.cols))
-      xByCol = true
-    } else if (my.rows === 1 && mx.cols === n) {
-      xs = Array.from({ length: n }, (_, j) => Array.from({ length: mx.rows }, (_, i) => nums[i * mx.cols + j]))
-      xByCol = false
-    } else throw ERR.REF
+  const n = my.data.length
+  if (kx === undefined) return { ys: regressionNumbers(my), xs: my.data.map((_, i) => [i + 1]), ky: my }
+  const mx = ctx.matrix(kx)
+  const cells = (): number[] => regressionNumbers(mx)
+  let xs: () => number[][]
+  if (mx.rows === my.rows && mx.cols === my.cols) xs = () => cells().map((v) => [v])
+  else if (my.cols === 1 && mx.rows === n)
+    xs = () => {
+      const nums = cells()
+      return Array.from({ length: n }, (_, i) => nums.slice(i * mx.cols, (i + 1) * mx.cols))
+    }
+  else if (my.rows === 1 && mx.cols === n)
+    xs = () => {
+      const nums = cells()
+      return Array.from({ length: n }, (_, j) => Array.from({ length: mx.rows }, (_x, i) => nums[i * mx.cols + j]))
+    }
+  else throw ERR.REF
+  return { ys: regressionNumbers(my), xs: xs(), ky: my }
+}
+
+/** The first value of an argument that says yes or no; not supplied it is `def`. */
+function flag(v: Value | undefined, def: boolean, ctx: Ctx): boolean {
+  if (v === undefined) return def
+  const first = flatten(v, ctx)[0]
+  if (isErr(first)) throw first
+  return bool(first)
+}
+
+/** Values of TREND and GROWTH at the new x's, before `out`. */
+function predict(d: ReturnType<typeof regressionData>, reg: ReturnType<typeof regress>, nx: Value | undefined, ctx: Ctx, out: (y: number) => number): Matrix {
+  const at = (x: number[]) => out((reg.withConst ? reg.beta[0] : 0) + ksum(x.map((v, j) => v * reg.beta[j + (reg.withConst ? 1 : 0)])))
+  const { k } = reg
+  const down = d.ky.cols === 1
+  if (isErr(nx)) throw nx
+  if (nx === undefined) {
+    const preds = d.xs.map(at)
+    return new Matrix(d.ky.rows, d.ky.cols, preds)
   }
-  return { ys, xs, xByCol, ky: my }
-}
-
-function newXRows(nx: Value | undefined, k: number, ctx: Ctx, fallback: number[][]): { rows: number[][]; shape: Matrix | null } {
-  if (nx === undefined || nx === null) return { rows: fallback, shape: null }
   const m = ctx.matrix(nx)
-  const nums = m.data.map((v) => {
-    if (isErr(v)) throw v
-    if (typeof v !== 'number') throw ERR.VALUE
-    return v
-  })
-  if (k === 1) return { rows: nums.map((v) => [v]), shape: m }
-  if (m.cols === k) return { rows: Array.from({ length: m.rows }, (_, i) => nums.slice(i * k, (i + 1) * k)), shape: null }
-  if (m.rows === k) return { rows: Array.from({ length: m.cols }, (_, j) => Array.from({ length: k }, (_, i) => nums[i * m.cols + j])), shape: null }
-  throw ERR.REF
+  if (k === 1) return new Matrix(m.rows, m.cols, regressionNumbers(m).map((v) => at([v])))
+  if ((down ? m.cols : m.rows) !== k) throw ERR.REF
+  const nums = regressionNumbers(m)
+  if (down) return Matrix.col(Array.from({ length: m.rows }, (_, i) => at(nums.slice(i * k, (i + 1) * k))))
+  return Matrix.row(Array.from({ length: m.cols }, (_, j) => at(Array.from({ length: k }, (_x, i) => nums[i * m.cols + j]))))
 }
 
-function linestResult(reg: ReturnType<typeof regress>, stats: boolean, transform?: (x: number) => number): Matrix {
+function linestResult(reg: ReturnType<typeof regress>, stats: boolean): Matrix {
   const { beta, se, withConst, k } = reg
-  const coefs = withConst ? [...beta.slice(1).reverse(), beta[0]] : [...beta.slice().reverse(), 0]
-  const ses = withConst ? [...se.slice(1).reverse(), se[0]] : [...se.slice().reverse(), ERR.NA as unknown as number]
-  const tf = transform ?? ((x: number) => x)
-  const row1: Scalar[] = coefs.map(tf)
+  const row1: Scalar[] = withConst ? [...beta.slice(1).reverse(), beta[0]] : [...beta.slice().reverse(), 0]
   if (!stats) return Matrix.row(row1)
-  const width = k + 1
-  const pad = (vals: Scalar[]) => [...vals, ...Array(width - vals.length).fill(ERR.NA)]
+  const pad = (vals: Scalar[]) => [...vals, ...Array(k + 1 - vals.length).fill(ERR.NA)]
   return Matrix.fromRows([
     row1,
-    ses.map((v) => (typeof v === 'number' && isFinite(v) ? v : ERR.NA)),
-    pad([reg.r2, isFinite(reg.sey) ? reg.sey : ERR.NA]),
-    pad([isFinite(reg.F) ? reg.F : ERR.NA, reg.df]),
+    withConst ? [...se.slice(1).reverse(), se[0]] : [...se.slice().reverse(), ERR.NA],
+    pad([reg.r2, reg.sey]),
+    pad([isFinite(reg.F) ? reg.F : ERR.NUM, reg.df]),
     pad([reg.ssreg, reg.ssresid])
   ])
+}
+
+/**
+ * Numbers of one argument of a test (T.TEST, FREQUENCY, MODE, ...): nothing (or a blank cell) is #VALUE!, and texts and
+ * logicals do not count, even typed into the formula.
+ */
+function listNumbers(v: Value | undefined, ctx: Ctx): number[] {
+  if (v === undefined) throw ERR.VALUE
+  const all = flatten(v, ctx)
+  if (all.length === 1 && (all[0] ?? null) === null) throw ERR.VALUE
+  const out: number[] = []
+  for (const x of all) {
+    if (isErr(x)) throw x
+    if (typeof x === 'number') out.push(x)
+  }
+  return out
+}
+
+function orderArg(v: Scalar | undefined): number {
+  if (typeof v === 'string') throw ERR.VALUE
+  return numOr(v, 0)
 }
 
 function rankOf(x: number, ref: Value, order: number, avg: boolean, ctx: Ctx): number {
@@ -227,7 +315,7 @@ function rankOf(x: number, ref: Value, order: number, avg: boolean, ctx: Ctx): n
 function percentRank(data: number[], x: number, sig: number, exc: boolean): number {
   const s = Array.from(S.sortedCopy(data))
   const n = s.length
-  if (!n) throw ERR.NUM
+  if (!n) throw ERR.NA
   if (sig < 1) throw ERR.NUM
   if (x < s[0] || x > s[n - 1]) throw ERR.NA
   let rank: number
@@ -239,8 +327,9 @@ function percentRank(data: number[], x: number, sig: number, exc: boolean): numb
     const hi = s[i]
     rank = i - 1 + (x - lo) / (hi - lo)
   }
-  const r = exc ? (rank + 1) / (n + 1) : n === 1 ? 1 : rank / (n - 1)
+  const r = n === 1 ? 1 : exc ? (rank + 1) / (n + 1) : rank / (n - 1)
   const f = Math.pow(10, sig)
+  if (!isFinite(f)) throw ERR.DIV0
   return Math.floor(r * f + 1e-9) / f
 }
 
@@ -258,15 +347,16 @@ function binomCdf(k: number, n: number, p: number): number {
 }
 
 function hypgeomPmf(k: number, n: number, K: number, N: number): number {
+  if (k > n || k > K || n - k > N - K) return 0
   return Math.exp(lnComb(K, k) + lnComb(N - K, n - k) - lnComb(N, n))
 }
 
-function tTest(a: number[], b: number[], tails: number, type: number): number {
+function tTest(x: Value, y: Value, tails: number, type: number, ctx: Ctx): number {
+  const [a, b] = type === 1 ? pairedNumbers(x, y, ctx) : [listNumbers(x, ctx), listNumbers(y, ctx)]
   if (tails !== 1 && tails !== 2) throw ERR.NUM
   let t: number
   let df: number
   if (type === 1) {
-    if (a.length !== b.length) throw ERR.NA
     const d = a.map((x, i) => x - b[i])
     const n = d.length
     if (n < 2) throw ERR.DIV0
@@ -288,6 +378,7 @@ function tTest(a: number[], b: number[], tails: number, type: number): number {
     t = (mean(a) - mean(b)) / Math.sqrt(v1 + v2)
     df = (v1 + v2) ** 2 / (v1 ** 2 / (n1 - 1) + v2 ** 2 / (n2 - 1))
   } else throw ERR.NUM
+  if (isNaN(t)) throw ERR.DIV0
   const p = 1 - tCdf(Math.abs(t), df)
   return tails === 2 ? 2 * p : p
 }
@@ -323,6 +414,8 @@ define(C, [
     fn: (args, ctx) => {
       let n = 0
       for (const a of args) {
+        // an argument left empty counts as 0
+        if (a === null) n++
         ctx.forEach(a, (v, fromRef) => {
           if (typeof v === 'number') n++
           else if (!fromRef) {
@@ -360,14 +453,14 @@ define(C, [
     name: 'COUNTIF',
     sig: 'COUNTIF(range, criteria)',
     desc: 'Counts the number of cells within a range that meet the given condition.',
-    kinds: 'av',
+    kinds: 'ae',
     fn: ([r, crit], ctx) => countWhere([[toGrid(r, ctx), compileCriteria(crit)]], criteriaMemoKey('COUNTIF', [crit]), ctx)
   },
   {
     name: 'COUNTIFS',
     sig: 'COUNTIFS(criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Counts the number of cells specified by a given set of conditions or criteria.',
-    kinds: '(av)',
+    kinds: '(ae)',
     fn: (args, ctx) => countWhere(ifsPairs(args, 0, ctx), critKey('COUNTIFS', args, 1), ctx)
   },
   {
@@ -388,14 +481,14 @@ define(C, [
     name: 'AVERAGEIF',
     sig: 'AVERAGEIF(range, criteria, [average_range])',
     desc: 'Finds the average (arithmetic mean) for the cells specified by a given condition or criteria.',
-    kinds: 'ava',
+    kinds: 'aea',
     fn: ([r, crit, avg], ctx) => aggWhere(avg ?? r, [[toGrid(r, ctx), compileCriteria(crit)]], criteriaMemoKey('AVERAGEIF', [crit]), ctx, false, S.average)
   },
   {
     name: 'AVERAGEIFS',
     sig: 'AVERAGEIFS(average_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Finds the average (arithmetic mean) for the cells specified by a given set of conditions or criteria.',
-    kinds: 'a(av)',
+    kinds: 'a(ae)',
     fn: (args, ctx) => aggWhere(args[0], ifsPairs(args, 1, ctx), critKey('AVERAGEIFS', args, 2), ctx, true, S.average)
   },
   {
@@ -430,14 +523,14 @@ define(C, [
     name: 'MAXIFS',
     sig: 'MAXIFS(max_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Returns the maximum value among cells specified by a given set of conditions or criteria.',
-    kinds: 'a(av)',
+    kinds: 'a(ae)',
     fn: (args, ctx) => aggWhere(args[0], ifsPairs(args, 1, ctx), critKey('MAXIFS', args, 2), ctx, true, S.maxOf)
   },
   {
     name: 'MINIFS',
     sig: 'MINIFS(min_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)',
     desc: 'Returns the minimum value among cells specified by a given set of conditions or criteria.',
-    kinds: 'a(av)',
+    kinds: 'a(ae)',
     fn: (args, ctx) => aggWhere(args[0], ifsPairs(args, 1, ctx), critKey('MINIFS', args, 2), ctx, true, S.minOf)
   },
   {
@@ -451,15 +544,15 @@ define(C, [
     name: 'MODE.SNGL',
     sig: 'MODE.SNGL(number1, [number2], ...)',
     desc: 'Returns the most frequently occurring, or repetitive, value in an array or range of data.',
-    kinds: 'a',
-    fn: (args, ctx) => S.modeSngl(nums(args, ctx))
+    kinds: 'b',
+    fn: (args, ctx) => S.modeSngl(args.flatMap((a: Value) => listNumbers(a, ctx)))
   },
   {
     name: 'MODE.MULT',
     sig: 'MODE.MULT(number1, [number2], ...)',
     desc: 'Returns a vertical array of the most frequently occurring, or repetitive, values in an array or range of data.',
-    kinds: 'a',
-    fn: (args, ctx) => Matrix.col(S.modeMult(nums(args, ctx)))
+    kinds: 'b',
+    fn: (args, ctx) => Matrix.col(S.modeMult(args.flatMap((a: Value) => listNumbers(a, ctx))))
   },
   {
     name: 'STDEV.S',
@@ -536,14 +629,14 @@ define(C, [
     sig: 'RANK.EQ(number, ref, [order])',
     desc: 'Returns the rank of a number in a list of numbers; if more than one value has the same rank, the top rank of that set of values is returned.',
     kinds: 'vav',
-    fn: ([x, ref, o], ctx) => rankOf(num(x), ref, numOr(o, 0), false, ctx)
+    fn: ([x, ref, o], ctx) => rankOf(num(x), ref, orderArg(o), false, ctx)
   },
   {
     name: 'RANK.AVG',
     sig: 'RANK.AVG(number, ref, [order])',
     desc: 'Returns the rank of a number in a list of numbers; if more than one value has the same rank, the average rank is returned.',
     kinds: 'vav',
-    fn: ([x, ref, o], ctx) => rankOf(num(x), ref, numOr(o, 0), true, ctx)
+    fn: ([x, ref, o], ctx) => rankOf(num(x), ref, orderArg(o), true, ctx)
   },
   {
     name: 'PERCENTILE.INC',
@@ -577,14 +670,14 @@ define(C, [
     name: 'PERCENTRANK.INC',
     sig: 'PERCENTRANK.INC(array, x, [significance])',
     desc: 'Returns the rank of a value in a data set as a percentage (0..1, inclusive) of the data set.',
-    kinds: 'avv',
+    kinds: 'avo',
     fn: ([a, x, s], ctx) => percentRank(arrayNumbers(a, ctx), num(x), Math.trunc(numOr(s, 3)), false)
   },
   {
     name: 'PERCENTRANK.EXC',
     sig: 'PERCENTRANK.EXC(array, x, [significance])',
     desc: 'Returns the rank of a value in a data set as a percentage (0..1, exclusive) of the data set.',
-    kinds: 'avv',
+    kinds: 'avo',
     fn: ([a, x, s], ctx) => percentRank(arrayNumbers(a, ctx), num(x), Math.trunc(numOr(s, 3)), true)
   },
   {
@@ -728,56 +821,45 @@ define(C, [
     name: 'TREND',
     sig: "TREND(known_y's, [known_x's], [new_x's], [const])",
     desc: 'Returns numbers in a linear trend matching known data points, using the least squares method.',
-    kinds: 'aaav',
+    kinds: 'b',
     fn: ([ky, kx, nx, cst], ctx) => {
       const d = regressionData(ky, kx, ctx)
-      const reg = regress(d.ys, d.xs, boolOr(cst, true))
-      const nr = newXRows(nx, reg.k, ctx, d.xs)
-      const preds = nr.rows.map((r) => (reg.withConst ? reg.beta[0] : 0) + ksum(r.map((v, j) => v * reg.beta[j + (reg.withConst ? 1 : 0)])))
-      if (nr.shape) return new Matrix(nr.shape.rows, nr.shape.cols, preds)
-      return d.ky.cols === 1 || nx !== undefined ? Matrix.col(preds) : Matrix.row(preds)
+      return predict(d, regress(d.ys, d.xs, flag(cst, true, ctx)), nx, ctx, (y) => y)
     }
   },
   {
     name: 'GROWTH',
     sig: "GROWTH(known_y's, [known_x's], [new_x's], [const])",
     desc: 'Returns numbers in an exponential growth trend matching known data points.',
-    kinds: 'aaav',
+    kinds: 'b',
     fn: ([ky, kx, nx, cst], ctx) => {
       const d = regressionData(ky, kx, ctx)
       if (d.ys.some((v) => v <= 0)) throw ERR.NUM
-      const reg = regress(d.ys.map(Math.log), d.xs, boolOr(cst, true))
-      const nr = newXRows(nx, reg.k, ctx, d.xs)
-      const preds = nr.rows.map((r) => Math.exp((reg.withConst ? reg.beta[0] : 0) + ksum(r.map((v, j) => v * reg.beta[j + (reg.withConst ? 1 : 0)]))))
-      if (nr.shape) return new Matrix(nr.shape.rows, nr.shape.cols, preds)
-      return d.ky.cols === 1 || nx !== undefined ? Matrix.col(preds) : Matrix.row(preds)
+      return predict(d, regress(d.ys.map(Math.log), d.xs, flag(cst, true, ctx)), nx, ctx, Math.exp)
     }
   },
   {
     name: 'LINEST',
     sig: "LINEST(known_y's, [known_x's], [const], [stats])",
     desc: 'Returns statistics that describe a linear trend matching known data points, by fitting a straight line using the least squares method.',
-    kinds: 'aavv',
+    kinds: 'b',
     fn: ([ky, kx, cst, st], ctx) => {
       const d = regressionData(ky, kx, ctx)
-      return linestResult(regress(d.ys, d.xs, boolOr(cst, true)), boolOr(st, false))
+      return linestResult(regress(d.ys, d.xs, flag(cst, true, ctx)), flag(st, false, ctx))
     }
   },
   {
     name: 'LOGEST',
     sig: "LOGEST(known_y's, [known_x's], [const], [stats])",
     desc: 'Returns statistics that describe an exponential curve matching known data points.',
-    kinds: 'aavv',
+    kinds: 'b',
     fn: ([ky, kx, cst, st], ctx) => {
       const d = regressionData(ky, kx, ctx)
       if (d.ys.some((v) => v <= 0)) throw ERR.NUM
-      const reg = regress(d.ys.map(Math.log), d.xs, boolOr(cst, true))
-      const m = linestResult(reg, boolOr(st, false))
+      const reg = regress(d.ys.map(Math.log), d.xs, flag(cst, true, ctx))
+      const m = linestResult(reg, flag(st, false, ctx))
       // first row: exp of coefficients
-      const data = m.data.slice()
-      for (let j = 0; j < m.cols; j++) if (typeof data[j] === 'number') data[j] = Math.exp(data[j] as number)
-      if (!reg.withConst) data[m.cols - 1] = 1
-      return new Matrix(m.rows, m.cols, data)
+      return new Matrix(m.rows, m.cols, m.data.map((v, i) => (i < m.cols ? Math.exp(v as number) : v)))
     }
   },
   {
@@ -787,6 +869,7 @@ define(C, [
     kinds: 'a',
     fn: (args, ctx) => {
       const xs = nums(args, ctx)
+      if (!xs.length) throw ERR.NUM
       const m = mean(xs)
       return ksum(xs.map((x) => Math.abs(x - m))) / xs.length
     }
@@ -820,7 +903,8 @@ define(C, [
     kinds: 'a',
     fn: (args, ctx) => {
       const xs = nums(args, ctx)
-      if (!xs.length || xs.some((x) => x <= 0)) throw ERR.NUM
+      if (!xs.length) throw ERR.NA
+      if (xs.some((x) => x <= 0)) throw ERR.NUM
       return xs.length / ksum(xs.map((x) => 1 / x))
     }
   },
@@ -863,7 +947,7 @@ define(C, [
     fn: (args, ctx) => {
       const xs = nums(args, ctx)
       const n = xs.length
-      if (n < 1) throw ERR.DIV0
+      if (n < 3) throw ERR.DIV0
       const m = mean(xs)
       const s = Math.sqrt(variance(xs, false))
       if (s === 0) throw ERR.DIV0
@@ -893,10 +977,17 @@ define(C, [
     name: 'FREQUENCY',
     sig: 'FREQUENCY(data_array, bins_array)',
     desc: 'Calculates how often values occur within a range of values and then returns a vertical array of numbers having one more element than bins_array.',
-    kinds: 'a',
+    kinds: 'b',
     fn: ([d, b], ctx) => {
-      const data = arrayNumbers(d, ctx)
-      const bins = arrayNumbers(b, ctx)
+      if (d === undefined) throw ERR.VALUE
+      const data = flatten(d, ctx).filter((v): v is number => {
+        if (isErr(v)) throw v
+        return typeof v === 'number'
+      })
+      if (isErr(b)) throw b
+      if (b === undefined) throw ERR.VALUE
+      const bins = flatten(b, ctx).filter((v): v is number => typeof v === 'number')
+      if (!bins.length) bins.push(0)
       const order = bins.map((v, i) => [v, i]).sort((x, y) => x[0] - y[0])
       const counts = new Array(bins.length + 1).fill(0)
       for (const x of data) {
@@ -1019,7 +1110,7 @@ define(C, [
     name: 'LOGNORM.INV',
     sig: 'LOGNORM.INV(probability, mean, standard_dev)',
     desc: 'Returns the inverse of the lognormal cumulative distribution function of x.',
-    fn: ([p, m, s]) => Math.exp(num(m) + pos(num(s)) * normInv(prob(num(p))))
+    fn: ([p, m, s]) => check(Math.exp(num(m) + pos(num(s)) * normInv(prob(num(p)))))
   },
   {
     name: 'LOGNORMDIST',
@@ -1043,6 +1134,7 @@ define(C, [
     name: 'BINOM.DIST.RANGE',
     sig: 'BINOM.DIST.RANGE(trials, probability_s, number_s, [number_s2])',
     desc: 'Returns the probability of a trial result using a binomial distribution.',
+    kinds: 'vvvo',
     fn: ([n, p, s, s2]) => {
       const nn = Math.trunc(num(n))
       const pp = num(p)
@@ -1062,7 +1154,7 @@ define(C, [
       const nn = Math.trunc(num(n))
       const pp = num(p)
       const al = num(a)
-      if (nn < 0 || pp < 0 || pp > 1 || al < 0 || al > 1) throw ERR.NUM
+      if (nn < 0 || pp <= 0 || pp >= 1 || al <= 0 || al >= 1) throw ERR.NUM
       let cum = 0
       for (let k = 0; k <= nn; k++) {
         cum += binomPmf(k, nn, pp)
@@ -1079,7 +1171,7 @@ define(C, [
       const ff = Math.trunc(num(f))
       const ss = Math.trunc(num(s))
       const pp = num(p)
-      if (ff < 0 || ss < 1 || pp < 0 || pp > 1) throw ERR.NUM
+      if (ff < 0 || ss < 1 || pp <= 0 || pp >= 1) throw ERR.NUM
       const pmf = (k: number) => Math.exp(lnComb(k + ss - 1, ss - 1) + ss * Math.log(pp) + k * Math.log(1 - pp))
       if (!bool(c)) return pmf(ff)
       return betaI(pp, ss, ff + 1)
@@ -1093,7 +1185,7 @@ define(C, [
       const ff = Math.trunc(num(f))
       const ss = Math.trunc(num(s))
       const pp = num(p)
-      if (ff < 0 || ss < 1 || pp < 0 || pp > 1) throw ERR.NUM
+      if (ff < 0 || ss < 1 || pp <= 0 || pp >= 1) throw ERR.NUM
       return combin(ff + ss - 1, ss - 1) * Math.pow(pp, ss) * Math.pow(1 - pp, ff)
     }
   },
@@ -1106,7 +1198,7 @@ define(C, [
       const mu = num(m)
       if (k < 0 || mu < 0) throw ERR.NUM
       const pmf = (i: number) => Math.exp(-mu + i * Math.log(mu) - gammaln(i + 1))
-      if (mu === 0) return 1
+      if (mu === 0) return k === 0 || bool(c) ? 1 : 0
       if (!bool(c)) return pmf(k)
       return 1 - gammaP(k + 1, mu)
     }
@@ -1131,6 +1223,7 @@ define(C, [
       const al = pos(num(a))
       const be = pos(num(b))
       if (v < 0) throw ERR.NUM
+      if (v === 0 && al <= 1 && !bool(c)) throw ERR.NUM
       return bool(c) ? gammaCdf(v, al, be) : gammaPdf(v, al, be)
     }
   },
@@ -1172,7 +1265,7 @@ define(C, [
       const be = pos(num(b))
       const A = numOr(lo, 0)
       const B = numOr(hi, 1)
-      if (pp <= 0 || pp > 1) throw ERR.NUM
+      if (pp <= 0 || pp >= 1 || A >= B) throw ERR.NUM
       const t = invert((x) => betaI(Math.min(1, Math.max(0, x)), al, be), pp, 0, 1)
       return A + check(t) * (B - A)
     }
@@ -1186,6 +1279,7 @@ define(C, [
       const df = Math.trunc(num(d))
       if (v < 0 || df < 1) throw ERR.NUM
       if (bool(c)) return chi2Cdf(v, df)
+      if (v === 0 && df < 2) throw ERR.NUM
       return gammaPdf(v, df / 2, 2)
     }
   },
@@ -1228,18 +1322,15 @@ define(C, [
     name: 'CHISQ.TEST',
     sig: 'CHISQ.TEST(actual_range, expected_range)',
     desc: 'Returns the test for independence: the value from the chi-squared distribution for the statistic and the appropriate degrees of freedom.',
-    kinds: 'a',
+    kinds: 'b',
     fn: ([a, e], ctx) => {
+      const [xs, ys] = pairedNumbers(a, e, ctx)
       const ma = ctx.matrix(a)
-      const me = ctx.matrix(e)
-      if (ma.rows !== me.rows || ma.cols !== me.cols) throw ERR.NA
+      if (!xs.length || ys.includes(0)) throw ERR.DIV0
+      if (ys.some((y) => y < 0)) throw ERR.NUM
       let chi = 0
-      for (let i = 0; i < ma.data.length; i++) {
-        const x = ma.data[i]
-        const y = me.data[i]
-        if (typeof x !== 'number' || typeof y !== 'number') continue
-        if (y === 0) throw ERR.DIV0
-        chi += (x - y) ** 2 / y
+      for (let i = 0; i < xs.length; i++) {
+        chi += (xs[i] - ys[i]) ** 2 / ys[i]
       }
       const df = ma.rows > 1 && ma.cols > 1 ? (ma.rows - 1) * (ma.cols - 1) : ma.data.length - 1
       if (df < 1) throw ERR.NA
@@ -1251,7 +1342,7 @@ define(C, [
     sig: 'T.DIST(x, deg_freedom, cumulative)',
     desc: "Returns the left-tailed Student's t-distribution.",
     fn: ([x, d, c]) => {
-      const df = num(d)
+      const df = Math.trunc(num(d))
       if (df < 1) throw ERR.NUM
       return bool(c) ? tCdf(num(x), df) : tPdf(num(x), df)
     }
@@ -1262,7 +1353,7 @@ define(C, [
     desc: "Returns the two-tailed Student's t-distribution.",
     fn: ([x, d]) => {
       const v = num(x)
-      const df = num(d)
+      const df = Math.trunc(num(d))
       if (v < 0 || df < 1) throw ERR.NUM
       return 2 * (1 - tCdf(v, df))
     }
@@ -1272,7 +1363,7 @@ define(C, [
     sig: 'T.DIST.RT(x, deg_freedom)',
     desc: "Returns the right-tailed Student's t-distribution.",
     fn: ([x, d]) => {
-      const df = num(d)
+      const df = Math.trunc(num(d))
       if (df < 1) throw ERR.NUM
       return 1 - tCdf(num(x), df)
     }
@@ -1283,7 +1374,7 @@ define(C, [
     desc: "Returns the Student's t-distribution.",
     fn: ([x, d, t]) => {
       const v = num(x)
-      const df = num(d)
+      const df = Math.trunc(num(d))
       const tails = Math.trunc(num(t))
       if (v < 0 || df < 1 || (tails !== 1 && tails !== 2)) throw ERR.NUM
       const p = 1 - tCdf(v, df)
@@ -1296,7 +1387,7 @@ define(C, [
     desc: "Returns the left-tailed inverse of the Student's t-distribution.",
     fn: ([p, d]) => {
       const pp = prob(num(p))
-      const df = num(d)
+      const df = Math.trunc(num(d))
       if (df < 1) throw ERR.NUM
       return check(invert((x) => tCdf(x, df), pp, -10, 10))
     }
@@ -1307,17 +1398,17 @@ define(C, [
     desc: "Returns the two-tailed inverse of the Student's t-distribution.",
     fn: ([p, d]) => {
       const pp = num(p)
-      const df = num(d)
-      if (pp <= 0 || pp > 1 || df < 1) throw ERR.NUM
-      return check(invert((x) => tCdf(x, df), 1 - pp / 2, -10, 10))
+      const df = Math.trunc(num(d))
+      if (pp <= 0 || pp > 2 || df < 1) throw ERR.NUM
+      return pp === 2 ? fail() : check(invert((x) => tCdf(x, df), 1 - pp / 2, -10, 10))
     }
   },
   {
     name: 'T.TEST',
     sig: 'T.TEST(array1, array2, tails, type)',
     desc: "Returns the probability associated with a Student's t-Test.",
-    kinds: 'aavv',
-    fn: ([a, b, t, ty], ctx) => tTest(arrayNumbers(a, ctx), arrayNumbers(b, ctx), Math.trunc(num(t)), Math.trunc(num(ty)))
+    kinds: 'bbvv',
+    fn: ([a, b, t, ty], ctx) => tTest(a, b, Math.trunc(num(t)), Math.trunc(num(ty)), ctx)
   },
   {
     name: 'F.DIST',
@@ -1329,7 +1420,10 @@ define(C, [
       const d2 = Math.trunc(num(b))
       if (v < 0 || d1 < 1 || d2 < 1) throw ERR.NUM
       if (bool(c)) return fCdf(v, d1, d2)
-      if (v === 0) return d1 === 2 ? 1 : 0
+      if (v === 0) {
+        if (d1 < 2) throw ERR.NUM
+        return d1 === 2 ? 1 : 0
+      }
       return Math.exp(0.5 * (d1 * Math.log(d1 * v) + d2 * Math.log(d2) - (d1 + d2) * Math.log(d1 * v + d2)) - Math.log(v) - (gammaln(d1 / 2) + gammaln(d2 / 2) - gammaln((d1 + d2) / 2)))
     }
   },
@@ -1353,7 +1447,7 @@ define(C, [
       const pp = num(p)
       const d1 = Math.trunc(num(a))
       const d2 = Math.trunc(num(b))
-      if (pp < 0 || pp > 1 || d1 < 1 || d2 < 1) throw ERR.NUM
+      if (pp < 0 || pp >= 1 || d1 < 1 || d2 < 1) throw ERR.NUM
       if (pp === 0) return 0
       return check(invert((x) => fCdf(Math.max(0, x), d1, d2), pp, 0, 10))
     }
@@ -1375,10 +1469,10 @@ define(C, [
     name: 'F.TEST',
     sig: 'F.TEST(array1, array2)',
     desc: 'Returns the result of an F-test, the two-tailed probability that the variances in Array1 and Array2 are not significantly different.',
-    kinds: 'a',
+    kinds: 'b',
     fn: ([a, b], ctx) => {
-      const x = arrayNumbers(a, ctx)
-      const y = arrayNumbers(b, ctx)
+      const x = listNumbers(a, ctx)
+      const y = listNumbers(b, ctx)
       if (x.length < 2 || y.length < 2) throw ERR.DIV0
       const v1 = variance(x, true)
       const v2 = variance(y, true)
@@ -1397,6 +1491,7 @@ define(C, [
       const al = pos(num(a))
       const be = pos(num(b))
       if (v < 0) throw ERR.NUM
+      if (v === 0) return 0
       const t = Math.pow(v / be, al)
       return bool(c) ? 1 - Math.exp(-t) : (al / Math.pow(be, al)) * Math.pow(v, al - 1) * Math.exp(-t)
     }
@@ -1410,8 +1505,9 @@ define(C, [
       const n = Math.trunc(num(ns))
       const K = Math.trunc(num(ps))
       const N = Math.trunc(num(np))
-      if (k < 0 || k > n || k > K || n > N || K > N || n - k > N - K) throw ERR.NUM
+      if (k < 0 || n < 0 || K < 0 || n > N || K > N) throw ERR.NUM
       if (!bool(c)) return hypgeomPmf(k, n, K, N)
+      if (k >= Math.min(n, K)) return 1
       let t = 0
       for (let i = Math.max(0, n - (N - K)); i <= k; i++) t += hypgeomPmf(i, n, K, N)
       return t
@@ -1426,7 +1522,7 @@ define(C, [
       const n = Math.trunc(num(ns))
       const K = Math.trunc(num(ps))
       const N = Math.trunc(num(np))
-      if (k < 0 || k > n || k > K || n > N || K > N) throw ERR.NUM
+      if (k < 0 || n < 0 || K < 0 || n > N || K > N) throw ERR.NUM
       return hypgeomPmf(k, n, K, N)
     }
   },
@@ -1463,7 +1559,8 @@ define(C, [
     fn: ([a, x, s], ctx) => {
       const xs = arrayNumbers(a, ctx)
       if (!xs.length) throw ERR.NA
-      const sigma = s === undefined || s === null ? Math.sqrt(variance(xs, true)) : pos(num(s))
+      const sigma = s === undefined ? Math.sqrt(variance(xs, true)) : pos(num(s))
+      if (xs.length < 2 || sigma === 0) throw ERR.DIV0
       return 1 - normCdf((mean(xs) - num(x)) / (sigma / Math.sqrt(xs.length)))
     }
   },
@@ -1471,24 +1568,18 @@ define(C, [
   { name: 'GAUSS', sig: 'GAUSS(x)', desc: 'Returns 0.5 less than the standard normal cumulative distribution.', fn: ([x]) => normCdf(num(x)) - 0.5 },
   {
     name: 'PROB',
-    sig: 'PROB(x_range, prob_range, [lower_limit], [upper_limit])',
+    sig: 'PROB(x_range, prob_range, lower_limit, [upper_limit])',
     desc: 'Returns the probability that values in a range are between two limits or equal to a lower limit.',
-    kinds: 'aavv',
+    kinds: 'bbvo',
     fn: ([xr, pr, lo, hi], ctx) => {
-      const xs = flatten(xr, ctx)
-      const ps = flatten(pr, ctx)
-      if (xs.length !== ps.length) throw ERR.NA
-      let total = 0
-      for (const p of ps) if (typeof p === 'number') {
-        if (p < 0 || p > 1) throw ERR.NUM
-        total += p
-      }
-      if (Math.abs(total - 1) > 1e-9) throw ERR.NUM
+      const [xs, ps] = pairedNumbers(xr, pr, ctx)
+      if (!xs.length) throw ERR.DIV0
+      if (Math.abs(ksum(ps) - 1) > 1e-9) throw ERR.NUM
       const l = num(lo)
-      const u = hi === undefined || hi === null ? l : num(hi)
+      const u = hi === undefined ? l : num(hi)
       let s = 0
       xs.forEach((x, i) => {
-        if (typeof x === 'number' && typeof ps[i] === 'number' && x >= l && x <= u) s += ps[i] as number
+        if (x >= l && x <= u) s += ps[i]
       })
       return s
     }
@@ -1549,11 +1640,11 @@ define(C, [
     desc: 'Returns the inverse of the cumulative beta probability density function.',
     fn: ([p, a, b, lo, hi]) => {
       const pp = num(p)
-      if (pp <= 0 || pp > 1) throw ERR.NUM
-      const al = pos(num(a))
+            const al = pos(num(a))
       const be = pos(num(b))
       const A = numOr(lo, 0)
       const B = numOr(hi, 1)
+      if (pp <= 0 || pp >= 1 || A >= B) throw ERR.NUM
       return A + check(invert((x) => betaI(Math.min(1, Math.max(0, x)), al, be), pp, 0, 1)) * (B - A)
     }
   }

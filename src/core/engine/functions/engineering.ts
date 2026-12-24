@@ -1,4 +1,5 @@
 /** Engineering functions. */
+import type { ErrorValue } from '../../model/types'
 import { numberToText } from '../values'
 import { define } from './registry'
 import { ERR, isErr, check, collectNumbers, flatten, num, numOr, str, type Scalar, type Value } from './helpers'
@@ -11,7 +12,7 @@ const C = 'Engineering'
 // ---------------------------------------------------------------------------
 
 function parseBase(text: Scalar, radix: number): number {
-  const s = (typeof text === 'number' ? String(Math.trunc(text)) : str(text)).trim().toUpperCase()
+  const s = (typeof text === 'number' ? String(text) : str(text)).trim().toUpperCase()
   if (s.length > 10) throw ERR.NUM
   if (s === '') return 0
   const digits = '0123456789ABCDEF'.slice(0, radix)
@@ -30,7 +31,7 @@ function toBase(n: number, radix: number, places: Scalar | undefined): string {
   if (v < min || v > max) throw ERR.NUM
   if (v < 0) return (Math.pow(2, bits) + v).toString(radix).toUpperCase()
   let s = v.toString(radix).toUpperCase()
-  if (places !== undefined && places !== null) {
+  if (places !== undefined) {
     const p = Math.trunc(num(places))
     if (p < 1 || p > 10 || s.length > p) throw ERR.NUM
     s = s.padStart(p, '0')
@@ -54,7 +55,7 @@ function unit(cat: string, names: string[], f: number, prefix = false, binary = 
 }
 // mass (kg base)
 unit('mass', ['g'], 1e-3, true)
-unit('mass', ['sg'], 14.59390294)
+unit('mass', ['sg'], 14.593902937206363)
 unit('mass', ['lbm'], 0.45359237)
 unit('mass', ['u'], 1.660538782e-27, true)
 unit('mass', ['ozm'], 0.028349523125)
@@ -135,6 +136,9 @@ unit('volume', ['barrel'], 0.158987294928)
 unit('volume', ['bushel'], 0.03523907016688)
 unit('volume', ['regton'], 2.8316846592)
 unit('volume', ['MTON'], 1.13267386368)
+unit('volume', ['Nmi3', 'Nmi^3'], 1852 ** 3)
+unit('volume', ['ly3', 'ly^3'], 9.4607304725808e15 ** 3)
+unit('volume', ['Picapt3', 'Picapt^3', 'Pica3', 'Pica^3'], (0.0254 / 72) ** 3)
 // area (m2)
 unit('area', ['m2', 'm^2'], 1, true)
 unit('area', ['mi2', 'mi^2'], 2589988.110336)
@@ -148,6 +152,8 @@ unit('area', ['ha'], 10000)
 unit('area', ['uk_acre'], 4046.8564224)
 unit('area', ['us_acre'], 4046.87260987425)
 unit('area', ['Morgen'], 2500)
+unit('area', ['ly2', 'ly^2'], 9.4607304725808e15 ** 2)
+unit('area', ['Picapt2', 'Picapt^2', 'Pica2', 'Pica^2'], (0.0254 / 72) ** 2)
 // information (bit)
 unit('info', ['bit'], 1, true, true)
 unit('info', ['byte'], 8, true, true)
@@ -166,9 +172,9 @@ const BIN_PREFIX: Record<string, number> = {
   Yi: 2 ** 80, Zi: 2 ** 70, Ei: 2 ** 60, Pi: 2 ** 50, Ti: 2 ** 40, Gi: 2 ** 30, Mi: 2 ** 20, ki: 2 ** 10
 }
 
-function resolveUnit(name: string): { cat: string; f: number } | { cat: 'temp'; t: string } | null {
+function resolveUnit(name: string): { cat: string; f: number } | { cat: 'temp'; t: string; f: number } | null {
   const temps: Record<string, string> = { C: 'C', cel: 'C', F: 'F', fah: 'F', K: 'K', kel: 'K', Rank: 'Rank', Reau: 'Reau' }
-  if (temps[name]) return { cat: 'temp', t: temps[name] }
+  if (temps[name]) return { cat: 'temp', t: temps[name], f: 1 }
   if (U[name]) return U[name]
   for (const [p, f] of Object.entries(BIN_PREFIX)) {
     if (name.startsWith(p)) {
@@ -185,7 +191,7 @@ function resolveUnit(name: string): { cat: string; f: number } | { cat: 'temp'; 
         if (/\^?[23]$/.test(base) && (u.cat === 'area' || u.cat === 'volume')) f = Math.pow(f, base.endsWith('3') ? 3 : 2)
         return { cat: u.cat, f: u.f * f }
       }
-      if (base === 'K' || base === 'kel') return { cat: 'temp', t: 'K' } // e.g. mK not supported precisely
+      if (base === 'K' || base === 'kel') return { cat: 'temp', t: 'K', f: PREFIX[p] }
     }
   }
   return null
@@ -230,15 +236,16 @@ function fromKelvin(k: number, t: string): number {
 interface Cx {
   re: number
   im: number
-  sfx: 'i' | 'j'
+  /** Empty for a number without an imaginary part. */
+  sfx: 'i' | 'j' | ''
 }
 
 function parseComplex(v: Scalar): Cx {
   if (isErr(v)) throw v
-  if (typeof v === 'number') return { re: v, im: 0, sfx: 'i' }
+  if (typeof v === 'number') return { re: v, im: 0, sfx: '' }
   if (typeof v === 'boolean') throw ERR.VALUE
-  const s = (v ?? '').toString().trim()
-  if (s === '') return { re: 0, im: 0, sfx: 'i' }
+  if (v === null || v === undefined) return { re: 0, im: 0, sfx: '' }
+  const s = v.toString().replace(/ /g, '')
   const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?(?:([+-])((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?([ij]))?$/.exec(s)
   const pure = /^([+-]?)((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?([ij])$/.exec(s)
   if (pure && !(m && m[1] !== undefined && m[4] === undefined)) {
@@ -248,7 +255,7 @@ function parseComplex(v: Scalar): Cx {
   if (!m || (m[1] === undefined && m[4] === undefined)) throw ERR.NUM
   const re = m[1] !== undefined ? parseFloat(m[1]) : 0
   let im = 0
-  let sfx: 'i' | 'j' = 'i'
+  let sfx: Cx['sfx'] = ''
   if (m[4]) {
     const mag = m[3] === undefined ? 1 : parseFloat(m[3])
     im = m[2] === '-' ? -mag : mag
@@ -257,18 +264,15 @@ function parseComplex(v: Scalar): Cx {
   return { re, im, sfx }
 }
 
-function fmtNum(n: number): string {
-  return numberToText(Math.abs(n) < 1e-15 ? 0 : n)
-}
-
-function formatComplex(c: { re: number; im: number }, sfx: string = 'i'): string {
+function formatComplex(c: { re: number; im: number }, suffix = 'i'): string {
+  const sfx = suffix || 'i'
   if (!isFinite(c.re) || !isFinite(c.im)) throw ERR.NUM
-  const re = Math.abs(c.re) < 1e-15 ? 0 : c.re
-  const im = Math.abs(c.im) < 1e-15 ? 0 : c.im
-  if (im === 0) return fmtNum(re)
-  const imStr = im === 1 ? '' : im === -1 ? '-' : fmtNum(im)
+  const { re, im } = c
+  if (im === 0) return numberToText(re || 0)
+  const text = numberToText(im)
+  const imStr = text === '1' ? '' : text === '-1' ? '-' : text
   if (re === 0) return `${imStr}${sfx}`
-  return `${fmtNum(re)}${im > 0 ? '+' : im === -1 ? '' : ''}${imStr}${sfx}`
+  return `${numberToText(re)}${im > 0 ? '+' : ''}${imStr}${sfx}`
 }
 
 function cx1(f: (c: Cx) => { re: number; im: number }) {
@@ -294,38 +298,163 @@ const ccos = (c: { re: number; im: number }) => ({ re: Math.cos(c.re) * Math.cos
 const csinh = (c: { re: number; im: number }) => ({ re: Math.sinh(c.re) * Math.cos(c.im), im: Math.cosh(c.re) * Math.sin(c.im) })
 const ccosh = (c: { re: number; im: number }) => ({ re: Math.cosh(c.re) * Math.cos(c.im), im: Math.sinh(c.re) * Math.sin(c.im) })
 const ONE = { re: 1, im: 0 }
+/** 1 / c; beyond the range of numbers it is 0. */
+const cinv = (c: { re: number; im: number }) => {
+  if (!isFinite(c.re) || !isFinite(c.im)) return { re: 0, im: 0 }
+  const r = Math.hypot(c.re, c.im)
+  if (r === 0) throw ERR.NUM
+  return { re: c.re / r / r, im: -c.im / r / r }
+}
+// Tangent, secant and cotangent from the double angle
+const ctan = ({ re, im }: { re: number; im: number }) => {
+  const d = Math.cos(2 * re) + Math.cosh(2 * im)
+  return { re: Math.sin(2 * re) / d, im: Math.sinh(2 * im) / d }
+}
 
+/** The numbers of IMSUM and IMPRODUCT; i and j do not mix. */
 function complexArgs(args: Value[], ctx: Parameters<typeof flatten>[1]): Cx[] {
   const out: Cx[] = []
-  for (const a of args) for (const v of flatten(a, ctx)) if (v !== null) out.push(parseComplex(v))
+  for (const a of args) if (a !== undefined) for (const v of flatten(a, ctx)) out.push(parseComplex(v))
+  suffixOf(out, ERR.VALUE)
   return out
+}
+
+/** The letter of the result of several numbers; i and j do not mix. */
+function suffixOf(cs: Cx[], mixed: ErrorValue = ERR.NUM): string {
+  const of = new Set(cs.map((c) => c.sfx).filter((x) => x))
+  if (of.size > 1) throw mixed
+  return [...of][0] ?? 'i'
 }
 
 // ---------------------------------------------------------------------------
 // Bessel functions
 // ---------------------------------------------------------------------------
 
-function besselJ(x: number, n: number): number {
-  // series for moderate x, asymptotic-safe via upward/downward recurrence handled by series sum here
-  let sum = 0
-  for (let k = 0; k < 100; k++) {
-    const term = (Math.pow(-1, k) * Math.pow(x / 2, 2 * k + n)) / (factorial(k) * factorial(k + n))
-    if (!isFinite(term)) break
-    sum += term
-    if (Math.abs(term) < 1e-17 * Math.abs(sum) && k > n) break
+// The polynomials and recurrences of "Numerical Recipes", good for about eight digits. Excel uses them too,
+// so its results agree with ours in all digits, not only in those that are right. Two coefficients of J for x >= 8
+// are not those of the book: two digits of one changed places (J0), and one is there twice (J1). The error is about
+// 1E-8, and Excel has always had it.
+
+function poly(y: number, ...c: number[]): number {
+  let v = 0
+  for (let i = c.length - 1; i >= 0; i--) v = c[i] + y * v
+  return v
+}
+
+function bessj0(x: number): number {
+  const ax = Math.abs(x)
+  if (ax < 8) {
+    const y = x * x
+    return (
+      poly(y, 57568490574, -13362590354, 651619640.7, -11214424.18, 77392.33017, -184.9052456) /
+      poly(y, 57568490411, 1029532985, 9494680.718, 59272.64853, 267.8532712, 1)
+    )
   }
-  return sum
+  const z = 8 / ax
+  const y = z * z
+  const xx = ax - 0.785398164
+  const a = poly(y, 1, -0.1098628267e-2, 0.2734510407e-4, -0.2073370639e-5, 0.2093887211e-6)
+  const b = poly(y, -0.1562499995e-1, 0.1430488765e-3, -0.6911147651e-5, 0.7621095161e-6, -0.934935152e-7)
+  return Math.sqrt(0.636619772 / ax) * (Math.cos(xx) * a - z * Math.sin(xx) * b)
+}
+
+function bessj1(x: number): number {
+  const ax = Math.abs(x)
+  if (ax < 8) {
+    const y = x * x
+    return (
+      (x * poly(y, 72362614232, -7895059235, 242396853.1, -2972611.439, 15704.4826, -30.16036606)) /
+      poly(y, 144725228442, 2300535178, 18583304.74, 99447.43394, 376.9991397, 1)
+    )
+  }
+  const z = 8 / ax
+  const y = z * z
+  const xx = ax - 2.356194491
+  const a = poly(y, 1, 0.183105e-2, -0.3516396496e-4, -0.3516396496e-4, 0.2457520174e-5, -0.240337019e-6)
+  const b = poly(y, 0.04687499995, -0.2002690873e-3, 0.8449199096e-5, -0.88228987e-6, 0.105787412e-6)
+  const r = Math.sqrt(0.636619772 / ax) * (Math.cos(xx) * a - z * Math.sin(xx) * b)
+  return x < 0 ? -r : r
+}
+
+const ACC = 40
+const BIG = 1e10
+
+function besselJ(x: number, n: number): number {
+  if (n === 0) return bessj0(x)
+  if (n === 1) return bessj1(x)
+  const ax = Math.abs(x)
+  if (ax === 0) return 0
+  const tox = 2 / ax
+  let r: number
+  if (ax > n) {
+    let a = bessj0(ax)
+    r = bessj1(ax)
+    for (let j = 1; j < n; j++) [a, r] = [r, j * tox * r - a]
+  } else {
+    let sum = 0
+    let odd = false
+    let next = 0
+    let cur = 1
+    r = 0
+    for (let j = 2 * Math.floor((n + Math.trunc(Math.sqrt(ACC * n))) / 2); j > 0; j--) {
+      const prev = j * tox * cur - next
+      next = cur
+      cur = prev
+      if (Math.abs(cur) > BIG) {
+        cur /= BIG
+        next /= BIG
+        r /= BIG
+        sum /= BIG
+      }
+      if (odd) sum += cur
+      odd = !odd
+      if (j === n) r = next
+    }
+    r /= 2 * sum - cur
+  }
+  return x < 0 && n % 2 === 1 ? -r : r
+}
+
+function bessi0(x: number): number {
+  const ax = Math.abs(x)
+  if (ax < 3.75) return poly((x / 3.75) ** 2, 1, 3.5156229, 3.0899424, 1.2067492, 0.2659732, 0.360768e-1, 0.45813e-2)
+  return (
+    (Math.exp(ax) / Math.sqrt(ax)) *
+    poly(3.75 / ax, 0.39894228, 0.1328592e-1, 0.225319e-2, -0.157565e-2, 0.916281e-2, -0.2057706e-1, 0.2635537e-1, -0.1647633e-1, 0.392377e-2)
+  )
+}
+
+function bessi1(x: number): number {
+  const ax = Math.abs(x)
+  const r =
+    ax < 3.75
+      ? ax * poly((x / 3.75) ** 2, 0.5, 0.87890594, 0.51498869, 0.15084934, 0.2658733e-1, 0.301532e-2, 0.32411e-3)
+      : (Math.exp(ax) / Math.sqrt(ax)) *
+        poly(3.75 / ax, 0.39894228, -0.3988024e-1, -0.362018e-2, 0.163801e-2, -0.1031555e-1, 0.2282967e-1, -0.2895312e-1, 0.1787654e-1, -0.420059e-2)
+  return x < 0 ? -r : r
 }
 
 function besselI(x: number, n: number): number {
-  let sum = 0
-  for (let k = 0; k < 200; k++) {
-    const term = Math.pow(x / 2, 2 * k + n) / (factorial(k) * factorial(k + n))
-    if (!isFinite(term)) break
-    sum += term
-    if (Math.abs(term) < 1e-17 * Math.abs(sum) && k > n) break
+  if (n === 0) return bessi0(x)
+  if (n === 1) return bessi1(x)
+  if (x === 0) return 0
+  const tox = 2 / Math.abs(x)
+  let next = 0
+  let cur = 1
+  let r = 0
+  for (let j = 2 * (n + Math.trunc(Math.sqrt(ACC * n))); j > 0; j--) {
+    const prev = next + j * tox * cur
+    next = cur
+    cur = prev
+    if (Math.abs(cur) > BIG) {
+      cur /= BIG
+      next /= BIG
+      r /= BIG
+    }
+    if (j === n) r = next
   }
-  return sum
+  r *= bessi0(x) / cur
+  return x < 0 && n % 2 === 1 ? -r : r
 }
 
 function bessk0(x: number): number {
@@ -402,18 +531,18 @@ function recurUp(f0: number, f1: number, x: number, n: number, sign: 1 | -1): nu
 }
 
 define(C, [
-  { name: 'BIN2DEC', sig: 'BIN2DEC(number)', desc: 'Converts a binary number to decimal.', fn: ([v]) => parseBase(v, 2) },
-  { name: 'BIN2HEX', sig: 'BIN2HEX(number, [places])', desc: 'Converts a binary number to hexadecimal.', fn: conv(2, 16) },
-  { name: 'BIN2OCT', sig: 'BIN2OCT(number, [places])', desc: 'Converts a binary number to octal.', fn: conv(2, 8) },
-  { name: 'DEC2BIN', sig: 'DEC2BIN(number, [places])', desc: 'Converts a decimal number to binary.', fn: ([v, p]) => toBase(num(v), 2, p) },
-  { name: 'DEC2HEX', sig: 'DEC2HEX(number, [places])', desc: 'Converts a decimal number to hexadecimal.', fn: ([v, p]) => toBase(num(v), 16, p) },
-  { name: 'DEC2OCT', sig: 'DEC2OCT(number, [places])', desc: 'Converts a decimal number to octal.', fn: ([v, p]) => toBase(num(v), 8, p) },
-  { name: 'HEX2BIN', sig: 'HEX2BIN(number, [places])', desc: 'Converts a hexadecimal number to binary.', fn: conv(16, 2) },
-  { name: 'HEX2DEC', sig: 'HEX2DEC(number)', desc: 'Converts a hexadecimal number to decimal.', fn: ([v]) => parseBase(v, 16) },
-  { name: 'HEX2OCT', sig: 'HEX2OCT(number, [places])', desc: 'Converts a hexadecimal number to octal.', fn: conv(16, 8) },
-  { name: 'OCT2BIN', sig: 'OCT2BIN(number, [places])', desc: 'Converts an octal number to binary.', fn: conv(8, 2) },
-  { name: 'OCT2DEC', sig: 'OCT2DEC(number)', desc: 'Converts an octal number to decimal.', fn: ([v]) => parseBase(v, 8) },
-  { name: 'OCT2HEX', sig: 'OCT2HEX(number, [places])', desc: 'Converts an octal number to hexadecimal.', fn: conv(8, 16) },
+  { name: 'BIN2DEC', sig: 'BIN2DEC(number)', kinds: 'x', desc: 'Converts a binary number to decimal.', fn: ([v]) => parseBase(v, 2) },
+  { name: 'BIN2HEX', sig: 'BIN2HEX(number, [places])', kinds: 'xy', desc: 'Converts a binary number to hexadecimal.', fn: conv(2, 16) },
+  { name: 'BIN2OCT', sig: 'BIN2OCT(number, [places])', kinds: 'xy', desc: 'Converts a binary number to octal.', fn: conv(2, 8) },
+  { name: 'DEC2BIN', sig: 'DEC2BIN(number, [places])', kinds: 'xy', desc: 'Converts a decimal number to binary.', fn: ([v, p]) => toBase(num(v), 2, p) },
+  { name: 'DEC2HEX', sig: 'DEC2HEX(number, [places])', kinds: 'xy', desc: 'Converts a decimal number to hexadecimal.', fn: ([v, p]) => toBase(num(v), 16, p) },
+  { name: 'DEC2OCT', sig: 'DEC2OCT(number, [places])', kinds: 'xy', desc: 'Converts a decimal number to octal.', fn: ([v, p]) => toBase(num(v), 8, p) },
+  { name: 'HEX2BIN', sig: 'HEX2BIN(number, [places])', kinds: 'xy', desc: 'Converts a hexadecimal number to binary.', fn: conv(16, 2) },
+  { name: 'HEX2DEC', sig: 'HEX2DEC(number)', kinds: 'x', desc: 'Converts a hexadecimal number to decimal.', fn: ([v]) => parseBase(v, 16) },
+  { name: 'HEX2OCT', sig: 'HEX2OCT(number, [places])', kinds: 'xy', desc: 'Converts a hexadecimal number to octal.', fn: conv(16, 8) },
+  { name: 'OCT2BIN', sig: 'OCT2BIN(number, [places])', kinds: 'xy', desc: 'Converts an octal number to binary.', fn: conv(8, 2) },
+  { name: 'OCT2DEC', sig: 'OCT2DEC(number)', kinds: 'x', desc: 'Converts an octal number to decimal.', fn: ([v]) => parseBase(v, 8) },
+  { name: 'OCT2HEX', sig: 'OCT2HEX(number, [places])', kinds: 'xy', desc: 'Converts an octal number to hexadecimal.', fn: conv(8, 16) },
   {
     name: 'BITAND',
     sig: 'BITAND(number1, number2)',
@@ -446,33 +575,36 @@ define(C, [
       return Number(r)
     }
   },
-  { name: 'DELTA', sig: 'DELTA(number1, [number2])', desc: 'Tests whether two numbers are equal.', fn: ([a, b]) => (num(a) === numOr(b, 0) ? 1 : 0) },
-  { name: 'GESTEP', sig: 'GESTEP(number, [step])', desc: 'Tests whether a number is greater than a threshold value.', fn: ([a, b]) => (num(a) >= numOr(b, 0) ? 1 : 0) },
+  { name: 'DELTA', sig: 'DELTA(number1, [number2])', kinds: 'xy', desc: 'Tests whether two numbers are equal.', fn: ([a, b]) => (num(a) === numOr(b, 0) ? 1 : 0) },
+  { name: 'GESTEP', sig: 'GESTEP(number, [step])', kinds: 'xy', desc: 'Tests whether a number is greater than a threshold value.', fn: ([a, b]) => (num(a) >= numOr(b, 0) ? 1 : 0) },
   {
     name: 'ERF',
     sig: 'ERF(lower_limit, [upper_limit])',
+    kinds: 'x',
     desc: 'Returns the error function.',
     fn: ([a, b]) => (b === undefined || b === null ? erf(num(a)) : erf(num(b)) - erf(num(a)))
   },
-  { name: 'ERF.PRECISE', sig: 'ERF.PRECISE(x)', desc: 'Returns the error function.', fn: ([a]) => erf(num(a)) },
-  { name: 'ERFC', sig: 'ERFC(x)', desc: 'Returns the complementary error function.', fn: ([a]) => erfc(num(a)) },
-  { name: 'ERFC.PRECISE', sig: 'ERFC.PRECISE(x)', desc: 'Returns the complementary error function.', fn: ([a]) => erfc(num(a)) },
+  { name: 'ERF.PRECISE', sig: 'ERF.PRECISE(x)', kinds: 'x', desc: 'Returns the error function.', fn: ([a]) => erf(num(a)) },
+  { name: 'ERFC', sig: 'ERFC(x)', kinds: 'x', desc: 'Returns the complementary error function.', fn: ([a]) => erfc(num(a)) },
+  { name: 'ERFC.PRECISE', sig: 'ERFC.PRECISE(x)', kinds: 'x', desc: 'Returns the complementary error function.', fn: ([a]) => erfc(num(a)) },
   {
     name: 'CONVERT',
     sig: 'CONVERT(number, from_unit, to_unit)',
+    kinds: 'x',
     desc: 'Converts a number from one measurement system to another.',
     fn: ([v, f, t]) => {
       const x = num(v)
       const a = resolveUnit(str(f))
       const b = resolveUnit(str(t))
       if (!a || !b || a.cat !== b.cat) throw ERR.NA
-      if (a.cat === 'temp') return fromKelvin(toKelvin(x, (a as { t: string }).t), (b as { t: string }).t)
+      if ('t' in a && 't' in b) return fromKelvin(toKelvin(x * a.f, a.t), b.t) / b.f
       return check((x * (a as { f: number }).f) / (b as { f: number }).f)
     }
   },
   {
     name: 'COMPLEX',
     sig: 'COMPLEX(real_num, i_num, [suffix])',
+    kinds: 'xxy',
     desc: 'Converts real and imaginary coefficients into a complex number.',
     fn: ([r, i, s]) => {
       const sfx = s === undefined || s === null || s === '' ? 'i' : str(s)
@@ -480,12 +612,13 @@ define(C, [
       return formatComplex({ re: num(r), im: num(i) }, sfx)
     }
   },
-  { name: 'IMREAL', sig: 'IMREAL(inumber)', desc: 'Returns the real coefficient of a complex number.', fn: ([v]) => parseComplex(v).re },
-  { name: 'IMAGINARY', sig: 'IMAGINARY(inumber)', desc: 'Returns the imaginary coefficient of a complex number.', fn: ([v]) => parseComplex(v).im },
-  { name: 'IMABS', sig: 'IMABS(inumber)', desc: 'Returns the absolute value (modulus) of a complex number.', fn: ([v]) => Math.hypot(parseComplex(v).re, parseComplex(v).im) },
+  { name: 'IMREAL', sig: 'IMREAL(inumber)', kinds: 'x', desc: 'Returns the real coefficient of a complex number.', fn: ([v]) => parseComplex(v).re },
+  { name: 'IMAGINARY', sig: 'IMAGINARY(inumber)', kinds: 'x', desc: 'Returns the imaginary coefficient of a complex number.', fn: ([v]) => parseComplex(v).im },
+  { name: 'IMABS', sig: 'IMABS(inumber)', kinds: 'x', desc: 'Returns the absolute value (modulus) of a complex number.', fn: ([v]) => Math.hypot(parseComplex(v).re, parseComplex(v).im) },
   {
     name: 'IMARGUMENT',
     sig: 'IMARGUMENT(inumber)',
+    kinds: 'x',
     desc: 'Returns the argument q, an angle expressed in radians.',
     fn: ([v]) => {
       const c = parseComplex(v)
@@ -493,49 +626,53 @@ define(C, [
       return Math.atan2(c.im, c.re)
     }
   },
-  { name: 'IMCONJUGATE', sig: 'IMCONJUGATE(inumber)', desc: 'Returns the complex conjugate of a complex number.', fn: cx1((c) => ({ re: c.re, im: -c.im })) },
+  { name: 'IMCONJUGATE', sig: 'IMCONJUGATE(inumber)', kinds: 'x', desc: 'Returns the complex conjugate of a complex number.', fn: cx1((c) => ({ re: c.re, im: -c.im })) },
   {
     name: 'IMSUM',
     sig: 'IMSUM(inumber1, [inumber2], ...)',
     desc: 'Returns the sum of complex numbers.',
-    kinds: 'a',
+    kinds: 'z',
     fn: (args, ctx) => {
       const cs = complexArgs(args, ctx)
-      return formatComplex(cs.reduce((s, c) => ({ re: s.re + c.re, im: s.im + c.im }), { re: 0, im: 0 }), cs[0]?.sfx)
+      return formatComplex(cs.reduce((s, c) => ({ re: s.re + c.re, im: s.im + c.im }), { re: 0, im: 0 }), suffixOf(cs))
     }
   },
   {
     name: 'IMSUB',
     sig: 'IMSUB(inumber1, inumber2)',
+    kinds: 'x',
     desc: 'Returns the difference of two complex numbers.',
     fn: ([a, b]) => {
       const x = parseComplex(a)
       const y = parseComplex(b)
-      return formatComplex({ re: x.re - y.re, im: x.im - y.im }, x.sfx)
+      return formatComplex({ re: x.re - y.re, im: x.im - y.im }, suffixOf([x, y]))
     }
   },
   {
     name: 'IMPRODUCT',
     sig: 'IMPRODUCT(inumber1, [inumber2], ...)',
     desc: 'Returns the product of 1 to 255 complex numbers.',
-    kinds: 'a',
+    kinds: 'z',
     fn: (args, ctx) => {
       const cs = complexArgs(args, ctx)
-      return formatComplex(cs.reduce((s, c) => cmul(s, c), ONE), cs[0]?.sfx)
+      return formatComplex(cs.reduce((s, c) => cmul(s, c), ONE), suffixOf(cs))
     }
   },
   {
     name: 'IMDIV',
     sig: 'IMDIV(inumber1, inumber2)',
+    kinds: 'x',
     desc: 'Returns the quotient of two complex numbers.',
     fn: ([a, b]) => {
       const x = parseComplex(a)
-      return formatComplex(cdiv(x, parseComplex(b)), x.sfx)
+      const y = parseComplex(b)
+      return formatComplex(cdiv(x, y), suffixOf([x, y]))
     }
   },
   {
     name: 'IMPOWER',
     sig: 'IMPOWER(inumber, number)',
+    kinds: 'x',
     desc: 'Returns a complex number raised to an integer power.',
     fn: ([a, n]) => {
       const c = parseComplex(a)
@@ -552,6 +689,7 @@ define(C, [
   {
     name: 'IMSQRT',
     sig: 'IMSQRT(inumber)',
+    kinds: 'x',
     desc: 'Returns the square root of a complex number.',
     fn: cx1((c) => {
       const r = Math.sqrt(Math.hypot(c.re, c.im))
@@ -559,11 +697,12 @@ define(C, [
       return { re: r * Math.cos(t), im: r * Math.sin(t) }
     })
   },
-  { name: 'IMEXP', sig: 'IMEXP(inumber)', desc: 'Returns the exponential of a complex number.', fn: cx1(cexp) },
-  { name: 'IMLN', sig: 'IMLN(inumber)', desc: 'Returns the natural logarithm of a complex number.', fn: cx1(cln) },
+  { name: 'IMEXP', sig: 'IMEXP(inumber)', kinds: 'x', desc: 'Returns the exponential of a complex number.', fn: cx1(cexp) },
+  { name: 'IMLN', sig: 'IMLN(inumber)', kinds: 'x', desc: 'Returns the natural logarithm of a complex number.', fn: cx1(cln) },
   {
     name: 'IMLOG10',
     sig: 'IMLOG10(inumber)',
+    kinds: 'x',
     desc: 'Returns the base-10 logarithm of a complex number.',
     fn: cx1((c) => {
       const l = cln(c)
@@ -573,25 +712,27 @@ define(C, [
   {
     name: 'IMLOG2',
     sig: 'IMLOG2(inumber)',
+    kinds: 'x',
     desc: 'Returns the base-2 logarithm of a complex number.',
     fn: cx1((c) => {
       const l = cln(c)
       return { re: l.re / Math.LN2, im: l.im / Math.LN2 }
     })
   },
-  { name: 'IMSIN', sig: 'IMSIN(inumber)', desc: 'Returns the sine of a complex number.', fn: cx1(csin) },
-  { name: 'IMCOS', sig: 'IMCOS(inumber)', desc: 'Returns the cosine of a complex number.', fn: cx1(ccos) },
-  { name: 'IMTAN', sig: 'IMTAN(inumber)', desc: 'Returns the tangent of a complex number.', fn: cx1((c) => cdiv(csin(c), ccos(c))) },
-  { name: 'IMSINH', sig: 'IMSINH(inumber)', desc: 'Returns the hyperbolic sine of a complex number.', fn: cx1(csinh) },
-  { name: 'IMCOSH', sig: 'IMCOSH(inumber)', desc: 'Returns the hyperbolic cosine of a complex number.', fn: cx1(ccosh) },
-  { name: 'IMSEC', sig: 'IMSEC(inumber)', desc: 'Returns the secant of a complex number.', fn: cx1((c) => cdiv(ONE, ccos(c))) },
-  { name: 'IMCSC', sig: 'IMCSC(inumber)', desc: 'Returns the cosecant of a complex number.', fn: cx1((c) => cdiv(ONE, csin(c))) },
-  { name: 'IMCOT', sig: 'IMCOT(inumber)', desc: 'Returns the cotangent of a complex number.', fn: cx1((c) => cdiv(ccos(c), csin(c))) },
-  { name: 'IMSECH', sig: 'IMSECH(inumber)', desc: 'Returns the hyperbolic secant of a complex number.', fn: cx1((c) => cdiv(ONE, ccosh(c))) },
-  { name: 'IMCSCH', sig: 'IMCSCH(inumber)', desc: 'Returns the hyperbolic cosecant of a complex number.', fn: cx1((c) => cdiv(ONE, csinh(c))) },
+  { name: 'IMSIN', sig: 'IMSIN(inumber)', kinds: 'x', desc: 'Returns the sine of a complex number.', fn: cx1(csin) },
+  { name: 'IMCOS', sig: 'IMCOS(inumber)', kinds: 'x', desc: 'Returns the cosine of a complex number.', fn: cx1(ccos) },
+  { name: 'IMTAN', sig: 'IMTAN(inumber)', kinds: 'x', desc: 'Returns the tangent of a complex number.', fn: cx1(ctan) },
+  { name: 'IMSINH', sig: 'IMSINH(inumber)', kinds: 'x', desc: 'Returns the hyperbolic sine of a complex number.', fn: cx1(csinh) },
+  { name: 'IMCOSH', sig: 'IMCOSH(inumber)', kinds: 'x', desc: 'Returns the hyperbolic cosine of a complex number.', fn: cx1(ccosh) },
+  { name: 'IMSEC', sig: 'IMSEC(inumber)', kinds: 'x', desc: 'Returns the secant of a complex number.', fn: cx1((c) => cdiv(ONE, ccos(c))) },
+  { name: 'IMCSC', sig: 'IMCSC(inumber)', kinds: 'x', desc: 'Returns the cosecant of a complex number.', fn: cx1((c) => cdiv(ONE, csin(c))) },
+  { name: 'IMCOT', sig: 'IMCOT(inumber)', kinds: 'x', desc: 'Returns the cotangent of a complex number.', fn: cx1((c) => cinv(ctan(c))) },
+  { name: 'IMSECH', sig: 'IMSECH(inumber)', kinds: 'x', desc: 'Returns the hyperbolic secant of a complex number.', fn: cx1((c) => cinv(ccosh(c))) },
+  { name: 'IMCSCH', sig: 'IMCSCH(inumber)', kinds: 'x', desc: 'Returns the hyperbolic cosecant of a complex number.', fn: cx1((c) => cinv(csinh(c))) },
   {
     name: 'BESSELJ',
     sig: 'BESSELJ(x, n)',
+    kinds: 'x',
     desc: 'Returns the Bessel function Jn(x).',
     fn: ([x, n]) => {
       const k = Math.trunc(num(n))
@@ -602,6 +743,7 @@ define(C, [
   {
     name: 'BESSELI',
     sig: 'BESSELI(x, n)',
+    kinds: 'x',
     desc: 'Returns the modified Bessel function In(x).',
     fn: ([x, n]) => {
       const k = Math.trunc(num(n))
@@ -612,6 +754,7 @@ define(C, [
   {
     name: 'BESSELK',
     sig: 'BESSELK(x, n)',
+    kinds: 'x',
     desc: 'Returns the modified Bessel function Kn(x).',
     fn: ([x, n]) => {
       const v = num(x)
@@ -631,6 +774,7 @@ define(C, [
   {
     name: 'BESSELY',
     sig: 'BESSELY(x, n)',
+    kinds: 'x',
     desc: 'Returns the Bessel function Yn(x).',
     fn: ([x, n]) => {
       const v = num(x)

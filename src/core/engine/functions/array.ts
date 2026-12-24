@@ -2,7 +2,7 @@
 import type { Ctx } from '../evaluator'
 import { compareText, toBool } from '../values'
 import { define } from './registry'
-import { ERR, isErr, Matrix, bool, boolOr, int, intOr, num, type Scalar, type Value } from './helpers'
+import { ERR, isErr, Matrix, RefValue, boolOr, dims, intOr, num, option, type Scalar, type Value } from './helpers'
 
 const C = 'Lookup & Reference'
 
@@ -14,9 +14,16 @@ function truthy(v: Scalar): boolean {
   return b
 }
 
-/** Sort order used by SORT/SORTBY: numbers < text < logicals < errors < blanks. */
+/** The array of a function here; it cannot be left out, and an error by itself is the result. */
+function arrayArg(v: Value | undefined, ctx: Ctx): Matrix {
+  if (v === undefined) throw ERR.VALUE
+  if (isErr(v)) throw v
+  return ctx.matrix(v)
+}
+
+/** Sort order used by SORT/SORTBY: numbers < text < logicals < errors; blanks are kept out (they are always last). */
 function sortCompare(a: Scalar, b: Scalar): number {
-  const rank = (v: Scalar) => (typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : v === null ? 4 : 3)
+  const rank = (v: Scalar) => (typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : typeof v === 'boolean' ? 2 : 3)
   const ra = rank(a)
   const rb = rank(b)
   if (ra !== rb) return ra - rb
@@ -79,12 +86,34 @@ function sortRows(rows: Scalar[][], keys: { values: Scalar[]; order: number }[])
   const idx = rows.map((_, i) => i)
   idx.sort((x, y) => {
     for (const k of keys) {
-      const c = sortCompare(k.values[x], k.values[y])
+      const p = k.values[x]
+      const q = k.values[y]
+      if (p === null || q === null) {
+        if (p === q) continue
+        return p === null ? 1 : -1
+      }
+      const c = sortCompare(p, q)
       if (c !== 0) return k.order < 0 ? -c : c
     }
     return x - y
   })
   return idx
+}
+
+function sizeOf(v: Value | undefined, ctx: Ctx): { rows: number; cols: number } {
+  if (v === undefined) throw ERR.VALUE
+  if (isErr(v)) throw v
+  return dims(v, ctx)
+}
+
+/** Part of an array; of a range it is a range. */
+function part(v: Value, r0: number, c0: number, rows: number, cols: number, ctx: Ctx): Value {
+  if (v instanceof RefValue) {
+    const a = v.areas[0]
+    return RefValue.area(a.sheetId, a.r1 + r0, a.c1 + c0, a.r1 + r0 + rows - 1, a.c1 + c0 + cols - 1)
+  }
+  const m = ctx.matrix(v)
+  return Matrix.build(rows, cols, (i, j) => m.get(r0 + i, c0 + j))
 }
 
 function vectorValues(v: Value, ctx: Ctx): Scalar[] {
@@ -96,10 +125,10 @@ define(C, [
     name: 'FILTER',
     sig: 'FILTER(array, include, [if_empty])',
     desc: 'Filters a range or array based on criteria you define.',
-    kinds: 'aaa',
+    kinds: 'b',
     fn: ([a, inc, ifEmpty], ctx) => {
-      const m = ctx.matrix(a)
-      const f = ctx.matrix(inc)
+      const m = arrayArg(a, ctx)
+      const f = arrayArg(inc, ctx)
       let out: Matrix | null = null
       if (f.cols === 1 && f.rows === m.rows && !(f.rows === 1 && m.rows === 1 && m.cols > 1)) {
         const keep: number[] = []
@@ -111,7 +140,7 @@ define(C, [
         if (keep.length) out = Matrix.build(m.rows, keep.length, (r, c) => m.get(r, keep[c]))
       } else throw ERR.VALUE
       if (out) return out
-      if (ifEmpty !== undefined) return ifEmpty === null ? 0 : ifEmpty
+      if (ifEmpty !== undefined) return ifEmpty
       throw ERR.CALC
     }
   },
@@ -126,11 +155,11 @@ define(C, [
       if (byCol) m = m.transpose()
       const indices = si === undefined || si === null ? [1] : vectorValues(si, ctx).map((x) => Math.trunc(num(x)))
       const orders = so === undefined || so === null ? [1] : vectorValues(so, ctx).map((x) => Math.trunc(num(x)))
+      if (orders.some((o) => o !== 1 && o !== -1)) throw ERR.VALUE
       const rows = rowsOf(m)
       const keys = indices.map((ix, k) => {
         if (ix < 1 || ix > m.cols) throw ERR.VALUE
         const order = orders[Math.min(k, orders.length - 1)]
-        if (order !== 1 && order !== -1) throw ERR.VALUE
         return { values: rows.map((r) => r[ix - 1]), order }
       })
       const idx = sortRows(rows, keys)
@@ -142,14 +171,14 @@ define(C, [
     name: 'SORTBY',
     sig: 'SORTBY(array, by_array1, [sort_order1], [by_array2, sort_order2], ...)',
     desc: 'Sorts a range or array based on the values in a corresponding range or array.',
-    kinds: 'a(aa)',
+    kinds: 'b(bo)',
     fn: (args, ctx) => {
-      const m = ctx.matrix(args[0])
+      const m = arrayArg(args[0], ctx)
       const keys: { values: Scalar[]; order: number }[] = []
       let byCol: boolean | null = null
       for (let i = 1; i < args.length; i += 2) {
-        const b = ctx.matrix(args[i])
-        const order = args[i + 1] === undefined || args[i + 1] === null ? 1 : Math.trunc(num(ctx.scalar(args[i + 1])))
+        const b = arrayArg(args[i], ctx)
+        const order = intOr(args[i + 1], 1)
         if (order !== 1 && order !== -1) throw ERR.VALUE
         let col: boolean
         if (b.cols === 1 && b.rows === m.rows) col = false
@@ -195,9 +224,9 @@ define(C, [
     name: 'CHOOSECOLS',
     sig: 'CHOOSECOLS(array, col_num1, [col_num2], ...)',
     desc: 'Returns the specified columns from an array.',
-    kinds: 'aa',
+    kinds: 'ba',
     fn: ([a, ...cols], ctx) => {
-      const m = ctx.matrix(a)
+      const m = arrayArg(a, ctx)
       const picks = cols.flatMap((c: Value) => vectorValues(c, ctx)).map((c: Scalar) => pickIndex(num(c), m.cols))
       return Matrix.build(m.rows, picks.length, (r, c) => m.get(r, picks[c]))
     }
@@ -206,9 +235,9 @@ define(C, [
     name: 'CHOOSEROWS',
     sig: 'CHOOSEROWS(array, row_num1, [row_num2], ...)',
     desc: 'Returns the specified rows from an array.',
-    kinds: 'aa',
+    kinds: 'ba',
     fn: ([a, ...rs], ctx) => {
-      const m = ctx.matrix(a)
+      const m = arrayArg(a, ctx)
       const picks = rs.flatMap((c: Value) => vectorValues(c, ctx)).map((c: Scalar) => pickIndex(num(c), m.rows))
       return Matrix.build(picks.length, m.cols, (r, c) => m.get(picks[r], c))
     }
@@ -217,57 +246,57 @@ define(C, [
     name: 'TAKE',
     sig: 'TAKE(array, rows, [columns])',
     desc: 'Returns a specified number of contiguous rows or columns from the start or end of an array.',
-    kinds: 'avv',
+    kinds: 'boo',
     fn: ([a, r, c], ctx) => {
-      const m = ctx.matrix(a)
-      const rr = r === undefined || r === null ? m.rows : Math.trunc(num(r))
-      const cc = c === undefined || c === null ? m.cols : Math.trunc(num(c))
+      const m = sizeOf(a, ctx)
+      const rr = intOr(r, m.rows)
+      const cc = intOr(c, m.cols)
       if (rr === 0 || cc === 0) throw ERR.CALC
       const nr = Math.min(Math.abs(rr), m.rows)
       const nc = Math.min(Math.abs(cc), m.cols)
       const r0 = rr > 0 ? 0 : m.rows - nr
       const c0 = cc > 0 ? 0 : m.cols - nc
-      return Matrix.build(nr, nc, (i, j) => m.get(r0 + i, c0 + j))
+      return part(a, r0, c0, nr, nc, ctx)
     }
   },
   {
     name: 'DROP',
     sig: 'DROP(array, rows, [columns])',
     desc: 'Excludes a specified number of rows or columns from the start or end of an array.',
-    kinds: 'avv',
+    kinds: 'boo',
     fn: ([a, r, c], ctx) => {
-      const m = ctx.matrix(a)
-      const rr = r === undefined || r === null ? 0 : Math.trunc(num(r))
-      const cc = c === undefined || c === null ? 0 : Math.trunc(num(c))
+      const m = sizeOf(a, ctx)
+      const rr = intOr(r, 0)
+      const cc = intOr(c, 0)
       const nr = m.rows - Math.abs(rr)
       const nc = m.cols - Math.abs(cc)
       if (nr <= 0 || nc <= 0) throw ERR.CALC
       const r0 = rr > 0 ? rr : 0
       const c0 = cc > 0 ? cc : 0
-      return Matrix.build(nr, nc, (i, j) => m.get(r0 + i, c0 + j))
+      return part(a, r0, c0, nr, nc, ctx)
     }
   },
   {
     name: 'VSTACK',
     sig: 'VSTACK(array1, [array2], ...)',
     desc: 'Appends arrays vertically and in sequence to return a larger array.',
-    kinds: 'a',
-    fn: (args, ctx) => stack(args.map((a: Value) => ctx.matrix(a)), true)
+    kinds: 'b',
+    fn: (args, ctx) => stack(args.map((a: Value) => arrayArg(a, ctx)), true)
   },
   {
     name: 'HSTACK',
     sig: 'HSTACK(array1, [array2], ...)',
     desc: 'Appends arrays horizontally and in sequence to return a larger array.',
-    kinds: 'a',
-    fn: (args, ctx) => stack(args.map((a: Value) => ctx.matrix(a)), false)
+    kinds: 'b',
+    fn: (args, ctx) => stack(args.map((a: Value) => arrayArg(a, ctx)), false)
   },
   {
     name: 'TOCOL',
     sig: 'TOCOL(array, [ignore], [scan_by_column])',
     desc: 'Returns the array in a single column.',
-    kinds: 'avv',
+    kinds: 'bvv',
     fn: ([a, ig, sc], ctx) => {
-      const line = toLine(ctx.matrix(a), intOr(ig, 0), boolOr(sc, false))
+      const line = toLine(arrayArg(a, ctx), option(ig, 3), boolOr(sc, false))
       if (!line.length) throw ERR.CALC
       return Matrix.col(line)
     }
@@ -276,9 +305,9 @@ define(C, [
     name: 'TOROW',
     sig: 'TOROW(array, [ignore], [scan_by_column])',
     desc: 'Returns the array in a single row.',
-    kinds: 'avv',
+    kinds: 'bvv',
     fn: ([a, ig, sc], ctx) => {
-      const line = toLine(ctx.matrix(a), intOr(ig, 0), boolOr(sc, false))
+      const line = toLine(arrayArg(a, ctx), option(ig, 3), boolOr(sc, false))
       if (!line.length) throw ERR.CALC
       return Matrix.row(line)
     }
@@ -287,12 +316,13 @@ define(C, [
     name: 'WRAPROWS',
     sig: 'WRAPROWS(vector, wrap_count, [pad_with])',
     desc: 'Wraps the provided row or column of values by rows after a specified number of elements.',
-    kinds: 'avv',
+    kinds: 'bvo',
     fn: ([a, w, p], ctx) => {
-      const m = ctx.matrix(a)
+      const m = arrayArg(a, ctx)
       if (m.rows > 1 && m.cols > 1) throw ERR.VALUE
-      const n = Math.trunc(num(w))
-      if (n < 1) throw ERR.NUM
+      if (m.data.length === 1 && m.data[0] === null) throw ERR.VALUE
+      if (Math.trunc(num(w)) < 1) throw ERR.NUM
+      const n = Math.min(Math.trunc(num(w)), m.data.length)
       const pad: Scalar = p === undefined ? ERR.NA : (p as Scalar)
       const rows = Math.ceil(m.data.length / n)
       return Matrix.build(rows, n, (r, c) => (r * n + c < m.data.length ? m.data[r * n + c] : pad))
@@ -302,12 +332,13 @@ define(C, [
     name: 'WRAPCOLS',
     sig: 'WRAPCOLS(vector, wrap_count, [pad_with])',
     desc: 'Wraps the provided row or column of values by columns after a specified number of elements.',
-    kinds: 'avv',
+    kinds: 'bvo',
     fn: ([a, w, p], ctx) => {
-      const m = ctx.matrix(a)
+      const m = arrayArg(a, ctx)
       if (m.rows > 1 && m.cols > 1) throw ERR.VALUE
-      const n = Math.trunc(num(w))
-      if (n < 1) throw ERR.NUM
+      if (m.data.length === 1 && m.data[0] === null) throw ERR.VALUE
+      if (Math.trunc(num(w)) < 1) throw ERR.NUM
+      const n = Math.min(Math.trunc(num(w)), m.data.length)
       const pad: Scalar = p === undefined ? ERR.NA : (p as Scalar)
       const cols = Math.ceil(m.data.length / n)
       return Matrix.build(n, cols, (r, c) => (c * n + r < m.data.length ? m.data[c * n + r] : pad))
@@ -317,17 +348,15 @@ define(C, [
     name: 'EXPAND',
     sig: 'EXPAND(array, rows, [columns], [pad_with])',
     desc: 'Expands an array to the specified dimensions.',
-    kinds: 'avvv',
+    kinds: 'aooa',
     fn: ([a, r, c, p], ctx) => {
-      const m = ctx.matrix(a)
-      const rr = r === undefined || r === null ? m.rows : Math.trunc(num(r))
-      const cc = c === undefined || c === null ? m.cols : Math.trunc(num(c))
+      const m = arrayArg(a, ctx)
+      const rr = intOr(r, m.rows)
+      const cc = intOr(c, m.cols)
       if (rr < m.rows || cc < m.cols) throw ERR.VALUE
-      const pad: Scalar = p === undefined ? ERR.NA : (p as Scalar)
+      const pad = p === undefined ? ERR.NA : ctx.scalar(p)
+      if (p !== undefined && ctx.matrix(p).data.length > 1) throw ERR.VALUE
       return Matrix.build(rr, cc, (i, j) => (i < m.rows && j < m.cols ? m.get(i, j) : pad))
     }
   }
 ])
-
-void bool
-void int

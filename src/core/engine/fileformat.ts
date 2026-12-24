@@ -78,6 +78,68 @@ function lambdaParams(node: FormulaNode, out: Set<string>): void {
   }
 }
 
+/** Every node of a formula, outermost first. */
+function walk(node: FormulaNode, visit: (n: FormulaNode) => void): void {
+  visit(node)
+  switch (node.type) {
+    case 'func':
+      for (const a of node.args) walk(a, visit)
+      break
+    case 'call':
+      walk(node.callee, visit)
+      for (const a of node.args) walk(a, visit)
+      break
+    case 'unary':
+    case 'postfix':
+    case 'spill':
+      walk(node.arg, visit)
+      break
+    case 'bin':
+      walk(node.left, visit)
+      walk(node.right, visit)
+      break
+    case 'union':
+      for (const a of node.items) walk(a, visit)
+      break
+  }
+}
+
+function splice(text: string, edits: [at: number, del: number, put: string][]): string {
+  let out = '', at = 0
+  // (closing brackets at one place come from inside out: a stable sort keeps their order)
+  for (const [i, del, put] of edits.sort((a, b) => a[0] - b[0])) {
+    out += text.slice(at, i) + put
+    at = i + del
+  }
+  return out + text.slice(at)
+}
+
+/** The operators "@" and "#" are functions in files: SINGLE(A1:A4), ANCHORARRAY(A1). (The "@" of [@Column] is another one.) */
+const HAS_OPERATOR = /(?<!\[)@|[\w)\]]#/
+export function operatorsToFile(formula: string): string {
+  const { ast } = tryParse(formula)
+  if (!ast) return formula
+  const edits: [number, number, string][] = []
+  walk(ast, (n) => {
+    if (n.type === 'unary' && n.op === '@') edits.push([n.at ?? n.s, 1, 'SINGLE('], [n.arg.e, 0, ')'])
+    else if (n.type === 'spill') edits.push([n.at ?? n.s, 0, 'ANCHORARRAY('], [(n.to ?? n.e) - 1, 1, ')'])
+  })
+  return splice(formula, edits)
+}
+const OPERAND = new Set(['ref', 'name', 'struct', 'func', 'call', 'spill', 'num', 'str', 'bool', 'err', 'array'])
+function operatorsFromFile(formula: string): string {
+  const { ast } = tryParse(formula)
+  if (!ast) return formula
+  const edits: [number, number, string][] = []
+  walk(ast, (n) => {
+    if (n.type !== 'func' || (n.name !== 'SINGLE' && n.name !== 'ANCHORARRAY') || n.args.length !== 1 || n.args[0].type === 'missing') return
+    const from = n.at ?? n.s, a = n.args[0], to = n.to ?? n.e, open = formula.indexOf('(', from) + 1 - from, own = a.at !== undefined || OPERAND.has(a.type)
+    if (n.name === 'SINGLE') edits.push([from, open, own ? '@' : '@('], [to - 1, 1, own ? '' : ')'])
+    else if (own) edits.push([from, open, ''], [to - 1, 1, '#'])
+  })
+  return splice(formula, edits)
+}
+
 /** Characters the tokenizer accepts inside a function name (tokenizer.ts WORD_CHAR). */
 const WORD_CHAR = /[A-Za-z0-9_.\\? -￿]/
 /**
@@ -88,6 +150,7 @@ const WORD_CHAR = /[A-Za-z0-9_.\\? -￿]/
  */
 export function needsFilePrefix(formula: string): boolean {
   if (formula.includes('.:') || formula.includes(':.')) return true
+  if (HAS_OPERATOR.test(formula)) return true
   for (let p = formula.indexOf('('); p >= 0; p = formula.indexOf('(', p + 1)) {
     let j = p
     while (j > 0 && WORD_CHAR.test(formula[j - 1])) j--
@@ -118,6 +181,7 @@ export function toFileFormula(formula: string): string {
   // Files know "this row" only by its long name: Table1[@Qty] is Table1[[#This Row],[Qty]].
   if (formula.includes('[@')) formula = mapStructured(formula, (spec) => (spec.specials.includes('#This Row') ? formatStructuredFile(spec) : null))
   if (!needsFilePrefix(formula)) return formula
+  if (HAS_OPERATOR.test(formula)) formula = operatorsToFile(formula)
   const toks = tokenize(formula)
   const params = new Set<string>()
   if (toks.some((t) => t.type === 'function' && /^(?:_xlfn\.)?(LET|LAMBDA)$/i.test(t.text))) {
@@ -170,5 +234,5 @@ export function fromFileFormula(formula: string): string {
     else if (t.type === 'name') out += t.text.replace(/^_xlpm\./i, '')
     else out += t.text
   }
-  return out
+  return /_xlfn\.(?:SINGLE|ANCHORARRAY)\(/i.test(formula) ? operatorsFromFile(out) : out
 }
