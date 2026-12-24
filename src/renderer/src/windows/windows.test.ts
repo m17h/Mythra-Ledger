@@ -16,6 +16,7 @@ import { isEnabled, run, setPassing } from '../commands/registry'
 import { cmd } from '../host/cmd'
 import { DocClient } from '../host/client'
 import { hostClient, hostFor } from '../host/current'
+import { HostCore } from '../host/hostCore'
 import { quietly } from '../host/tap'
 import { portTransport } from '../host/views'
 import type { OwnViews, ViewWorkbook } from '../host/viewWorkbook'
@@ -197,6 +198,28 @@ describe('a second window on the workbook', () => {
     run('automate.run', structuredClone(passed[0].arg))
     await until(() => text(owner(), 'C5') === 'here')
     await actionsIdle()
+  })
+
+  it('one that is covered or minimised, and draws no frames, keeps its copy current', async () => {
+    const asked = vi.spyOn(HostCore.prototype, 'handle'), tiles = () => asked.mock.calls.filter(([r]) => r.type === 'tiles').length
+    vi.stubGlobal('requestAnimationFrame', () => 1)
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    try {
+      const w = await second(), id = owner().sheets[0].id
+      expect(text(w.wb, 'C1')).toBe('3')
+      const atStart = tiles()
+      // What has arrived and waits is not asked for over and over.
+      expect(atStart).toBeLessThan(4)
+      put(owner(), 'A900', 'far')
+      w.client.setViewport(id, 880, 920, 0, 10)
+      await until(() => text(w.wb, 'A900') === 'far')
+      // Out of its sight now: brought up to date as soon as it is wanted.
+      put(owner(), 'A1', '50')
+      cmd.insertRows(owner(), id, 0, 1)
+      w.client.setViewport(id, 0, 40, 0, 10)
+      await until(() => w.client.viewportReady && text(w.wb, 'C2') === '52' && text(w.wb, 'C1') === '')
+      expect(tiles() - atStart).toBeLessThan(12)
+    } finally { asked.mockRestore(); vi.unstubAllGlobals() }
   })
 
   it('one that is closed does not stop the others', async () => {

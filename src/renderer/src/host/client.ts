@@ -26,7 +26,18 @@ import type { OpResult } from './docOps'
 export const MAX_TILES = 192
 /** UI-thread time per frame for installing fetched tiles. */
 const INSTALL_BUDGET_MS = 3
-const frame = (fn: () => void) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => fn()) : queueMicrotask(fn))
+/**
+ * With the next frame. A window that is covered or minimised draws none, and its copy of the
+ * document has to stay current all the same: what it shows first when it is uncovered, and what is
+ * read from the copy until then. So a timer stands in for the frame that does not come.
+ */
+const FRAME_LATE_MS = 250
+const undrawn = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+function frame(fn: () => void): void {
+  if (typeof requestAnimationFrame !== 'function') return queueMicrotask(fn)
+  const go = () => { clearTimeout(timer); globalThis.cancelAnimationFrame?.(id); fn() }
+  const id = requestAnimationFrame(go), timer = setTimeout(go, undrawn() ? 0 : FRAME_LATE_MS)
+}
 /** Tile requests in flight at once, and tiles per request. */
 const MAX_INFLIGHT = 4
 const BATCH = 6
@@ -607,12 +618,12 @@ export class DocClient implements HostLink {
     for (const [tr, tc] of this.viewportTiles()) {
       const key = tileKey(vp.sheetId, tr, tc)
       const rec = this.tiles.get(key)
-      if ((!rec || rec.stale) && !this.requested.has(key)) out.push([tr, tc])
+      if ((!rec || rec.stale) && !this.requested.has(key) && !this.waiting.has(key)) out.push([tr, tc])
     }
     // Pinned (hydrated) tiles of the same sheet stay current too.
     for (const key of this.pins.keys()) {
       const rec = this.tiles.get(key)
-      if (!rec?.stale || rec.sheetId !== vp.sheetId || this.requested.has(key)) continue
+      if (!rec?.stale || rec.sheetId !== vp.sheetId || this.requested.has(key) || this.waiting.has(key)) continue
       out.push([rec.tr, rec.tc])
     }
     return out
@@ -646,20 +657,24 @@ export class DocClient implements HostLink {
   }
 
   private queue: Tile[] = []
+  /** Keys of the queue: they have arrived, and are not asked for again while they wait for a frame. */
+  private waiting = new Set<string>()
   private draining = false
 
   private enqueue(tiles: Tile[]): void {
-    for (const t of tiles) this.queue.push(t)
+    for (const t of tiles) { this.queue.push(t); this.waiting.add(tileKey(t.sheetId, t.tr, t.tc)) }
     if (this.draining) return
     this.draining = true
     const step = () => {
       const t0 = performance.now()
       // Visible tiles first.
       this.queue.sort((a, b) => Number(this.visible(b)) - Number(this.visible(a)))
-      while (this.queue.length && performance.now() - t0 < INSTALL_BUDGET_MS) this.install(this.queue.shift()!)
+      while (this.queue.length && (undrawn() || performance.now() - t0 < INSTALL_BUDGET_MS)) { const t = this.queue.shift()!; this.waiting.delete(tileKey(t.sheetId, t.tr, t.tc)); this.install(t) }
       this.hooks.changed(null)
       if (this.queue.length) frame(step)
       else this.draining = false
+      // One that was out of date by now is asked for again.
+      this.pump()
     }
     frame(step)
   }
@@ -830,6 +845,7 @@ export class DocClient implements HostLink {
     this.evicted = []
     this.pins.clear()
     this.queue = []
+    this.waiting.clear()
     this.sheetMinRev.clear()
     // The placeholder's save point (token 0) IS the host's fresh document: keep it clean.
     if (first && !this.tokens.has(p.meta.history.token)) this.tokens.set(p.meta.history.token, this.view.tokenFor(0))
@@ -908,8 +924,7 @@ export class DocClient implements HostLink {
       this.changedScheduled = false
       this.hooks.changed(null)
     }
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
-    else queueMicrotask(run)
+    frame(run)
   }
 
   /** Test helper: tiles currently installed. */
