@@ -12,7 +12,7 @@ import type { PivotDef } from '../pivot/types'
 import { adjustAllFormulas, adjustRangeForBand, type CmdOpts } from './index'
 import { assertWholeArrays } from './arrays'
 import { shiftSparklineLocations } from './sparklines'
-import { setIgnoredErrors } from './sheetState'
+import { setIgnoredErrors, setProtectedRanges } from './sheetState'
 import { movedScenarios } from './scenarios'
 
 export const TABLE_SHIFT_ERROR = 'This operation is not allowed. The operation is attempting to shift cells in a table on your worksheet.'
@@ -144,6 +144,7 @@ export function shiftCells(wb: Workbook, sheetId: string, s: CellShift, own?: Ta
       const left = p.watches.flatMap((w) => shiftRange({ start: w, end: w }, s).map((r) => r.start))
       wb.setSheetProp(sheetId, 'watches', left.length ? left : undefined)
     }
+    if (p.protectedRanges?.some((e) => e.ranges.some((r) => touched(r, s)))) setProtectedRanges(wb, sheetId, p.protectedRanges.map((e) => ({ ...e, ranges: set(e.ranges) })))
     if (p.scenarios?.some((x) => x.cells.some((c) => touched({ start: c, end: c }, s)))) {
       wb.setSheetProp(sheetId, 'scenarios', movedScenarios(p.scenarios, (c) => shiftRange({ start: { row: c.row, col: c.col }, end: { row: c.row, col: c.col } }, s)[0]?.start ?? null))
     }

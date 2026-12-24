@@ -11,6 +11,7 @@ import type { Workbook } from '../model/workbook'
 import { assertWholeArrays, partOfArray } from './arrays'
 import { clearRange, clipAddress, pasteRange, snapshotRange, type ClipboardCell, type ClipboardData, type CmdOpts, type PasteMode } from './index'
 import { pasteFormats, pasteValidations, type ClipRule, type PasteTiles } from './rangeRules'
+import { protectionOf } from '../model/protection'
 
 export type PasteWhat =
   | PasteMode
@@ -117,6 +118,8 @@ export function pasteSpecial(wb: Workbook, sheetId: string, dest: RangeAddress, 
   /** Cells, merges and notes, then the conditional formats and validations that belong to them. */
   const base = (mode: PasteMode): RangeAddress => wb.transact(label, () => {
     const area = pasteRange(wb, sheetId, dest, clip, mode, !!options.transpose, { label, origin })
+    // A protected sheet keeps its own rules (as in pasteRange).
+    if (wb.guards && protectionOf(sheet)) return area
     if (mode !== 'values' && mode !== 'formulas') pasteFormats(wb, sheetId, clip.formats, t)
     if (mode === 'all' || mode === 'noBorders') pasteValidations(wb, sheetId, clip.validations, t)
     return area

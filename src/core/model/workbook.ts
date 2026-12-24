@@ -4,6 +4,7 @@ import { IdSpaceError } from './order'
 import { BlockKeySet } from './blockKeys'
 import { StyleTable, type FrozenStyle } from './styles'
 import { styleForValue } from './richText'
+import { checkMutation, hasPassword, MARKED_FINAL, NEEDS_PASSWORD, type Mutation } from './protection'
 import { DEFAULT_THEME, resolveColor, resolveStyle, type WorkbookTheme } from './theme'
 import type { StructuralLogEntry } from './structuralLog'
 import type { PreservedPackage } from '../io/preserve/types'
@@ -129,6 +130,8 @@ interface HistoryEntry {
   dropped?: number
   /** Only set by loadWithoutRollback: ops may be dropped past HISTORYLESS_OP_CAP. */
   bounded?: boolean
+  /** Nothing up to and including this step can be undone (see Workbook.sealHistory). */
+  sealed?: boolean
   /** Approximate memory held by the entry (sum of its ops' bytes). */
   bytes?: number
 }
@@ -343,7 +346,7 @@ export class Workbook {
     let result: T
     try {
       result = fn()
-      if (entry.ops.length && !this.suspendHistory && origin !== 'import') for (const hook of commitHooks) hook(this, cs)
+      if (entry.ops.length && !this.suspendHistory && origin !== 'import') this.unguarded(() => { for (const hook of commitHooks) hook(this, cs) })
     } catch (err) {
       this.current = null
       if (entry.dropped) {
@@ -372,6 +375,7 @@ export class Workbook {
           into.bytes = (into.bytes ?? 0) + entry.bytes
         } else this.undoStack.push(entry)
         this.trimHistory()
+        if (entry.sealed) this.clearHistory()
       } else {
         this.invalidateHistoryTokens()
       }
@@ -430,6 +434,39 @@ export class Workbook {
     }
   }
   private boundedLoads = 0
+
+  // ----- protection (model/protection.ts) -----------------------------------
+
+  /** Password-protected edit ranges opened in this session. */
+  readonly openRanges = new Set<string>()
+  private trusted = 0
+
+  /** Protection applies now: a user or Claude is making the change, not an import, undo or the app itself. */
+  get guards(): boolean {
+    if (this.trusted) return false
+    const origin = this.current?.entry.origin ?? 'user'
+    return origin === 'user' || origin === 'claude'
+  }
+
+  /**
+   * Run changes that protection has already been checked for, or that merely follow from an allowed
+   * one (formulas of a protected sheet that keep pointing at cells moved elsewhere).
+   */
+  unguarded<T>(fn: () => T): T {
+    this.trusted++
+    try {
+      return fn()
+    } finally {
+      this.trusted--
+    }
+  }
+
+  private locked(sheet: Sheet): boolean {
+    return (sheet.props.protection?.enabled === true || this.props.final === true) && this.guards
+  }
+  private check(m: Mutation): void {
+    if (this.guards) checkMutation(this, m)
+  }
 
   private record(op: Op): void {
     if (!this.current) {
@@ -526,6 +563,14 @@ export class Workbook {
     return n
   }
 
+  /**
+   * Inside a transaction: it becomes final, and the steps before it too. For passwords, which Undo
+   * must not get around.
+   */
+  sealHistory(): void {
+    if (this.current) this.current.entry.sealed = true
+  }
+
   clearHistory(): void {
     // The state itself is unchanged, so a save point taken before clearing stays valid.
     this.baseToken = this.historyToken
@@ -551,6 +596,7 @@ export class Workbook {
       if (fits !== style) after.styleId = this.ownStyleId(sheet, row, col, this.styles.intern(fits as CellStyle)) || undefined
     }
     if (sameData(before, after)) return
+    if (this.locked(sheet)) this.check({ kind: 'cell', sheet, row, col, content: !sameData(before && { ...before, styleId: 0 }, after && { ...after, styleId: 0 }) && !(blank(before) && blank(after)) })
     const write = (d: CellData | undefined) => {
       if (!d) sheet.cells.delete(key)
       else {
@@ -623,6 +669,7 @@ export class Workbook {
     const sheet = this.sheetOrThrow(sheetId)
     const n = perm.length
     if (!n || c2 < c1) return
+    if (this.locked(sheet)) this.check({ kind: 'other', sheet })
     if (!(Number.isInteger(top) && top >= 0 && top + n <= MAX_ROWS && Number.isInteger(c1) && c1 >= 0 && Number.isInteger(c2) && c2 < MAX_COLS))
       throw new RangeError('permuteRows: block out of range')
     const inv = new Int32Array(n).fill(-1)
@@ -892,7 +939,11 @@ export class Workbook {
     const cell = sheet.cells.peek(cellKey(row, col))
     const data: CellData = cell ? toCellData(cell) : { value: null }
     data.styleId = this.ownStyleId(sheet, row, col, styleId) || undefined
-    this.setCell(sheetId, row, col, data)
+    if (!this.locked(sheet)) return this.setCell(sheetId, row, col, data)
+    const before = sheet.styleIdAt(row, col)
+    if (before === styleId) return
+    this.check({ kind: 'style', sheet, before, after: styleId })
+    this.unguarded(() => this.setCell(sheetId, row, col, data))
   }
 
   /**
@@ -909,42 +960,42 @@ export class Workbook {
 
   setRowHeight(sheetId: string, row: number, height: number | undefined): void {
     checkLine('row', row)
-    this.setMapEntry(sheetId, (s) => s.rowHeights, row, height, 'layout')
+    this.setMapEntry(sheetId, (s) => s.rowHeights, row, height, 'layout', (sheet) => ({ kind: 'rowSize', sheet }))
   }
 
   setColWidth(sheetId: string, col: number, width: number | undefined): void {
     checkLine('col', col)
-    this.setMapEntry(sheetId, (s) => s.colWidths, col, width, 'layout')
+    this.setMapEntry(sheetId, (s) => s.colWidths, col, width, 'layout', (sheet) => ({ kind: 'colSize', sheet }))
   }
 
   setRowStyle(sheetId: string, row: number, styleId: number | undefined): void {
     checkLine('row', row)
-    this.setMapEntry(sheetId, (s) => s.rowStyles, row, styleId || undefined, 'layout')
+    this.setMapEntry(sheetId, (s) => s.rowStyles, row, styleId || undefined, 'layout', (sheet) => ({ kind: 'style', sheet, before: sheet.rowStyles.get(row), after: styleId }))
   }
 
   setColStyle(sheetId: string, col: number, styleId: number | undefined): void {
     checkLine('col', col)
-    this.setMapEntry(sheetId, (s) => s.colStyles, col, styleId || undefined, 'layout')
+    this.setMapEntry(sheetId, (s) => s.colStyles, col, styleId || undefined, 'layout', (sheet) => ({ kind: 'style', sheet, before: sheet.colStyles.get(col), after: styleId }))
   }
 
   setRowHidden(sheetId: string, row: number, hidden: boolean): void {
     checkLine('row', row)
-    this.setSetEntry(sheetId, (s) => s.hiddenRows, row, hidden)
+    this.setSetEntry(sheetId, (s) => s.hiddenRows, row, hidden, 'rowSize')
   }
 
   setColHidden(sheetId: string, col: number, hidden: boolean): void {
     checkLine('col', col)
-    this.setSetEntry(sheetId, (s) => s.hiddenCols, col, hidden)
+    this.setSetEntry(sheetId, (s) => s.hiddenCols, col, hidden, 'colSize')
   }
 
   setComment(sheetId: string, row: number, col: number, comment: Comment | undefined): void {
     checkCell(row, col)
-    this.setMapEntry(sheetId, (s) => s.comments, cellKey(row, col), comment, 'cell')
+    this.setMapEntry(sheetId, (s) => s.comments, cellKey(row, col), comment, 'cell', (sheet) => ({ kind: 'comment', sheet }))
   }
 
   setHyperlink(sheetId: string, row: number, col: number, link: Hyperlink | undefined): void {
     checkCell(row, col)
-    this.setMapEntry(sheetId, (s) => s.hyperlinks, cellKey(row, col), link, 'cell')
+    this.setMapEntry(sheetId, (s) => s.hyperlinks, cellKey(row, col), link, 'cell', (sheet) => ({ kind: 'link', sheet, row, col }))
   }
 
   private setMapEntry<V>(
@@ -952,11 +1003,14 @@ export class Workbook {
     pick: (s: Sheet) => Map<number, V>,
     key: number,
     value: V | undefined,
-    kind: 'layout' | 'cell'
+    kind: 'layout' | 'cell',
+    mutation: (sheet: Sheet) => Mutation
   ): void {
-    const map = pick(this.cellSheet(sheetId))
+    const sheet = this.cellSheet(sheetId)
+    const map = pick(sheet)
     const before = map.get(key)
     if (before === value) return
+    if (this.locked(sheet)) this.check(mutation(sheet))
     const write = (v: V | undefined) => (v === undefined ? map.delete(key) : map.set(key, v))
     this.record({
       redo: () => write(value),
@@ -966,9 +1020,11 @@ export class Workbook {
     })
   }
 
-  private setSetEntry(sheetId: string, pick: (s: Sheet) => Set<number>, key: number, present: boolean): void {
-    const set = pick(this.cellSheet(sheetId))
+  private setSetEntry(sheetId: string, pick: (s: Sheet) => Set<number>, key: number, present: boolean, kind: 'rowSize' | 'colSize'): void {
+    const sheet = this.cellSheet(sheetId)
+    const set = pick(sheet)
     if (set.has(key) === present) return
+    if (this.locked(sheet)) this.check({ kind, sheet })
     const write = (p: boolean) => (p ? set.add(key) : set.delete(key))
     this.record({ redo: () => write(present), undo: () => write(!present), mark: (cs) => cs.layout.add(sheetId) })
   }
@@ -979,6 +1035,7 @@ export class Workbook {
     const sheet = this.sheetOrThrow(sheetId)
     const before = sheet.props[key]
     if (before === value) return
+    if (this.locked(sheet) || this.props.protection?.structure) this.check({ kind: 'prop', sheet, key, before, after: value })
     this.record({
       redo: () => {
         sheet.props = { ...sheet.props, [key]: value }
@@ -993,6 +1050,7 @@ export class Workbook {
 
   /** Low-level add. Prefer commands.addSheet (handles unique naming). */
   insertSheet(sheet: Sheet, index = this.sheets.length): void {
+    this.checkStructure()
     this.attachProvider(sheet)
     this.record(this.logged({
       redo: () => this.sheets.splice(index, 0, sheet),
@@ -1007,8 +1065,13 @@ export class Workbook {
     }, () => ({ t: 'insert', id: sheet.id, name: sheet.name, index })))
   }
 
+  private checkStructure(): void {
+    if (this.props.protection?.structure || this.props.final) this.check({ kind: 'structure' })
+  }
+
   /** Low-level remove. Prefer commands.deleteSheet (adjusts formulas). */
   removeSheet(sheetId: string): void {
+    this.checkStructure()
     const sheet = this.sheetOrThrow(sheetId)
     const index = this.sheets.indexOf(sheet)
     this.record(this.logged({
@@ -1030,6 +1093,7 @@ export class Workbook {
     const sheet = this.sheetOrThrow(sheetId)
     const from = this.sheets.indexOf(sheet)
     if (from === toIndex) return
+    this.checkStructure()
     const move = (a: number, b: number) => {
       this.sheets.splice(a, 1)
       this.sheets.splice(b, 0, sheet)
@@ -1041,6 +1105,7 @@ export class Workbook {
 
   setNames(names: DefinedName[]): void {
     const before = this.names
+    if (this.props.final && this.guards) throw new Error(MARKED_FINAL)
     this.record({ redo: () => (this.names = names), undo: () => (this.names = before), mark: (cs) => (cs.names = true), bytes: () => OP_BYTES + approxBytes(before) + approxBytes(names) })
   }
 
@@ -1061,6 +1126,10 @@ export class Workbook {
 
   setWorkbookProps(props: WorkbookProps): void {
     const before = this.props
+    if (this.guards) {
+      if (before.final && props.final) throw new Error(MARKED_FINAL)
+      if (hasPassword(before.protection) && JSON.stringify(before.protection) !== JSON.stringify(props.protection)) throw new Error(NEEDS_PASSWORD)
+    }
     this.record({ redo: () => (this.props = props), undo: () => (this.props = before), mark: (cs) => (cs.names = true), bytes: () => OP_BYTES + approxBytes(before) + approxBytes(props) })
   }
 
@@ -1079,6 +1148,7 @@ export class Workbook {
     count = Math.min(count, order.length - at)
     if (count <= 0) return undefined
     this.checkIds(sheet, axis, count)
+    if (this.locked(sheet)) this.check({ kind: 'band', sheet, axis, at, count, insert: true })
     const change: StructuralChange =
       axis === 'row' ? { kind: 'insertRows', sheetId, at, count } : { kind: 'insertCols', sheetId, at, count }
     let ids: Int32Array | null = null
@@ -1112,6 +1182,7 @@ export class Workbook {
     count = Math.min(count, order.length - at)
     if (count <= 0) return undefined
     this.checkIds(sheet, axis, count)
+    if (this.locked(sheet)) this.check({ kind: 'band', sheet, axis, at, count, insert: false })
     const change: StructuralChange =
       axis === 'row' ? { kind: 'deleteRows', sheetId, at, count } : { kind: 'deleteCols', sheetId, at, count }
     let tail: Int32Array | null = null
@@ -1195,6 +1266,9 @@ const isEmptyValue = (v: CellValue): boolean => v === null
 function isEmptyData(d: CellData): boolean {
   return isEmptyValue(d.value) && d.formula === undefined && !d.styleId && !d.arrayRange
 }
+
+/** No content (perhaps formatting). */
+const blank = (d: CellData | undefined): boolean => !d || (isEmptyValue(d.value) && d.formula === undefined && !d.arrayRange)
 
 function sameData(a: CellData | undefined, b: CellData | undefined): boolean {
   if (!a || !b) return a === b

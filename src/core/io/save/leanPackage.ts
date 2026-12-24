@@ -29,6 +29,7 @@ import { toFileFormula } from '../../engine/fileformat'
 import { BUILTIN_FORMATS } from '../../format'
 import { escapeXml } from '../ooxml'
 import { encodeXString, splitString } from '../strings'
+import { applyFinal, sheetProtectionXml, withBookProtection } from '../protectionXml'
 import { META_MARKER, cloneJson, fingerprint, listSourceToFile, nativeExtrasOf, pixelsToChars, ruleFormulaToFile, ruleToExcel, sidecarProps, signatures, type HostSheet, type SidecarMetadata, type XlsxPart } from '../xlsx'
 import { outlineRowSignature, type NativeRow } from '../sheetWriter'
 import { newChartSheet, writeSheetCharts } from '../chartsXml'
@@ -104,24 +105,6 @@ function sheetHead(sheet: Sheet, index: number, xf: (id: number) => number = (id
   return `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${pr || p.advancedFilter ? `<sheetPr${p.advancedFilter ? ' filterMode="1"' : ''}>${pr}</sheetPr>` : ''}<dimension ref="A1"/><sheetViews>${views}</sheetViews><sheetFormatPr defaultRowHeight="${p.defaultRowHeight * 3 / 4}" defaultColWidth="${pixelsToChars(p.defaultColWidth)}"${rowMax ? ` outlineLevelRow="${rowMax}"` : ''}${outline.max ? ` outlineLevelCol="${outline.max}"` : ''}/>${colXml ? `<cols>${colXml}</cols>` : ''}`
 }
 
-const LOCKED_BY_DEFAULT = [['formatCells', 'allowFormatCells'], ['insertRows', 'allowInsertRows'], ['deleteRows', 'allowDeleteRows'], ['sort', 'allowSort'], ['autoFilter', 'allowAutoFilter']] as const
-
-function protectionXml(sheet: Sheet): string {
-  const q = sheet.props.protection
-  if (!q?.enabled) return ''
-  const native = nativeExtrasOf(sheet) ?? {}
-  const hash = native.protection ?? {}
-  let x = '<sheetProtection'
-  if (native.protectionAttributes?.password) x += ` password="${escapeXml(native.protectionAttributes.password)}"`
-  for (const k of ['algorithmName', 'hashValue', 'saltValue', 'spinCount']) if (hash[k] !== undefined) x += ` ${k}="${escapeXml(hash[k])}"`
-  x += ' sheet="1"'
-  // selectLockedCells defaults to allowed; the others default to protected ("0" = allowed).
-  if (q.allowSelectLockedCells === false) x += ' selectLockedCells="1"'
-  for (const [attr, key] of LOCKED_BY_DEFAULT) if (q[key]) x += ` ${attr}="0"`
-  return x + '/>'
-}
-
-
 /** <cfRule> for one model rule (formulas and transforms from the classic ruleToExcel). */
 function cfRuleXml(rule: ConditionalFormatRule, ref: string, priority: number, stopIfTrue: boolean, dxf: (s: CellStyle) => number): string {
   const r: Json = ruleToExcel(rule, ref)
@@ -152,7 +135,7 @@ export function cfBlockXml(cf: ConditionalFormat, dxf: (s: CellStyle) => number)
 /** The elements the model holds only in part (see preserve/claims.ts), as this writer makes them. */
 export function mergedElements(sheet: Sheet): Record<string, string> {
   const p = sheet.props
-  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1) + protectionXml(sheet) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + printXml(sheet) + '</worksheet>', p.print)
+  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + printXml(sheet) + '</worksheet>', p.print)
   return Object.fromEntries(sliceKids(xml).kids.filter((k) => MERGED_SHEET_ELEMENTS.has(k.tag)).map((k) => [k.tag, k.xml]))
 }
 
@@ -335,7 +318,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     for (const a of dynamic) { const at = parseAddress(a), c = at && sheet.getCell(at.row, at.col); if (c?.formula !== undefined && !c.arrayRange) hasDynamic = true }
 
     // ---- tail, in CT_Worksheet order ----
-    let tail = protectionXml(sheet) + scenariosXml(p)
+    let tail = sheetProtectionXml(p) + scenariosXml(p)
     if (p.autoFilter) tail += autoFilterXml(p.autoFilter, kept ? ownDxf : dxf)
     if (p.sortState) tail += sortStateXml(p.sortState, dxf)
     if (p.merges.length) tail += `<mergeCells count="${p.merges.length}">${p.merges.map(m => `<mergeCell ref="${formatRange(m)}"/>`).join('')}</mergeCells>`
@@ -437,7 +420,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
       if (rels.length) zip.file(relsPath, relsXml(rels))
     }
     const at = xml.indexOf('<sheetData/>')
-    const unsupported: Json = { charts: chartsMeta, rowGroups: p.rowGroups, colGroups: p.colGroups, dataValidations: p.dataValidations, tables: p.tables, conditionalFormats: p.conditionalFormats, protection: p.protection, print: p.print }
+    const unsupported: Json = { charts: chartsMeta, rowGroups: p.rowGroups, colGroups: p.colGroups, dataValidations: p.dataValidations, tables: p.tables, conditionalFormats: p.conditionalFormats, print: p.print }
     if (p.autoFilter) unsupported.autoFilter = p.autoFilter
     if (p.pivots?.length) unsupported.pivots = p.pivots.map(pv => ({ ...cloneJson(pv), native: pivots?.written.get(pv.id), source: { ...cloneJson(pv.source), sheetId: wb.getSheet(pv.source.sheetId)?.name ?? '', table: pv.source.table && findTable(wb, pv.source.table)?.table.name } }))
     ;(meta.sheets as Json)[sheet.name] = { props: unsupported, comments: [...sheet.comments], links: [...sheet.hyperlinks], native: original, ...(imageMeta.some(m => m.z !== undefined || m.name || m.alt) ? { imageMeta } : {}) }
@@ -472,6 +455,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
     rootRels.push(...book.root)
     theme = await keep.theme() ?? theme
   }
+  workbook = withBookProtection(workbook, wb.props)
   // Last, when every differential format is known.
   const styles = styleWriter.xml(dxfStyles, keep?.tableStyles())
   // Remaining parts from the map; tables in number order (their concatenation is signed).
@@ -516,5 +500,5 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: (sheetId: string
   }
   parts.push(part(`xl/worksheets/sheet${n + 1}.xml`, sidecarXml), ...others)
   if (hasDynamic) parts.push(part('xl/metadata.xml', METADATA_XML))
-  return { parts, hostSheets }
+  return { parts: applyFinal(parts, !!wb.props.final), hostSheets }
 }

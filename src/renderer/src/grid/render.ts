@@ -5,6 +5,7 @@
 import { cellKey, MAX_COLS, MAX_ROWS, rangesIntersect, type CellAddress, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
 import type { BorderEdge, Cell, CellStyle, CellValue, FontStyle } from '@core/model/types'
+import { isFormulaHidden } from '@core/model/protection'
 import type { Workbook } from '@core/model/workbook'
 import { formatCellValue, type FormattedValue } from '@core/format'
 import { mergeStyle } from '@core/model/styles'
@@ -711,7 +712,7 @@ function drawCellText(
   const al = st.alignment ?? {}
   const fmt = st.numberFormat
   let fv: FormattedValue
-  if (p.showFormulas && cell.formula !== undefined) fv = { text: '=' + cell.formula, align: 'left' }
+  if (p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col)) fv = { text: '=' + cell.formula, align: 'left' }
   else if (p.showFormulas && typeof cell.value === 'number') fv = { text: String(cell.value), align: 'right' }
   else fv = viewportFormatted(sheet, row, col, cell, fmt)
   let text = fv.text
@@ -811,7 +812,7 @@ function drawCellText(
     return
   }
 
-  const isNumber = typeof cell.value === 'number' && !(p.showFormulas && cell.formula !== undefined)
+  const isNumber = typeof cell.value === 'number' && !(p.showFormulas && cell.formula !== undefined && !isFormulaHidden(wb, sheet, row, col))
   const lineH = px * 1.2
 
   if (wrap) {

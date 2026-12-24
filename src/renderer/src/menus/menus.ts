@@ -5,6 +5,7 @@ import type { MenuItem } from '../state/ui'
 import { useDoc, activeSheet } from '../state/doc'
 import { useUi } from '../state/ui'
 import { isEnabled } from '../commands/registry'
+import { refusal } from '../protection/guard'
 import { filterState } from '../tables/tableActions'
 import { tableAt } from '@core/model/tables'
 import { insertItems, tableItems } from '../tables/tableMenu'
@@ -139,11 +140,11 @@ export function sheetTabMenu(sheetId: string): MenuItem[] {
     { label: 'Rename', command: 'sheet.rename', arg: sheetId },
     { label: 'Duplicate', command: 'sheet.duplicate', arg: sheetId },
     sep,
-    { label: 'Tab Color…', action: () => useUi.getState().openDialog({ type: 'tabColor', sheetId }) },
+    { label: 'Tab Color…', disabled: refusal('sheet.tabColor') !== null, action: () => useUi.getState().openDialog({ type: 'tabColor', sheetId }) },
     { label: 'Hide', command: 'sheet.hide', arg: sheetId, disabled: visible <= 1 },
     { label: 'Unhide…', command: 'sheet.unhide', disabled: !isEnabled('sheet.unhide') },
     sep,
-    { label: wb.getSheet(sheetId)?.props.protection?.enabled ? 'Unprotect Sheet' : 'Protect Sheet', command: 'sheet.protect' }
+    { label: wb.getSheet(sheetId)?.props.protection?.enabled ? 'Unprotect Sheet…' : 'Protect Sheet…', command: 'sheet.protect', arg: sheetId }
   ]
 }
 

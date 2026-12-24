@@ -4,6 +4,8 @@ import { resolveChartData } from '../charts/data'
 import { Workbook } from '../model/workbook'
 import { addChart, addImage, deleteObjects, updateChart } from './objects'
 import { addChartSheet, addPivotChart, createPivotChart, moveChart, uniqueChartSheetName } from './charts'
+import { protectSheet, protectWorkbook, unprotectSheet } from './protection'
+import { PROTECTED_CELL, PROTECTED_WORKBOOK } from '../model/protection'
 import { addSheet, clearRange, createPivot, deletePivot, deleteRows, deleteSheet, duplicateSheet, setCellInput, renameSheet, updatePivot } from './index'
 
 const A = { from: { row: 0, col: 5 }, to: { row: 10, col: 12 } }
@@ -128,5 +130,38 @@ describe('PivotCharts', () => {
     updatePivot(wb, copy.id, copy.props.pivots![0].id, { cols: [] })
     expect(plotted(wb, copy.id, copy.props.charts[0].id).series).toHaveLength(1)
     expect(plotted(wb, sheetId, wb.getSheet(sheetId)!.props.charts[0].id).series).toHaveLength(2)
+  })
+})
+
+describe('charts on protected sheets', () => {
+  it('refuses every change to them unless "Edit objects" is allowed', () => {
+    const { wb, s } = setup(), id = addChart(wb, s.id, { type: 'column', anchor: A, series: [{ values: 'C2:C6' }] }), other = addSheet(wb, 'Other')
+    const tries = [
+      () => updateChart(wb, s.id, id, { title: 'x' }), () => moveChart(wb, s.id, id, { sheetId: other.id, anchor: A }), () => moveChart(wb, s.id, id, { newSheet: 'Big' }),
+      () => addChart(wb, s.id, { type: 'line', anchor: A, series: [{ values: 'C2:C6' }] }), () => deleteObjects(wb, s.id, [id])
+    ]
+    protectSheet(wb, s.id)
+    for (const t of tries) expect(t).toThrow(PROTECTED_CELL)
+    expect(s.props.charts).toHaveLength(1)
+    expect(wb.sheets.map((x) => x.name)).toEqual([s.name, 'Other'])
+    unprotectSheet(wb, s.id)
+    protectSheet(wb, s.id, ['allowEditObjects'])
+    updateChart(wb, s.id, id, { title: 'x' })
+    expect(s.props.charts[0].title).toBe('x')
+  })
+  it('no new chart sheets while the structure is protected', () => {
+    const { wb } = setup()
+    protectWorkbook(wb)
+    expect(() => addChartSheet(wb, { type: 'column', series: [{ values: 'Sheet1!C2:C6' }] })).toThrow(PROTECTED_WORKBOOK)
+  })
+  it('a PivotTable deleted elsewhere still lets go of its chart there', () => {
+    const { wb, s } = setup(), p = pivotOn(wb, s), other = addSheet(wb, 'Other')
+    const id = addPivotChart(wb, p.sheetId, p.pivot.id, {}, { sheetId: other.id, anchor: A })
+    protectSheet(wb, other.id)
+    const before = plotted(wb, other.id, id)
+    deletePivot(wb, p.sheetId, p.pivot.id)
+    expect(plotted(wb, other.id, id)).toMatchObject({ cats: before.cats, linked: false })
+    wb.undo()
+    expect(plotted(wb, other.id, id)).toEqual(before)
   })
 })

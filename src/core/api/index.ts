@@ -7,6 +7,8 @@ import { formatCellValue } from '../format'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
 import { ruleSchema, validationSchema } from './definitions'
 import { chartTool } from './chartTool'
+import { hasPassword, isFormulaHidden, shownFormula } from '../model/protection'
+import { HIDDEN_FORMULA, lockInfo, protectionTool, shownTables } from './protectionTool'
 import { pivotTool } from './pivotTool'
 import { applyAutoFilter } from '../commands/filter'
 import { analysisTool, consolidateTool, dataTableTool, forecastTool, goalSeekTool, scenarioTool, solverTool } from './whatifTools'
@@ -107,7 +109,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
   // Each branch parses a concrete schema, preserving precise inferred types.
   switch (name) {
     case 'get_selection': return selection(ctx)
-    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names.filter((n) => !n.hidden), sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, tables: s.props.tables, charts: s.props.charts, ...(s.props.chartSheet ? { chartSheet: true } : {}), pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
+    case 'get_workbook_overview': return { ...selection(ctx), names: wb.names.filter((n) => !n.hidden), ...(wb.props.protection?.structure ? { structureProtected: hasPassword(wb.props.protection) ? 'with a password' : true } : {}), ...(wb.props.final ? { markedAsFinal: true } : {}), sheets: wb.sheets.map(s => ({ id: s.id, name: s.name, hidden: s.props.hidden ?? false, usedRange: s.usedRange() ? formatRange(s.usedRange()!) : null, ...lockInfo(s), tables: shownTables(wb, s), charts: s.props.charts, ...(s.props.chartSheet ? { chartSheet: true } : {}), pivots: (s.props.pivots ?? []).map(p => ({ id: p.id, name: p.name, source: `${wb.getSheet(p.source.sheetId)?.name ?? '?'}!${formatRange(p.source.range)}`, report: p.output ? formatRange(p.output) : null })), freeze: s.props.freeze, merges: s.props.merges.map(formatRange), conditionalFormats: s.props.conditionalFormats.length, dataValidations: s.props.dataValidations.length })) }
     case 'read_range': {
       const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet)
       const { rows, cols } = rangeSize(r); const total = rows * cols; const end = Math.min(total, a.offset + a.limit)
@@ -118,7 +120,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         const row = r.start.row + Math.floor(n / cols); const col = r.start.col + n % cols; const cell = s.getCell(row, col)
         if (row !== currentRow) { data.push([]); currentRow = row }
         const clip = <T,>(value: T, field: string): T | string => { if (typeof value === 'string' && value.length > a.textLimit) { truncated.push({ address: formatAddress({ row, col }), field, length: value.length }); return value.slice(0, a.textLimit) } return value }
-        const v = clip(cell?.value ?? null, 'value'); const f = cell?.formula === undefined ? null : clip('=' + cell.formula, 'formula')
+        const v = clip(cell?.value ?? null, 'value'); const f = cell?.formula === undefined ? null : isFormulaHidden(wb, s, row, col) ? HIDDEN_FORMULA : clip('=' + cell.formula, 'formula')
         const entry = a.formats ? { value: a.mode === 'formulas' ? f : v, ...(a.mode === 'both' ? { formula: f } : {}), style: readableStyle(wb.styles.get(s.styleIdAt(row, col)), cell?.value ?? null, cell?.formula), display: clip(formatCellValue(cell?.value ?? null, wb.styles.get(s.styleIdAt(row, col)).numberFormat).text, 'display') } : a.mode === 'values' ? v : a.mode === 'formulas' ? f : f === null ? v : { v, f }
         data[data.length - 1].push(entry); chars += JSON.stringify(entry).length; processed = n + 1
       }
@@ -202,7 +204,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       if (name === 'replace' && cells.length > CAP) throw new Error('Replace capped at 10000 populated cells; use a smaller range.')
       for (const [pos, cell] of cells) {
         if (a.in === 'values' && cell.formula !== undefined && name === 'replace') continue
-        const text = a.in === 'formulas' ? cell.formula : valueText(cell.value)
+        const text = a.in === 'formulas' ? shownFormula(wb, s, pos.row, pos.col) : valueText(cell.value)
         if (text == null) continue
         re.lastIndex = 0; if (!re.test(text)) continue; re.lastIndex = 0
         if ('replacement' in a) {
@@ -212,7 +214,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
           // (Replaced down to nothing, the cell is cleared: "'" alone would be an empty-text cell.)
           else cmd.setCellInput(wb, s.id, pos.row, pos.col, next !== '' && typeof cell.value === 'string' && cmd.editText(cell).startsWith("'") ? "'" + next : next, opts)
         }
-        else if (total >= a.offset && hits.length < a.limit) hits.push({ address: formatAddress(pos), value: cell.value, formula: cell.formula })
+        else if (total >= a.offset && hits.length < a.limit) hits.push({ address: formatAddress(pos), value: cell.value, formula: cell.formula === undefined ? undefined : shownFormula(wb, s, pos.row, pos.col) ?? HIDDEN_FORMULA })
         total++
       }
       return 'replacement' in a ? { message: `Replaced text in ${total} cells`, sheet: s.name, range: formatRange(r) } : { sheet: s.name, matches: hits, total, nextOffset: a.offset + hits.length < total ? a.offset + hits.length : null }
@@ -225,6 +227,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       const { s: dest, r } = target(ctx, need(a.range, 'range'), a.sheet); const rules = need(a.rules, 'rules').map(x => ruleSchema.parse(x)); if (!rules.length) throw new Error('At least one rule required.')
       const id = newId('cf'); wb.setSheetProp(dest.id, 'conditionalFormats', [...dest.props.conditionalFormats, { id, ranges: [r], rules, priority: a.priority ?? dest.props.conditionalFormats.length + 1, stopIfTrue: a.stopIfTrue }]); return { message: 'Added conditional format', id }
     }
+    case 'protection': return protectionTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'table': return tableTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'outline': return outlineTool(ctx, toolRegistry[name].schema.parse(raw))
     case 'subtotal': return subtotalTool(ctx, toolRegistry[name].schema.parse(raw))

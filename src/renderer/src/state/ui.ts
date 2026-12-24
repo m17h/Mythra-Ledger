@@ -64,6 +64,13 @@ export type DialogState =
   | { type: 'tabColor'; sheetId: string }
   | { type: 'unhideSheet' }
   | { type: 'message'; title: string; message: string; buttons?: string[]; onResult?: (button: string) => void }
+  /** Asks for an existing password; `submit` throws when it is wrong. `other`: label of the second button. */
+  | { type: 'password'; title: string; message?: string; okLabel?: string; other?: string; submit(password: string): Promise<void>; onCancel?: () => void }
+  | { type: 'protectSheet' }
+  | { type: 'protectWorkbook' }
+  | { type: 'editRanges' }
+  | { type: 'saveOptions' }
+  | { type: 'encrypt'; encrypted: boolean; submit(password: string): Promise<void> }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }
   | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'data' }
   | { type: 'moveChart'; sheetId: string; chartId: string }

@@ -118,22 +118,22 @@ export async function connectWindowPort(win: BrowserWindow): Promise<boolean> {
 }
 
 /** One-time approval for a direct-port save of `windowId` to `path` (already validated). */
-export async function approvePortSave(windowId: number, path: string): Promise<string | null> {
-  return (await approvePortWrite(windowId, path, 'file'))?.token ?? null
+export async function approvePortSave(windowId: number, path: string, encrypt?: string): Promise<string | null> {
+  return (await approvePortWrite(windowId, path, 'file', encrypt))?.token ?? null
 }
 
 /**
  * Approval plus a promise that settles when the io-host reports that save (resolves with the
  * written path; rejects with a PortSaveError when it failed, was refused, or never came).
  */
-export async function approvePortWrite(windowId: number, path: string, kind: PortSaveKind): Promise<{ token: string; done: Promise<string> } | null> {
+export async function approvePortWrite(windowId: number, path: string, kind: PortSaveKind, encrypt?: string): Promise<{ token: string; done: Promise<string> } | null> {
   const proc = await spawn()
   if (!proc) return null
   const token = randomUUID()
   const done = waiters.register(token, kind, APPROVAL_TTL_MS + 10_000)
   portOwners.set(token, windowId)
   void done.finally(() => portOwners.delete(token)).catch(() => {})
-  proc.postMessage({ type: 'approve', token, path, windowId } satisfies MainToHost)
+  proc.postMessage({ type: 'approve', token, path, windowId, encrypt } satisfies MainToHost)
   return { token, done }
 }
 

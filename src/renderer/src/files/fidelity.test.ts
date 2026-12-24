@@ -96,6 +96,7 @@ describe('files with preserved content', { timeout: 60_000 }, () => {
 
   it('asks before the first save that removes something, and not again', async () => {
     await open('/x/Book.xlsx', await fixture({ edit: in3d }))
+    await change(() => cmd.unprotectWorkbook(useDoc.getState().workbook))
     await change(() => cmd.deleteSheet(useDoc.getState().workbook, sheetId('Report')))
     command('file.save')
     const d = await answer('Cancel')
@@ -119,6 +120,7 @@ describe('files with preserved content', { timeout: 60_000 }, () => {
     expect(dialog()).toBeNull()
 
     // An edited chart keeps its details, the 3-D view included: no question.
+    await change(() => cmd.unprotectSheet(useDoc.getState().workbook, sheetId('Data')))
     const wb = useDoc.getState().workbook, chart = wb.getSheetByName('Data')!.props.charts[0]
     await change(() => objectsCmd.updateChart(wb, sheetId('Data'), chart.id, { title: 'Changed' }))
     command('file.save')

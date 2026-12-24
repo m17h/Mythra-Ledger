@@ -68,6 +68,14 @@ const SolverDialog = lazy(() => import('../whatif/SolverDialog').then(m => ({ de
 const ForecastDialog = lazy(() => import('../whatif/ForecastDialog').then(m => ({ default: m.ForecastDialog })))
 const AnalysisDialog = lazy(() => import('../whatif/AnalysisDialog').then(m => ({ default: m.AnalysisDialog })))
 
+const protectionDialogs = () => import('../protection/ProtectionDialogs')
+const PasswordDialog = lazy(() => protectionDialogs().then(m => ({ default: m.PasswordDialog })))
+const ProtectSheetDialog = lazy(() => protectionDialogs().then(m => ({ default: m.ProtectSheetDialog })))
+const ProtectWorkbookDialog = lazy(() => protectionDialogs().then(m => ({ default: m.ProtectWorkbookDialog })))
+const EditRangesDialog = lazy(() => protectionDialogs().then(m => ({ default: m.EditRangesDialog })))
+const SaveOptionsDialog = lazy(() => protectionDialogs().then(m => ({ default: m.SaveOptionsDialog })))
+const EncryptDialog = lazy(() => protectionDialogs().then(m => ({ default: m.EncryptDialog })))
+
 function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
   switch (d.type) {
     case 'formatCells': return <FormatCellsDialog tab={d.tab} />
@@ -120,6 +128,12 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'themeColors': return <ThemeColorsDialog />
     case 'themeFonts': return <ThemeFontsDialog />
     case 'advancedFilter': return <AdvancedFilterDialog />
+    case 'password': return <PasswordDialog d={d} />
+    case 'protectSheet': return <ProtectSheetDialog />
+    case 'protectWorkbook': return <ProtectWorkbookDialog />
+    case 'editRanges': return <EditRangesDialog />
+    case 'encrypt': return <EncryptDialog d={d} />
+    case 'saveOptions': return <SaveOptionsDialog />
     default: return null
   }
 }

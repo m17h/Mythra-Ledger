@@ -19,6 +19,7 @@ import { documentName } from '../toolbar/TitleBar'
 import { TEMPLATES } from './templates'
 import { PrintPage } from './PrintPage'
 import { clampMinutes, type Theme } from '../state/settings'
+import { ProtectCard } from './ProtectCard'
 import './backstage.css'
 
 const fileCmd = (id: string) => window.dispatchEvent(new CustomEvent('cellar:command', { detail: id }))
@@ -45,6 +46,7 @@ function InfoPage(): React.JSX.Element {
       <div className="bs-path">{filePath ?? 'This workbook has not been saved yet.'}</div>
       <div className="bs-info-grid">
         <div className="bs-cards">
+          <ProtectCard />
           <section className="bs-card">
             <h3>Inspect Workbook</h3>
             <p>Before sharing, be aware that this workbook contains:</p>
@@ -146,6 +148,7 @@ function ExportPage(): React.JSX.Element {
   const items: [string, string, string, typeof FileDown][] = [
     ['file.saveAs', 'Excel Workbook (.xlsx, .xlsm)', 'Save a copy that opens in Microsoft Excel and other spreadsheet apps.', FileSpreadsheet],
     ['file.exportCsv', 'CSV (comma delimited)', 'Save the current sheet as plain values, one row per line.', FileText],
+    ['file.exportOds', 'OpenDocument Spreadsheet (.ods)', 'Save a copy for LibreOffice and other apps that use OpenDocument files.', FileSpreadsheet],
     ['file.exportPdf', 'PDF (.pdf)', 'Save the active sheet as a PDF with its page setup: margins, headers and footers, print titles and scaling.', FileDown]
   ]
   return (

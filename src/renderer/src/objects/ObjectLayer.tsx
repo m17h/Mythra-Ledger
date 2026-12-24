@@ -13,6 +13,7 @@ import { objectsCmd } from '../host/cmd'
 const { sheetObjects, setObjectAnchors } = objectsCmd
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
+import { refusal } from '../protection/guard'
 import { gridCtl, subscribeViewport, viewportTick, focusGrid } from '../grid/controller'
 import { panes, type Pane, type Viewport } from '../grid/layout'
 import { placeInPanes } from './placement'
@@ -153,7 +154,7 @@ export function ObjectLayer(): React.JSX.Element | null {
     if (useUi.getState().editing) return
     useObjects.getState().select({ sheetId, id: o.id, kind })
     frameRef.current?.focus({ preventScroll: true })
-    if (e.button === 2) return
+    if (e.button === 2 || refusal('object.move')) return
     const target = e.currentTarget as HTMLElement
     target.setPointerCapture(e.pointerId)
     const r = anchorRect(o.anchor, g.cols, g.rows, g.zoom)

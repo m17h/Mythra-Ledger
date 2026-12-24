@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { cmd } from '../host/cmd'
 import type { BorderEdge, BorderStyle, CellStyle } from '@core/model/types'
 import { formatCellValue } from '@core/format'
+import { protectionOf } from '@core/model/protection'
 import { Field, Modal } from './Modal'
 import { ctx, formatSelection } from '../commands/actions'
 import { ColorField } from '../toolbar/ColorPalette'
@@ -144,7 +145,7 @@ export function FormatCellsDialog({ tab: initialTab, base: given, onApply, onCan
     else setEdges((x) => ({ ...x, insideH: e, insideV: e }))
   }
 
-  const tabs = ([['number', 'Number'], ['alignment', 'Alignment'], ['font', 'Font'], ['border', 'Border'], ['fill', 'Fill'], ['protection', 'Protection']] as [Tab, string][]).filter(([id]) => (textFont ? id === 'font' : !parts || parts.includes(id)))
+  const tabs = ([['number', 'Number'], ['alignment', 'Alignment'], ['font', 'Font'], ['border', 'Border'], ['fill', 'Fill'], ['protection', 'Protection']] as [Tab, string][]).filter(([id]) => (textFont ? id === 'font' : (!parts || parts.includes(id)) && (id !== 'protection' || !!given || !protectionOf(sheet))))
   const al = merged.alignment ?? {}
   const f = merged.font ?? {}
   const edgeColor = (k: EdgeKey) => wb.color(((edges[k] ?? (k === 'up' || k === 'down' ? base.border?.diagonal : base.border?.[k as 'top'])) as BorderEdge | undefined)?.color) ?? '#000000'

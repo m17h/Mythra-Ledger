@@ -67,6 +67,23 @@ mac:
     - target: zip
       arch: [arm64]
   category: public.app-category.productivity
+  # Read but not written, so only offered (on Windows by build/installer.nsh).
+  fileAssociations:
+    - ext: [xls, xlt]
+      name: Excel 97-2004 Workbook
+      mimeType: application/vnd.ms-excel
+      role: Viewer
+      rank: Alternate
+    - ext: xlsb
+      name: Excel Binary Workbook
+      mimeType: application/vnd.ms-excel.sheet.binary.macroEnabled.12
+      role: Viewer
+      rank: Alternate
+    - ext: [ods, ots]
+      name: OpenDocument Spreadsheet
+      mimeType: application/vnd.oasis.opendocument.spreadsheet
+      role: Viewer
+      rank: Alternate
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.inherit.plist

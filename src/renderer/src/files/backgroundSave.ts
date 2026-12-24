@@ -13,25 +13,26 @@ import { getIoPort, PortGoneError, saveOverPort } from './ioPort'
 import { hostFor, isStaleReplica } from '../host/current'
 import type { DocClient } from '../host/client'
 import { saveViaHostPort } from '../host/ioRoute'
+import { lockArg } from './lock'
 import { workbookFormat } from '../../../shared/fileTypes'
 
 export interface HostBridge {
-  saveHost(request: unknown, path?: string): Promise<{ path: string | null; result?: { bytes: number; ms: number; blocks: number; reusedBlocks: number }; error?: { code: 'crashed' | 'missing' | 'failed'; message: string } } | null>
+  saveHost(request: unknown, path?: string, lock?: string): Promise<{ path: string | null; result?: { bytes: number; ms: number; blocks: number; reusedBlocks: number }; error?: { code: 'crashed' | 'missing' | 'failed'; message: string } } | null>
   dropSaveCache?(docId: string): Promise<void>
   /** Direct io-host port (preferred): main brokers it and approves each destination. */
   ioPort?(): Promise<boolean>
-  approveHostSave?(path?: string): Promise<{ token: string; path: string } | null>
+  approveHostSave?(path?: string, lock?: string): Promise<{ token: string; path: string } | null>
 }
 
 type SaveReply = Awaited<ReturnType<HostBridge['saveHost']>>
 
 /** Over the direct port when available (blocks transferred, not copied through main), else IPC. */
-async function send(bridge: HostBridge, request: HostSaveRequestData, path: string): Promise<SaveReply> {
+async function send(bridge: HostBridge, request: HostSaveRequestData, path: string, lock: [] | [string]): Promise<SaveReply> {
   performance.mark('cellar-save-request')
   const port = bridge.ioPort && bridge.approveHostSave ? await getIoPort(() => bridge.ioPort!()) : null
-  if (!port) return bridge.saveHost(request, path)
+  if (!port) return bridge.saveHost(request, path, ...lock)
   performance.mark('cellar-save-port')
-  const approval = await bridge.approveHostSave!(path)
+  const approval = await bridge.approveHostSave!(path, ...lock)
   performance.mark('cellar-save-approved')
   if (!approval) return null
   try {
@@ -81,8 +82,8 @@ async function saveUnlocked(wb: Workbook, path: string, bridge: HostBridge): Pro
   // A replica of a replaced document: nothing to save (never the partial replica, never the
   // replacement document).
   if (isStaleReplica(wb)) return { kind: 'cancelled' }
-  const docHost = hostFor(wb)
-  if (docHost) return saveFromDocHost(docHost, path, bridge, docHost.epoch)
+  const docHost = hostFor(wb), lock = lockArg(wb)
+  if (docHost) return saveFromDocHost(docHost, path, bridge, docHost.epoch, lock)
   let reason = 'unknown'
   for (let attempt = 0; attempt < 2; attempt++) {
     const mirror = mirrorFor(wb)
@@ -90,7 +91,7 @@ async function saveUnlocked(wb: Workbook, path: string, bridge: HostBridge): Pro
     performance.mark('cellar-save-snapshot')
     let res: SaveReply
     try {
-      res = await send(bridge, await job.request(), path)
+      res = await send(bridge, await job.request(), path, lock)
     } catch (error) {
       job.abandon()
       throw error
@@ -110,10 +111,10 @@ async function saveUnlocked(wb: Workbook, path: string, bridge: HostBridge): Pro
  * DocumentHost (experimental): the snapshot is taken in the document worker (its own SaveMirror);
  * the encoded request is forwarded to the io-host unchanged.
  */
-async function saveFromDocHost(host: DocClient, path: string, bridge: HostBridge, epoch: number): Promise<BackgroundSaveOutcome> {
+async function saveFromDocHost(host: DocClient, path: string, bridge: HostBridge, epoch: number, lock: [] | [string]): Promise<BackgroundSaveOutcome> {
   // Preferred: the worker posts the request over its io-host port (token from main via this thread).
   if (bridge.ioPort && bridge.approveHostSave) {
-    const r = await saveViaHostPort(host, bridge, () => bridge.approveHostSave!(path), { epoch, format: workbookFormat(path) })
+    const r = await saveViaHostPort(host, bridge, () => bridge.approveHostSave!(path, ...lock), { epoch, format: workbookFormat(path) })
     if (r.kind === 'stale') return { kind: 'cancelled' }
     // Diagnostics (bench/dochost): which route the last save took.
     ;(globalThis as { __cellarLastSaveRoute?: string }).__cellarLastSaveRoute = r.kind === 'saved' ? 'worker-port' : r.kind
@@ -133,7 +134,7 @@ async function saveFromDocHost(host: DocClient, path: string, bridge: HostBridge
     performance.mark('cellar-save-snapshot')
     let res: SaveReply
     try {
-      res = await send(bridge, snap.request as HostSaveRequestData, path)
+      res = await send(bridge, snap.request as HostSaveRequestData, path, lock)
     } catch (error) {
       await host.saveDone(snap.jobId, false, { epoch: snap.epoch }).catch(() => {})
       throw error

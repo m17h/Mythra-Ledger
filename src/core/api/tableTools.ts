@@ -6,6 +6,7 @@ import { columnIndex, findTable, firstDataRow, lastDataRow, tableAutoFilter, typ
 import { summaryBefore } from '../model/outline'
 import { tableStyle } from '../model/tableStyles'
 import { shownColors } from './auditTools'
+import { shownTables } from './protectionTool'
 import { index, need, sheetFor, target, validateFormula, type ToolContext, type ToolResult } from './index'
 import type { tableRegistry } from './tableSchemas'
 
@@ -16,7 +17,7 @@ type SubtotalArgs = ReturnType<typeof tableRegistry.subtotal.schema.parse>
 
 export function tableTool(ctx: ToolContext, a: TableArgs): ToolResult {
   const wb = ctx.wb
-  if (a.action === 'list') return { items: sheetFor(ctx, a.sheet).props.tables }
+  if (a.action === 'list') return { items: shownTables(wb, sheetFor(ctx, a.sheet)) }
   const describe = (id: string, message: string): ToolResult => {
     const { sheet, table } = findTable(wb, id)!
     return { message, id, name: table.name, sheet: sheet.name, range: formatRange(table.range) }

@@ -6,18 +6,19 @@ vi.mock('electron', () => ({
   app: { on: (...args: any[]) => mock.app.on(...args) }, safeStorage: { isEncryptionAvailable: () => false }, shell: { openExternal: vi.fn() },
   ipcMain: { handle: (name: string, fn: any) => mock.handlers.set(name, fn), on: (name: string, fn: any) => mock.listeners.set(name, fn) }
 }))
-vi.mock('../security', () => ({ ipcOwner: vi.fn() }))
+vi.mock('../security', () => ({ ipcOwner: vi.fn(() => ({ id: 7 })) }))
 vi.mock('./runtime', () => ({ sessionDirectory: () => 'node_modules/.cache/cellar-ipc-test', findCli: vi.fn(), probeLogin: vi.fn(), openLoginTerminal: vi.fn() }))
 vi.mock('./settings', () => ({ getApiKey: () => undefined, getSettings: () => mock.settings, updateSettings: (patch: object) => mock.settings = { ...mock.settings, ...patch } }))
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ listSessions: mock.history, getSessionMessages: mock.messages }))
 vi.mock('./session', () => ({ ClaudeSession: class {
-  owner: any; id = ''; closed = false; settings: any; resume?: string
-  constructor(owner: any, settings: any, resume?: string) { Object.assign(this, { owner, settings, resume }); mock.created.push(this) }
+  owner: any; id = ''; closed = false; settings: any; resume?: string; unsaved = false
+  constructor(owner: any, settings: any, resume?: string, unsaved = false) { Object.assign(this, { owner, settings, resume, unsaved }); mock.created.push(this) }
   close() { this.closed = true }
   send = vi.fn(); receive = vi.fn(); interrupt = vi.fn(); emit = vi.fn()
 } }))
 import { registerClaudeIpc } from './index'
 import { ipcOwner } from '../security'
+import { documentLocks } from '../locks'
 
 mock.app = new EventEmitter()
 registerClaudeIpc()
@@ -43,6 +44,23 @@ describe('Claude IPC session lifecycle (no requests to Claude)', () => {
     expect(mock.created[1].resume).toBe('saved-chat')
     expect(mock.created[1].settings).toMatchObject({ model: 'fable', effort: 'max' })
     e.sender.emit('destroyed'); expect(mock.created[1].closed).toBe(true)
+  })
+  it('keeps chats about an encrypted workbook out of the saved history', async () => {
+    const e = event(); await call('send', e, { text: 'hello', context: {} })
+    mock.created[0].id = 'saved-chat'
+    documentLocks.setCurrent(7, documentLocks.create(7, 'test-pass'))
+    await call('send', e, { text: 'what is in A1?', context: {} })
+    expect(mock.created[0].closed).toBe(true)
+    expect(mock.created[1]).toMatchObject({ unsaved: true, resume: undefined })
+    await call('send', e, { text: 'and A2?', context: {} })
+    expect(mock.created).toHaveLength(2)
+    // Its content must not move into a saved chat later either.
+    mock.created[1].id = 'unsaved-chat'
+    documentLocks.setCurrent(7, null)
+    mock.created[1].close()
+    await call('send', e, { text: 'hello', context: {} })
+    expect(mock.created[2]).toMatchObject({ unsaved: false, resume: undefined })
+    documentLocks.forget(7)
   })
   it('rejects non-web protocols and embedded credentials for external links', async () => {
     const e = event()

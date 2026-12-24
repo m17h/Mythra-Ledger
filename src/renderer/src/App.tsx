@@ -41,6 +41,8 @@ import { installFlashTracking } from './state/flash'
 import { focusGrid } from './grid/controller'
 import { installQuitGate } from './lifecycle/quitGate'
 import { useClosingSurface } from './motion/surface'
+import { installPasswordHash, showRefusals } from './protection/actions'
+import { registerProtectionActions } from './protection/protectionActions'
 const ClaudePanel = lazy(() => import('./claude/ClaudePanel').then(m => ({ default: m.ClaudePanel })))
 
 registerActions()
@@ -51,6 +53,9 @@ registerAnalysisActions()
 registerTableActions()
 registerAuditActions()
 registerWhatIfActions()
+registerProtectionActions()
+installPasswordHash()
+showRefusals()
 installAuditTracking()
 installFlashTracking()
 answerStyleRequests()

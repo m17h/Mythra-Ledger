@@ -16,6 +16,10 @@ const bytesOf = async (wb: Workbook, format?: 'xlsx' | 'xlsm') => zipFiles(Objec
 const open = async (opts: FixtureOptions = {}) => {
   const wb = await importXlsxFast(await everythingFile(THEME1_XML, opts))
   createEngine(wb)
+  // The file is protected (its edit ranges stay); these tests edit what protection covers.
+  cmd.unprotectWorkbook(wb, undefined, { origin: 'import' })
+  for (const s of wb.sheets) cmd.unprotectSheet(wb, s.id, undefined, { origin: 'import' })
+  wb.clearHistory()
   return wb
 }
 /** Save, check the package, and make sure the result opens and saves again without a complaint. */
@@ -410,14 +414,14 @@ describe('claiming preserved content', { timeout: 60_000 }, () => {
     claimPart(wb, keptParts(wb, null, 'slicerCache')[0])
     claimPart(wb, keptParts(wb, data, 'slicer')[0])
     expect(claimDrawingObjects(wb, data, (a) => a.label === 'slicer' || a.label === 'SmartArt graphic').map((a) => a.z)).toEqual([4, 5])
-    claimElement(wb, data, 'protectedRanges')
-    claimElement(wb, null, 'workbookProtection')
+    claimElement(wb, data, 'customProperties')
+    claimElement(wb, null, 'customWorkbookViews')
     claimExt(wb, data, '{78C0D931-6437-407D-A8EE-F0AAD7539E65}')
     expect([...wb.preserved!.parts.keys()].filter((n) => /pivot|slicer|diagram/.test(n))).toEqual([])
     const p = await saved(wb)
     expect(p.names(/pivot|slicer|diagram/)).toEqual([])
-    for (const s of ['protectedRange', 'slicerList', `id="${X14_RULE}"`]) expect(p.sheet('Data')).not.toContain(s)
-    expect(p.text.get('xl/workbook.xml')).not.toMatch(/workbookProtection|pivotCaches|slicerCache /)
+    for (const s of ['customProperties', 'slicerList', `id="${X14_RULE}"`]) expect(p.sheet('Data')).not.toContain(s)
+    expect(p.text.get('xl/workbook.xml')).not.toMatch(/customWorkbookViews|pivotCaches|slicerCache /)
     expect(drawingOf(p, 'Data')).toContain('name="Text Box 1"')
   })
 })

@@ -115,19 +115,21 @@ export function createPivotChart(wb: Workbook, input: CreatePivotInput, chart: P
 
 /**
  * PivotTables are about to go: their charts become ordinary ones that keep showing what they show.
- * `keep`: the cells of the report stay, so the charts can point at them.
+ * `keep`: the cells of the report stay, so the charts can point at them. A consequence of a change that was
+ * allowed, so charts on protected sheets follow too.
  */
 export function releasePivotCharts(wb: Workbook, gone: readonly PivotDef[], keep = false): void {
   if (!gone.length) return
   const ids = new Set(gone.map((p) => p.id))
   for (const sheet of wb.sheets) {
     if (!sheet.props.charts.some((c) => c.pivot && ids.has(c.pivot.id))) continue
-    wb.setSheetProp(sheet.id, 'charts', sheet.props.charts.map((c) => {
+    const charts = sheet.props.charts.map((c) => {
       if (!c.pivot || !ids.has(c.pivot.id)) return c
       const { pivot: _link, ...rest } = keep ? followPivot(wb, c) : frozen(wb, c)
       void _link
       return rest
-    }))
+    })
+    wb.unguarded(() => wb.setSheetProp(sheet.id, 'charts', charts))
   }
 }
 

@@ -28,6 +28,7 @@
  */
 import { MAX_COLS as MAX_COLS_, MAX_ROWS as MAX_ROWS_, type CellAddress, type RangeAddress } from '../model/address'
 import { nowSerial } from '../model/dates'
+import { isFormulaHidden } from '../model/protection'
 import type { Cell, CellValue, DefinedName, ErrorValue, StructuralChange } from '../model/types'
 import type { ChangeSet, Workbook, WorkbookEngine } from '../model/workbook'
 import { OBJ_SLOT as OBJ_SLOT_, type Sheet } from '../model/sheet'
@@ -4205,6 +4206,11 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
 
   getFormula(sheetId: string, row: number, col: number): string | undefined {
     return this.states.get(sheetId)?.sheet.cells.peek(key(row, col))?.formula
+  }
+
+  formulaHidden(sheetId: string, row: number, col: number): boolean {
+    const sheet = this.workbook.getSheet(sheetId)
+    return !!sheet && isFormulaHidden(this.workbook, sheet, row, col)
   }
 
   isRowHidden(sheetId: string, row: number): boolean {

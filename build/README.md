@@ -12,5 +12,9 @@ ASAR. Hardened runtime does not replace code signing: a macOS signing identity,
 notarization credentials and signed child binaries must be verified on macOS
 before distribution. No signing credentials are stored here.
 
+`installer.nsh` adds the app to "Open with" for the spreadsheet types that `electron-builder.yml` does not make it the
+default for (.xls, .xlsb, .ods and their templates), and removes that again on uninstall. On macOS the same types have the
+role Viewer and the rank Alternate.
+
 Verified electron-vite output: main `out/main/index.js`, preload
 `out/preload/index.mjs`, renderer `out/renderer/index.html`.

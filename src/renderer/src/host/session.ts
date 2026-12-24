@@ -18,6 +18,7 @@ import { handleHostFailure } from './failure'
 import { isClipRef } from './modules'
 import { HostCore } from './hostCore'
 import { loadingStatus, setLoadingStatusSink, setOpenState } from '../files/loadingState'
+import { carryLock } from '../files/lock'
 import { setOpenCanceller } from '../files/openWorkbook'
 
 export { hostClient, hostFor } from './current'
@@ -25,7 +26,7 @@ export { hostClient, hostFor } from './current'
 type Store = () => UseBoundStore<StoreApi<DocState>>
 let storeRef: Store | null = null
 /** setWorkbook options for the next document reset (adopted / recovered documents). */
-let pendingReset: { filePath: string | null; opts?: { unsaved?: boolean } } | null = null
+let pendingReset: { from: Workbook; filePath: string | null; opts?: { unsaved?: boolean } } | null = null
 
 /** Start the host and return the first (placeholder) replica for the doc store. */
 export function startHost(getStore: Store): Workbook {
@@ -46,6 +47,9 @@ export function startHost(getStore: Store): Workbook {
       const doc = getStore().getState()
       const p = pendingReset
       pendingReset = null
+      // A cancelled open brings the old document back as a new replica: still encrypted.
+      if (p) carryLock(p.from, view)
+      else if (!info.replaced) carryLock(doc.workbook, view)
       if (p) doc.setWorkbook(view, p.filePath, p.opts)
       else doc.setWorkbook(view, info.filePath !== undefined ? info.filePath : info.replaced ? null : doc.filePath)
     },
@@ -116,7 +120,7 @@ export async function openInHost(kind: 'xlsx' | 'csv', bytes: Uint8Array, opts: 
 export function adoptWorkbook(wb: Workbook, filePath: string | null, opts?: { unsaved?: boolean }): Promise<unknown> {
   const client = hostClient()
   if (!client) throw new Error('No document host')
-  pendingReset = { filePath, opts }
+  pendingReset = { from: wb, filePath, opts }
   if (client.fullMirror) return client.adopt(wb, { filePath })
   return exportXlsx(wb).then((bytes) => client.load('xlsx', bytes, { filePath }))
 }

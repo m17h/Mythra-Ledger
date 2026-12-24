@@ -563,11 +563,6 @@ export function registerActions(): void {
     }),
     D('sheet.next', 'Next Sheet', () => cycleSheet(1), 'Mod+PageDown'),
     D('sheet.prev', 'Previous Sheet', () => cycleSheet(-1), 'Mod+PageUp'),
-    D('sheet.protect', 'Protect Sheet', () => {
-      const { wb, sheet, sheetId } = ctx()
-      const on = !sheet.props.protection?.enabled
-      cmd.setSheetProps(wb, sheetId, { protection: on ? { enabled: true, allowFormatCells: false } : undefined }, { label: on ? 'Protect sheet' : 'Unprotect sheet' })
-    }),
     D('insert.comment', 'Comment', () => useUi.getState().openDialog({ type: 'comment' }), 'Shift+F2'),
     D('insert.hyperlink', 'Link', () => useUi.getState().openDialog({ type: 'hyperlink' }), 'Mod+K'),
     D('insert.function', 'Insert Function…', () => useUi.getState().openDialog({ type: 'insertFunction' }), 'Shift+F3'),

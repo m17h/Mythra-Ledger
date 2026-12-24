@@ -120,6 +120,7 @@ describe('DocumentHost in a real worker', { timeout: 120_000 }, () => {
     client.setViewport(id, 0, 40, 0, 10)
     expect(await client.query('fileFacts', {})).toEqual({ losses: [], macros: true })
     expect(await client.query('fileFacts', { format: 'xlsx' })).toMatchObject({ losses: [{ kind: 'macros' }] })
+    cmd.unprotectSheet(view, id)
     cmd.insertRows(view, id, 1, 2)
     expect(await client.barrier()).toBe(true)
     const snap = await client.saveSnapshot()

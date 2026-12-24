@@ -14,18 +14,18 @@ export const printApi = {
 }
 
 export const recoveryApi = {
-  save: (bytes: Uint8Array, meta: { path: string | null; title: string }): Promise<{ savedAt: number }> => ipcRenderer.invoke('recovery:save', bytes, meta),
+  save: (bytes: Uint8Array, meta: { path: string | null; title: string }, lock?: string): Promise<{ savedAt: number }> => ipcRenderer.invoke('recovery:save', bytes, meta, lock),
   /** Incremental recovery snapshot through the io-host. */
-  saveHost: (request: unknown, meta: { path: string | null; title: string }): Promise<{ savedAt?: number; error?: { code: string; message: string } | null }> => ipcRenderer.invoke('recovery:save-host', request, meta),
+  saveHost: (request: unknown, meta: { path: string | null; title: string }, lock?: string): Promise<{ savedAt?: number; error?: { code: string; message: string } | null }> => ipcRenderer.invoke('recovery:save-host', request, meta, lock),
   /**
    * Approve ONE AutoRecover snapshot written by the io-host from a direct port (the producer sends
    * { type: 'save', id, token, request } on that port). null: no io-host, use saveHost.
    */
-  approveSnapshot: (meta: { path: string | null; title: string }): Promise<{ token: string } | null> => ipcRenderer.invoke('recovery:approve-snapshot', meta),
+  approveSnapshot: (meta: { path: string | null; title: string }, lock?: string): Promise<{ token: string } | null> => ipcRenderer.invoke('recovery:approve-snapshot', meta, lock),
   /** Resolves when main has committed that snapshot (await before sending more journal batches). */
   snapshotDone: (token: string): Promise<{ savedAt: number } | { error: { code: string; message: string } }> => ipcRenderer.invoke('recovery:snapshot-done', token),
   /** Append a journal batch; `fileBase` starts a journal on the saved file at that path. */
-  journal: (text: string, meta: { path: string | null; title: string }, fileBase?: string): Promise<{ savedAt: number }> => ipcRenderer.invoke('recovery:journal', text, meta, fileBase),
+  journal: (text: string, meta: { path: string | null; title: string }, fileBase?: string, lock?: string): Promise<{ savedAt: number }> => ipcRenderer.invoke('recovery:journal', text, meta, fileBase, lock),
   clear: (): Promise<void> => ipcRenderer.invoke('recovery:clear'),
   pending: (): Promise<{ entries: RecoveryEntry[]; open: string | null }> => ipcRenderer.invoke('recovery:pending'),
   read: (id: string): Promise<{ info: RecoveryEntry; bytes: Uint8Array; journal?: string }> => ipcRenderer.invoke('recovery:read', id),

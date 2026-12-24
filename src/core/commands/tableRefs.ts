@@ -20,6 +20,11 @@ interface At {
  * Runs inside the caller's transaction.
  */
 export function rewriteFormulas(wb: Workbook, maybe: (formula: string) => boolean, fn: (formula: string, at: At) => string): void {
+  // References follow on protected sheets too.
+  wb.unguarded(() => rewriteAll(wb, maybe, fn))
+}
+
+function rewriteAll(wb: Workbook, maybe: (formula: string) => boolean, fn: (formula: string, at: At) => string): void {
   const run = (f: string, at: At): string => {
     if (!maybe(f)) return f
     const lead = /^\s*=/.exec(f)?.[0] ?? ''

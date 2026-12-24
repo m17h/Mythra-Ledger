@@ -16,6 +16,7 @@ import { hostFor } from '../host/current'
 import { after, docQuery, isPromise, withRanges, type Maybe } from '../host/route'
 import { untitledName } from '../recovery/autorecover'
 import { paperOf } from '@core/print/paper'
+import { confirmPlain } from '../files/lock'
 import '../styles/features.css'
 
 interface PrintBridge {
@@ -165,6 +166,7 @@ export async function exportPdf(opts: PrintJobOptions = { what: 'active' }, open
   const api = bridge()
   if (!api) return null
   const st = useDoc.getState()
+  if (!await confirmPlain(st.workbook, 'A PDF file')) return null
   const suggested = st.filePath ? fileNameOf(st.filePath) : (untitledName(st.workbook) ?? 'Book1')
   return (await withPrintRoot(opts, () => api.pdf({ suggestedName: suggested, openAfter }))) ?? null
 }

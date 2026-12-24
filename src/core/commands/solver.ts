@@ -11,6 +11,7 @@ import { absoluteRef } from './names'
 import { parsePlaces } from './places'
 import { describeCell, Report, REPORT, reportSheetName, type ReportValue } from './report'
 import { addScenario } from './scenarios'
+import { isCellLocked } from '../model/protection'
 
 /** 1 <=, 2 =, 3 >=, 4 whole number, 5 binary, 6 all different: the numbers files use. */
 export type ConstraintKind = 1 | 2 | 3 | 4 | 5 | 6
@@ -252,7 +253,7 @@ function compile(wb: Workbook, sheetId: string, model: SolverModel): Omit<Sessio
     index.set(keyOf(c), index.size)
     if (sheet.getCell(c.row, c.col)?.formula !== undefined) throw new Error(`The variable cell ${formatAddress(c)} holds a formula. Variable cells must hold values.`)
     assertCellEditable(sheet, c.row, c.col)
-    if (sheet.props.protection?.enabled && wb.styles.get(sheet.styleIdAt(c.row, c.col)).protection?.locked !== false) throw new Error(`The variable cell ${formatAddress(c)} is locked and the sheet is protected.`)
+    if (isCellLocked(wb, sheet, c.row, c.col)) throw new Error(`The variable cell ${formatAddress(c)} is locked and the sheet is protected.`)
   }
   const sub = new Substitution(wb.engine as unknown as FormulaEngine, cells)
   const n = cells.length

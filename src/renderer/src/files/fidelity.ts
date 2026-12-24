@@ -7,6 +7,7 @@ import type { Workbook } from '@core/model/workbook'
 import { hostFor } from '../host/current'
 import { useUi } from '../state/ui'
 import { useDoc } from '../state/doc'
+import { listed } from './foreign'
 import { workbookFormat } from '../../../shared/fileTypes'
 
 const NOTHING: FileFacts = { losses: [], macros: false }
@@ -35,7 +36,7 @@ function accept(wb: Workbook, losses: SaveLoss[]): void {
   accepted.set(wb, set)
 }
 
-const samePath = (a: string | null, b: string) => a !== null && a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
+export const samePath = (a: string | null, b: string) => a !== null && a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase()
 
 /**
  * Before writing `wb` to `target`. 'save': go ahead; 'copy': the user wants another place (or, for
@@ -75,11 +76,12 @@ function showLosses(losses: SaveLoss[], text: string): void {
 
 const MACRO_NOTE = 'This workbook contains macros. They are kept in the file and never run here.'
 
-/** Once a file is open and complete. */
-export async function noteOpened(wb: Workbook): Promise<void> {
+/** Once a file is open and complete. `lost`: what could not be read from a file of another format. */
+export async function noteOpened(wb: Workbook, lost: string[] = []): Promise<void> {
   const facts = await documentFacts(wb)
   if (useDoc.getState().workbook !== wb) return
-  if (facts.losses.length) showLosses(facts.losses, 'Some content of this file can’t be kept when you save it.')
+  if (lost.length) useUi.getState().set({ notice: { text: `Not brought over from this file: ${listed(lost)}.`, details: facts.losses.length ? lossList(facts.losses) : undefined } })
+  else if (facts.losses.length) showLosses(facts.losses, 'Some content of this file can’t be kept when you save it.')
   if (facts.macros) {
     useUi.getState().set({ status: MACRO_NOTE })
     setTimeout(() => { if (useUi.getState().status === MACRO_NOTE) useUi.getState().set({ status: null }) }, 10_000)

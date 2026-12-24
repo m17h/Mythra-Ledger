@@ -7,6 +7,7 @@ import { type CellAddress, type RangeAddress } from '../model/address'
 import { formatValue } from '../format'
 import { Sheet } from '../model/sheet'
 import type { CellValue } from '../model/types'
+import { assertUnprotected } from '../model/protection'
 import { newId, type Workbook } from '../model/workbook'
 import { computeReport, isModern, valueFieldName, type PivotCellInfo, type PivotLine, type PivotRole } from '../pivot/compute'
 import * as edit from '../pivot/edit'
@@ -391,6 +392,8 @@ export function movePivot(wb: Workbook, sheetId: string, id: string, to: { sheet
   return wb.transact(opts?.label ?? 'Move PivotTable', () => {
     const target = to.newSheet ? addSheetBefore(wb, sheetId).id : (to.sheetId ?? sheetId)
     if (!wb.getSheet(target)) throw new PivotError('The sheet to move to does not exist.')
+    assertUnprotected(wb, sheetId)
+    assertUnprotected(wb, target)
     const location = to.location ?? { row: cur.filters.length ? 0 : 2, col: 0 }
     const next = renderPivot(wb, target, { ...cur, location }, !!opts?.force, { sheetId, def: cur })
     if (target === sheetId) wb.setSheetProp(sheetId, 'pivots', wb.getSheet(sheetId)!.props.pivots!.map((p) => (p.id === id ? next : p)))

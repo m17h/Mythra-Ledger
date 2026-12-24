@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { importXlsxFast } from '../fastImport'
 import { exportLeanPackage } from '../save/prepare'
 import { THEME1_XML } from '../save/theme1'
+import { unprotectSheet } from '../../commands'
 import { createEngine } from '../../engine'
 import type { Workbook } from '../../model/workbook'
 import type { AutoFilter } from '../../model/types'
@@ -11,7 +12,7 @@ import { everythingFile, Package, zipFiles } from './fixture'
 // as well. Both write differential formats, and both could write the same element.
 const concat = (d: Uint8Array | Uint8Array[]) => (Array.isArray(d) ? new Uint8Array(Buffer.concat(d)) : d)
 const bytesOf = async (wb: Workbook) => zipFiles(Object.fromEntries((await exportLeanPackage(wb)).map((p) => [p.name, concat(p.data)])))
-const open = async (bytes: Uint8Array) => { const wb = await importXlsxFast(bytes); createEngine(wb); return wb }
+const open = async (bytes: Uint8Array) => { const wb = await importXlsxFast(bytes); createEngine(wb); for (const s of wb.sheets) unprotectSheet(wb, s.id); return wb }
 const count = (xml: string, tag: string) => (xml.match(new RegExp(`<${tag}[ >/]`, 'g')) ?? []).length
 const setFilter = (wb: Workbook, columns: AutoFilter['columns']) => {
   const s = wb.getSheetByName('Data')!

@@ -471,6 +471,10 @@ function compile(fmt: string): Compiled {
   return c
 }
 
+/** The parts of a format code, for writers of other file formats. */
+export const formatSections = (fmt: string): readonly Section[] => compile(fmt).sections
+export type { Section as FormatSection }
+
 // ---------------------------------------------------------------------------
 // Number rendering
 // ---------------------------------------------------------------------------

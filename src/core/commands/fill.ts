@@ -8,6 +8,7 @@
 import { cellKey, MAX_COLS, MAX_ROWS, type CellAddress, type RangeAddress } from '../model/address'
 import { dateToSerial, serialToParts } from '../model/dates'
 import type { CellData, CellValue } from '../model/types'
+import { isFormulaHidden } from '../model/protection'
 import type { Workbook } from '../model/workbook'
 import { parseInput } from './input'
 import { verifiedTranslator } from './translateFast'
@@ -279,7 +280,8 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
         const items: FillItem[] = srcAddrs.map((a) => {
           const c = sheet.cells.peek(cellKey(a.row, a.col))
           // (a data table's formula means nothing outside its box: its results are filled)
-          const formula = tableBox(c) ? undefined : c?.formula
+          // and a hidden formula stays hidden
+          const formula = tableBox(c) || (c && isFormulaHidden(wb, sheet, a.row, a.col)) ? undefined : c?.formula
           return { value: formula !== undefined ? null : (c?.value ?? null), formula, format: wb.styles.get(sheet.styleIdAt(a.row, a.col)).numberFormat }
         })
         if (engine && what !== 'formats' && (opts.mode === 'copy' || items.some((it) => it.formula !== undefined))) {

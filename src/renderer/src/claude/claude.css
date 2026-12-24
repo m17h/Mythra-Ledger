@@ -4,3 +4,4 @@
 
 /* The composer's rounded border (.claude-composer:focus-within) is its focus indicator; no second outline on the textarea. */
 .claude-panel .claude-composer textarea:focus, .claude-panel .claude-composer textarea:focus-visible { outline: none; box-shadow: none; }
+.claude-unsaved { margin: 0 0 8px; font-size: 11px; color: var(--text-muted); }

@@ -125,7 +125,7 @@ function formatMenu(): MenuItem[] {
     sep,
     m('Rename Sheet', 'sheet.rename'),
     m('Duplicate Sheet', 'sheet.duplicate'),
-    m('Protect Sheet', 'sheet.protect'),
+    m(selectedSheet(useDoc.getState()).props.protection?.enabled ? 'Unprotect Sheet…' : 'Protect Sheet…', 'sheet.protect'),
     sep,
     m('Format Cells…', 'format.cells')
   ]

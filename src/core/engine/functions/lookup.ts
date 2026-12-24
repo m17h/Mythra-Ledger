@@ -519,7 +519,7 @@ define(C, [
     fn: ([r], ctx) => {
       const a = (r as RefValue).areas[0]
       const f = ctx.host.getFormula(a.sheetId, a.r1, a.c1)
-      if (f === undefined) throw ERR.NA
+      if (f === undefined || ctx.host.formulaHidden(a.sheetId, a.r1, a.c1)) throw ERR.NA
       return '=' + f
     }
   },

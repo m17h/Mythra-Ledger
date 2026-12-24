@@ -10,6 +10,7 @@ import { parseInput } from './input'
 import { setOutlineLevels } from './outline'
 import { createPivot, type PivotLocation } from './pivot'
 import { cellLabel, Report, REPORT, reportSheetName, type ReportValue } from './report'
+import { isCellLocked, MARKED_FINAL, permits, protectionOf } from '../model/protection'
 
 const MAX_CELLS = 32
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -18,7 +19,9 @@ const list = (wb: Workbook, sheetId: string): Scenario[] => wb.getSheet(sheetId)
 export const findScenario = (wb: Workbook, sheetId: string, name: string): Scenario | undefined => list(wb, sheetId).find((s) => same(s.name, name))
 
 function store(wb: Workbook, sheetId: string, next: Scenario[]): void {
-  wb.setSheetProp(sheetId, 'scenarios', next.length ? next : undefined)
+  // Which scenarios protection freezes was decided before (scenarioFrozen).
+  if (wb.guards && wb.props.final) throw new Error(MARKED_FINAL)
+  wb.unguarded(() => wb.setSheetProp(sheetId, 'scenarios', next.length ? next : undefined))
 }
 
 /** The cells of the ranges, in order, each once. */
@@ -74,7 +77,7 @@ function check(wb: Workbook, sheetId: string, s: ScenarioInput, except?: string)
 }
 
 /** The sheet is protected and this scenario may not be changed. */
-export const scenarioFrozen = (wb: Workbook, sheetId: string, s: Pick<Scenario, 'locked'>): boolean => !!wb.getSheet(sheetId)?.props.protection?.enabled && s.locked !== false
+export const scenarioFrozen = (wb: Workbook, sheetId: string, s: Pick<Scenario, 'locked'>): boolean => !permits(protectionOf(wb.getSheet(sheetId)), 'allowEditScenarios') && s.locked !== false
 const FROZEN = 'This scenario is protected. Unprotect the sheet to change it.'
 
 const clean = (s: ScenarioInput): Scenario => ({
@@ -110,7 +113,7 @@ export function showScenario(wb: Workbook, sheetId: string, name: string, opts?:
   const s = findScenario(wb, sheetId, name), sheet = wb.getSheet(sheetId)
   if (!s || !sheet) throw new Error(`There is no scenario "${name}".`)
   for (const c of s.cells) {
-    if (sheet.props.protection?.enabled && wb.styles.get(sheet.styleIdAt(c.row, c.col)).protection?.locked !== false) throw new Error('A changing cell is locked and the sheet is protected. Unprotect the sheet to show this scenario.')
+    if (isCellLocked(wb, sheet, c.row, c.col)) throw new Error('A changing cell is locked and the sheet is protected. Unprotect the sheet to show this scenario.')
     assertCellEditable(sheet, c.row, c.col)
   }
   wb.transact(opts?.label ?? 'Show scenario', () => {
@@ -153,7 +156,7 @@ function trials(wb: Workbook, sheetId: string, cells: CellAddress[]) {
 }
 
 const shownScenarios = (wb: Workbook, sheetId: string) => {
-  const all = list(wb, sheetId).filter((s) => !(s.hidden && wb.getSheet(sheetId)?.props.protection?.enabled))
+  const all = list(wb, sheetId).filter((s) => !(s.hidden && !permits(protectionOf(wb.getSheet(sheetId)), 'allowEditScenarios')))
   if (!all.length) throw new Error('There are no scenarios on this sheet. Add one first.')
   return all
 }

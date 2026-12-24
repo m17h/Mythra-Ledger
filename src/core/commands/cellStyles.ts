@@ -6,6 +6,7 @@ import { THEME_SLOTS, type ThemeColors, type WorkbookTheme } from '../model/them
 import type { CellStyle, NamedStyle, StylePart, WorkbookProps } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import type { CmdOpts } from './index'
+import { lockedStyle, PROTECTED_CELL, protectionOf } from '../model/protection'
 
 const origin = (opts?: CmdOpts) => opts?.origin ?? 'user'
 const isFullCols = (r: RangeAddress) => r.start.row === 0 && r.end.row === MAX_ROWS - 1
@@ -49,6 +50,13 @@ function restyle(wb: Workbook, next: (s: FrozenStyle) => CellStyle | null): void
     if (to !== id) map.set(id, to)
   }
   if (!map.size) return
+  // The look may change on protected sheets, what is locked there may not.
+  if (wb.guards && wb.sheets.some((s) => protectionOf(s)))
+    for (const [a, b] of map) if (lockedStyle(wb, a) !== lockedStyle(wb, b) || !!wb.styles.get(a).protection?.hidden !== !!wb.styles.get(b).protection?.hidden) throw new Error(PROTECTED_CELL)
+  wb.unguarded(() => replaceStyles(wb, map))
+}
+
+function replaceStyles(wb: Workbook, map: Map<number, number>): void {
   for (const sheet of wb.sheets) {
     for (const [i, id] of [...sheet.colStyles]) if (map.has(id)) wb.setColStyle(sheet.id, i, map.get(id))
     for (const [i, id] of [...sheet.rowStyles]) if (map.has(id)) wb.setRowStyle(sheet.id, i, map.get(id))

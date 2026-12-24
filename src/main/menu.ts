@@ -8,9 +8,9 @@ const labels: Partial<Record<AppCommand, string>> = {
   'file.new': 'New Workbook', 'file.open': 'Open…', 'file.save': 'Save', 'file.saveAs': 'Save As…', 'file.exportCsv': 'Export CSV…', 'file.print': 'Print…', 'file.close': 'Close Window',
   'edit.pasteSpecial': 'Paste Special…', 'edit.pasteValues': 'Paste Values', 'edit.goTo': 'Go To…',
   'view.toggleClaude': 'Claude Panel', 'app.settings': 'Settings…', 'format.cells': 'Format Cells…', 'formulas.names': 'Name Manager…',
-  'file.exportPdf': 'Export to PDF…', 'layout.pageSetup': 'Page Setup…', 'layout.setPrintArea': 'Set Print Area', 'layout.clearPrintArea': 'Clear Print Area',
+  'file.exportPdf': 'Export to PDF…', 'file.exportOds': 'Export OpenDocument…', 'layout.pageSetup': 'Page Setup…', 'layout.setPrintArea': 'Set Print Area', 'layout.clearPrintArea': 'Clear Print Area',
   'layout.insertPageBreak': 'Insert Page Break', 'layout.removePageBreak': 'Remove Page Break', 'layout.resetPageBreaks': 'Reset All Page Breaks', 'layout.printTitles': 'Print Titles…',
-  'view.pageBreaks': 'Page Break Preview', 'review.spelling': 'Spelling…', 'review.newComment': 'New Note', 'review.deleteComment': 'Delete Note', 'review.protectSheet': 'Protect Sheet…',
+  'view.pageBreaks': 'Page Break Preview', 'review.spelling': 'Spelling…', 'review.newComment': 'New Note', 'review.deleteComment': 'Delete Note', 'review.protectSheet': 'Protect Sheet…', 'review.protectWorkbook': 'Protect Workbook…', 'review.editRanges': 'Allow Edit Ranges…', 'file.encrypt': 'Encrypt with Password…',
   'insert.table': 'Table…', 'data.reapplyFilter': 'Reapply Filter', 'data.group': 'Group…', 'data.ungroup': 'Ungroup…', 'data.subtotal': 'Subtotal…',
   'edit.goToSpecial': 'Go To Special…', 'data.advancedFilter': 'Advanced Filter…', 'formulas.defineName': 'Define Name…', 'formulas.createNames': 'Create Names from Selection…',
   'formulas.errorChecking': 'Error Checking…', 'formulas.evaluate': 'Evaluate Formula…',
@@ -52,9 +52,11 @@ function updateEnabled(): void {
 export function installMenu(createWindow: () => BrowserWindow): void {
   const group = (prefix: string) => APP_COMMANDS.filter(c => c.startsWith(prefix + '.')).map(command => item(command, createWindow))
   const recent = getRecentFiles(), file = group('file')
-  // Export to PDF sits with the other exports, before Print (Excel: File › Export, File › Print).
-  const pdf = file.findIndex(i => i.id === 'cellar:file.exportPdf'), csv = file.findIndex(i => i.id === 'cellar:file.exportCsv')
-  if (pdf > csv && csv >= 0) file.splice(csv + 1, 0, ...file.splice(pdf, 1))
+  // Export to PDF and OpenDocument sit with the other exports, before Print (Excel: File › Export, File › Print).
+  for (const id of ['cellar:file.exportOds', 'cellar:file.exportPdf']) {
+    const at = file.findIndex(i => i.id === id), csv = file.findIndex(i => i.id === 'cellar:file.exportCsv')
+    if (at > csv && csv >= 0) file.splice(csv + 1, 0, ...file.splice(at, 1))
+  }
   file.splice(2, 0, { label: 'Open Recent', submenu: recent.length ? recent.map(path => ({ label: path, click: () => { if (!isQuitPending()) openInWindow(BrowserWindow.getFocusedWindow() ?? createWindow(), path) } })) : [{ label: 'No Recent Files', enabled: false }] }, { type: 'separator' })
   const template: MenuItemConstructorOptions[] = []
   if (process.platform === 'darwin') template.push({ label: app.name, submenu: [{ role: 'about' }, { label: 'Check for Updates…', click: () => { void checkForUpdatesInteractive() } }, { type: 'separator' }, item('app.settings'), { type: 'separator' }, { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] })

@@ -10,6 +10,7 @@ import { findTable, sheetFilters, tableAutoFilter, toTableFilter } from '../mode
 import { formatCellValue } from '../format'
 import { clearAdvancedFilter } from './advancedFilter'
 import { columnNumbers, filterChoices, hasCriterion, iconMatches, inDateGroup, isDateCell, LookReader, refreshDynamic, sameColor, testDynamic, type FilterChoices } from './filterCriteria'
+import { assertPermitted, assertUnprotected, protectionOf } from '../model/protection'
 
 export * from './filterCriteria'
 export type { ColumnFilter } from '../model/types'
@@ -164,9 +165,15 @@ export function applyAutoFilter(wb: Workbook, sheetId: string, af: AutoFilter | 
     // The sheet has one filter: its AutoFilter takes the place of an advanced one.
     if (!table && af && sheet.props.advancedFilter) clearAdvancedFilter(wb, sheetId, { label, origin })
     const prev = table ? tableAutoFilter(table) : sheet.props.autoFilter
+    // On a protected sheet an existing filter can be used, not added or taken away.
+    if (wb.guards && protectionOf(sheet)) {
+      assertPermitted(wb, sheetId, 'allowAutoFilter')
+      if (!prev || !af) assertUnprotected(wb, sheetId)
+    }
     const wanted = table ? { ...prev!, columns: af?.columns ?? {}, sort: af?.sort, sortCaseSensitive: af?.sortCaseSensitive } : af
     const next = wanted && refreshDynamic(sheet, wanted)
     const scope = next?.range ?? prev?.range
+    wb.unguarded(() => {
     if (scope) {
       const start = scope.start.row + 1
       const end = Math.max(scope.end.row, prev?.range.end.row ?? 0)
@@ -186,6 +193,7 @@ export function applyAutoFilter(wb: Workbook, sheetId: string, af: AutoFilter | 
       else delete out.filter
       return out
     }))
+    })
   }, origin)
 }
 

@@ -1,0 +1,12 @@
+/* Protect Sheet, Allow Edit Ranges, passwords. */
+.pw-problem { margin: 8px 0 0; color: var(--danger); }
+.pw-list { margin: 10px 0 0; padding: 0; border: 0; min-width: 0; }
+.pw-list legend { padding: 0 0 5px; }
+.pw-list .list-box { max-height: 216px; padding: 5px 9px; }
+.pw-list .check { padding: 2.5px 0; }
+.pw-kept { justify-content: space-between; margin: 4px 0 10px; }
+.er-body { display: grid; grid-template-columns: 1fr 92px; gap: 12px; }
+.er-list { height: 190px; }
+.er-list th { position: sticky; top: 0; background: var(--surface); }
+.er-none { padding: 6px 10px; }
+.er-buttons { display: flex; flex-direction: column; gap: 6px; }

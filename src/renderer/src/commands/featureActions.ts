@@ -70,7 +70,6 @@ export function registerFeatureActions(): void {
       const { sheet, sel } = ctx()
       return sheet.comments.has(cellKey(sel.active.row, sel.active.col))
     }),
-    D('review.protectSheet', 'Protect Sheet', () => { run('sheet.protect') }),
     D('app.options', 'Options', () => useUi.getState().set({ backstage: 'options', menu: null }))
   ])
 }

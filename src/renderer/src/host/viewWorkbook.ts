@@ -156,6 +156,9 @@ export class ViewWorkbook extends Workbook {
     this.engine = stubEngine(() => this.link)
   }
 
+  /** The host decides what protection refuses: the cells it has to look at may not be here. */
+  override get guards(): boolean { return false }
+
   // ----- mirroring (client only) ---------------------------------------------
 
   applyMeta(meta: MetaDelta, order?: string[]): void {

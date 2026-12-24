@@ -8,6 +8,7 @@ import * as cmd from '@core/commands'
 import { applyAutoFilter, filterByCell, filterChoices, filterMenuChoices, LookReader, sortKeyFromCell, type FilterChoices } from '@core/commands/filter'
 import { findTable, tableAt, tableAutoFilter } from '@core/model/tables'
 import type { AutoFilter, CellValue, ErrorCheck, IconRef } from '@core/model/types'
+import { isFormulaHidden } from '@core/model/protection'
 import type { Workbook } from '@core/model/workbook'
 import { currentRegion } from '../grid/selection'
 import { dataRegionOf, guessHeader, type OpContext, type OpResult } from './docOps'
@@ -36,7 +37,7 @@ export function errorDetails(wb: Workbook, sheetId: string, m: cmd.CellCheck): E
   const cell = sheet.getCell(m.row, m.col)
   return {
     ...m, title: cmd.checkTitle(sheet, m.row, m.col, m.check), message: cmd.checkInfo(m.check).message,
-    content: cmd.editText(cell, wb.styles.get(sheet.styleIdAt(m.row, m.col)).numberFormat),
+    content: isFormulaHidden(wb, sheet, m.row, m.col) ? '' : cmd.editText(cell, wb.styles.get(sheet.styleIdAt(m.row, m.col)).numberFormat),
     fixes: cmd.errorFixes(wb, sheet, m.row, m.col, m.check)
   }
 }

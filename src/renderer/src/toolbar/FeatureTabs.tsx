@@ -3,7 +3,7 @@
  */
 import { useShallow } from 'zustand/react/shallow'
 import { selectedSheet } from '../state/selectors'
-import { FileText, Grid2x2Plus, Lock, MessageSquarePlus, MessageSquareX, PanelTop, Printer, Ruler, ScanLine, SeparatorHorizontal, SpellCheck2, StickyNote, Table2, Unlock, Maximize } from 'lucide-react'
+import { BookLock, FileText, Grid2x2Plus, Lock, LockKeyholeOpen, MessageSquarePlus, MessageSquareX, PanelTop, Printer, Ruler, ScanLine, SeparatorHorizontal, SpellCheck2, StickyNote, Table2, Unlock, Maximize } from 'lucide-react'
 import { MARGIN_PRESETS, PAPERS, marginPresetOf, paperOf } from '@core/print/paper'
 import { isFitToPage } from '@core/print/pagination'
 import { cellKey } from '@core/model/address'
@@ -84,9 +84,9 @@ export function PageLayoutTab(): React.JSX.Element {
 }
 
 export function ReviewTab(): React.JSX.Element {
-  const { hasNote, prot } = useDoc(useShallow((s) => {
+  const { hasNote, prot, bookProt } = useDoc(useShallow((s) => {
     const sheet = selectedSheet(s), a = s.selection.active
-    return { hasNote: sheet.comments.has(cellKey(a.row, a.col)), prot: !!sheet.props.protection?.enabled }
+    return { hasNote: sheet.comments.has(cellKey(a.row, a.col)), prot: !!sheet.props.protection?.enabled, bookProt: !!s.workbook.props.protection?.structure }
   }))
   return (
     <>
@@ -99,6 +99,8 @@ export function ReviewTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Protect" icon={Lock}>
         <RButton icon={prot ? Unlock : Lock} label={prot ? 'Unprotect Sheet' : 'Protect Sheet'} command="review.protectSheet" active={prot} large />
+        <RButton icon={BookLock} label={bookProt ? 'Unprotect Workbook' : 'Protect Workbook'} command="review.protectWorkbook" active={bookProt} large />
+        <RButton icon={LockKeyholeOpen} label="Allow Edit Ranges" command="review.editRanges" large />
       </RGroup>
     </>
   )
