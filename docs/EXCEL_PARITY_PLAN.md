@@ -78,7 +78,7 @@ What still differs from Excel. Whoever closes one removes the line.
 - Page Layout view has no rulers; pictures in headers are kept, not shown.
 - Custom views: chart sheets have no part in views made here; protected sheets skip print settings and hidden rows.
 - Regional formats: formats 15 to 17 follow the region by rule (two digits for the day, dots in German), not by a table of
-  Excel's own; names of quarters in PivotTables are English. Reading the settings of macOS was not tried on a Mac.
+  Excel's own; names of quarters in PivotTables are English.
 - Quick Analysis shows no picture of a PivotTable beforehand, and nothing for more than 100,000 cells.
 - Get Data: no ODBC, SQL Server, Postgres or other database servers (only SQLite files), no sign-in to web sources,
   no pages that build their tables with scripts, no proxy of the system. M beyond the common steps is kept, not run.
@@ -86,7 +86,7 @@ What still differs from Excel. Whoever closes one removes the line.
   they show #BLOCKED!, or the value of the file. Linked data types of files stay what they are (with their fields), but
   are not refreshed and have no card.
 - How Excel shows pictures in cells saved here could not be seen: under automation it does not show its own either.
-- The stand-in for Calibri (Carlito) was not tried on a Mac yet; Windows has Calibri itself.
+- Map charts are kept and can be edited, but drawn as a table of their data.
 - Circular formulas: one whose results have no room can show 0 instead of `#SPILL!` until everything is recalculated, and a circle
   through OFFSET or INDIRECT and a spill can count on with every edit instead of showing 0.
 - Shapes: bevels, 3-D and the rarer WordArt forms are kept but not drawn. ActiveX controls are only a frame.
