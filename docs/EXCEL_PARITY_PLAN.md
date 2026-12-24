@@ -91,7 +91,8 @@ What still differs from Excel. Whoever closes one removes the line.
   through OFFSET or INDIRECT and a spill can count on with every edit instead of showing 0.
 - Shapes: bevels, 3-D and the rarer WordArt forms are kept but not drawn. ActiveX controls are only a frame.
 - Notes: font and colour are set for the whole note, not for a part of its text.
-- Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
+- Excel on this PC has no licence since 2026-12-24 (it still opens files; it no longer enters newer functions). Not checked in Excel
+  yet, to do in a licensed copy or in Excel on the web: recalculate files of ours
   with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas; save files of ours with slicers in Excel
   and open them here (opening, filtering and refreshing there were checked); look at comments with mentions (it reports no
   threaded comments at all now), and at shape effects and WordArt beside ours; open a file with real stocks or places, save
@@ -105,7 +106,7 @@ the identity the repo already uses, e.g.
 the message with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 
 ## Checking against real Excel
-Microsoft Excel is installed on this PC and works without sign-in. Both scripts start their own hidden
+Microsoft Excel is installed on this PC, without a licence: it opens files and reports repairs, but editing is limited. Both scripts start their own hidden
 instance and close only that one:
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/excel/make-fixture.ps1 out.xlsx` writes
   a workbook with a table, PivotTable, slicer, rich text, shapes, comments, trendline, waterfall chart...
