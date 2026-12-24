@@ -310,8 +310,8 @@ function FormulasTab(): React.JSX.Element {
       <RGroup label="Calculation" icon={Calculator} compact>
         <RDropdown icon={Calculator} label={`Calculation: ${calcMode === 'manual' ? 'Manual' : calcMode === 'autoNoTable' ? 'No Tables' : 'Automatic'}`} large items={() => [m('Automatic', 'formulas.calcMode', 'automatic', { checked: calcMode === 'automatic' }), m('Automatic Except for Data Tables', 'formulas.calcMode', 'autoNoTable', { checked: calcMode === 'autoNoTable' }), m('Manual', 'formulas.calcMode', 'manual', { checked: calcMode === 'manual' })]} />
         <RStack>
-          <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" />
-          <RButton icon={Globe} label="Calculate Everything" title="Calculate every formula and read web addresses again" command="formulas.recalcAll" />
+          <RButton icon={RefreshCw} label="Calculate Now" command="formulas.recalc" showLabel />
+          <RButton icon={Globe} label="Calculate Everything" title="Calculate every formula and read web addresses again" command="formulas.recalcAll" showLabel />
         </RStack>
       </RGroup>
     </>

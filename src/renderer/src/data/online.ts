@@ -60,7 +60,11 @@ function hand(): void {
   const r = ready
   ready = null
   if (!r || !current(r.wb)) return
-  void call(r.wb, 'onlineAnswers', core.onlineAnswers, [r.answers]).then(() => gridCtl.current?.redraw()).catch(trouble)
+  void call(r.wb, 'onlineAnswers', core.onlineAnswers, [r.answers]).then(() => {
+    gridCtl.current?.redraw()
+    // What is worked out from values (error marks, conditional formats, charts) looks again.
+    if (current(r.wb)) useDoc.setState({ version: useDoc.getState().version + 1 })
+  }).catch(trouble)
 }
 
 function next(): void {
