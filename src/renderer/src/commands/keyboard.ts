@@ -86,6 +86,7 @@ const SHORTCUTS: Shortcut[] = [
   { key: 'F3', command: 'formulas.pasteName', inEdit: true },
   { key: 'F3', mod: true, shift: true, command: 'formulas.createNames' },
   { key: 'F9', command: 'formulas.recalc' },
+  { key: 'F9', mod: true, alt: true, command: 'formulas.recalcAll' },
   { key: 'e', mod: true, command: 'data.flashFill' },
   { key: 'q', ctrl: true, command: 'data.quickAnalysis' },
   { key: 'F5', mod: true, alt: true, command: 'data.refreshAll' },

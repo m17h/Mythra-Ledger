@@ -105,8 +105,11 @@ export class HostCore {
     // Clipboard snapshots belong to the document they were copied from.
     this.clips.clear()
     if (!wb.engine) createEngine(wb)
+    if (this.wb !== wb) this.wb?.online.listen(null)
     this.wb = wb
     this.epoch++
+    const epoch = this.epoch
+    wb.online.listen((keys) => this.out.post({ push: 'wants', epoch, keys }, []))
     this.client.clear()
     this.sentStyles = 0
     this.sentNotes.clear()

@@ -5514,9 +5514,9 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     return this.missing === 2 ? ERR.BUSY : ERR.BLOCKED
   }
 
-  /** Every address the cells read, also those whose value came with the file and was not calculated. */
-  onlineKeys(): OnlineKey[] {
-    const out = new Set<OnlineKey>()
+  /** The cells that read addresses, also those whose value came with the file and was not calculated. */
+  onlineCells(): { keys: OnlineKey[]; value: CellValue }[] {
+    const out: { keys: OnlineKey[]; value: CellValue }[] = []
     for (const n of this.onlineNodes) {
       if (n.removed || n.parked || n.row < 0) continue
       if (!this.askedBy.has(n)) {
@@ -5530,9 +5530,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         this.asked = null
         this.missing = 0
       }
-      for (const k of this.askedBy.get(n)!.split('\n')) if (k) out.add(k)
+      const keys = this.askedBy.get(n)!
+      if (keys) out.push({ keys: keys.split('\n'), value: this.cellValue(n) })
     }
-    return [...out]
+    return out
   }
 
   /** Calculate the formulas that asked for these, and what depends on them. */

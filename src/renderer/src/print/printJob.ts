@@ -10,13 +10,14 @@
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import type { ChartData } from '@core/charts/data'
+import { cellPictures } from '@core/commands'
 import { hasLive, type LiveData } from '@core/shapes/live'
 import type { CellsPicture } from '@core/shapes/render'
 import { cellsPicture } from './cellsPicture'
 import { selectedObject } from '../objects/state'
 import { buildJob, jobPage, pageCharts, pageRanges, pageSizes, printOf, rangeCount, renderPage, type JobPage, type PrintJob, type PrintJobOptions } from './printRender'
 import { hostFor } from '../host/current'
-import { after, docQuery, isPromise, withRanges, type Maybe } from '../host/route'
+import { after, docCall, docQuery, isPromise, withRanges, type Maybe } from '../host/route'
 import { untitledName } from '../recovery/autorecover'
 import { paperOf } from '@core/print/paper'
 import { confirmPlain } from '../files/lock'
@@ -49,7 +50,7 @@ export function currentJob(opts: PrintJobOptions): PrintJob {
 }
 
 /** What the objects of a page show, by chart id, sheet id and reference. */
-export interface PageData { charts?: Map<string, ChartData>; live?: Map<string, LiveData>; cells: Map<string, CellsPicture> }
+export interface PageData { charts?: Map<string, ChartData>; live?: Map<string, LiveData>; cells: Map<string, CellsPicture>; /** The pictures in cells are in this window. */ pictures?: true }
 export const pageData = (): PageData => ({ cells: new Map() })
 
 /**
@@ -64,6 +65,7 @@ export function objectsOf(p: JobPage, known: PageData = pageData()): Maybe<PageD
     if (hasLive(sheet) && !live.has(sheet.id)) work.push(() => after(docQuery<LiveData>('objectData', { sheetId: sheet.id }), (d) => live.set(sheet.id, d)))
   }
   if (!p.chart) for (const im of sheet.props.images) if (im.source && !known.cells.has(im.source)) work.push(() => after(cellsPicture(wb, sheet, im.source!, version), (c) => { if (c) known.cells.set(im.source!, c) }))
+  if (hostFor(wb) && !known.pictures) work.push(() => after(docCall(wb, 'cmd', 'cellPictures', cellPictures, [null, [...wb.online.pictures.keys()]], true), (list) => { for (const [src, data] of list) wb.online.pictures.set(src, data); known.pictures = true }))
   let done: Maybe<unknown> = undefined
   for (const w of work) done = after(done, w)
   return after(done, () => known)

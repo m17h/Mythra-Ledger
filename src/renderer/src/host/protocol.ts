@@ -178,6 +178,8 @@ export type HostPush =
   | { push: 'progress'; epoch: number; loaded: number; total: number; name: string | null }
   | { push: 'tiles'; epoch: number; revision: number; tiles: Tile[] }
   | { push: 'status'; epoch: number; text: string | null }
+  /** Cells wait for these answers from the web (core/online). */
+  | { push: 'wants'; epoch: number; keys: string[] }
 
 export function isHostPush(data: unknown): data is HostPush {
   return !!data && typeof data === 'object' && typeof (data as { push?: unknown }).push === 'string'

@@ -10,6 +10,7 @@ import { tableDataRange } from '@core/model/tables'
 import { fillCmd } from '../host/cmd'
 const { fillDown, fillRight } = fillCmd
 import type { CellStyle } from '@core/model/types'
+import { readAgain } from '../data/online'
 import type { WorkbookTheme } from '@core/model/theme'
 import type { ColorSet, FontPair } from '@core/model/themes'
 import type { Sheet } from '@core/model/sheet'
@@ -710,7 +711,7 @@ export function registerActions(): void {
     D('data.textToColumns', 'Text to Columns', () => textToColumns()),
 
     // ----- formulas -----
-    D('formulas.recalc', 'Calculate Now', () => {
+    D('formulas.recalc', 'Calculate Now', (what) => {
       const { wb } = ctx()
       useUi.getState().set({ calculating: true })
       try {
@@ -720,7 +721,9 @@ export function registerActions(): void {
         gridCtl.current?.redraw()
         useDoc.setState({ version: useDoc.getState().version + 1 })
       }
+      readAgain(wb, what === 'all' ? 'all' : 'failed')
     }, 'F9'),
+    D('formulas.recalcAll', 'Calculate Everything', () => { run('formulas.recalc', 'all') }, 'Mod+Alt+F9'),
     D('formulas.names', 'Name Manager…', () => useUi.getState().openDialog({ type: 'names' }), 'Mod+F3'),
     D('formulas.showFormulas', 'Show Formulas', () => useUi.getState().set({ showFormulas: !useUi.getState().showFormulas })),
     D('formulas.autosum', 'AutoSum', (fn) => autoSum(typeof fn === 'string' ? fn : 'SUM'), 'Alt+='),

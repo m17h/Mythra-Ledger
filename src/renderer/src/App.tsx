@@ -31,6 +31,7 @@ import { registerWhatIfActions } from './whatif/whatifActions'
 import { QuickAnalysisPanel } from './whatif/QuickAnalysis'
 import { registerDataActions } from './data/dataActions'
 import { installLinks } from './data/links'
+import { installOnline } from './data/online'
 import { installQueries } from './data/queries'
 import { QueriesPane } from './data/QueriesPane'
 import { GetDataWindow } from './data/GetDataWindow'
@@ -68,6 +69,7 @@ installPasswordHash()
 showRefusals()
 installAuditTracking()
 installLinks()
+installOnline()
 installQueries()
 installFlashTracking()
 answerStyleRequests()

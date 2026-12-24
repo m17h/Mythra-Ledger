@@ -10,6 +10,7 @@ import { isDocumentLoading } from '../files/loadingState'
 import { onDocChange, useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { accessReady, allow, dataApi, may, asksFor, onAllowed, openAccess, rememberAccess, reviewWanted, want } from './access'
+import { onlineOnOpen } from './online'
 import { openQueries } from './queries'
 import { ReadError, readBook } from './readBook'
 
@@ -190,6 +191,7 @@ export function documentOpened(wb: Workbook, from: string | null): void {
     await ready
     await linksOnOpen(wb)
     if (current(wb)) await openQueries(wb)
+    if (current(wb)) await onlineOnOpen(wb)
   })().catch(trouble)
 }
 

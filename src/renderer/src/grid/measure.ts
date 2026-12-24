@@ -6,7 +6,7 @@
 import type { Sheet } from '@core/model/sheet'
 import type { Workbook } from '@core/model/workbook'
 import type { DeepReadonly } from '@core/model/styles'
-import type { CellStyle } from '@core/model/types'
+import { pictureOf, type CellStyle } from '@core/model/types'
 import { runsOf } from '@core/model/richText'
 import { cssFont, fontCss, formatted, wrapLines } from './render'
 import { layoutRuns } from './richLayout'
@@ -44,7 +44,7 @@ export function measureColumnWidthsWith(ctx: Measure, wb: Workbook, sheet: Sheet
       if (cell.value === null && cell.formula === undefined) return
       if (sheet.mergeAt(row, col)) return
       const st = wb.styles.get(cell.styleId)
-      const text = formatted(cell, st.numberFormat).text
+      const text = pictureOf(cell.value) ? '' : formatted(cell, st.numberFormat).text
       if (!text) return
       const w = textWidth(ctx, wb, st, text)
       if (w > (out.get(col) ?? 0)) out.set(col, w)

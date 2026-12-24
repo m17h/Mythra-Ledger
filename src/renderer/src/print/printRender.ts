@@ -10,7 +10,7 @@
 import { colToLetters, type RangeAddress } from '@core/model/address'
 import type { Sheet } from '@core/model/sheet'
 import type { Workbook } from '@core/model/workbook'
-import type { BorderEdge, Cell, CellStyle, ChartDef, FontStyle, ImageDef, PrintSettings } from '@core/model/types'
+import { pictureOf, type BorderEdge, type Cell, type CellPicture, type CellStyle, type ChartDef, type FontStyle, type ImageDef, type PrintSettings } from '@core/model/types'
 import { formatHeaderFooter, type HfRun, type HfSections } from '@core/print/headerFooter'
 import { pageAt, paginate, type PageDef, type PageLayout, type PaginateOptions } from '@core/print/pagination'
 import { paperOf } from '@core/print/paper'
@@ -354,6 +354,15 @@ function bordersOf(st: CellStyle, x: number, y: number, w: number, h: number): s
   return out
 }
 
+/** A picture in a cell, placed as on screen (grid/cellPictures.ts). */
+function pictureBoxHtml(pic: CellPicture, data: string, x: number, y: number, w: number, h: number, al: NonNullable<CellStyle['alignment']>, alt: string): string {
+  const { sizing, width, height } = pic, side = (v: number | undefined) => (v ? px(v) : 'auto')
+  const size = sizing < 2 ? `width:100%;height:100%;object-fit:${sizing ? 'fill' : 'contain'};` : sizing === 3 ? `width:${side(width)};height:${side(height)};` : ''
+  const across = al.horizontal === 'left' || al.horizontal === 'right' ? al.horizontal : 'center', down = al.vertical === 'top' ? 'top' : !al.vertical || al.vertical === 'bottom' ? 'bottom' : 'center'
+  const flex = (v: string) => (v === 'left' || v === 'top' ? 'flex-start' : v === 'center' ? v : 'flex-end')
+  return `<div class="pp-cell" style="left:${px(x)};top:${px(y)};width:${px(w - 1)};height:${px(h - 1)};overflow:hidden;justify-content:${flex(across)};align-items:${flex(down)}"><img src="${esc(data)}" alt="${esc(alt)}" style="flex:none;max-width:none;object-position:${across} ${down};${size}"></div>`
+}
+
 function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: number, w: number, h: number, left: number, right: number, merged: boolean): string {
   const fv = formatted(cell, st.numberFormat)
   const al = st.alignment ?? {}
@@ -363,6 +372,8 @@ function textBox(ctx: BlockCtx, cell: Cell, st: CellStyle, x0: number, y0: numbe
   const color = ctx.print.blackAndWhite ? '#000000' : fv.color ?? st.font?.color ?? autoInk(st, ctx.wb, { text: '#000000' })
   const indent = (al.indent ?? 0) * 9
   const pad = `padding:0 ${px(2 + (ta === 'right' ? indent : 0))} 1px ${px(2 + (ta === 'left' ? indent : 0))};`
+  const pic = pictureOf(cell.value), data = pic && ctx.wb.online.pictures.get(pic.src)
+  if (data) return pictureBoxHtml(pic, data, x0, y0, w, h, al, fv.text)
   let text = fv.text
   if (cell.value === true || cell.value === false) text = text.toUpperCase()
   if (showsCheckbox(st, cell.value)) return `<div class="pp-cell" style="left:${px(x0)};top:${px(y0)};width:${px(w)};height:${px(h)};justify-content:${ta === 'left' ? 'flex-start' : ta === 'right' ? 'flex-end' : 'center'};align-items:${va};${pad}${fontCss(st.font ?? {}, ctx.wb, 1)}">${checkboxSvg(cell.value, esc(color))}</div>`

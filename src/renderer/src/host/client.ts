@@ -787,6 +787,7 @@ export class DocClient implements HostLink {
     }
     if (p.push === 'reset') return this.reset(p)
     if (p.epoch !== this.epoch) return
+    if (p.push === 'wants') return this.view.online.want(p.keys)
     if (p.push === 'tiles') {
       for (const t of p.tiles) this.install(t)
       this.scheduleChanged()
