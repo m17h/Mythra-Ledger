@@ -5,7 +5,7 @@
 import { newId } from '@core/model/workbook'
 import { parseElement } from '@core/charts/edit'
 import type { AlignAction, ObjectChange, ZOrderAction } from '@core/commands/objects'
-import { placeAll, placementOf, sheetAxes, type ObjectRef, type Place } from '@core/shapes/place'
+import { placeAll, placementOf, sheetAxes, type ObjectRef, type Place, uprightOf } from '@core/shapes/place'
 import { lookAt, setLook, setParas, type LookPatch } from '@core/shapes/text'
 import type { Placement, ShapeDef, ShapeText, TextLook, TextPara } from '@core/shapes/types'
 import { objectsCmd as objects } from '../host/cmd'
@@ -221,7 +221,8 @@ export function alignSelected(action: AlignAction): void {
   const s = selectedObjects()
   if (s) attempt(() => objects.alignObjects(doc().wb, s.sheetId, s.refs.map((r) => r.obj.id), action))
 }
-export const canTurn = (r: ObjectRef): boolean => r.kind === 'image' || (isShape(r) && !['control', 'slicer', 'other'].includes(r.obj.kind))
+/** Controls and slicers do not turn, nor do the groups they are in. */
+export const canTurn = (r: ObjectRef): boolean => r.kind !== 'chart' && !uprightOf(doc().wb.getSheet(doc().sheetId)?.props.shapes ?? []).has(r.obj.id)
 export function turnSelected(how: number | 'flipH' | 'flipV'): void {
   const s = selectedObjects(), ok = new Set(s?.refs.filter(canTurn).map((r) => r.obj.id))
   if (!s || !ok.size) return

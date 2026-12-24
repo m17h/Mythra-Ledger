@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { SHAPE_GALLERY, WORDART } from '../shapes/make'
 import { isPreset } from '../shapes/geometry'
+import { WARPS } from '../shapes/warp'
 import { chartColor as color, chartFill, chartLine } from './chartSchemas'
 import { SLICER_HELP, slicerPatch } from './slicerSchemas'
 
@@ -16,13 +17,16 @@ const fill = chartFill.extend({
 const line = z.strictObject({ ...chartLine.shape, start: arrow.nullable().optional(), end: arrow.nullable().optional() })
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
 const shadow = z.strictObject({ color, transparency: share.optional(), blur: z.number().min(0).max(100).optional(), distance: z.number().min(0).max(200).optional(), angle: z.number().min(0).max(360).optional(), inner: z.boolean().optional() })
+const glow = z.strictObject({ color, transparency: share.optional(), size: z.number().min(0.5).max(150) })
+const reflection = z.strictObject({ transparency: share.optional(), size: z.number().min(0.01).max(1).optional(), distance: z.number().min(0).max(100).optional() })
 const look = { font: z.string().min(1).max(100), size: z.number().min(1).max(400), color, bold: z.boolean(), italic: z.boolean(), underline: z.enum(['single', 'double']), strike: z.boolean(), raise: z.enum(['super', 'sub']) }
 const optional = <T extends z.ZodRawShape>(shape: T) => z.strictObject(shape).partial().shape
 const align = z.enum(['left', 'center', 'right', 'justify'])
 const words = z.strictObject({
   text, paras: z.array(z.strictObject({ runs: z.array(z.strictObject({ text, ...optional(look) })).max(500), align: align.optional(), bullet: z.string().max(5).optional() })).max(500),
   font: look.font.nullable(), size: look.size.nullable(), color: color.nullable(), bold: z.boolean(), italic: z.boolean(), underline: look.underline.nullable(), strike: z.boolean(),
-  align, vertical: z.enum(['top', 'middle', 'bottom']), insets: z.tuple([z.number().min(0), z.number().min(0), z.number().min(0), z.number().min(0)]).nullable(), wrap: z.boolean()
+  align, vertical: z.enum(['top', 'middle', 'bottom']), insets: z.tuple([z.number().min(0), z.number().min(0), z.number().min(0), z.number().min(0)]).nullable(), wrap: z.boolean(),
+  form: z.enum(WARPS.map(([id]) => id) as [string, ...string[]]).nullable()
 }).partial()
 
 const lines = new Set<string>(SHAPE_GALLERY[0][1].filter((id) => id !== 'freeform' && id !== 'scribble'))
@@ -39,7 +43,7 @@ const control = z.strictObject({
 export const shapeData = z.strictObject({
   name: z.string().min(1).max(255), alt: text.nullable(), altTitle: text.nullable(), hidden: z.boolean(), locked: z.boolean(), print: z.boolean(), runs: z.string().max(60).nullable(), link: z.strictObject({ target: z.string().min(1).max(2083), tooltip: z.string().max(255).optional() }).nullable(),
   placement: z.enum(['moveAndSize', 'move', 'free']), rotation: z.number().min(-360).max(360), flipH: z.boolean(), flipV: z.boolean(),
-  adjust: z.record(z.string(), z.number()), fill: fill.nullable(), line: line.nullable(), shadow: shadow.nullable(), text: z.union([text, words]), textLink: cellRef.nullable(), control, slicer: slicerPatch
+  adjust: z.record(z.string(), z.number()), fill: fill.nullable(), line: line.nullable(), shadow: shadow.nullable(), glow: glow.nullable(), softEdge: z.number().min(0.5).max(100).nullable(), reflection: reflection.nullable(), text: z.union([text, words]), textLink: cellRef.nullable(), control, slicer: slicerPatch
 }).partial()
 export type ShapeData = z.infer<typeof shapeData>
 
@@ -48,8 +52,8 @@ export const SHAPE_HELP = {
   wordArt: WORDART.map(([name], i) => `${i}: ${name}`),
   data: {
     general: 'name, alt, altTitle, hidden, locked, print, runs (name of a saved action of the workbook that a click runs), link {target: https/mailto or "#Sheet2!A1", tooltip}, placement moveAndSize|move|free (with the cells), rotation (degrees clockwise), flipH, flipV. null removes a field',
-    look: 'fill {color,transparency 0-1} or {gradient:{stops:[{at 0-1,color,transparency}],angle,path circle|rect|shape}} or {color,pattern:{name:"pct20",back}} (replaces the old fill; null = none); line {color,width in points,dash solid|sysDot|sysDash|dash|dashDot|lgDash|lgDashDot|lgDashDotDot,transparency,start/end arrowhead {type triangle|stealth|diamond|oval|arrow,width,length sm|med|lg}} (merges; null = none); shadow {color,transparency,blur,distance,angle,inner}; adjust {adj1: 25000} (yellow handles). Colors: "#RRGGBB" or theme colors "accent1", "tx1 lumMod:65000 lumOff:35000"',
-    text: 'text: "words" or {text, font,size,color,bold,italic,underline,strike,align left|center|right|justify (for the whole text), vertical top|middle|bottom, insets [left,top,right,bottom px], wrap, paras:[{align,bullet,runs:[{text,font,size,color,bold,italic,underline,strike,raise}]}] for mixed formatting}. textLink "Sheet1!$A$1": the text is that of a cell',
+    look: 'fill {color,transparency 0-1} or {gradient:{stops:[{at 0-1,color,transparency}],angle,path circle|rect|shape}} or {color,pattern:{name:"pct20",back}} (replaces the old fill; null = none); line {color,width in points,dash solid|sysDot|sysDash|dash|dashDot|lgDash|lgDashDot|lgDashDotDot,transparency,start/end arrowhead {type triangle|stealth|diamond|oval|arrow,width,length sm|med|lg}} (merges; null = none); shadow {color,transparency,blur,distance,angle,inner}; glow {color,transparency,size}; softEdge (points); reflection {transparency,size 0-1,distance}; adjust {adj1: 25000} (yellow handles). Colors: "#RRGGBB" or theme colors "accent1", "tx1 lumMod:65000 lumOff:35000"',
+    text: 'text: "words" or {text, font,size,color,bold,italic,underline,strike,align left|center|right|justify (for the whole text), vertical top|middle|bottom, insets [left,top,right,bottom px], wrap, form (bends the text: textWave1, textArchUp, textCircle, textInflate, textTriangle ...; null = straight), paras:[{align,bullet,runs:[{text,font,size,color,bold,italic,underline,strike,raise}]}] for mixed formatting}. textLink "Sheet1!$A$1": the text is that of a cell',
     control: 'control {cell: linked cell, range: entries of a listBox or comboBox, checked true|false|"mixed", selected (1-based), multi + selection, lines, value/min/max/step/page (scrollBar, spinner)}. The caption is data.text',
     slicer: SLICER_HELP
   }

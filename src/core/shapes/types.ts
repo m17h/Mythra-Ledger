@@ -73,6 +73,18 @@ export interface ShapeLine extends LineFormat {
   cap?: 'rnd' | 'sq'
 }
 export interface ShapeShadow { color: ChartColor; transparency?: number; /** Points. */ blur?: number; distance?: number; /** Degrees clockwise. */ angle?: number; inner?: boolean }
+export interface ShapeGlow { color: ChartColor; transparency?: number; /** Points. */ size: number }
+export interface ShapeReflection { transparency?: number; /** How much of the height shows, 0..1 (all of it when absent). */ size?: number; /** Points; blur is kept, not drawn. */ distance?: number; blur?: number }
+/** What a shape or picture has around it. Bevels and 3-D formats of a file are kept, not drawn. */
+export interface ShapeEffects {
+  shadow?: ShapeShadow
+  glow?: ShapeGlow
+  /** Points over which the edge fades. */
+  softEdge?: number
+  reflection?: ShapeReflection
+}
+/** A form text is bent into, by its DrawingML name (shapes/warp.ts). */
+export interface TextWarp { preset: string; /** Share, where it is not the usual one. */ adj?: number }
 
 export interface TextLook {
   font?: string
@@ -87,6 +99,8 @@ export interface TextLook {
   /** Outline of the letters (WordArt). */
   outline?: { color: ChartColor; width: number }
   noFill?: boolean
+  shadow?: ShapeShadow
+  glow?: ShapeGlow
 }
 /** A line break is a run with the text "\n". */
 export interface TextRun extends TextLook { text: string }
@@ -123,6 +137,7 @@ export interface ShapeText {
   turn?: 'right' | 'left' | 'stacked'
   /** What does not fit is cut off (new shapes); otherwise it hangs out. */
   clip?: boolean
+  warp?: TextWarp
 }
 
 export type ControlType = 'checkBox' | 'optionButton' | 'groupBox' | 'listBox' | 'comboBox' | 'scrollBar' | 'spinner' | 'label' | 'button'
@@ -151,7 +166,7 @@ export interface ControlDef {
   flat?: boolean
 }
 
-export interface ShapeDef extends ObjectProps, Turned {
+export interface ShapeDef extends ObjectProps, Turned, ShapeEffects {
   id: string
   /** Object of the file it was copied from on this sheet: what of that is not modelled is saved with it. */
   copyOf?: string
@@ -162,7 +177,6 @@ export interface ShapeDef extends ObjectProps, Turned {
   /** Absent = none. */
   fill?: ShapeFill
   line?: ShapeLine
-  shadow?: ShapeShadow
   text?: ShapeText
   /** Inserted as a text box (Excel treats an empty one differently). */
   textBox?: boolean

@@ -30,7 +30,7 @@ import { ChartButtons } from '../charts/ChartButtons'
 import { clickControl, ComboList, MACRO_NOTE, pressControl } from './ControlUse'
 import { dragged, type Drag, type Dragged, type Grip } from './drag'
 import { DrawSurface } from './DrawSurface'
-import { Frame, Sites } from './Frames'
+import { Frame, Guides, Sites } from './Frames'
 import { fitText } from './measure'
 import { selectionMenu } from './objectActions'
 import { duplicateSelected, editText, hasText, isFixed, objectKeyDown } from './objectEdit'
@@ -161,8 +161,9 @@ export function ObjectLayer(): React.JSX.Element | null {
 
   const startDrag = (e: React.PointerEvent, grip: Grip, lead: string, moving: readonly string[], still: (u: PointerEvent) => void) => {
     const d: Drag = { grip, lead, ids: moving, from: local(e), items: at1() }, x0 = e.clientX, y0 = e.clientY
+    const seen = () => { const r = layer.current!.getBoundingClientRect(), v = viewNow(), a = axesAt1(sheet, v.geom), from = toSheet(v, a, v.geom.headerW, v.geom.headerH), to = toSheet(v, a, r.width, r.height); return { x: from.x, y: from.y, w: to.x - from.x, h: to.y - from.y } }
     let moved = false, last: { clientX: number; clientY: number; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean } = e, timer = 0
-    const result = () => dragged(d, local(last), { shift: last.shiftKey, alt: last.altKey, mod: modKey(last) }, axesAt1(sheet, viewNow().geom), viewNow().geom.zoom)
+    const result = () => dragged(d, local(last), { shift: last.shiftKey, alt: last.altKey, mod: modKey(last) }, axesAt1(sheet, viewNow().geom), viewNow().geom.zoom, seen())
     const draw = () => { const r = result(); setShown({ d: r, base, grip }); setSites(r.sites ?? null) }
     const move = (m: PointerEvent) => {
       last = m
@@ -189,7 +190,7 @@ export function ObjectLayer(): React.JSX.Element | null {
       if (!r) { setShown(null); still(u); return }
       if (r.copy) { setShown(null); duplicateSelected(r.copy); return }
       // On the DocumentHost the change comes back a little later: until then the sheet shows it as dragged.
-      if (hostFor(wb)) { const kept = { d: r, base, grip }; setShown(kept); window.setTimeout(() => setShown((s) => (s === kept ? null : s)), 1500) } else setShown(null)
+      if (hostFor(wb)) { const kept = { d: { ...r, guides: undefined }, base, grip }; setShown(kept); window.setTimeout(() => setShown((s) => (s === kept ? null : s)), 1500) } else setShown(null)
       try { objects.updateObjects(wb, sheetId, r.changes as ObjectChange[], { label: grip === 'move' ? 'Move object' : grip === 'turn' ? 'Rotate' : grip.startsWith('adjust') ? 'Change form' : grip === 'start' || grip === 'end' ? 'Move connector' : 'Resize object' }) } catch { setShown(null) }
     }
     stopDrag.current = cancel
@@ -236,7 +237,7 @@ export function ObjectLayer(): React.JSX.Element | null {
       // Again on a selected group: the member under the pointer. On one of several: only that one.
       if (next !== target) pick(next, false)
       else if (many) pick(target, false)
-      else if (t.closest('.obj-drawn > div') && hasText(hit.ref) && o.kind === 'shape') editText(sheetId, target, { at: { x: u.clientX, y: u.clientY } })
+      else if (t.closest('.obj-drawn > div:not(.mirrored), .mirrored > div') && hasText(hit.ref) && o.kind === 'shape') editText(sheetId, target, { at: { x: u.clientX, y: u.clientY } })
     })
   }
 
@@ -290,6 +291,8 @@ export function ObjectLayer(): React.JSX.Element | null {
   // The buttons beside a chart show once, in the pane its right edge is in.
   const buttons = single && !preview && placed[0]?.ref.kind === 'chart' ? placeInPanes(vp, placed[0].place).at(-1)?.index ?? -1 : -1
   const copies = preview?.d.copy ? mine.map((id) => { const p = now.byId.get(id)!; return { ...p, place: { ...p.place, x: p.place.x + preview.d.copy!.x * zoom, y: p.place.y + preview.d.copy!.y * zoom } } }) : NOTHING
+  /** From px of the sheet at zoom 1 to those the objects are drawn at. */
+  const onSheet = (x: number, y: number) => { const a = axesAt1(sheet, g), one = (v: number, own: typeof a.cols, axis: typeof g.cols) => { const i = own.indexAt(Math.max(0, v)); return axis.offset(i) + (v - own.offset(i)) * zoom }; return { x: one(x, a.cols, g.cols), y: one(y, a.rows, g.rows) } }
   const frames = (pane: Pane, i: number) => {
     const { left, top } = originOf(pane), sited = sites && now.byId.get(sites.id)
     const inside = (p: Placed) => { const b = boundsOf(p.place); return b.x - 30 < left + pane.clip.w && b.y - 30 < top + pane.clip.h && b.x + b.w + 30 > left && b.y + b.h + 30 > top }
@@ -298,6 +301,7 @@ export function ObjectLayer(): React.JSX.Element | null {
         {parents.filter(inside).map((p) => <Frame key={p.ref.obj.id} item={p} ox={left} oy={top} zoom={zoom} quiet />)}
         {placed.filter(inside).map((p) => <Frame key={p.ref.obj.id} item={p} ox={left} oy={top} zoom={zoom}>{i === buttons && <ChartButtons />}</Frame>)}
         {copies.filter(inside).map((p) => <Frame key={'c' + p.ref.obj.id} item={p} ox={left} oy={top} zoom={zoom} quiet />)}
+        {preview?.d.guides && <Guides guides={preview.d.guides} at={onSheet} ox={left} oy={top} />}
         {sited && <Sites item={sited} ox={left} oy={top} zoom={zoom} hit={sites.hit} />}
       </div>
     )

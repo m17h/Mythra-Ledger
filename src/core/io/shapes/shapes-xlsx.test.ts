@@ -138,3 +138,43 @@ describe('form controls in files', () => {
     expect(await partOf(await exportXlsx(back), /ctrlProp6\.xml$/)).toContain('fmlaRange="$B$3:$B$5"')
   })
 })
+
+describe('effects, bent text and grouped controls', () => {
+  const effects: Partial<ShapeDef> = {
+    shadow: { color: '#112233', transparency: 0.4, blur: 5, distance: 4, angle: 90, inner: true }, glow: { color: 'accent2', transparency: 0.6, size: 8 }, softEdge: 2.5, reflection: { transparency: 0.5, size: 0.35, distance: 4 },
+    text: { paras: [{ runs: [{ text: 'Wavy' }] }], warp: { preset: 'textWave1', adj: 0.2 } }
+  }
+  it('go through a file', async () => {
+    const wb = newBook(), id = wb.sheets[0].id
+    obj.addShape(wb, id, { id: 'x', kind: 'shape', name: 'Art', geom: { preset: 'rect' }, ...effects }, { x: 10, y: 10, w: 100, h: 50 })
+    const bytes = await exportXlsx(wb), xml = await partOf(bytes, /drawing1\.xml$/)
+    // Excel refuses effects in another order.
+    expect([...xml.matchAll(/<a:(glow|innerShdw|reflection|softEdge)\b/g)].map((m) => m[1])).toEqual(['glow', 'innerShdw', 'reflection', 'softEdge'])
+    const { shadow, glow, softEdge, reflection, text } = named(await open(bytes), 'Art')
+    expect({ shadow, glow, softEdge, text: text!.warp }).toEqual({ shadow: effects.shadow, glow: effects.glow, softEdge: 2.5, text: { preset: 'textWave1', adj: 0.2 } })
+    expect(reflection).toMatchObject(effects.reflection!)
+  })
+  it('change without touching the bevel, and go when they are taken away', async () => {
+    const wb = await withDrawing(DRAWING), id = wb.sheets[0].id, s = named(wb, 'Fancy')
+    expect(s.glow).toEqual({ color: '#FF8000', size: 8 })
+    obj.updateObjects(wb, id, [{ id: s.id, set: { glow: undefined, softEdge: 5 } }])
+    const one = element(await partOf(await exportXlsx(wb), /drawing1\.xml$/), 'Fancy')
+    expect(one).toContain('<a:bevelT/>')
+    expect(one).toContain('<a:softEdge rad="63500"/>')
+    expect(one).not.toContain('a:glow')
+  })
+  it('a control in a group comes back in it, where it was', async () => {
+    const wb = newBook(), id = wb.sheets[0].id
+    obj.addShape(wb, id, { id: 'a', kind: 'shape', name: 'Back', geom: { preset: 'rect' } }, { x: 0, y: 0, w: 200, h: 100 })
+    obj.addShape(wb, id, { ...newControl('checkBox'), id: 'k', name: 'Tick' }, { x: 30, y: 40, w: 90, h: 20 })
+    obj.setControl(wb, id, 'k', { cell: 'F9' })
+    obj.groupObjects(wb, id, ['a', 'k'], 'g')
+    const back = await open(await exportXlsx(wb)), k = named(back, 'Tick')
+    expect(k).toMatchObject({ kind: 'control', control: { type: 'checkBox', cell: 'F9' } })
+    expect(shapes(back).find((s) => s.id === k.group)?.kind).toBe('group')
+    expect(place(back, 'Tick')).toEqual([30, 40, 90, 20])
+    // Moved with its group in a file that already has it.
+    obj.updateObjects(back, back.sheets[0].id, [{ id: k.group!, place: { x: 64 } }])
+    expect(place(await open(await exportXlsx(back)), 'Tick')).toEqual([94, 40, 90, 20])
+  })
+})

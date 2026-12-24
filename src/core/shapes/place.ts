@@ -115,6 +115,12 @@ export function pointIn(p: Place, x: number, y: number): { x: number; y: number 
 export interface ObjectNode { ref: ObjectRef; /** Members of a group, back to front. */ kids: ObjectNode[] }
 
 /** Objects of a sheet, back to front, with the members of groups below them. */
+/** Shapes that stand upright whatever happens: controls and slicers, objects shown as a frame, and the groups they are in. */
+export function uprightOf(shapes: readonly ShapeDef[]): Set<string> {
+  const byId = new Map(shapes.map((s) => [s.id, s])), out = new Set<string>()
+  for (const s of shapes) if (s.kind === 'control' || s.kind === 'slicer' || s.kind === 'other') for (let x: ShapeDef | undefined = s; x && !out.has(x.id); x = x.group === undefined ? undefined : byId.get(x.group)) out.add(x.id)
+  return out
+}
 export function objectTree(p: Pick<SheetProps, 'charts' | 'images' | 'shapes'>): ObjectNode[] {
   const all: ObjectRef[] = [...p.images.map((obj) => ({ kind: 'image' as const, obj })), ...p.charts.map((obj) => ({ kind: 'chart' as const, obj })), ...(p.shapes ?? []).map((obj) => ({ kind: 'shape' as const, obj }))]
   const groups = new Map<string, ObjectNode>()

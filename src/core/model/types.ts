@@ -4,7 +4,7 @@ import type { CellAddress, RangeAddress } from './address'
 import type { PivotDef } from '../pivot/types'
 import type { WorkbookTheme } from './theme'
 import type { ChartOptions, SeriesOptions } from '../charts/types'
-import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeGeom, ShapeLine, ShapeShadow, Turned } from '../shapes/types'
+import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeEffects, ShapeGeom, ShapeLine, Turned } from '../shapes/types'
 import type { SlicerCache, SlicerStyle } from '../slicers/types'
 
 // ---------------------------------------------------------------------------
@@ -493,7 +493,7 @@ export interface ChartDef extends ChartOptions, ObjectProps {
   palette?: string
 }
 
-export interface ImageDef extends ObjectProps, Turned {
+export interface ImageDef extends ObjectProps, Turned, ShapeEffects {
   id: string
   /** data URL */
   src: string
@@ -503,7 +503,6 @@ export interface ImageDef extends ObjectProps, Turned {
   /** Outline the picture is cut to; absent = its rectangle. */
   geom?: ShapeGeom
   line?: ShapeLine
-  shadow?: ShapeShadow
   transparency?: number
   /** A linked picture: it shows these cells ("Sheet1!$A$1:$C$5") as they are now. */
   source?: string

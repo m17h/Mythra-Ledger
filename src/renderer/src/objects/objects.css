@@ -14,8 +14,8 @@
 .obj-drawn { color: #000; color-scheme: light; user-select: none; }
 /* Shapes are hit where they are drawn: on their area, their line and their text. */
 .obj-shape, .obj-line, .ctl-groupBox { pointer-events: none; }
-.obj-shape .obj-drawn > svg path, .obj-shape .obj-drawn > svg ellipse, .obj-line .obj-drawn > svg path { pointer-events: visiblePainted; }
-.obj-shape .obj-drawn > div > div, .ctl-groupBox .obj-drawn > div:last-child { pointer-events: auto; }
+.obj-shape .obj-drawn > svg path, .obj-shape .obj-drawn > svg ellipse, .obj-line .obj-drawn > svg path, .obj-shape .mirrored > svg path, .obj-shape .mirrored > svg ellipse, .obj-line .mirrored > svg path { pointer-events: visiblePainted; }
+.obj-shape .obj-drawn > div:not(.mirrored) > div, .obj-shape .mirrored > div > div, .obj-shape .obj-drawn > div text, .ctl-groupBox .obj-drawn > div:last-child { pointer-events: auto; }
 /* Every ref of a shape has .obj-shape: a control answers everywhere, except inside a group box. */
 .obj-control:not(.ctl-groupBox) { pointer-events: auto; }
 .obj-shape.selected { cursor: move; }
@@ -45,6 +45,16 @@
 .h-turn { width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; cursor: grab; }
 .h-turn::after { content: ''; position: absolute; left: 50%; top: 12px; height: 9px; border-left: 1px solid var(--accent); }
 .h-turn::before { content: ''; position: absolute; inset: 2.5px; border: 1.25px solid var(--accent); border-right-color: transparent; border-radius: 50%; }
+.obj-guide { position: absolute; border: 0 dashed #e0457b; }
+.obj-guide.tall { border-left-width: 1px; }
+.obj-guide.wide { border-top-width: 1px; }
+.obj-guide.gap { border-style: solid; }
+.obj-guide.gap::before, .obj-guide.gap::after { content: ''; position: absolute; background: #e0457b; }
+.obj-guide.gap.wide::before, .obj-guide.gap.wide::after { width: 1px; height: 7px; top: -4px; }
+.obj-guide.gap.tall::before, .obj-guide.gap.tall::after { height: 1px; width: 7px; left: -4px; }
+.obj-guide.gap::before { left: 0; top: 0; }
+.obj-guide.gap.wide::after { right: 0; }
+.obj-guide.gap.tall::after { bottom: 0; }
 .obj-site { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #6b6b6b; box-shadow: 0 0 0 1px #fff; }
 .obj-site.hit { background: var(--accent); transform: scale(1.4); }
 .obj:not(.selected):hover { outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }

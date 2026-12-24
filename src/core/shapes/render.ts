@@ -8,9 +8,11 @@ import { dashArray } from '../charts/shapes'
 import type { SlicerStyle } from '../slicers/types'
 import type { ThemeColors } from '../model/theme'
 import type { ImageDef } from '../model/types'
+import { effectFilter, reflectionCss, shadowCss, textShadowCss } from './effects'
 import { outline, pathData, type FillShade, type Outline, type PathSegment } from './geometry'
 import { patternPath } from './patterns'
-import type { ArrowHead, Box, ShapeDef, ShapeFill, ShapeLine, ShapeShadow, ShapeText, TextLook, TextPara, Turned } from './types'
+import { canWarp, warpSvg } from './warp'
+import type { ArrowHead, Box, ShapeDef, ShapeEffects, ShapeFill, ShapeLine, ShapeText, TextLook, TextPara, Turned } from './types'
 
 export const PT = 96 / 72
 export const DEFAULT_INSETS: [number, number, number, number] = [9.6, 4.8, 9.6, 4.8]
@@ -116,14 +118,6 @@ function withArrows(segs: readonly PathSegment[], line: ShapeLine, width: number
   return { segs: out, heads }
 }
 
-/** CSS filter for a shadow. */
-export function shadowCss(s: ShapeShadow | undefined, theme: ThemeColors): string {
-  if (!s || s.inner) return ''
-  const a = ((s.angle ?? 0) * Math.PI) / 180, d = (s.distance ?? 0) * PT
-  return `drop-shadow(${r2(Math.cos(a) * d)}px ${r2(Math.sin(a) * d)}px ${r2(((s.blur ?? 0) * PT) / 2)}px ${rgba(chartColor(s.color, theme), 1 - (s.transparency ?? 0))})`
-}
-const rgba = (hex: string, a: number) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${r2(a)})` }
-
 /** The outline of a shape, without the <svg>. */
 export function outlineSvg(o: Outline, s: Pick<ShapeDef, 'fill' | 'line'> & Turned, w: number, h: number, theme: ThemeColors, ctx?: ShapeContext): string {
   const fill = paintOf(s.fill, w, h, theme), line = s.line && !s.line.none && s.line.color ? s.line : undefined
@@ -164,6 +158,7 @@ export function lookCss(l: TextLook, theme: ThemeColors, scale = 1, ctx?: ShapeC
   if (l.italic !== undefined) css += `font-style:${l.italic ? 'italic' : 'normal'};`
   if (l.underline || l.strike) css += `text-decoration:${[l.underline && 'underline', l.strike && 'line-through'].filter(Boolean).join(' ')}${l.underline === 'double' ? ' double' : ''};`
   if (l.raise) css += `vertical-align:${l.raise === 'super' ? 'super' : 'sub'};`
+  if (l.shadow || l.glow) css += textShadowCss(l.shadow, l.glow, theme, scale)
   if (l.outline) css += `-webkit-text-stroke:${r2(l.outline.width * PT)}px ${chartColor(l.outline.color, theme)};`
   return css
 }
@@ -216,8 +211,21 @@ export function textStyle(s: Pick<ShapeDef, 'geom' | 'fill'> & Turned, t: ShapeT
 export function textHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext): string {
   const t = shownText(s, ctx)
   if (!t?.paras.some((p) => p.runs.length)) return ''
+  if (canWarp(t.warp) && !ctx.editing) return warpedHtml(s, t, w, h, ctx)
   const style = textStyle(s, t, w, h, ctx)
   return `<div style="${esc(style.box)}"><div style="${esc(style.block)}">${parasHtml(t, contextOn(s, ctx))}</div></div>`
+}
+
+/** Text bent into a form. It fills the room inside the margins; a paragraph is a line. */
+function warpedHtml(s: ShapeDef, t: ShapeText, w: number, h: number, ctx: ShapeContext): string {
+  const b = textBoxOf(s, w, h), [l, top, r, bottom] = t.insets ?? DEFAULT_INSETS, base = { size: TEXT_SIZE, color: 'tx1', font: ctx.font, ...t.look }, on = contextOn(s, ctx)
+  const span = (x: TextLook & { text: string }): string => {
+    const v = { ...base, ...x }, shadow = textShadowCss(v.shadow, v.glow, ctx.theme, 1)
+    return `<tspan fill="${v.noFill ? 'none' : ink(chartColor(v.color, ctx.theme), on)}" font-family="${esc(`${cssFont(v.font)},'Segoe UI',sans-serif`)}"${v.bold ? ' font-weight="700"' : ''}${v.italic ? ' font-style="italic"' : ''}${v.underline ? ' text-decoration="underline"' : ''}${v.outline ? ` stroke="${chartColor(v.outline.color, ctx.theme)}" stroke-width="${r2(v.outline.width * PT)}"` : ''}${shadow ? ` style="${shadow}"` : ''}>${esc(x.text)}</tspan>`
+  }
+  const rows = t.paras.flatMap((p) => { const out = ['']; for (const x of p.runs) if (x.text === '\n') out.push(''); else out[out.length - 1] += span(x); return out }).filter(Boolean)
+  const bw = Math.max(1, b.w - l - r), bh = Math.max(1, b.h - top - bottom), size = Math.max(...t.paras.flatMap((p) => p.runs.map((x) => x.size ?? base.size))) * PT
+  return `<div style="position:absolute;left:${r2(b.x + l)}px;top:${r2(b.y + top)}px;width:${r2(bw)}px;height:${r2(bh)}px"><svg width="${r2(bw)}" height="${r2(bh)}" style="display:block;overflow:visible">${warpSvg(t.warp!, rows, bw, bh, size)}</svg></div>`
 }
 
 // ---------------------------------------------------------------------------
@@ -232,8 +240,11 @@ export function shapeHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext, 
   if (s.kind === 'group') return ''
   if (s.kind === 'other') return otherHtml(s, w, h, ctx)
   const at = { ...s, flipH: turned.flipH, flipV: turned.flipV }
-  const o = outline(s.geom ?? { preset: 'rect' }, w, h), shadow = shadowCss(s.shadow, ctx.theme)
-  return svgTag(w, h, outlineSvg(o, at, w, h, ctx.theme, ctx), shadow ? `;filter:${shadow}` : '') + textHtml(at, w, h, ctx)
+  const o = outline(s.geom ?? { preset: 'rect' }, w, h), shadow = shadowCss(s.shadow, ctx.theme), effect = effectFilter(s, w, h, ctx.theme), inner = outlineSvg(o, at, w, h, ctx.theme, ctx)
+  const text = textHtml(at, w, h, ctx), bare = shadow && text && !(s.fill && !s.fill.none) && !(s.line && !s.line.none)
+  // Without an area or a line it is the words that throw the shadow.
+  const html = svgTag(w, h, effect ? `<defs>${effect.def}</defs><g filter="url(#${effect.id})">${inner}</g>` : inner, shadow ? `;filter:${shadow}` : '') + (bare ? `<div style="position:absolute;inset:0;filter:${shadow}">${text}</div>` : text)
+  return s.reflection ? `<div class="mirrored" style="position:absolute;inset:0;${reflectionCss(s.reflection)}">${html}</div>` : html
 }
 
 function otherHtml(s: ShapeDef, w: number, h: number, ctx: ShapeContext): string {
@@ -256,8 +267,10 @@ export function imageHtml(im: ImageDef, w: number, h: number, theme: ThemeColors
   const [l, t, r, b] = im.crop ?? [0, 0, 0, 0], kw = Math.max(0.001, 1 - l - r), kh = Math.max(0.001, 1 - t - b)
   const cut = im.geom && im.geom.preset !== 'rect' ? outline(im.geom, w, h) : undefined
   const clip = cut ? `clip-path:path(evenodd,'${pathData(cut.paths.filter((p) => p.fill !== 'none').flatMap((p) => p.segs))}');` : ''
-  const flip = turned.flipH || turned.flipV ? `transform:scale(${turned.flipH ? -1 : 1},${turned.flipV ? -1 : 1});` : '', shadow = shadowCss(im.shadow, theme)
+  const flip = turned.flipH || turned.flipV ? `transform:scale(${turned.flipH ? -1 : 1},${turned.flipV ? -1 : 1});` : '', shadow = shadowCss(im.shadow, theme), effect = effectFilter(im, w, h, theme)
   const img = cells ? `<div style="position:absolute;left:0;top:0;width:${r2(cells.w)}px;height:${r2(cells.h)}px;background:#fff;transform-origin:0 0;transform:translate(${r2((-l / kw) * w)}px,${r2((-t / kh) * h)}px) scale(${(w / kw / (cells.w || 1)).toFixed(4)},${(h / kh / (cells.h || 1)).toFixed(4)})">${cells.html}</div>` : `<img alt="" draggable="false" src="${im.src}" style="position:absolute;max-width:none;left:${r2((-l / kw) * 100)}%;top:${r2((-t / kh) * 100)}%;width:${r2(100 / kw)}%;height:${r2(100 / kh)}%${im.transparency ? `;opacity:${r2(1 - im.transparency)}` : ''}">`
   const line = im.line && !im.line.none && im.line.color ? svgTag(w, h, outlineSvg(outline(im.geom ?? { preset: 'rect' }, w, h), { line: im.line }, w, h, theme)) : ''
-  return `<div style="position:absolute;inset:0;${flip}${shadow ? `filter:${shadow};` : ''}"><div style="position:absolute;inset:0;overflow:hidden;${clip}">${img}</div>${line}</div>`
+  const filter = [effect && `url(#${effect.id})`, shadow].filter(Boolean).join(' '), whole = `<div style="position:absolute;inset:0;${flip}"><div style="position:absolute;inset:0;overflow:hidden;${clip}">${img}</div>${line}</div>`
+  if (!filter && !im.reflection) return whole
+  return `${effect ? `<svg width="0" height="0" style="position:absolute"><defs>${effect.def}</defs></svg>` : ''}<div style="position:absolute;inset:0;${filter ? `filter:${filter};` : ''}${reflectionCss(im.reflection)}">${whole}</div>`
 }

@@ -53,4 +53,5 @@ export function snapped(axis: Axes['cols'], px: number): number {
 
 /** Room a shape may take beside its box: lines, arrowheads, shadows, text that hangs out. */
 const AROUND = 60
-export const touches = (p: Placed, view: Box): boolean => { const b = boundsOf(p.place); return b.x - AROUND < view.x + view.w && b.x + b.w + AROUND > view.x && b.y - AROUND < view.y + view.h && b.y + b.h + AROUND > view.y }
+const below = (p: Placed) => ('reflection' in p.ref.obj && p.ref.obj.reflection ? p.place.h : 0)
+export const touches = (p: Placed, view: Box): boolean => { const b = boundsOf(p.place), more = below(p); return b.x - AROUND < view.x + view.w && b.x + b.w + AROUND > view.x && b.y - AROUND < view.y + view.h && b.y + b.h + more + AROUND > view.y }

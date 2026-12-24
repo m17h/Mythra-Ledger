@@ -6,14 +6,15 @@ import { parseSheetRange } from '@core/model/address'
 import { boundsOf, type ObjectRef } from '@core/shapes/place'
 import { DEFAULT_INSETS } from '@core/shapes/render'
 import { PATTERNS } from '@core/shapes/patterns'
-import type { ArrowSize, ArrowType, Placement, ShapeDef, ShapeFill, ShapeLine, ShapeShadow, ShapeText } from '@core/shapes/types'
+import { WARPS } from '@core/shapes/warp'
+import type { ArrowSize, ArrowType, Placement, ShapeDef, ShapeEffects, ShapeFill, ShapeGlow, ShapeLine, ShapeReflection, ShapeShadow, ShapeText } from '@core/shapes/types'
 import { MOTION, motionState, usePresentValue } from '../motion/presence'
 import { focusGrid } from '../grid/controller'
 import { Check, Choice, ColorField, NumberField, Section, Slider, TextField } from '../charts/fields'
 import { useCharts } from '../charts/state'
 import { canTurn, changeParts, changePlaces, changeShapes, formatTextBox, hasText, placementNow, selectedParts, selectedPlaces, setPlacement } from './objectEdit'
 import { SelectionPaneBody } from './SelectionPane'
-import { changeLine, DASHES, SHADOWS } from './ShapeTabs'
+import { changeEffects, changeLine, DASHES, SHADOWS } from './ShapeTabs'
 import { useObjects, useSelectedObjects } from './state'
 import '../charts/charts.css'
 
@@ -54,6 +55,7 @@ function FormatBody({ refs }: { refs: ObjectRef[] }): React.JSX.Element {
         {!area && control && ['checkBox', 'optionButton', 'label'].includes(control.control!.type) && <FillPart fill={control.fill} plain />}
         {lined && <LinePart line={lined.line} ends={shape?.kind === 'line' || (!!shape && !shape.fill)} />}
         {lined && <ShadowPart shadow={lined.shadow} />}
+        {lined && <EffectsPart now={lined} />}
         {image && <PicturePart im={image} />}
         {text && (text.kind === 'shape' || control) && <TextPart s={text} />}
         <SizePart refs={refs} />
@@ -132,11 +134,11 @@ function LinePart({ line, ends }: { line: ShapeLine | undefined; ends: boolean }
 }
 
 function ShadowPart({ shadow: s }: { shadow: ShapeShadow | undefined }): React.JSX.Element {
-  const set = (to: ShapeShadow | undefined) => changeParts('Shadow', (r) => (r.kind === 'chart' || (r.kind === 'shape' && !['shape', 'line'].includes(r.obj.kind)) ? null : { shadow: to })), change = (p: Partial<ShapeShadow>) => set({ ...s!, ...p })
+  const set = (to: ShapeShadow | undefined) => changeEffects('Shadow', { shadow: to }), change = (p: Partial<ShapeShadow>) => set({ ...s!, ...p })
   return (
     <Section title="Shadow">
-      <Choice label="Shadow" value={s ? (s.inner ? 'inner' : 'outer') : 'none'} options={[['none', 'None'], ['outer', 'Outside'], ...(s?.inner ? [['inner', 'Inside (not drawn here)']] as const : [])]} onPick={(v) => set(v === 'none' ? undefined : SHADOWS[1][1])} />
-      {s && !s.inner && <>
+      <Choice label="Shadow" value={s ? (s.inner ? 'inner' : 'outer') : 'none'} options={[['none', 'None'], ['outer', 'Outside'], ['inner', 'Inside']]} onPick={(v) => set(v === 'none' ? undefined : { ...SHADOWS[1][1]!, ...(v === 'inner' ? { transparency: 0.5, inner: true } : {}) })} />
+      {s && <>
         <ColorField label="Color" value={s.color} auto={false} onPick={(c) => c && change({ color: c })} />
         <Slider label="Transparency" min={0} max={100} value={percent(s.transparency)} onCommit={(v) => change({ transparency: part(v) })} />
         <NumberField label="Blur" unit="pt" min={0} max={100} value={s.blur ?? 0} onCommit={(blur) => change({ blur: blur ?? 0 })} />
@@ -144,6 +146,33 @@ function ShadowPart({ shadow: s }: { shadow: ShapeShadow | undefined }): React.J
         <NumberField label="Distance" unit="pt" min={0} max={200} value={s.distance ?? 0} onCommit={(distance) => change({ distance: distance ?? 0 })} />
       </>}
     </Section>
+  )
+}
+
+const without = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
+function EffectsPart({ now }: { now: ShapeEffects }): React.JSX.Element {
+  const { glow: g, softEdge, reflection: r } = now
+  const glow = (p: Partial<ShapeGlow>) => changeEffects('Glow', { glow: without({ ...g!, ...p }) }), mirror = (p: Partial<ShapeReflection>) => changeEffects('Reflection', { reflection: without({ ...r!, ...p }) })
+  return (
+    <>
+      <Section title="Reflection">
+        <Check label="Reflection" checked={!!r} onChange={(v) => changeEffects('Reflection', { reflection: v ? { transparency: 0.5, size: 0.35 } : undefined })} />
+        {r && <>
+          <Slider label="Transparency" min={0} max={100} value={percent(r.transparency)} onCommit={(v) => mirror({ transparency: part(v) })} />
+          <Slider label="Size" min={1} max={100} value={percent(r.size ?? 1)} onCommit={(v) => mirror({ size: v >= 100 ? undefined : v / 100 })} />
+          <NumberField label="Distance" unit="pt" min={0} max={100} value={r.distance ?? 0} onCommit={(distance) => mirror({ distance: distance || undefined })} />
+        </>}
+      </Section>
+      <Section title="Glow and Soft Edges">
+        <Check label="Glow" checked={!!g} onChange={(v) => changeEffects('Glow', { glow: v ? { color: 'accent1', transparency: 0.6, size: 8 } : undefined })} />
+        {g && <>
+          <ColorField label="Color" value={g.color} auto={false} onPick={(c) => c && glow({ color: c })} />
+          <Slider label="Transparency" min={0} max={100} value={percent(g.transparency)} onCommit={(v) => glow({ transparency: part(v) })} />
+          <NumberField label="Size" unit="pt" min={0.5} max={150} value={g.size} onCommit={(size) => size && glow({ size })} />
+        </>}
+        <NumberField label="Soft edges" unit="pt" min={0} max={100} value={softEdge ?? 0} onCommit={(v) => changeEffects('Soft edges', { softEdge: v || undefined })} />
+      </Section>
+    </>
   )
 }
 
@@ -173,6 +202,7 @@ function TextPart({ s }: { s: ShapeDef }): React.JSX.Element {
         <Choice label="Vertical alignment" value={t.anchor ?? 'top'} options={[['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]} onPick={(v) => formatTextBox('Align', { anchor: v === 'top' ? undefined : v })} />
         <Choice label="Text direction" value={t.turn ?? 'none'} options={[['none', 'Horizontal'], ['right', 'Rotated 90°'], ['left', 'Rotated 270°'], ['stacked', 'Stacked']]} onPick={(v) => formatTextBox('Text direction', { turn: v === 'none' ? undefined : v })} />
         <Choice label="Size" value={t.fit ?? 'none'} options={[['none', 'Do not autofit'], ['text', 'Shrink text on overflow'], ['shape', 'Resize shape to fit text']]} onPick={(v) => formatTextBox('Autofit', { fit: v === 'none' ? undefined : v, scale: undefined })} />
+        <Choice label="Transform" value={t.warp?.preset ?? 'none'} options={[['none', 'None'], ...WARPS, ...(t.warp && !WARPS.some(([id]) => id === t.warp!.preset) ? [[t.warp.preset, 'Other form (text drawn straight)'] as const] : [])]} onPick={(v) => formatTextBox('Transform text', { warp: v === 'none' ? undefined : { preset: v } })} />
         <Check label="Wrap text in shape" checked={t.wrap !== false} onChange={(v) => formatTextBox('Wrap text', { wrap: v ? undefined : false })} />
         <Check label="Center the text block" checked={!!t.center} onChange={(v) => formatTextBox('Align', { center: v || undefined })} />
         {inset('Left margin', 0)}{inset('Top margin', 1)}{inset('Right margin', 2)}{inset('Bottom margin', 3)}

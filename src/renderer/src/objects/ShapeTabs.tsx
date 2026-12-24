@@ -2,20 +2,22 @@
 import { boxNumber } from '@core/commands/boxText'
 import { useEffect, useState } from 'react'
 import {
-  Accessibility, AlignHorizontalJustifyCenter, BringToFront, CaseUpper, Group, Layers, Link, PaintBucket, PanelRight, PenLine, RotateCcw, RotateCw, Ruler, SendToBack, Shapes, Square, Sparkles, TextCursorInput, Trash2, Type
+  Accessibility, AlignHorizontalJustifyCenter, BringToFront, CaseUpper, Group, Layers, Link, PaintBucket, PanelRight, PenLine, RotateCcw, RotateCw, Ruler, SendToBack, Shapes, Square, Sparkles, TextCursorInput, Trash2, Type, Waves
 } from 'lucide-react'
 import { chartColor } from '@core/charts/colors'
 import type { ImageDef } from '@core/model/types'
 import { newShape } from '@core/shapes/make'
 import { setLook } from '@core/shapes/text'
-import type { ArrowHead, ShapeDef, ShapeLine, ShapeShadow } from '@core/shapes/types'
+import { GLOWS, REFLECTIONS, SOFT_EDGES } from '@core/shapes/effects'
+import { WARPS } from '@core/shapes/warp'
+import type { ArrowHead, ShapeDef, ShapeEffects, ShapeLine, ShapeShadow } from '@core/shapes/types'
 import { useDoc } from '../state/doc'
 import type { MenuItem } from '../state/ui'
 import { focusGrid } from '../grid/controller'
 import { ChartPalette } from '../charts/fields'
 import { AdaptiveGroup as RGroup } from '../toolbar/AdaptiveRibbon'
 import { RButton, RDropdown, RSplit, RStack } from '../toolbar/controls'
-import { alignItems, changePlaces, changeParts, changeShapes, formatText, groupItems, hasText, orderItems, selectedParts, selectedPlaces, turnItems } from './objectEdit'
+import { alignItems, changePlaces, changeParts, changeShapes, formatText, formatTextBox, groupItems, hasText, orderItems, selectedParts, selectedPlaces, turnItems } from './objectEdit'
 import { QuickLooks, RPopup, ShapeGallery, ShapesButton, WordArtGallery } from './ShapeGallery'
 import { useObjects, useSelectedObjects } from './state'
 
@@ -25,6 +27,20 @@ export const SHADOWS: [string, ShapeShadow | undefined][] = [
   ['No Shadow', undefined], ['Offset: Bottom Right', { color: '#000000', transparency: 0.6, blur: 4, distance: 3, angle: 45 }], ['Offset: Bottom', { color: '#000000', transparency: 0.6, blur: 4, distance: 3, angle: 90 }], ['Offset: Bottom Left', { color: '#000000', transparency: 0.6, blur: 4, distance: 3, angle: 135 }],
   ['Offset: Right', { color: '#000000', transparency: 0.6, blur: 4, distance: 3 }], ['Offset: Center', { color: '#000000', transparency: 0.6, blur: 5 }], ['Offset: Left', { color: '#000000', transparency: 0.6, blur: 4, distance: 3, angle: 180 }], ['Offset: Top', { color: '#000000', transparency: 0.6, blur: 4, distance: 3, angle: 270 }]
 ]
+/** Change what shapes, lines and pictures have around them. */
+export function changeEffects(label: string, patch: ShapeEffects): void {
+  changeParts(label, (r) => (r.kind === 'chart' || (r.kind === 'shape' && !['shape', 'line'].includes(r.obj.kind)) ? null : patch))
+}
+const ACCENTS = [['accent1', 'Accent 1'], ['accent2', 'Accent 2'], ['accent3', 'Accent 3'], ['accent4', 'Accent 4'], ['accent5', 'Accent 5'], ['accent6', 'Accent 6']] as const
+const effectItems = (now: ShapeEffects | undefined): MenuItem[] => {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  return [
+    { label: 'Shadow', submenu: SHADOWS.map(([label, shadow]) => ({ label, checked: same(shadow, now?.shadow), action: () => changeEffects('Shadow', { shadow }) })) },
+    { label: 'Reflection', submenu: [{ label: 'No Reflection', checked: !now?.reflection, action: () => changeEffects('Reflection', { reflection: undefined }) }, ...REFLECTIONS.map(([label, reflection]) => ({ label, checked: same(reflection, now?.reflection), action: () => changeEffects('Reflection', { reflection }) }))] },
+    { label: 'Glow', submenu: [{ label: 'No Glow', checked: !now?.glow, action: () => changeEffects('Glow', { glow: undefined }) }, ...GLOWS.map((size) => ({ label: `${size} pt`, submenu: ACCENTS.map(([color, name]) => ({ label: name, checked: now?.glow?.size === size && now.glow.color === color, action: () => changeEffects('Glow', { glow: { color, transparency: 0.6, size } }) })) }))] },
+    { label: 'Soft Edges', submenu: [{ label: 'No Soft Edges', checked: !now?.softEdge, action: () => changeEffects('Soft edges', { softEdge: undefined }) }, ...SOFT_EDGES.map((softEdge) => ({ label: `${softEdge} pt`, checked: now?.softEdge === softEdge, action: () => changeEffects('Soft edges', { softEdge }) }))] }
+  ]
+}
 const BLACK: ShapeLine = { color: 'tx1', width: 1 }
 type Lined = { line?: ShapeLine }
 /** Change the outline of shapes and pictures; one that had none starts in black. */
@@ -95,7 +111,7 @@ const Accessible = (): React.JSX.Element => {
   )
 }
 
-/** Fill, outline and shadow of the selected objects. */
+/** Fill, outline and effects of the selected objects. */
 function Look({ fill }: { fill: boolean }): React.JSX.Element {
   const theme = useDoc((s) => s.workbook.theme.colors), parts = selectedParts(), lead = parts.filter((r) => r.kind !== 'chart').at(-1)?.obj as ShapeDef | ImageDef | undefined
   const f = (lead as ShapeDef | undefined)?.fill, l = lead?.line, line = (lead as ShapeDef | undefined)?.kind === 'line', bar = (c: string | undefined) => (c ? chartColor(c, theme) : null)
@@ -106,7 +122,7 @@ function Look({ fill }: { fill: boolean }): React.JSX.Element {
         <RPopup icon={PenLine} label={fill ? 'Shape Outline' : 'Picture Border'} showLabel bar={bar(l?.none ? undefined : l?.color)}>{(close) => <ChartPalette none noneLabel="No Outline" onPick={(c) => { close(); changeLine('Outline', c ? { color: c } : null); focusGrid() }} />}</RPopup>
         <RDropdown label="Outline weight, dashes and arrows" items={() => outlineItems(l, line)} />
       </div>
-      <RDropdown icon={Square} label="Shadow" showLabel items={() => SHADOWS.map(([label, shadow]) => ({ label, checked: JSON.stringify(shadow) === JSON.stringify(lead?.shadow), action: () => changeParts('Shadow', (r) => (r.kind === 'chart' || (r.kind === 'shape' && ['group', 'other', 'control', 'slicer'].includes(r.obj.kind)) ? null : { shadow })) }))} />
+      <RDropdown icon={Square} label={fill ? 'Shape Effects' : 'Picture Effects'} title="Shadow, reflection, glow and soft edges" showLabel items={() => effectItems(lead)} />
     </RStack>
   )
 }
@@ -133,10 +149,11 @@ export function ShapeFormatTab(): React.JSX.Element {
           <Look fill />
         </RGroup>
         <RGroup label="Text" icon={Type}>
-          <RPopup icon={CaseUpper} label="WordArt Styles" large disabled={!text}>{(close) => <WordArtGallery onPick={(l) => { close(); formatText('WordArt style', { color: undefined, outline: undefined, noFill: undefined, ...l }); focusGrid() }} />}</RPopup>
+          <RPopup icon={CaseUpper} label="WordArt Styles" large disabled={!text}>{(close) => <WordArtGallery onPick={(l) => { close(); formatText('WordArt style', { color: undefined, outline: undefined, noFill: undefined, shadow: undefined, glow: undefined, ...l }); focusGrid() }} />}</RPopup>
           <RStack>
             <RPopup icon={Type} label="Text Fill" showLabel disabled={!text} bar={look ? chartColor(look, theme) : null}>{(close) => <ChartPalette auto none onPick={(c) => { close(); formatText('Text fill', c === null ? { noFill: true } : { noFill: undefined, color: c }); focusGrid() }} />}</RPopup>
             <RPopup icon={PenLine} label="Text Outline" showLabel disabled={!text}>{(close) => <ChartPalette none noneLabel="No Outline" onPick={(c) => { close(); formatText('Text outline', (l) => ({ outline: c ? { color: c, width: l.outline?.width ?? 0.75 } : undefined })); focusGrid() }} />}</RPopup>
+            <RDropdown icon={Waves} label="Transform" title="Transform: bend the text into a form" showLabel items={() => [{ label: 'No Transform', checked: !lead?.text?.warp, action: () => formatTextBox('Transform text', { warp: undefined }) }, ...WARPS.map(([preset, label]) => ({ label, checked: lead?.text?.warp?.preset === preset, action: () => formatTextBox('Transform text', { warp: { preset } }) }))]} />
           </RStack>
         </RGroup>
       </>}

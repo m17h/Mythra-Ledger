@@ -9,7 +9,7 @@ import { anchorRect, rectToAnchor, type Anchor } from '../charts/anchor'
 import { chartFromRange, type SeriesLayout } from '../charts/fromRange'
 import { lineEnds, route, siteAt, type RouteEnd } from '../shapes/connect'
 import {
-  anchorFor, boundsOf, boxInGroup, flatten, objectTree, placeAll, placementOf, pointAt, quarter, sheetAxes, unionOf, withPlacement,
+  anchorFor, boundsOf, boxInGroup, flatten, objectTree, placeAll, placementOf, pointAt, quarter, sheetAxes, unionOf, uprightOf, withPlacement,
   type Axes, type DrawingObject, type ObjectNode, type ObjectRef as DrawnRef, type Place, type Placed
 } from '../shapes/place'
 import { shapeLabel } from '../shapes/make'
@@ -304,7 +304,7 @@ function withMembers(p: Drawn, ids: Iterable<string>): Set<string> {
 
 /** What `changes` make of the objects of a sheet (also shown while something is dragged). */
 export function planChanges(props: Drawn, axes: Axes, changes: readonly ObjectChange[]): Edits {
-  const l = new Layout(props, axes), moved = new Set<string>(), before = new Map(l.all().map((x) => [x.ref.obj.id, x.place]))
+  const l = new Layout(props, axes), moved = new Set<string>(), before = new Map(l.all().map((x) => [x.ref.obj.id, x.place])), upright = uprightOf(props.shapes ?? [])
   for (const c of changes) {
     const o = l.get(c.id)
     if (!o) throw new Error('That object does not exist any more.')
@@ -312,6 +312,7 @@ export function planChanges(props: Drawn, axes: Axes, changes: readonly ObjectCh
     const p = before.get(c.id)!
     const to: Place = { ...p, ...c.place }
     to.w = Math.max(0, to.w); to.h = Math.max(0, to.h); to.rot = ((to.rot % 360) + 360) % 360
+    if (upright.has(c.id)) { to.rot = p.rot; to.flipH = p.flipH; to.flipV = p.flipV }
     if (c.place || c.placement) l.move(c.id, to, c.placement)
     if (c.place || (c.set && ('geom' in c.set || 'ends' in c.set))) moved.add(c.id)
   }
@@ -431,7 +432,6 @@ export function cannotGroup(wb: Workbook, sheetId: string, ids: readonly string[
   if (ids.length < 2 || objs.some((o) => !o)) return 'Select two or more objects to group.'
   if (new Set(objs.map((o) => o!.obj.group)).size > 1) return 'Only objects of the same group can be grouped.'
   if (objs.some((o) => o!.kind === 'shape' && (o!.obj as ShapeDef).kind === 'other')) return 'This object cannot be part of a group.'
-  if (objs.some((o) => o!.kind === 'shape' && (o!.obj as ShapeDef).kind === 'control')) return 'Form controls cannot be part of a group here.'
   return null
 }
 

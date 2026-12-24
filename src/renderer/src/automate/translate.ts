@@ -280,7 +280,8 @@ function shapeData(s: Partial<ShapeDef>, whole: boolean): Args {
   for (const [k, v] of Object.entries(s) as [keyof ShapeDef, unknown][]) {
     switch (k) {
       case 'name': if (!whole && v) out.name = v; break
-      case 'alt': case 'altTitle': case 'link': case 'line': case 'shadow': case 'textLink': case 'fill': put(k, v); break
+      case 'alt': case 'altTitle': case 'link': case 'line': case 'shadow': case 'glow': case 'softEdge': case 'textLink': case 'fill': put(k, v); break
+      case 'reflection': { const r = v as ShapeDef['reflection']; put(k, r && defined({ transparency: r.transparency, size: r.size, distance: r.distance })); break }
       case 'hidden': out.hidden = !!v; break
       case 'locked': out.locked = v !== false; break
       case 'noPrint': out.print = !v; break
@@ -290,9 +291,9 @@ function shapeData(s: Partial<ShapeDef>, whole: boolean): Args {
       case 'text': {
         const t = v as ShapeDef['text']
         if (!t) { if (!whole) out.text = ''; break }
-        const { paras, look, anchor, insets, wrap, center: _c, clip: _l, ...rest } = t
+        const { paras, look, anchor, insets, wrap, warp, center: _c, clip: _l, ...rest } = t
         if (Object.keys(rest).some((x) => rest[x as keyof typeof rest] !== undefined)) throw new Error('this text formatting')
-        out.text = defined({ paras, ...look, vertical: anchor, insets, wrap: wrap === false ? false : undefined }); break
+        out.text = defined({ paras, ...look, vertical: anchor, insets, wrap: wrap === false ? false : undefined, form: warp?.preset }); break
       }
       case 'macro': throw new Error('assigning an action to an object')
       case 'id': case 'anchor': case 'kind': case 'control': case 'textBox': case 'z': case 'copyOf': break

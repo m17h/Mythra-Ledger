@@ -7,7 +7,7 @@
  */
 import { dashArray } from '../../charts/shapes'
 import type { ImageDef } from '../../model/types'
-import type { ArrowHead, Box, ObjectAnchor, ObjectProps, ShapeDef, ShapeFill, ShapeLine, ShapeShadow, ShapeText, TextLook, TextPara, TextRun, Turned } from '../../shapes/types'
+import type { ArrowHead, Box, ObjectAnchor, ObjectProps, ShapeDef, ShapeEffects, ShapeFill, ShapeLine, ShapeText, TextLook, TextPara, TextRun, Turned } from '../../shapes/types'
 import { DEFAULT_INSETS, TEXT_SIZE } from '../../shapes/render'
 import { colorXml, EMU_PT, solidXml } from '../drawingml'
 import { escapeXml } from '../ooxml'
@@ -61,10 +61,14 @@ function lineXml(l: ShapeLine | undefined): string {
   if (!l || l.none || !l.color) return '<a:ln><a:noFill/></a:ln>'
   return `<a:ln w="${pts(l.width ?? 0.75)}"${at('cap', l.cap)}>${solidXml(l.color, l.transparency)}${l.dash && dashArray(l.dash, 1) ? `<a:prstDash val="${l.dash}"/>` : ''}${headXml('headEnd', l.start)}${headXml('tailEnd', l.end)}</a:ln>`
 }
-function shadowXml(s: ShapeShadow | undefined): string {
-  if (!s) return '<a:effectLst/>'
-  const tag = s.inner ? 'innerShdw' : 'outerShdw'
-  return `<a:effectLst><a:${tag} blurRad="${pts(s.blur ?? 0)}" dist="${pts(s.distance ?? 0)}" dir="${Math.round((s.angle ?? 0) * 60000)}"${s.inner ? '' : ' algn="tl" rotWithShape="0"'}>${colorXml(s.color, s.transparency)}</a:${tag}></a:effectLst>`
+function effectsXml({ shadow: s, glow, softEdge, reflection: r }: ShapeEffects): string {
+  if (!s && !glow && !softEdge && !r) return '<a:effectLst/>'
+  const tag = s?.inner ? 'innerShdw' : 'outerShdw'
+  return `<a:effectLst>${glow ? `<a:glow rad="${pts(glow.size)}">${colorXml(glow.color, glow.transparency)}</a:glow>` : ''}${s ? shadowXml(s, tag) : ''}` +
+    `${r ? `<a:reflection blurRad="${pts(r.blur ?? 0)}" stA="${pct(1 - (r.transparency ?? 0))}" endPos="${pct(r.size ?? 1)}" dist="${pts(r.distance ?? 0)}" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>` : ''}${softEdge ? `<a:softEdge rad="${pts(softEdge)}"/>` : ''}</a:effectLst>`
+}
+function shadowXml(s: NonNullable<ShapeEffects['shadow']>, tag: string): string {
+  return `<a:${tag} blurRad="${pts(s.blur ?? 0)}" dist="${pts(s.distance ?? 0)}" dir="${Math.round((s.angle ?? 0) * 60000)}"${s.inner ? '' : ' algn="tl" rotWithShape="0"'}>${colorXml(s.color, s.transparency)}</a:${tag}>`
 }
 
 // ---------------------------------------------------------------------------
@@ -76,7 +80,7 @@ function lookXml(tag: string, l: TextLook, base: TextLook, fresh = false): strin
   if (fresh && l.color === undefined) delete v.color
   const attrs = ` lang="en-US" sz="${Math.round((v.size ?? TEXT_SIZE) * 100)}"${v.bold === undefined ? '' : ` b="${v.bold ? 1 : 0}"`}${v.italic === undefined ? '' : ` i="${v.italic ? 1 : 0}"`}${v.underline ? ` u="${v.underline === 'double' ? 'dbl' : 'sng'}"` : ''}${v.strike ? ' strike="sngStrike"' : ''}${v.raise ? ` baseline="${v.raise === 'super' ? 30000 : -25000}"` : ''}`
   const font = v.font ? `<a:latin typeface="${escapeXml(v.font)}"/><a:cs typeface="${escapeXml(v.font)}"/>` : ''
-  const inner = `${v.outline ? `<a:ln w="${pts(v.outline.width)}">${solidXml(v.outline.color)}</a:ln>` : ''}${v.noFill ? '<a:noFill/>' : v.color ? solidXml(v.color) : ''}${font}`
+  const inner = `${v.outline ? `<a:ln w="${pts(v.outline.width)}">${solidXml(v.outline.color)}</a:ln>` : ''}${v.noFill ? '<a:noFill/>' : v.color ? solidXml(v.color) : ''}${v.shadow || v.glow ? effectsXml({ shadow: v.shadow, glow: v.glow }) : ''}${font}`
   return inner ? `<a:${tag}${attrs}>${inner}</a:${tag}>` : `<a:${tag}${attrs}/>`
 }
 const ALGN = { left: 'l', center: 'ctr', right: 'r', justify: 'just' } as const
@@ -106,7 +110,8 @@ function textXml(t: ShapeText | undefined, o: WriteOptions): string {
     const p = t?.paras[0], run = p?.runs[0] ?? {}
     paras = `<a:p>${p?.align ? `<a:pPr algn="${ALGN[p.align]}"/>` : ''}<a:fld id="{B7D8A1C5-2F0E-4A54-9C35-0D3C1F6E2A01}" type="TxLink">${lookXml('rPr', run, look, !!o.fresh)}<a:pPr/><a:t>${escapeXml(o.linked || ' ')}</a:t></a:fld></a:p>`
   }
-  return `<xdr:txBody>${body}${fit ? `>${fit}</a:bodyPr>` : '/>'}<a:lstStyle/>${paras}</xdr:txBody>`
+  const warp = t?.warp ? `<a:prstTxWarp prst="${escapeXml(t.warp.preset)}"><a:avLst>${t.warp.adj !== undefined ? `<a:gd name="${/Wave/.test(t.warp.preset) ? 'adj1' : 'adj'}" fmla="val ${pct(t.warp.adj)}"/>` : ''}</a:avLst></a:prstTxWarp>` : ''
+  return `<xdr:txBody>${body}${fit || warp ? `>${warp}${fit}</a:bodyPr>` : '/>'}<a:lstStyle/>${paras}</xdr:txBody>`
 }
 
 // ---------------------------------------------------------------------------
@@ -143,7 +148,7 @@ export function objectXml(o: ShapeDef | ImageDef, w: WriteOptions, name = ''): s
   if ('src' in o) {
     const [l, t, r, b] = o.crop ?? [0, 0, 0, 0], crop = o.crop ? `<a:srcRect${l ? ` l="${pct(l)}"` : ''}${t ? ` t="${pct(t)}"` : ''}${r ? ` r="${pct(r)}"` : ''}${b ? ` b="${pct(b)}"` : ''}/>` : ''
     const camera = o.source ? `<a:extLst><a:ext uri="{84589F7E-364E-4C9E-8A38-B11213B215E9}"><a14:cameraTool xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" cellRange="${escapeXml(o.source)}"${w.fresh ? ` spid="_x0000_s${w.id}"` : ''}/></a:ext></a:extLst>` : ''
-    return `<xdr:pic${at('macro', o.macro)}><xdr:nvPicPr>${namePart(o, w.id, name)}<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/>${camera}</xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="pic:">${o.transparency ? `<a:alphaModFix amt="${pct(1 - o.transparency)}"/>` : ''}</a:blip>${crop}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>${xfrmXml(o, w)}${geomXml(o.geom)}${o.line || !w.fresh ? lineXml(o.line) : ''}${o.shadow || !w.fresh ? shadowXml(o.shadow) : ''}</xdr:spPr></xdr:pic>`
+    return `<xdr:pic${at('macro', o.macro)}><xdr:nvPicPr>${namePart(o, w.id, name)}<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/>${camera}</xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="pic:">${o.transparency ? `<a:alphaModFix amt="${pct(1 - o.transparency)}"/>` : ''}</a:blip>${crop}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>${xfrmXml(o, w)}${geomXml(o.geom)}${o.line || !w.fresh ? lineXml(o.line) : ''}${o.shadow || o.glow || o.softEdge || o.reflection || !w.fresh ? effectsXml(o) : ''}</xdr:spPr></xdr:pic>`
   }
   if (o.kind === 'group') {
     const s = o.space ?? { w: 0, h: 0 }
@@ -153,14 +158,14 @@ export function objectXml(o: ShapeDef | ImageDef, w: WriteOptions, name = ''): s
   if (o.kind === 'control') {
     const worded = ['checkBox', 'optionButton', 'groupBox', 'label', 'button'].includes(o.control?.type ?? '')
     const spid = `<a:extLst><a:ext uri="{63B3BB69-23CF-44E3-9099-C40C66FF867C}"><a14:compatExt xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" spid="_x0000_s${w.id}"/></a:ext></a:extLst>`
-    return `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${w.id}"${at('name', o.name ?? name)}${at('descr', o.alt)} hidden="1">${spid}</xdr:cNvPr><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr bwMode="auto"><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXml(o.fill, w)}${lineXml(o.line)}</xdr:spPr>${worded ? textXml(o.text, w) : ''}</xdr:sp>`
+    return `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${w.id}"${at('name', o.name ?? name)}${at('descr', o.alt)} hidden="1">${spid}</xdr:cNvPr><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr bwMode="auto">${o.inGroup ? xfrmXml(o, w) : '<a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>'}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXml(o.fill, w)}${lineXml(o.line)}</xdr:spPr>${worded ? textXml(o.text, w) : ''}</xdr:sp>`
   }
   if (o.kind === 'line') {
     const end = (tag: string, e: { id: string; site: number } | undefined) => { const id = e && w.fileId?.(e.id); return id === undefined ? '' : `<a:${tag} id="${id}" idx="${e!.site}"/>` }
     const ends = end('stCxn', o.ends?.start) + end('endCxn', o.ends?.end)
-    return `<xdr:cxnSp macro="${escapeXml(o.macro ?? '')}"><xdr:nvCxnSpPr>${namePart(o, w.id, name)}${ends ? `<xdr:cNvCxnSpPr>${ends}</xdr:cNvCxnSpPr>` : '<xdr:cNvCxnSpPr/>'}</xdr:nvCxnSpPr><xdr:spPr>${xfrmXml(o, w)}${geomXml(o.geom)}${lineXml(o.line)}${shadowXml(o.shadow)}</xdr:spPr>${w.fresh ? styleXml(undefined, true) : ''}</xdr:cxnSp>`
+    return `<xdr:cxnSp macro="${escapeXml(o.macro ?? '')}"><xdr:nvCxnSpPr>${namePart(o, w.id, name)}${ends ? `<xdr:cNvCxnSpPr>${ends}</xdr:cNvCxnSpPr>` : '<xdr:cNvCxnSpPr/>'}</xdr:nvCxnSpPr><xdr:spPr>${xfrmXml(o, w)}${geomXml(o.geom)}${lineXml(o.line)}${effectsXml(o)}</xdr:spPr>${w.fresh ? styleXml(undefined, true) : ''}</xdr:cxnSp>`
   }
-  return `<xdr:sp macro="${escapeXml(o.macro ?? '')}" textlink="${escapeXml(o.textLink ?? '')}"><xdr:nvSpPr>${namePart(o, w.id, name)}<xdr:cNvSpPr${o.textBox ? ' txBox="1"' : ''}/></xdr:nvSpPr><xdr:spPr>${xfrmXml(o, w)}${geomXml(o.geom)}${fillXml(o.fill, w)}${lineXml(o.line)}${shadowXml(o.shadow)}</xdr:spPr>${w.fresh ? styleXml(o.text?.look?.color, false) : ''}${textXml(o.text, w)}</xdr:sp>`
+  return `<xdr:sp macro="${escapeXml(o.macro ?? '')}" textlink="${escapeXml(o.textLink ?? '')}"><xdr:nvSpPr>${namePart(o, w.id, name)}<xdr:cNvSpPr${o.textBox ? ' txBox="1"' : ''}/></xdr:nvSpPr><xdr:spPr>${xfrmXml(o, w)}${geomXml(o.geom)}${fillXml(o.fill, w)}${lineXml(o.line)}${effectsXml(o)}</xdr:spPr>${w.fresh ? styleXml(o.text?.look?.color, false) : ''}${textXml(o.text, w)}</xdr:sp>`
 }
 
 export const cornersXml = (a: ObjectAnchor): string => (['from', 'to'] as const).map((t) => `<xdr:${t}><xdr:col>${a[t].col}</xdr:col><xdr:colOff>${emu(a[t].dx ?? 0)}</xdr:colOff><xdr:row>${a[t].row}</xdr:row><xdr:rowOff>${emu(a[t].dy ?? 0)}</xdr:rowOff></xdr:${t}>`).join('')
@@ -185,7 +190,7 @@ const ORDER: Record<string, readonly string[]> = {
   blipFill: ['blip', 'srcRect', 'tile', 'stretch'], r: ['rPr', 't'], fld: ['rPr', 'pPr', 't']
 }
 /** One of several elements that exclude each other: a changed one replaces whichever the file has. */
-const GROUPS: Record<string, string> = { custGeom: 'geom', prstGeom: 'geom', noAutofit: 'fit', normAutofit: 'fit', spAutoFit: 'fit', buNone: 'bullet', buAutoNum: 'bullet', buChar: 'bullet', buBlip: 'bullet', outerShdw: 'shadow', innerShdw: 'shadow', prstShdw: 'shadow', ...Object.fromEntries(FILLS.map((f) => [f, 'fill'])), ...Object.fromEntries(['srgbClr', 'schemeClr', 'sysClr', 'prstClr', 'scrgbClr', 'hslClr'].map((c) => [c, 'color'])) }
+const GROUPS: Record<string, string> = { custGeom: 'geom', prstGeom: 'geom', prstTxWarp: 'warp', noAutofit: 'fit', normAutofit: 'fit', spAutoFit: 'fit', buNone: 'bullet', buAutoNum: 'bullet', buChar: 'bullet', buBlip: 'bullet', outerShdw: 'shadow', innerShdw: 'shadow', prstShdw: 'shadow', ...Object.fromEntries(FILLS.map((f) => [f, 'fill'])), ...Object.fromEntries(['srgbClr', 'schemeClr', 'sysClr', 'prstClr', 'scrgbClr', 'hslClr'].map((c) => [c, 'color'])) }
 const ATOMIC = new Set(Object.keys(GROUPS).filter((k) => !/Shdw$/.test(k)))
 
 /**

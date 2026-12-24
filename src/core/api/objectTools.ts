@@ -52,7 +52,7 @@ const withoutPictures = (v: unknown): unknown => (typeof v === 'string' ? (v.sta
 
 const FIELDS = {
   all: ['name', 'alt', 'altTitle', 'hidden', 'locked', 'print', 'placement', 'runs'], turned: ['link', 'rotation', 'flipH', 'flipV'],
-  shape: ['adjust', 'fill', 'line', 'shadow', 'text', 'textLink'], line: ['adjust', 'line', 'shadow'], image: ['line', 'shadow'], control: ['control', 'text'], slicer: ['slicer']
+  shape: ['adjust', 'fill', 'line', 'shadow', 'glow', 'softEdge', 'reflection', 'text', 'textLink'], line: ['adjust', 'line', 'shadow', 'glow', 'softEdge', 'reflection'], image: ['line', 'shadow', 'glow', 'softEdge', 'reflection'], control: ['control', 'text'], slicer: ['slicer']
 }
 const CAPTIONED = new Set<ControlType>(['checkBox', 'optionButton', 'groupBox', 'label', 'button'])
 const CONTROL_FIELDS: Record<ControlType, readonly string[]> = {
@@ -75,13 +75,13 @@ function refIn(ctx: ToolContext, ref: string, s: Sheet, one: boolean, named = fa
 function textFrom(was: ShapeText | undefined, d: NonNullable<ShapeData['text']>): ShapeText {
   if (typeof d === 'string') return withText(was, d)
   if (d.text !== undefined && d.paras) throw new Error('Give text.text or text.paras, not both.')
-  const { text, paras, align, vertical, insets, wrap, ...rest } = d
+  const { text, paras, align, vertical, insets, wrap, form, ...rest } = d
   let t: ShapeText = text !== undefined ? withText(was, text) : paras ? { ...was, paras: paras.map(({ runs, ...p }) => ({ ...p, runs: runs.flatMap((r) => r.text.split('\n').flatMap((x, i) => [...(i ? [{ ...r, text: '\n' }] : []), ...(x ? [{ ...r, text: x }] : [])])) })) } : was ?? { paras: [{ runs: [] }] }
   const look = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, v === null || v === false ? undefined : v])) as LookPatch
   // What the text says as a whole goes under the runs that were given one by one.
   if (Object.keys(look).length) t = paras ? { ...t, look: given({ ...t.look, ...look }) } : setLook(t, look)
   if (align) t = setParas(t, { align: align === 'left' ? undefined : align })
-  const out: Json = { ...t, ...(vertical ? { anchor: vertical === 'top' ? undefined : vertical } : {}), ...(insets !== undefined ? { insets: orNone(insets) } : {}), ...(wrap !== undefined ? { wrap: wrap ? undefined : false } : {}) }
+  const out: Json = { ...t, ...(vertical ? { anchor: vertical === 'top' ? undefined : vertical } : {}), ...(insets !== undefined ? { insets: orNone(insets) } : {}), ...(wrap !== undefined ? { wrap: wrap ? undefined : false } : {}), ...(form !== undefined ? { warp: form ? { preset: form } : undefined } : {}) }
   return given(out) as unknown as ShapeText
 }
 /** Line of an object after a patch; null takes it away. */
@@ -111,7 +111,7 @@ function changes(ctx: ToolContext, s: Sheet, r: ObjectRef, d: ShapeData): { set:
   }
   if (d.fill !== undefined) set.fill = d.fill && !d.fill.none ? ({ ...(d.fill.color || d.fill.gradient ? {} : o.fill), ...d.fill } as ShapeFill) : undefined
   if (d.line !== undefined) set.line = lineFrom(o.line, d.line)
-  if (d.shadow !== undefined) set.shadow = orNone(d.shadow)
+  for (const k of ['shadow', 'glow', 'softEdge', 'reflection'] as const) if (d[k] !== undefined) set[k] = orNone(d[k])
   if (d.adjust) {
     if (!o.geom?.preset) throw new Error('A freeform has no adjustments.')
     set.geom = { ...o.geom, adj: { ...o.geom.adj, ...d.adjust } }

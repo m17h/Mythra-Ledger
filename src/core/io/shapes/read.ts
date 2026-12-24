@@ -11,7 +11,7 @@ import { newId } from '../../model/workbook'
 import type { ImageDef } from '../../model/types'
 import { placeAll, sheetAxes, withPlacement, type Axes } from '../../shapes/place'
 import { anchorRect, rectToAnchor } from '../../charts/anchor'
-import type { ArrowHead, ArrowSize, ArrowType, Box, ObjectAnchor, ObjectProps, ShapeDef, ShapeFill, ShapeLine, ShapeShadow, ShapeText, TextLook, TextPara, TextRun, Turned } from '../../shapes/types'
+import type { ArrowHead, ArrowSize, ArrowType, Box, ObjectAnchor, ObjectProps, ShapeDef, ShapeEffects, ShapeFill, ShapeLine, ShapeShadow, ShapeText, TextLook, TextPara, TextRun, TextWarp, Turned } from '../../shapes/types'
 import type { DashStyle } from '../../charts/types'
 import { colorOf, DASHES, EMU_PT } from '../drawingml'
 import { elements, unescapeXml } from '../ooxml'
@@ -190,7 +190,7 @@ export function readDrawing(source: DrawingSource, sheet: Sheet, theme: Workbook
         const crop = child(child(n, 'blipFill'), 'srcRect')?.attrs, geom = readGeom(spPr), alpha = child(blip, 'alphaModFix')?.attrs.amt
         const camera = findAll(n, 'cameraTool')[0]?.attrs.cellRange, look = readFormat(spPr, child(n, 'style'), ctx)
         const cut = crop && (['l', 't', 'r', 'b'].map((k) => share(crop[k])) as [number, number, number, number])
-        const im: ImageDef = clean({ id: newId('image'), src, ...base, ...turned, crop: cut?.some(Boolean) ? cut : undefined, geom: geom && geom.preset !== 'rect' ? geom : undefined, line: look.line, shadow: look.shadow, transparency: alpha !== undefined ? 1 - share(alpha) || undefined : undefined, source: camera })
+        const im: ImageDef = clean({ id: newId('image'), src, ...base, ...turned, crop: cut?.some(Boolean) ? cut : undefined, geom: geom && geom.preset !== 'rect' ? geom : undefined, line: look.line, shadow: look.shadow, glow: look.glow, softEdge: look.softEdge, reflection: look.reflection, transparency: alpha !== undefined ? 1 - share(alpha) || undefined : undefined, source: camera })
         out.images.push(im)
         out.objects.push({ id: im.id, type: 'image', xml: serialize(marked(outer, ctx, true)), was: objectKey(im) })
         if (fileId) ids.set(fileId, im.id)
@@ -370,8 +370,17 @@ function shadowOf(list: XNode | undefined, ph?: string): ShapeShadow | undefined
   return clean({ color: c.color, transparency: c.transparency, blur: points(n.attrs.blurRad) || undefined, distance: points(n.attrs.dist) || undefined, angle: (Number(n.attrs.dir) || 0) / DEG || undefined, inner: outer ? undefined : true })
 }
 
-/** Fill, line and shadow: what the shape says itself, else the theme's format its style names. */
-function readFormat(spPr: XNode | undefined, style: XNode | undefined, ctx: ReadContext, group?: ShapeFill): Pick<ShapeDef, 'fill' | 'line' | 'shadow'> {
+function effectsOf(list: XNode | undefined, ph?: string): ShapeEffects {
+  const glow = child(list, 'glow'), c = paint(glow, ph), size = points(glow?.attrs.rad), mirror = child(list, 'reflection'), soft = points(child(list, 'softEdge')?.attrs.rad)
+  const start = mirror?.attrs.stA === undefined ? 1 : share(mirror.attrs.stA), end = mirror?.attrs.endPos === undefined ? 1 : share(mirror.attrs.endPos)
+  return clean({
+    shadow: shadowOf(list, ph), glow: c && size ? clean({ color: c.color, transparency: c.transparency, size }) : undefined, softEdge: soft || undefined,
+    reflection: mirror ? clean({ transparency: start < 1 ? Math.round((1 - start) * 1e5) / 1e5 : undefined, size: end < 1 ? end : undefined, distance: points(mirror.attrs.dist) || undefined, blur: points(mirror.attrs.blurRad) || undefined }) : undefined
+  })
+}
+
+/** Fill, line and effects: what the shape says itself, else the theme's format its style names. */
+function readFormat(spPr: XNode | undefined, style: XNode | undefined, ctx: ReadContext, group?: ShapeFill): Pick<ShapeDef, 'fill' | 'line' | keyof ShapeEffects> {
   const ref = (tag: string, list: XNode[]) => { const r = child(style, tag), i = Number(r?.attrs.idx) || 0; return { ph: colorOf(r)?.color, format: i > 0 && i <= list.length ? list[i - 1] : undefined } }
   const f = ref('fillRef', ctx.source.theme.fills), l = ref('lnRef', ctx.source.theme.lines), e = ref('effectRef', ctx.source.theme.effects)
   const fill = readFill(spPr, ctx, undefined, group) ?? (f.format && readFill({ name: '', attrs: {}, children: [f.format], text: '' }, ctx, f.ph))
@@ -385,7 +394,7 @@ function readFormat(spPr: XNode | undefined, style: XNode | undefined, ctx: Read
     else { clean(line); line.width ??= 0.75; if (child(child(spPr, 'ln'), 'prstDash')?.attrs.val === 'solid') delete line.dash }
   }
   const effects = child(spPr, 'effectLst')
-  return clean({ fill: fill?.none ? undefined : fill, line, shadow: effects ? shadowOf(effects) : shadowOf(child(e.format, 'effectLst'), e.ph) })
+  return clean({ fill: fill?.none ? undefined : fill, line, ...(effects ? effectsOf(effects) : effectsOf(child(e.format, 'effectLst'), e.ph)) })
 }
 
 // ---------------------------------------------------------------------------
@@ -394,12 +403,12 @@ function readFormat(spPr: XNode | undefined, style: XNode | undefined, ctx: Read
 
 function readLook(r: XNode | undefined, ctx: ReadContext): TextLook {
   if (!r) return {}
-  const a = r.attrs, fill = readFill(r, ctx), face = child(r, 'latin')?.attrs.typeface, ln = lineOf(child(r, 'ln'), ctx), shift = Number(a.baseline) || 0
+  const a = r.attrs, fill = readFill(r, ctx), face = child(r, 'latin')?.attrs.typeface, ln = lineOf(child(r, 'ln'), ctx), shift = Number(a.baseline) || 0, effects = effectsOf(child(r, 'effectLst'))
   const font = face === '+mj-lt' ? ctx.theme.major : face === '+mn-lt' ? undefined : face
   return clean({
     font: font || undefined, size: a.sz !== undefined ? Number(a.sz) / 100 : undefined, color: fill?.none ? undefined : fill?.color, noFill: fill?.none ? true : undefined, bold: a.b === undefined ? undefined : yes(a.b), italic: a.i === undefined ? undefined : yes(a.i),
     underline: a.u && a.u !== 'none' ? (a.u === 'dbl' || a.u === 'wavyDbl' ? 'double' : 'single') : undefined, strike: a.strike && a.strike !== 'noStrike' ? true : undefined, raise: shift > 0 ? 'super' : shift < 0 ? 'sub' : undefined,
-    outline: ln && !ln.none && ln.color ? { color: ln.color, width: ln.width ?? 0.75 } : undefined
+    outline: ln && !ln.none && ln.color ? { color: ln.color, width: ln.width ?? 0.75 } : undefined, shadow: effects.shadow, glow: effects.glow
   })
 }
 const ALGN: Record<string, TextPara['align']> = { ctr: 'center', r: 'right', just: 'justify', dist: 'justify', thaiDist: 'justify', justLow: 'justify' }
@@ -408,6 +417,11 @@ const roman = (n: number) => { let s = ''; for (const [v, t] of [[1000, 'M'], [9
 function numberText(type: string, n: number): string {
   const t = type.startsWith('alphaLc') ? LETTERS(n).toLowerCase() : type.startsWith('alphaUc') ? LETTERS(n) : type.startsWith('romanLc') ? roman(n).toLowerCase() : type.startsWith('romanUc') ? roman(n) : String(n)
   return type.endsWith('ParenBoth') ? `(${t})` : type.endsWith('ParenR') ? `${t})` : type.endsWith('Period') ? `${t}.` : t
+}
+
+function warpOf(n: XNode | undefined): TextWarp | undefined {
+  const preset = n?.attrs.prst, gd = child(child(n, 'avLst'), 'gd'), adj = /^val (-?\d+)$/.exec(gd?.attrs.fmla ?? '')?.[1]
+  return preset && preset !== 'textNoShape' ? clean({ preset, adj: adj !== undefined && /^adj1?$/.test(gd!.attrs.name ?? '') ? share(adj) : undefined }) : undefined
 }
 
 /** a:txBody of a shape. The runs and paragraphs are those of the file, one for one (write.ts counts on it). */
@@ -439,7 +453,7 @@ export function readText(tx: XNode | undefined, style: XNode | undefined, ctx: R
   const turn = a.vert === 'vert' || a.vert === 'eaVert' ? 'right' : a.vert === 'vert270' ? 'left' : a.vert && a.vert !== 'horz' ? 'stacked' : undefined
   return clean({
     paras, look: Object.keys(look).length ? look : undefined, anchor: a.anchor === 'ctr' ? 'middle' : a.anchor === 'b' ? 'bottom' : undefined, center: yes(a.anchorCtr) || undefined,
-    insets: insets.join() === '9.6,4.8,9.6,4.8' ? undefined : insets, wrap: a.wrap === 'none' ? false : undefined, fit: child(b, 'spAutoFit') ? 'shape' : shrink ? 'text' : undefined, scale: scale !== 1 ? scale : undefined, turn, clip: a.vertOverflow === 'clip' || undefined
+    insets: insets.join() === '9.6,4.8,9.6,4.8' ? undefined : insets, wrap: a.wrap === 'none' ? false : undefined, fit: child(b, 'spAutoFit') ? 'shape' : shrink ? 'text' : undefined, scale: scale !== 1 ? scale : undefined, turn, clip: a.vertOverflow === 'clip' || undefined, warp: warpOf(child(b, 'prstTxWarp'))
   } as ShapeText)
 }
 

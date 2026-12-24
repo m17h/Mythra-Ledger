@@ -4,6 +4,7 @@ import { outline } from '@core/shapes/geometry'
 import { siteAt, sitesOf } from '@core/shapes/connect'
 import type { Placed } from '@core/shapes/place'
 import type { ShapeDef } from '@core/shapes/types'
+import type { Guide } from './guides'
 import { canTurn } from './objectEdit'
 
 const HANDLES: [HandleId, number, number][] = [['nw', 0, 0], ['n', 0.5, 0], ['ne', 1, 0], ['e', 1, 0.5], ['se', 1, 1], ['s', 0.5, 1], ['sw', 0, 1], ['w', 0, 0.5]]
@@ -32,6 +33,11 @@ export function Frame({ item, ox, oy, zoom, quiet, children }: { item: Placed; o
       {children}
     </div>
   )
+}
+
+/** What a dragged object lines up with, and equal gaps. */
+export function Guides({ guides, at, ox, oy }: { guides: readonly Guide[]; at: (x: number, y: number) => { x: number; y: number }; ox: number; oy: number }): React.JSX.Element {
+  return <>{guides.map((g, i) => { const a = at(g.x1, g.y1), b = at(g.x2, g.y2), tall = g.x1 === g.x2; return <span key={i} className={`obj-guide ${tall ? 'tall' : 'wide'}${g.gap ? ' gap' : ''}`} style={{ left: a.x - ox, top: a.y - oy, ...(tall ? { height: b.y - a.y } : { width: b.x - a.x }) }} /> })}</>
 }
 
 /** Connection sites of a shape while a connector is drawn or dragged. */

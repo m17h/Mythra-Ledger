@@ -4,8 +4,9 @@ import type { ObjectChange } from '@core/commands/objects'
 import { route, siteAt, sitesOf, lineEnds, type RouteEnd } from '@core/shapes/connect'
 import { resizeLike, resizePlace, straightened, turnPlace } from '@core/shapes/edit'
 import { dragHandle } from '@core/shapes/geometry'
-import { boundsOf, pointIn, unionOf, type Axes, type Place, type Placed } from '@core/shapes/place'
-import type { ShapeDef } from '@core/shapes/types'
+import { boundsOf, pointIn, unionOf, uprightOf, type Axes, type Place, type Placed } from '@core/shapes/place'
+import type { Box, ShapeDef } from '@core/shapes/types'
+import { guidesAt, snapTo, type Guide, type Pull } from './guides'
 import { snapped } from './scene'
 
 export type Grip = 'move' | 'turn' | 'start' | 'end' | `adjust:${number}` | HandleId
@@ -26,10 +27,22 @@ export interface Dragged {
   copy?: { x: number; y: number }
   /** Shape whose connection sites show, and the one that was hit. */
   sites?: { id: string; hit?: number }
+  /** What the object lines up with. */
+  guides?: Guide[]
 }
 
-const turns = (p: Placed) => p.ref.kind === 'image' || (p.ref.kind === 'shape' && !['control', 'slicer', 'other'].includes(p.ref.obj.kind))
-const mirrors = turns
+/** Within so many px of the screen an object goes to a guide. */
+const REACH = 5
+/** What an object may line up with: the others beside it in its group or on the sheet, as far as they show. */
+function around(d: Drag, view: Box | undefined): Box[] {
+  const parent = d.items.get(d.lead)!.groups.at(-1), ids = new Set(d.ids), out: Box[] = []
+  for (const p of d.items.values()) {
+    if (p.hidden || ids.has(p.ref.obj.id) || p.groups.at(-1) !== parent || (p.ref.kind === 'shape' && p.ref.obj.kind === 'line')) continue
+    const b = boundsOf(p.place)
+    if (!view || (b.x < view.x + view.w && b.x + b.w > view.x && b.y < view.y + view.h && b.y + b.h > view.y)) out.push(b)
+  }
+  return out
+}
 
 /** The connection site near a point (`reach` px), or the shape that is there. */
 export function siteNear(items: Iterable<Placed>, x: number, y: number, reach: number, not?: string): { id: string; hit?: number; end?: RouteEnd } | null {
@@ -49,7 +62,7 @@ export function siteNear(items: Iterable<Placed>, x: number, y: number, reach: n
   return best ?? (over ? { id: over } : null)
 }
 
-export function dragged(d: Drag, now: { x: number; y: number }, keys: Keys, axes: Axes, zoom: number): Dragged {
+export function dragged(d: Drag, now: { x: number; y: number }, keys: Keys, axes: Axes, zoom: number, view?: Box): Dragged {
   const lead = d.items.get(d.lead)
   if (!lead) return { changes: [] }
   const all = d.ids.flatMap((id) => d.items.get(id) ?? []), p = lead.place
@@ -58,9 +71,12 @@ export function dragged(d: Drag, now: { x: number; y: number }, keys: Keys, axes
     const u = unionOf(all.map((i) => boundsOf(i.place)))
     if (keys.shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0 }
     if (keys.alt) { if (dx || !keys.shift) dx = snapped(axes.cols, u.x + dx) - u.x; if (dy || !keys.shift) dy = snapped(axes.rows, u.y + dy) - u.y }
+    const pull: { x: Pull; y: Pull } = { x: keys.shift && !dx ? null : 'all', y: keys.shift && !dy ? null : 'all' }, near = keys.alt ? [] : around(d, view)
+    if (near.length) { const by = snapTo({ ...u, x: u.x + dx, y: u.y + dy }, near, pull, REACH / zoom); dx += by.dx; dy += by.dy }
     dx = Math.max(dx, -Math.max(0, u.x)); dy = Math.max(dy, -Math.max(0, u.y))
-    return { changes: all.map((i) => ({ id: i.ref.obj.id, place: { x: i.place.x + dx, y: i.place.y + dy } })), ...(keys.mod ? { copy: { x: dx, y: dy } } : {}) }
+    return { changes: all.map((i) => ({ id: i.ref.obj.id, place: { x: i.place.x + dx, y: i.place.y + dy } })), ...(keys.mod ? { copy: { x: dx, y: dy } } : {}), ...(near.length ? { guides: guidesAt({ ...u, x: u.x + dx, y: u.y + dy }, near, pull) } : {}) }
   }
+  const still = uprightOf([...d.items.values()].flatMap((i) => (i.ref.kind === 'shape' ? [i.ref.obj] : []))), turns = (i: Placed) => i.ref.kind !== 'chart' && !still.has(i.ref.obj.id)
   if (d.grip === 'turn') {
     const cx = p.x + p.w / 2, cy = p.y + p.h / 2, at = (q: { x: number; y: number }) => (Math.atan2(q.y - cy, q.x - cx) * 180) / Math.PI
     let by = at(now) - at(d.from)
@@ -81,11 +97,20 @@ export function dragged(d: Drag, now: { x: number; y: number }, keys: Keys, axes
   }
   const grip = d.grip as HandleId, keep = (lead.ref.kind === 'image') !== keys.shift
   let to = resizePlace(p, grip, dx, dy, { keep, center: keys.mod })
+  const near = keys.alt || p.rot ? [] : around(d, view), pull: { x: Pull; y: Pull } = { x: /w/.test(grip) ? 'lo' : /e/.test(grip) ? 'hi' : null, y: /n/.test(grip) ? 'lo' : /s/.test(grip) ? 'hi' : null }
+  if (near.length && to.flipH === p.flipH && to.flipV === p.flipV) {
+    const by = snapTo(to, near, pull, REACH / zoom), sx = pull.x === 'lo' ? -1 : 1, sy = pull.y === 'lo' ? -1 : 1, both = keys.mod ? 2 : 1
+    if (keep && pull.x && pull.y && p.w && p.h) {
+      // The other side follows: only the nearer of the two lines can be met.
+      const wide = by.dx && (!by.dy || Math.abs(by.dx) <= Math.abs(by.dy)), k = wide ? (to.w + sx * by.dx * both) / p.w : by.dy ? (to.h + sy * by.dy * both) / p.h : 0
+      if (k > 0) to = resizePlace(p, grip, (sx * p.w * (k - 1)) / both, (sy * p.h * (k - 1)) / both, { keep, center: keys.mod })
+    } else if (by.dx || by.dy) to = resizePlace(p, grip, dx + by.dx, dy + by.dy, { keep, center: keys.mod })
+  }
   if (keys.alt && !p.rot) to = { ...to, ...snapBox(to, grip, axes) }
   return { changes: all.map((i) => {
     const q = i === lead ? to : resizeLike(i.place, grip, p, to, { center: keys.mod })
-    return { id: i.ref.obj.id, place: { ...q, w: Math.max(1, q.w), h: Math.max(1, q.h), ...(mirrors(i) ? {} : { flipH: i.place.flipH, flipV: i.place.flipV }) } }
-  }) }
+    return { id: i.ref.obj.id, place: { ...q, w: Math.max(1, q.w), h: Math.max(1, q.h), ...(turns(i) ? {} : { flipH: i.place.flipH, flipV: i.place.flipV }) } }
+  }), ...(near.length ? { guides: guidesAt(to, near, pull) } : {}) }
 }
 /** The sides being pulled go to the nearest edges between cells. */
 function snapBox(p: Place, grip: HandleId, axes: Axes): Partial<Place> {

@@ -247,6 +247,10 @@ src/renderer/src/    React UI
   `objectData`. The linked cell is the truth for a control; `useControl` says what an action does.
 - Checkboxes in cells are a cell format (`CellStyle.checkbox`): TRUE and FALSE show as a box
   (`commands/checkboxes.ts`, `grid/checkbox.ts`); in files the feature property bag (`io/featureBag.ts`).
+- Shadow, glow, soft edges and reflection (`shapes/effects.ts`) are SVG filters and CSS; text in a WordArt form
+  (`shapes/warp.ts`) is drawn in narrow strips between two curves. Bevels and 3-D stay in the file, not drawn.
+- Controls, slicers and the groups they are in never turn (`uprightOf` in `place.ts`).
+- Smart guides (`renderer/src/objects/guides.ts`) belong to dragging only; Alt goes to cells instead.
 - Files: `io/shapes/read.ts` and `write.ts`; an edited object is merged into the XML it came from. Check with
   `scripts/excel/make-shapes.ps1` and `check-shapes.ps1`.
 
