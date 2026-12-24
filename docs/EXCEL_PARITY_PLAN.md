@@ -90,7 +90,10 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   (until the next full calculation): `H8 =SORT(D3:F6)` with `C5 =SUM(OFFSET(H9,0,0,2,3))/UNIQUE(I:J)` (another sheet or not), then `C5 =7`.
 - Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
   with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas; save files of ours with slicers in Excel
-  and open them here (opening, filtering and refreshing there were checked).
+  and open them here (opening, filtering and refreshing there were checked);
+  open a file with real stocks or places, save it here and look at the cells and their fields in Excel; use Place in
+  Cell and Place over Cells there and look at pictures and a map chart saved here. Not tried in the running app: files
+  with several windows, Hide and Unhide (tests use a stand-in for Electron).
 
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with
