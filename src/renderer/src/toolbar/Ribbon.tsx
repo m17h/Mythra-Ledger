@@ -12,7 +12,7 @@ import {
   ArrowDownAZ, ArrowDownZA, Baseline, Bold, Calculator, ChartColumn, ClipboardPaste, Columns3, Copy, DollarSign, Eraser,
   Eye, Filter, FunnelX, Grid3x3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link,
   ListFilter, MessageSquare, PaintBucket, Paintbrush, Percent, Plus, RefreshCw, Rows3, Scissors,
-  Search, ShieldCheck, Sigma, Snowflake, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
+  Search, ShieldCheck, Sigma, Snowflake, Grid2x2, SquareFunction, Strikethrough, Table, TableCellsMerge, Tags, Trash2, Underline,
   WrapText, ZoomIn, ZoomOut, Lock, Hash, ChevronDown, ChevronUp
 } from 'lucide-react'
 import { useDoc } from '../state/doc'
@@ -359,6 +359,7 @@ function ViewTab(): React.JSX.Element {
   const showFormulaBar = useUi((s) => s.showFormulaBar)
   const showClaude = useUi((s) => s.showClaude)
   const showPageBreaks = useUi((s) => s.showPageBreaks)
+  const split = useDoc((s) => !!s.workbook.getSheet(s.activeSheetId)?.props.split)
   const check = (label: string, on: boolean, command: string) => (
     <label className="rb-check">
       <input type="checkbox" checked={on} onChange={() => { run(command); focusGrid() }} /> {label}
@@ -383,6 +384,7 @@ function ViewTab(): React.JSX.Element {
       </RGroup>
       <RGroup label="Window" icon={Snowflake} compact>
         <RDropdown icon={Snowflake} label="Freeze Panes" large items={freezeMenu} />
+        <RButton icon={Grid2x2} label="Split" command="view.split" active={split} large />
         <RButton icon={ClaudeLogo} label="Claude Panel" command="view.toggleClaude" active={showClaude} large />
       </RGroup>
       <RGroup label="Workbook Views" icon={Lock} compact>

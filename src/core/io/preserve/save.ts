@@ -506,7 +506,7 @@ export class Keeper {
       const el = parseEl(e.xml)
       if (e.tag === 'calcPr') { parts.find((p) => p.tag === 'calcPr')!.xml = w.calc.replace('/>', `${attrText(el.attrs)}/>`); continue }
       if (e.tag === 'workbookPr') setAttr(el, 'updateLinks', this.wb.props.updateLinks)
-      if (e.tag === 'bookViews') for (const v of elementsOf(el)) { setAttr(v, 'activeTab', position(this.activeSheet()) || undefined); delete v.attrs.firstSheet }
+      if (e.tag === 'bookViews') elementsOf(el).forEach((v, i) => { setAttr(v, 'activeTab', Math.max(0, position(this.activeSheet(i))) || undefined); delete v.attrs.firstSheet })
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
       if (!this.linkIds(el, ids, relPrefix)) continue
       parts.push({ tag: e.tag, xml: serialize(el) })
@@ -536,9 +536,12 @@ export class Keeper {
     return { xml: `<workbook xmlns="${MAIN}" ${rootAttrs(book.root)}>${parts.map((p) => p.xml).join('')}</workbook>`, rels, root }
   }
 
-  /** The sheet shown when the file opens: as in the file, while it is there and visible. */
-  activeSheet(): string {
-    const id = this.kept.book.activeSheet
+  /** Windows the file has besides the first. */
+  get windows(): number { return this.kept.book.windowSheets?.length ?? 0 }
+
+  /** The sheet shown when the file opens (in its nth window): as in the file, while it is there and visible. */
+  activeSheet(window = 0): string {
+    const { activeSheet, windowSheets } = this.kept.book, id = window ? windowSheets?.[window - 1] : activeSheet
     const s = id === undefined ? undefined : this.wb.getSheet(id)
     return s && !s.props.hidden ? s.id : (this.wb.sheets.find((x) => !x.props.hidden) ?? this.wb.sheets[0]).id
   }
@@ -832,10 +835,9 @@ export class SheetKeeper {
   async worksheet(xml: string, rels: OutRel[], part: string): Promise<string> {
     const { open, kids } = sliceKids(xml)
     const raw = this.raw
-    const active = this.k.activeSheet() === this.sheet.id
     const selected = (x: string) => {
       const el = parseEl(x)
-      elementsOf(el).forEach((v, i) => { setAttr(v, 'tabSelected', active && i === 0 ? 1 : undefined) })
+      for (const v of elementsOf(el)) setAttr(v, 'tabSelected', this.k.activeSheet(Number(attr(v, 'workbookViewId') ?? 0)) === this.sheet.id ? 1 : undefined)
       return serialize(el)
     }
     rels.push(...this.controls.map((c) => c.rel))
@@ -938,7 +940,10 @@ export class SheetKeeper {
       const view = merge3(r, w, { ...n, kids: [] })
       view.kids = r.kids
       setAttr(view, 'workbookViewId', 0)
-      return { ...raw, kids: [view] }
+      // The sheet in the file's other windows stays as it was there.
+      const seen = new Set(['0'])
+      const others = elementsOf(raw).slice(1).filter((v) => { const id = attr(v, 'workbookViewId') ?? '0'; return Number(id) <= this.k.windows && !seen.has(id) && !!seen.add(id) })
+      return { ...raw, kids: [view, ...others] }
     }
     const merged = merge3(raw, was, now, { ...FILTER_MERGE, key: filterKey })
     if (tag === 'autoFilter') sortFilterColumns(merged)

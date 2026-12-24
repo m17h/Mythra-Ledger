@@ -221,7 +221,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       }
       return 'replacement' in a ? { message: `Replaced text in ${total} cells`, sheet: s.name, range: formatRange(r) } : { sheet: s.name, matches: hits, total, nextOffset: a.offset + hits.length < total ? a.offset + hits.length : null }
     }
-    case 'freeze_panes': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); wb.setSheetProp(s.id, 'freeze', a.rows || a.cols ? { rows: a.rows, cols: a.cols } : undefined); return { message: 'Updated frozen panes' } }
+    case 'freeze_panes': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); wb.setSheetProp(s.id, 'freeze', a.rows || a.cols ? { rows: a.rows, cols: a.cols } : undefined); if (s.props.split) wb.setSheetProp(s.id, 'split', undefined); return { message: 'Updated frozen panes' } }
     case 'conditional_format': {
       const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet)
       if (a.action === 'list') return { items: s.props.conditionalFormats }

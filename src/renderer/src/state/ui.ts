@@ -183,8 +183,10 @@ export interface UiState {
   ribbonCollapsed: boolean
   /** Format painter: style snapshot to apply on next selection. */
   painter: { styles: number[][]; sticky: boolean } | null
-  /** Per-sheet scroll offsets. */
-  scroll: Record<string, { x: number; y: number }>
+  /** Per-sheet scroll offsets; x2, y2: of the right and lower panes of a split window. */
+  scroll: Record<string, { x: number; y: number; x2?: number; y2?: number }>
+  /** The pane of a split sheet used last (grid/panes.ts). */
+  panes: Record<string, 'tl' | 'tr' | 'bl' | 'br'>
   status: string | null
   /** Message bar above the grid: about the open document, dismissed by the user. */
   notice: { text: string; details?: string } | null
@@ -218,6 +220,7 @@ export const useUi = create<UiState>((set, get) => ({
   ribbonCollapsed: false,
   painter: null,
   scroll: {},
+  panes: {},
   status: null,
   notice: null,
   calculating: false,

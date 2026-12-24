@@ -253,7 +253,10 @@ export class Package {
       }
     }
     // Two selected tabs open as a group: whatever is typed goes into both.
-    if ([...this.text].filter(([n, x]) => /^xl\/(?:work|chart)sheets\/sheet/.test(n) && /tabSelected="1"/.test(x)).length !== 1) out.push('not exactly one selected tab')
+    // In a second window another one may be selected.
+    const windows = Math.max(1, (this.text.get('xl/workbook.xml') ?? '').match(/<workbookView[ />]/g)?.length ?? 0), tabs = [...this.text].filter(([n]) => /^xl\/(?:work|chart)sheets\/sheet/.test(n)).map(([, x]) => x)
+    const selected = (w: number) => tabs.filter((x) => [...x.matchAll(/<sheetView\b[^>]*>/g)].some(([v]) => v.includes('tabSelected="1"') && (v.match(/workbookViewId="(\d+)"/)?.[1] ?? '0') === String(w))).length
+    if (selected(0) !== 1 || Array.from({ length: windows }, (_, w) => selected(w)).some((k) => k > 1)) out.push('not exactly one selected tab')
     const legacy = [...this.text].filter(([n]) => n.endsWith('.vml')).flatMap(([, x]) => [...x.matchAll(/<v:shape\b[^>]*?\bid="_x0000_s(\d+)"/g)].map((k) => k[1]))
     if (new Set(legacy).size !== legacy.length) out.push(`duplicate control or note ids ${legacy}`)
     const tables = [...this.text].filter(([n]) => /^xl\/tables\/table/.test(n)).map(([, x]) => sliceKids(x).open.attrs)

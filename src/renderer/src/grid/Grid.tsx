@@ -21,7 +21,9 @@ import { hostFor } from '../host/session'
 import { after, docOp, docQuery } from '../host/route'
 import { tileCfEvaluator } from '../host/tileCf'
 import { OutlineGutter } from './OutlineGutter'
-import { gridCtl, notifyViewport, sameViewport } from './controller'
+import { gridCtl, notifyViewport, paneCtls, sameViewport, type GridController } from './controller'
+import { activatePane, activePane, forgetVisited, joinPanes, keepScroll, lowestScroll, nextPane, PANE_NAMES, PaneContext, sameShape, savedScroll, scrolled, type PanePlace } from './panes'
+import { SplitBox } from './GridPanes'
 import { onFlash, pruneFlash } from '../state/flash'
 import { onCheckbox } from './checkbox'
 import { drawFlash } from './flashOverlay'
@@ -94,7 +96,8 @@ function readTheme(el: HTMLElement): Theme {
   }
 }
 
-export function Grid(): React.JSX.Element {
+/** `place`: one pane of a split window; the row headings stand left, the column headings on top, the scrollbars right and below. */
+export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   const wb = useDoc((s) => s.workbook)
   const sheetId = useDoc((s) => s.activeSheetId)
   const selection = useDoc((s) => s.selection)
@@ -107,6 +110,9 @@ export function Grid(): React.JSX.Element {
   const showGridlines = useSettings((s) => s.showGridlines)
   const painter = useUi((s) => s.painter)
   const sheet = wb.getSheet(sheetId) ?? wb.sheets[0]
+  const id = place?.id ?? 'tl', active = useUi((s) => !place || activePane(sheet, s.panes[sheet.id]) === place.id)
+  const placeRef = useRef(place), ownCtl = useRef<GridController | null>(null)
+  placeRef.current = place
   // usedRange scans every cell: compute once per document version, not per scroll frame
   const usedMemo = useMemo(() => sheet.usedRange(), [sheet, version])
 
@@ -139,13 +145,13 @@ export function Grid(): React.JSX.Element {
     const zoom = sheet.props.zoom || 1
     const { rows, cols } = buildAxes(sheet, zoom, layoutVersion)
     const showHeaders = sheet.props.showHeaders
-    const headerH = showHeaders ? Math.round(20 * zoom) : 0
-    const approxLast = rows.indexAt(scroll.current.y + rows.offset(sheet.props.freeze?.rows ?? 0) + size.h)
-    const headerW = showHeaders ? rowHeaderWidth(approxLast, zoom) : 0
+    const headerH = showHeaders && !place?.bottom ? Math.round(20 * zoom) : 0
+    const approxLast = rows.indexAt((place ? lowestScroll(scroll.current.y) : scroll.current.y) + rows.offset(sheet.props.freeze?.rows ?? 0) + size.h)
+    const headerW = showHeaders && !place?.right ? rowHeaderWidth(approxLast, zoom) : 0
     const fr = Math.min(sheet.props.freeze?.rows ?? 0, MAX_ROWS - 1)
     const fc = Math.min(sheet.props.freeze?.cols ?? 0, MAX_COLS - 1)
     return { geom: { rows, cols, zoom, headerW, headerH, frozenRows: fr, frozenCols: fc }, width: size.w, height: size.h, scrollX: scroll.current.x, scrollY: scroll.current.y }
-  }, [sheet, layoutVersion, size.w, size.h])
+  }, [sheet, layoutVersion, size.w, size.h, place?.right, place?.bottom, !place])
 
   const clampScroll = useCallback((vp: Viewport, x: number, y: number) => {
     const g = vp.geom
@@ -179,7 +185,7 @@ export function Grid(): React.JSX.Element {
     if (host) {
       // DocumentHost: tell it which tiles are on screen (cheap when unchanged).
       const span = visibleSpan(vp)
-      host.setViewport(st.sheet.id, span.rows.first, span.rows.last, span.cols.first, span.cols.last, vp.geom.frozenRows, vp.geom.frozenCols)
+      host.setViewport(st.sheet.id, span.rows.first, span.rows.last, span.cols.first, span.cols.last, vp.geom.frozenRows, vp.geom.frozenCols, id)
     }
     const theme = themeRef.current
     if (p.base && baseRef.current) {
@@ -323,14 +329,21 @@ export function Grid(): React.JSX.Element {
 
   // restore per-sheet scroll on sheet switch
   useEffect(() => {
-    const saved = useUi.getState().scroll[sheetId]
-    scroll.current = saved ? { ...saved } : { x: 0, y: 0 }
+    const of = placeRef.current, now = stateRef.current.sheet
+    scroll.current = savedScroll(now, of, buildAxes(now, now.props.zoom || 1, useDoc.getState().layoutVersion))
     setScrollState({ ...scroll.current })
     invalidate()
-    return () => {
-      useUi.getState().set({ scroll: { ...useUi.getState().scroll, [sheetId]: { ...scroll.current } } })
-    }
+    // Leaving a split (or splitting) puts the positions itself; what was scrolled here must not come after.
+    return () => { if (sameShape(useDoc.getState().workbook.getSheet(sheetId)?.props.split, of?.split)) keepScroll(sheetId, of, scroll.current) }
   }, [sheetId, invalidate])
+  useEffect(() => place && joinPanes({
+    place, y: () => scroll.current.y,
+    follow: (x, y) => {
+      const next = { x: x ?? scroll.current.x, y: y ?? scroll.current.y }
+      if (next.x !== scroll.current.x || next.y !== scroll.current.y) { scroll.current = next; setScrollState(next) }
+      invalidate()
+    }
+  }), [place, invalidate])
 
   useEffect(() => invalidate(), [version, layoutVersion, editing, showFormulas, showGridlines, sheet, invalidate])
   useEffect(() => invalidate(false), [selection, invalidate])
@@ -359,9 +372,11 @@ export function Grid(): React.JSX.Element {
     const vp = vpRef.current ?? computeViewport()
     const c = clampScroll(vp, x, y)
     if (c.x === scroll.current.x && c.y === scroll.current.y) return
+    const was = scroll.current
     scroll.current = c
     setScrollState(c)
     invalidate()
+    if (placeRef.current) scrolled(placeRef.current, c.x !== was.x ? c.x : undefined, c.y !== was.y ? c.y : undefined)
   }, [clampScroll, computeViewport, invalidate])
 
   const reveal = useCallback((addr: CellAddress) => {
@@ -376,8 +391,8 @@ export function Grid(): React.JSX.Element {
     if (!focusEditor()) sinkRef.current?.focus({ preventScroll: true })
   }, [])
 
-  useEffect(() => {
-    gridCtl.current = {
+  useLayoutEffect(() => {
+    const ctl: GridController = {
       focus,
       reveal,
       viewport: () => vpRef.current ?? computeViewport(),
@@ -392,14 +407,20 @@ export function Grid(): React.JSX.Element {
       },
       redraw: () => invalidate()
     }
+    ownCtl.current = ctl
+    paneCtls.set(id, ctl)
+    if (active) gridCtl.current = ctl
     return () => {
-      gridCtl.current = null
+      if (gridCtl.current === ctl) gridCtl.current = null
+      if (paneCtls.get(id) === ctl) paneCtls.delete(id)
     }
-  }, [focus, reveal, computeViewport, invalidate])
+  }, [focus, reveal, computeViewport, invalidate, id, active])
+  useEffect(() => () => hostFor(stateRef.current.wb)?.dropPane(id), [id])
+  const paneContext = useMemo(() => ({ ctl: ownCtl, active }), [active])
 
   useEffect(() => {
-    if (!editing) focus()
-  }, [editing, focus, sheetId])
+    if (!editing && active) focus()
+  }, [editing, focus, sheetId, active])
 
   // wheel
   useEffect(() => {
@@ -410,7 +431,7 @@ export function Grid(): React.JSX.Element {
       if (e.ctrlKey || e.metaKey) {
         const z = sheet.props.zoom || 1
         const next = Math.max(0.1, Math.min(4, Math.round((z * (e.deltaY < 0 ? 1.1 : 1 / 1.1)) * 100) / 100))
-        wb.withoutHistory(() => wb.setSheetProp(sheet.id, 'zoom', next), 'system')
+        cmd.setSheetView(wb, sheet.id, { zoom: next })
         return
       }
       const vp = vpRef.current ?? computeViewport()
@@ -592,6 +613,7 @@ export function Grid(): React.JSX.Element {
       if (hit.zone === 'cell' && ui.editing.sheetId === sheet.id && ui.editing.row === hit.row && ui.editing.col === hit.col) return
       const ok = await commitEdit(null)
       if (!ok || serial !== pointerSerial.current) return
+      if (placeRef.current) activatePane(sheet.id, placeRef.current.id)
     }
 
     if (hit.zone === 'corner') {
@@ -860,13 +882,14 @@ export function Grid(): React.JSX.Element {
 
   // context menu via keyboard
   useEffect(() => {
+    if (!active) return
     const h = () => {
       const r = gridCtl.current?.clientRect({ start: doc().selection.active, end: doc().selection.active })
       if (r) openMenu(r.x + r.w / 2, r.y + r.h / 2, cellMenu())
     }
     window.addEventListener('cellar:contextMenuAtSelection', h)
     return () => window.removeEventListener('cellar:contextMenuAtSelection', h)
-  }, [])
+  }, [active])
 
   // hover tooltips (comments, links)
   const hoverRef = useRef<Hit | null>(null)
@@ -926,6 +949,7 @@ export function Grid(): React.JSX.Element {
     if (useUi.getState().editing) return
     if (e.key === 'F6') {
       e.preventDefault()
+      if (nextPane(e.shiftKey)) return
       document.querySelector<HTMLElement>(e.shiftKey ? '.fx-bar-input' : '.ribbon-tab.active')?.focus()
       return
     }
@@ -974,11 +998,14 @@ export function Grid(): React.JSX.Element {
   const paneH = Math.max(1, size.h - vp.geom.headerH - f.h)
   void forceRender
 
+  const take = () => { forgetVisited(); activatePane(sheet.id, id) }
+  const splittable = !sheet.props.freeze && !sheet.props.chartSheet
   return (
-    <div className="grid-wrap">
-      <OutlineGutter axis="col" sheet={sheet} vp={vp} />
-      <OutlineGutter axis="row" sheet={sheet} vp={vp} />
-      <div className="grid-host" ref={hostRef} style={{ cursor }} role="grid" aria-label={`Spreadsheet grid — ${sheet.name}`} aria-rowcount={MAX_ROWS} aria-colcount={MAX_COLS} aria-multiselectable="true">
+    <PaneContext value={paneContext}>
+    <div className="grid-wrap" data-pane={place && id} onPointerDownCapture={place && (() => { if (!useUi.getState().editing) take() })}>
+      {!place?.bottom && <OutlineGutter axis="col" sheet={sheet} vp={vp} />}
+      {!place?.right && <OutlineGutter axis="row" sheet={sheet} vp={vp} />}
+      <div className="grid-host" ref={hostRef} style={{ cursor, ...(place && !place.right && place.split.x ? { width: place.split.x } : {}), ...(place && !place.bottom && place.split.y ? { height: place.split.y } : {}) }} role="grid" aria-label={`Spreadsheet grid — ${sheet.name}${place ? `, ${PANE_NAMES[id]} pane` : ''}`} aria-rowcount={MAX_ROWS} aria-colcount={MAX_COLS} aria-multiselectable="true">
         <canvas ref={baseRef} className="grid-canvas" aria-hidden="true" />
         <canvas ref={flashRef} className="grid-canvas" style={{ pointerEvents: 'none' }} aria-hidden="true" />
         <canvas
@@ -1009,24 +1036,26 @@ export function Grid(): React.JSX.Element {
           ref={sinkRef}
           className="grid-focus-sink"
           aria-label="Grid input"
-          aria-describedby="grid-active-description"
+          aria-describedby={active ? 'grid-active-description' : undefined}
           onKeyDown={onKeyDown}
           onInput={onInput}
           onCompositionEnd={onCompositionEnd}
           autoComplete="off"
           spellCheck={false}
-          tabIndex={0}
+          tabIndex={active ? 0 : -1}
         />
         </div>
         </div>
-        <span id="grid-active-description" className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
-        {editing && editing.sheetId === sheet.id && <CellEditor />}
+        {active && <span id="grid-active-description" className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>}
+        {active && editing && editing.sheetId === sheet.id && <CellEditor />}
         <ObjectLayer />
-        <CommentLayer />
-        <GridOverlays />
-        <AuditLayer />
-        <QuickAnalysisButton />
-        <TotalsButton />
+        {active && <>
+          <CommentLayer />
+          <GridOverlays />
+          <AuditLayer />
+          <QuickAnalysisButton />
+          <TotalsButton />
+        </>}
         <ResizeTip setter={resizeTip} />
         <Exit>{hoverTip && (
           <div className="hover-tip" style={{ left: hoverTip.x, top: hoverTip.y, position: 'fixed' }} data-motion="fade" data-state="open">
@@ -1034,11 +1063,12 @@ export function Grid(): React.JSX.Element {
           </div>
         )}</Exit>
       </div>
-      <Scrollbar orientation="vertical" size={paneH} extent={ext.maxY + paneH} pos={scrollState.y} onScroll={(p) => setScroll(scroll.current.x, p)} />
-      <Scrollbar orientation="horizontal" size={paneW} extent={ext.maxX + paneW} pos={scrollState.x} onScroll={(p) => setScroll(p, scroll.current.y)} />
-      <div className="scroll-corner" />
-      <ChartSheetView />
+      {(!place || place.right || !place.split.x) && <Scrollbar orientation="vertical" size={paneH} extent={ext.maxY + paneH} pos={scrollState.y} onScroll={(p) => setScroll(scroll.current.x, p)} box={splittable && !sheet.props.split?.y && <SplitBox axis="y" />} />}
+      {(!place || place.bottom || !place.split.y) && <Scrollbar orientation="horizontal" size={paneW} extent={ext.maxX + paneW} pos={scrollState.x} onScroll={(p) => setScroll(p, scroll.current.y)} box={splittable && !sheet.props.split?.x && <SplitBox axis="x" />} />}
+      {!place && <div className="scroll-corner" />}
+      {!place && <ChartSheetView />}
     </div>
+    </PaneContext>
   )
 }
 

@@ -79,7 +79,7 @@ try {
   $wb = $xl.Workbooks.Add()
   $a = $wb.Worksheets.Item(1); $a.Name = 'Split'
   $b = AddSheet $wb 'Frozen'; $c = AddSheet $wb 'Across'; $e = AddSheet $wb 'Down'
-  foreach ($s in $a, $b, $c, $e) { $s.Range('A1:Z200').Formula = '=ROW()*COLUMN()' }
+  foreach ($s in $a, $b, $c, $e) { $s.Range('A1:J60').Formula = '=ROW()*COLUMN()' }
   $w = $wb.Windows.Item(1)
   Step 'split' { $a.Activate(); $w.SplitColumn = 3; $w.SplitRow = 8; $w.Panes.Item(4).ScrollRow = 40; $w.Panes.Item(4).ScrollColumn = 9; $w.Panes.Item(1).ScrollRow = 5 }
   Step 'frozen' { $b.Activate(); $w.SplitColumn = 1; $w.SplitRow = 2; $w.FreezePanes = $true }
@@ -87,7 +87,7 @@ try {
   Step 'down' { $e.Activate(); $w.SplitColumn = 0; $w.SplitRow = 6 }
   Step 'custom views' {
     $a.Activate(); [void]$wb.CustomViews.Add('Everything', $true, $true)
-    $b.Rows.Item('5:9').Hidden = $true; $b.Range('A10:Z200').AutoFilter(1, '>100') | Out-Null; $w.Zoom = 80; $b.PageSetup.Orientation = 2; $b.PageSetup.PrintArea = 'A1:F30'
+    $b.Rows.Item('5:9').Hidden = $true; $b.Range('A10:J60').AutoFilter(1, '>100') | Out-Null; $w.Zoom = 80; $b.PageSetup.Orientation = 2; $b.PageSetup.PrintArea = 'A1:F30'
     $b.Activate(); [void]$wb.CustomViews.Add('Part of it', $true, $true)
     [void]$wb.CustomViews.Add('Only the place', $false, $false)
   }

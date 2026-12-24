@@ -377,8 +377,9 @@ export class Capture {
       book.elements.push({ tag: k.tag, xml: serialize(el) })
       if (!['workbookPr', 'bookViews', 'extLst'].includes(k.tag) || adds(el, undefined)) this.significant = true
     }
-    const view = element('bookViews') && kid(parseEl(element('bookViews')!), 'workbookView')
-    book.activeSheet = tabIds[Number(view ? attr(view, 'activeTab') ?? 0 : 0)]
+    const [shown, ...others] = elementsOf(element('bookViews') ? parseEl(element('bookViews')!) : undefined).map((v) => tabIds[Number(attr(v, 'activeTab') ?? 0)])
+    book.activeSheet = shown ?? tabIds[0]
+    if (others.length) { book.windowSheets = others; this.significant = true }
     for (const n of elementsOf(element('definedNames') ? parseEl(element('definedNames')!) : undefined)) {
       const { name = '', localSheetId, comment: _comment, hidden: _hidden, ...rest } = n.attrs
       const scope = localSheetId === undefined ? undefined : tabIds[Number(localSheetId)]

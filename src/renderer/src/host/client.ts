@@ -531,7 +531,7 @@ export class DocClient implements HostLink {
    * The grid's visible cells (called every frame; cheap when unchanged): the scrolling pane
    * r1..r2 × c1..c2 plus frozen rows [0, frozenRows) / columns [0, frozenCols).
    */
-  setViewport(sheetId: string, r1: number, r2: number, c1: number, c2: number, frozenRows = 0, frozenCols = 0): void {
+  setViewport(sheetId: string, r1: number, r2: number, c1: number, c2: number, frozenRows = 0, frozenCols = 0, pane = 'tl'): void {
     if (this.fullMirror) return
     this.ensureLines(sheetId)
     const t = tilesFor(r1, r2, c1, c2)
@@ -541,12 +541,18 @@ export class DocClient implements HostLink {
     if (frozenRows > 0) rects.push({ tr0: 0, tr1: Math.floor((frozenRows - 1) / TILE_ROWS), tc0: main.tc0, tc1: main.tc1 })
     if (frozenCols > 0) rects.push({ tr0: main.tr0, tr1: main.tr1, tc0: 0, tc1: Math.floor((frozenCols - 1) / TILE_COLS) })
     if (frozenRows > 0 && frozenCols > 0) rects.push({ tr0: 0, tr1: Math.floor((frozenRows - 1) / TILE_ROWS), tc0: 0, tc1: Math.floor((frozenCols - 1) / TILE_COLS) })
+    // Split panes: the document is shown by several grids. Those that are gone say so (dropPane).
+    this.paneRects.set(pane, { sheetId, rects: [...rects] })
+    if (this.paneRects.size > 1) { rects.length = 0; for (const p of this.paneRects.values()) if (p.sheetId === sheetId) rects.push(...p.rects) }
     const key = sheetId + '|' + rects.map((r) => `${r.tr0},${r.tr1},${r.tc0},${r.tc1}`).join(';')
     if (this.vp?.key === key) return
-    this.vp = { sheetId, rects, key }
+    this.vp = { sheetId, rects: [...rects], key }
     void this.send({ type: 'viewport', epoch: this.epoch, sheetId, rects }).catch(() => {})
     this.pump()
   }
+
+  private paneRects = new Map<string, { sheetId: string; rects: TileRect[] }>()
+  dropPane(pane: string): void { this.paneRects.delete(pane) }
 
   private visible(rec: { sheetId: string; tr: number; tc: number }): boolean {
     const vp = this.vp

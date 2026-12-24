@@ -35,6 +35,7 @@ import { argb } from './colorXml'
 import { charsToPixels, digitPixels, oldCharsToPixels, pixelsToChars, standardPixels } from './colWidths'
 import { defaultFontXml, fullFont, type FontBase } from './save/styleXml'
 import { isOldDefault, sameTheme, themeFromXml, themeToXml } from './themeXml'
+import { splitForFile, splitFromFile } from './viewXml'
 import { DEFAULT_THEME, THEME_SLOTS, parseThemeRef } from '../model/theme'
 import { richInline, richSharedStrings } from './preserve/richSst'
 import type { Capture } from './preserve/capture'
@@ -613,6 +614,7 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       p.zoom = (view.zoomScale ?? 100) / 100
       p.showGridlines = view.showGridLines !== false; p.showHeaders = view.showRowColHeaders !== false; p.rightToLeft = view.rightToLeft
       if (view.state === 'frozen') p.freeze = { rows: view.ySplit ?? 0, cols: view.xSplit ?? 0 }
+      else if (view.state === 'split' && (view.xSplit || view.ySplit)) p.split = splitFromFile(view.xSplit, view.ySplit, view.topLeftCell)
       // Columns with formatting the library does not know get theirs below.
       const special = ctx.nativeStyles?.ids.size ? elements(rawXml, 'col').filter(c => ctx.nativeStyles!.ids.has(Number(c.attrs.style))) : []
       const isSpecial = (i: number) => special.some(c => i >= Number(c.attrs.min) - 1 && i < Number(c.attrs.max))
@@ -861,7 +863,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
   for (const sheet of wb.sheets) {
     const p = sheet.props
     const ws = x.addWorksheet(sheet.name, { state: p.hidden ? 'hidden' : 'visible', properties: { defaultRowHeight: p.defaultRowHeight * 3 / 4, defaultColWidth: pixelsToChars(p.defaultColWidth, digit), tabColor: excelColor(p.tabColor) } })
-    ws.views = [{ state: p.freeze ? 'frozen' : 'normal', xSplit: p.freeze?.cols, ySplit: p.freeze?.rows, zoomScale: Math.round(p.zoom * 100), showGridLines: p.showGridlines, showRowColHeaders: p.showHeaders, rightToLeft: p.rightToLeft }]
+    ws.views = [{ ...(p.split && !p.freeze ? { state: 'split' as const, ...splitForFile(p.split) } : { state: p.freeze ? 'frozen' as const : 'normal' as const, xSplit: p.freeze?.cols, ySplit: p.freeze?.rows }), zoomScale: Math.round(p.zoom * 100), showGridLines: p.showGridlines, showRowColHeaders: p.showHeaders, rightToLeft: p.rightToLeft }]
     for (const i of new Set([...sheet.hiddenCols, ...sheet.colStyles.keys(), ...outlineLevels(p.colGroups).keys()])) ws.getColumn(i + 1).width = pixelsToChars(p.defaultColWidth, digit)
     for (const [i, width] of sheet.colWidths) ws.getColumn(i + 1).width = pixelsToChars(width, digit)
     for (const [i, height] of sheet.rowHeights) ws.getRow(i + 1).height = height * 3 / 4

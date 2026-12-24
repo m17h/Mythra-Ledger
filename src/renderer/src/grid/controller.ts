@@ -13,7 +13,11 @@ export interface GridController {
   redraw(): void
 }
 
+/** The grid that has the keys: with split panes the active one. */
 export const gridCtl: { current: GridController | null } = { current: null }
+/** Every mounted grid, by pane. */
+export const paneCtls = new Map<string, GridController>()
+export function redrawGrid(): void { for (const c of paneCtls.values()) c.redraw() }
 
 /** Something in the grid that keeps the focus while it is used (text of a shape being typed). Returns true when it took it. */
 export const focusKeeper: { current: (() => boolean) | null } = { current: null }

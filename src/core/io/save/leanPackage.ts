@@ -38,6 +38,7 @@ import { REL_CHARTSHEET } from '../chartSheetXml'
 import { writeSparklinesXml } from '../sparklinesXml'
 import { excelPageSetup, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
 import { themeToXml } from '../themeXml'
+import { splitForFile } from '../viewXml'
 import { colorAttrs } from '../colorXml'
 import { HEAD, MAIN, richTexts, runsXml, StyleSheetWriter } from './styleXml'
 import { MERGED_SHEET_ELEMENTS } from '../preserve/claims'
@@ -100,6 +101,9 @@ function sheetHead(sheet: Sheet, index: number, digit: number, xf: (id: number) 
     const { rows, cols } = p.freeze
     const pane = rows && cols ? 'bottomRight' : rows ? 'bottomLeft' : 'topRight'
     views += `><pane${cols ? ` xSplit="${cols}"` : ''}${rows ? ` ySplit="${rows}"` : ''} topLeftCell="${formatAddress({ row: rows, col: cols })}" activePane="${pane}" state="frozen"/><selection pane="${pane}"/></sheetView>`
+  } else if (p.split) {
+    const { xSplit, ySplit, topLeftCell } = splitForFile(p.split), pane = xSplit && ySplit ? 'bottomRight' : ySplit ? 'bottomLeft' : 'topRight'
+    views += `><pane${xSplit ? ` xSplit="${xSplit}"` : ''}${ySplit ? ` ySplit="${ySplit}"` : ''} topLeftCell="${topLeftCell}" activePane="${pane}"/><selection pane="${pane}"/></sheetView>`
   } else views += '/>'
   const { rows: rowOutline, cols: outline } = outlineToFile(sheet)
   const rowMax = rowOutline.max

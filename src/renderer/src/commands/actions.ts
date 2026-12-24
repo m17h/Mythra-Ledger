@@ -22,7 +22,8 @@ import { beginEdit, commitEdit } from '../editing/session'
 import { applyEditFont } from '../editing/richEdit'
 import { canFormatText, editingFont } from '../editing/editState'
 import { copySelection, pasteClipboard, pasteInternal, type PasteOptions } from '../clipboard/clipboard'
-import { focusGrid, revealCell, gridCtl } from '../grid/controller'
+import { focusGrid, revealCell, gridCtl, redrawGrid } from '../grid/controller'
+import { frozenFromSplit, toggleSplit } from '../grid/panes'
 import { selectAll, selectCell, selectRange } from './nav'
 import { boundingRange, cellIsEmpty, clipToUsed, isWholeCols, isWholeRows } from '../grid/selection'
 import { fontPatch } from '../toolbar/fonts'
@@ -89,7 +90,7 @@ function msg(text: string, title = 'Mythra Ledger'): void {
 
 function setViewProp<K extends 'zoom' | 'showGridlines' | 'showHeaders' | 'freeze'>(key: K, value: Sheet['props'][K]): void {
   const { wb, sheetId } = ctx()
-  wb.withoutHistory(() => wb.setSheetProp(sheetId, key, value), 'system')
+  cmd.setSheetView(wb, sheetId, { [key]: value })
 }
 
 export const ZOOM_STEPS = [0.1, 0.25, 0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4]
@@ -391,8 +392,8 @@ function freezeAtActive(): void {
     setViewProp('freeze', undefined)
     return
   }
-  const vp = gridCtl.current?.viewport()
-  void vp
+  const split = frozenFromSplit(sheet)
+  if (split) return setViewProp('freeze', split)
   const r = sel.active.row
   const c = sel.active.col
   if (r === 0 && c === 0) setViewProp('freeze', { rows: 10, cols: 0 })
@@ -517,6 +518,7 @@ export function registerActions(): void {
     D('view.unfreezePanes', 'Unfreeze Panes', () => setViewProp('freeze', undefined)),
     D('view.freezeTopRow', 'Freeze Top Row', () => setViewProp('freeze', { rows: 1, cols: 0 })),
     D('view.freezeFirstCol', 'Freeze First Column', () => setViewProp('freeze', { rows: 0, cols: 1 })),
+    D('view.split', 'Split', () => toggleSplit()),
     D('view.toggleGridlines', 'Gridlines', () => setViewProp('showGridlines', !ctx().sheet.props.showGridlines)),
     D('view.toggleHeaders', 'Headings', () => setViewProp('showHeaders', !ctx().sheet.props.showHeaders)),
     D('view.toggleFormulaBar', 'Formula Bar', () => useUi.getState().set({ showFormulaBar: !useUi.getState().showFormulaBar })),
@@ -718,7 +720,7 @@ export function registerActions(): void {
         wb.engine?.recalculate(true)
       } finally {
         useUi.getState().set({ calculating: false })
-        gridCtl.current?.redraw()
+        redrawGrid()
         useDoc.setState({ version: useDoc.getState().version + 1 })
       }
       readAgain(wb, what === 'all' ? 'all' : 'failed')

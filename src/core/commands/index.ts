@@ -84,6 +84,7 @@ export * from './links'
 export * from './online'
 export * from './queries'
 export * from './slicers'
+export * from './view'
 
 export interface CmdOpts {
   origin?: ChangeOrigin

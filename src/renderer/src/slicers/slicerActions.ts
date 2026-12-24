@@ -28,7 +28,7 @@ export function selectedSlicers(): SlicerObject[] | null {
 }
 const one = (): SlicerObject | null => { const s = selectedSlicers(); return s?.length === 1 ? s[0] : null }
 
-const boxOf = (id: string) => document.querySelector<HTMLElement>(`.obj[data-oid="${id}"] .slicer-scroll`)
+const boxOf = (id: string) => { const all = [...document.querySelectorAll<HTMLElement>(`.obj[data-oid="${id}"] .slicer-scroll`)]; return all.find((e) => e.closest('.grid-host')?.contains(document.querySelector('.obj-focus'))) ?? all[0] }
 /** The keys go to the items of this slicer. */
 export const inSlicer = (id: string): boolean => !!document.activeElement?.closest(`.obj[data-oid="${id}"] .slicer`)
 export const enterSlicer = (id: string): boolean => { const el = boxOf(id); el?.focus({ preventScroll: true }); return !!el }

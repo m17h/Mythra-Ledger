@@ -1,7 +1,7 @@
 /** Pictures in cells (IMAGE, and pictures placed in a cell): where they go and how they are drawn. */
 import type { CellPicture } from '@core/model/types'
 import type { Workbook } from '@core/model/workbook'
-import { gridCtl } from './controller'
+import { redrawGrid } from './controller'
 
 export interface Box { x: number; y: number; w: number; h: number }
 type Across = 'left' | 'center' | 'right'
@@ -49,8 +49,8 @@ export function cellPicture(wb: Workbook, src: string): HTMLImageElement | 'soon
   if (p) { decoded.delete(data); decoded.set(data, p); return p.ok ? p.img : p.bad ? null : 'soon' }
   if (typeof Image === 'undefined') return null
   const made = { img: new Image(), ok: false, bad: false }
-  made.img.onload = () => { made.ok = made.img.naturalWidth > 0; made.bad = !made.ok; gridCtl.current?.redraw() }
-  made.img.onerror = () => { made.bad = true; gridCtl.current?.redraw() }
+  made.img.onload = () => { made.ok = made.img.naturalWidth > 0; made.bad = !made.ok; redrawGrid() }
+  made.img.onerror = () => { made.bad = true; redrawGrid() }
   made.img.src = data
   decoded.set(data, made)
   if (decoded.size > KEEP) decoded.delete(decoded.keys().next().value!)

@@ -9,7 +9,7 @@ import { TitleBar } from './toolbar/TitleBar'
 import { Backstage } from './backstage/Backstage'
 import { MOTION, motionState, usePresence } from './motion/presence'
 import { FormulaBar } from './toolbar/FormulaBar'
-import { Grid } from './grid/Grid'
+import { GridPanes } from './grid/GridPanes'
 import { SheetTabs } from './sheets/SheetTabs'
 import { StatusBar } from './statusbar/StatusBar'
 import { FileNotice } from './files/FileNotice'
@@ -230,7 +230,7 @@ export function App(): React.JSX.Element {
       <div className="main">
         <RecoveryPane />
         <div className="workspace">
-          <Grid />
+          <GridPanes />
           <SheetTabs />
           <WatchWindow />
         </div>

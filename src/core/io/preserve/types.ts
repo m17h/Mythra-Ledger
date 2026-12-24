@@ -101,6 +101,8 @@ export interface PreservedBook {
   sheetIds: Record<string, string>
   foreign: PreservedForeignSheet[]
   activeSheet?: string
+  /** What the file's other windows on the workbook showed (second <workbookView> on): sheet ids. */
+  windowSheets?: (string | undefined)[]
   /** Attributes of defined names the model has no field for (hidden, function, …) by `scope|name`. */
   nameAttrs: Record<string, Record<string, string>>
   /** Hidden names newer charts refer to their cells by (they are written directly instead). */

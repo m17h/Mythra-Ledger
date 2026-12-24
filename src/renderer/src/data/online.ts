@@ -11,7 +11,7 @@ import { MAX_ANSWER, onlineKey, readKey, webAddress, type OnlineAnswer, type Onl
 import { MAX_PICTURE, pictureUrl } from '@core/online/pictures'
 import { pageText } from '@core/query/sources'
 import { webSource } from '../../../shared/dataSources'
-import { gridCtl } from '../grid/controller'
+import { redrawGrid } from '../grid/controller'
 import { onMissingPictures } from '../grid/cellPictures'
 import { hostFor } from '../host/current'
 import { docCall } from '../host/route'
@@ -61,7 +61,7 @@ function hand(): void {
   ready = null
   if (!r || !current(r.wb)) return
   void call(r.wb, 'onlineAnswers', core.onlineAnswers, [r.answers]).then(() => {
-    gridCtl.current?.redraw()
+    redrawGrid()
     // What is worked out from values (error marks, conditional formats, charts) looks again.
     if (current(r.wb)) useDoc.setState({ version: useDoc.getState().version + 1 })
   }).catch(trouble)
@@ -147,7 +147,7 @@ async function seek(wb: Workbook, sources: string[]): Promise<void> {
 async function fetchPictures(wb: Workbook, list: string[] | null): Promise<void> {
   if (!hostFor(wb)) return
   for (const [src, data] of await call(wb, 'cellPictures', core.cellPictures, [list, [...wb.online.pictures.keys()]])) wb.online.pictures.set(src, data)
-  gridCtl.current?.redraw()
+  redrawGrid()
 }
 asksFor((wb) => asking.get(wb)?.blocked.values() ?? [])
 

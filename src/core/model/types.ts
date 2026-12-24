@@ -247,6 +247,17 @@ export interface FreezePanes {
   cols: number
 }
 
+/**
+ * Split panes: up to four that scroll on their own (never together with `freeze`). `x`, `y`: size of
+ * the upper left pane with its headings, in screen pixels at the sheet's zoom, as Excel stores it.
+ * `to`: the first cell of the lower right pane when the window was split.
+ */
+export interface SplitPanes {
+  x?: number
+  y?: number
+  to?: CellAddress
+}
+
 export type ConditionalFormatRule =
   | {
       type: 'cellIs'
@@ -643,6 +654,7 @@ export interface SheetProps {
   zoom: number
   rightToLeft?: boolean
   freeze?: FreezePanes
+  split?: SplitPanes
   defaultRowHeight: number
   defaultColWidth: number
   merges: RangeAddress[]
