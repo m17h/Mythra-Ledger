@@ -618,14 +618,14 @@ function intersectOp(a: Value, b: Value): Value {
   return out.length ? new RefValue(out) : ERR.NULL
 }
 
-/** The @ operator. */
+/** The @ operator: of a range the cell in the formula's row or column (also on another sheet), of an array the first value. */
 export function implicitIntersect(v: Value, ctx: Ctx): Value {
   if (v instanceof RefValue) {
     const a = v.single
     if (!a) return ERR.VALUE
     if (a.r1 === a.r2 && a.c1 === a.c2) return v
-    if (a.c1 === a.c2 && ctx.row >= a.r1 && ctx.row <= a.r2 && a.sheetId === ctx.sheetId) return RefValue.cell(a.sheetId, ctx.row, a.c1)
-    if (a.r1 === a.r2 && ctx.col >= a.c1 && ctx.col <= a.c2 && a.sheetId === ctx.sheetId) return RefValue.cell(a.sheetId, a.r1, ctx.col)
+    if (a.c1 === a.c2 && ctx.row >= a.r1 && ctx.row <= a.r2) return RefValue.cell(a.sheetId, ctx.row, a.c1)
+    if (a.r1 === a.r2 && ctx.col >= a.c1 && ctx.col <= a.c2) return RefValue.cell(a.sheetId, a.r1, ctx.col)
     return ERR.VALUE
   }
   if (v instanceof Matrix) return v.rows && v.cols ? v.data[0] : ERR.VALUE
