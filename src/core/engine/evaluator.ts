@@ -48,6 +48,8 @@ export interface EngineHost {
   readonly workbook: Workbook
   /** Value of a cell, recalculating it first if it is a dirty formula. */
   readCell(sheetId: string, row: number, col: number): Scalar
+  /** The formula at this cell reads more than the reference it was given (SUMIF(A1:A9,x,B1)). */
+  readsBeyond?(sheetId: string, row: number, col: number): void
   sheetIdByName(name: string): string | undefined
   /** Sheet ids spanned by a 3D reference, in workbook order. */
   sheetIdsBetween(a: string, b: string): string[] | undefined

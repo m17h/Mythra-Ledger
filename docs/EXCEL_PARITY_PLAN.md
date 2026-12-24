@@ -82,6 +82,10 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
   grouped here. Objects do not go with cut cells or sorted rows. ActiveX controls are only a frame.
 - Comments: no typing of @mentions; formatting and colour of notes are shown and kept, but not edited here; no
   print option for comments (the attribute of the file is kept).
+- A spilled result that was part of a circular reference comes back only in its first cell when the circle is broken
+  (until the next full calculation): `H8 =SORT(D3:F6)` with `C5 =SUM(OFFSET(H9,0,0,2,3))/UNIQUE(I:J)` (another sheet or not), then `C5 =7`.
+- Excel on this PC lost its licence on 2026-12-24: checks still to do once the user signed in: recalculate files of ours
+  with newer functions (XLOOKUP, LET, FILTER) and look at the displayed formulas.
 
 ## Committing
 No git identity is configured on this PC, on purpose: do not change git config. Prefix commits with

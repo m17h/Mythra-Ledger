@@ -93,7 +93,7 @@ const FGroup = FGroup_
  * template that becomes a group.
  */
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
-/** Thrown inside group evaluation when a member's result is an array (groups cannot spill). */
+/** Thrown inside group evaluation when a member's result is an array (groups cannot spill), or it reads past its references. */
 const GROUP_SPILLS = {}
 /** Members of a group evaluated per step of a sliced (cooperative) calculation. */
 const GROUP_CHUNK = 16384
@@ -136,10 +136,20 @@ interface DepPlan {
   errRef: boolean
   online: boolean
 }
+/** Functions that read as many cells of their third argument as the first has: beyond it, when it is smaller. */
+const RESIZES = new Set(['SUMIF', 'AVERAGEIF'])
+
 const depPlans = new WeakMap<Node, DepPlan | null>()
 
 /** Functions that read cells through a reference computed at evaluation time. */
 const DYNAMIC_REF = new Set(['OFFSET', 'INDIRECT'])
+
+/** Two plain references that have the same size wherever the formula stands (relative parts move together). */
+function sameSize(a: Node, b: Node): boolean {
+  if (a.type !== 'ref' || b.type !== 'ref' || a.ref.kind !== b.ref.kind || a.ref.sheet !== b.ref.sheet) return false
+  const x = a.ref, y = b.ref
+  return x.r2 - x.r1 === y.r2 - y.r1 && x.c2 - x.c1 === y.c2 - y.c1 && x.ar1 === y.ar1 && x.ar2 === y.ar2 && x.ac1 === y.ac1 && x.ac2 === y.ac2
+}
 
 function depPlan(t: Node): DepPlan | null {
   let p = depPlans.get(t)
@@ -154,6 +164,7 @@ function depPlan(t: Node): DepPlan | null {
       case 'func': {
         const def = getFunction(node.name)
         if (!def || def.name === 'TABLE') return false
+        if (RESIZES.has(def.name) && node.args.length > 2 && !sameSize(node.args[0], node.args[2])) return false
         if (def.volatile) plan.volatile = true
         if (DYNAMIC_REF.has(def.name)) plan.dynamicRef = true
         if (def.usesHidden) plan.usesHidden = true
@@ -1209,6 +1220,10 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     const back = step.insert ? step.ids : step.end
     const goneSet = new Set<number>()
     for (let i = 0; i < gone.length; i++) goneSet.add(gone[i])
+    // range groups re-derive their rectangles: first, as everything below may register ranges, which
+    // must be filed by the new order (a range of a first line that comes back was not found again)
+    if (rows) ss.ranges.rowsMoved(step.insert, at)
+    else ss.ranges.refresh()
     // undoing a step that rewrote formulas: a group holding one of them (re-formed by a rebuild
     // since) dissolves, so the recorded text comes back through the step log
     if (step.dir === -1 && step.records?.size && this.groupSet.size) {
@@ -1298,10 +1313,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         }
       }
     }
-    // 4. range groups re-derive their rectangles
-    if (rows) ss.ranges.rowsMoved(step.insert, at)
-    else ss.ranges.refresh()
-    // 4b. (before any rewrite releases a spill) spill / blocked / circular-spill extents follow; anchors the band cuts recalculate
+    // 4. (before any rewrite releases a spill) spill / blocked / circular-spill extents follow; anchors the band cuts recalculate
     const shiftEnd = (end: number): number => {
       if (step.insert) return end >= at ? Math.min(max, end + k) : end
       return end >= at + k ? end - k : end >= at ? at - 1 : end
@@ -2430,6 +2442,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
         v = finalizeResult(evalNode(ast, ctx), ctx)
       }
     } catch (e) {
+      if (e === GROUP_SPILLS) throw e
       v = isErr(e) ? e : ERR.CALC
     }
     if (v instanceof Matrix && (v.rows > 1 || v.cols > 1)) throw GROUP_SPILLS
@@ -4639,6 +4652,51 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
     return true
   }
 
+  /** SUMIF(A1:A9,x,B1) reads B1:B9. Excel recalculates such formulas with every edit, and so do we. */
+  private beyond(n: FNode): void {
+    n.volatile = true
+    n.dynamicRef = true
+  }
+
+  private readsBeyondThird(n: FNode, args: Node[], sheetId: string): boolean {
+    const a = this.plainArea(n, args[0], sheetId, 0)
+    const b = this.plainArea(n, args[2], sheetId, 0)
+    return !a || !b || a.r2 - a.r1 > b.r2 - b.r1 || a.c2 - a.c1 > b.c2 - b.c1
+  }
+
+  private plainArea(n: FNode, node: Node, sheetId: string, depth: number): Area | null {
+    if (node.type === 'ref') {
+      const r = node.ref
+      if (r.kind === 'error' || r.sheet2 !== undefined) return null
+      const id = r.sheet === undefined ? sheetId : this.sheetIdByName(r.sheet)
+      return id ? { sheetId: id, r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 } : null
+    }
+    if (node.type === 'struct') {
+      const a = resolveStructured(node.spec, this, n.ss.id, n.row, n.col)
+      return isErr(a) ? null : a
+    }
+    if (node.type !== 'name' || depth > 20) return null
+    const id = node.sheet !== undefined ? this.sheetIdByName(node.sheet) : sheetId
+    const ast = id === undefined ? null : this.lookupName(node.name, id)?.ast
+    return ast ? this.plainArea(n, ast, sheetId, depth + 1) : null
+  }
+
+  /**
+   * The formula being calculated reads past the reference it was given. Sizes can part after it was
+   * registered (a row inserted on one of two sheets), so this is noticed when it happens.
+   */
+  readsBeyond(sheetId: string, row: number, col: number): void {
+    const n = this.computeStack[this.computeStack.length - 1]
+    if (n && n.row === row && n.col === col && n.ss.id === sheetId) {
+      if (n.volatile && n.dynamicRef) return
+      this.beyond(n)
+      this.flag(n)
+    } else if (this.groupSet.size) {
+      const ss = this.states.get(sheetId)
+      if (ss && this.groupAt(ss, row, col)) throw GROUP_SPILLS // members of a group cannot do this
+    }
+  }
+
   /** Walk an AST collecting static precedents. `sheetId` is the sheet unqualified refs resolve to. */
   private collectDeps(n: FNode, node: Node, sheetId: string, depth: number): void {
     switch (node.type) {
@@ -4712,6 +4770,7 @@ export class FormulaEngine implements WorkbookEngine, EngineHost {
           if (def.volatile) n.volatile = true
           if (DYNAMIC_REF.has(def.name)) n.dynamicRef = true
           if (def.usesHidden) n.usesHidden = true
+          if (RESIZES.has(def.name) && node.args.length > 2 && this.readsBeyondThird(n, node.args, sheetId)) this.beyond(n)
           if (def.online) n.online = true
           if (def.refOnly) n.positional = true
           for (const a of node.args) {

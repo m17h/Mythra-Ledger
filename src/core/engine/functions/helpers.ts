@@ -609,6 +609,7 @@ export function resizedGrid(v: Value, like: Grid, ctx: Ctx): Grid {
   if (v instanceof RefValue) {
     const a = v.areas[0]
     const area = { sheetId: a.sheetId, r1: a.r1, c1: a.c1, r2: a.r1 + like.rows - 1, c2: a.c1 + like.cols - 1 }
+    if (area.r2 > a.r2 || area.c2 > a.c2) ctx.host.readsBeyond?.(ctx.sheetId, ctx.row, ctx.col)
     return toGrid(new RefValue([area]), ctx)
   }
   const g = toGrid(v, ctx)
