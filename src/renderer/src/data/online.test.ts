@@ -4,6 +4,7 @@ import { createEngine, setLoadHint } from '@core/engine'
 import { exportXlsx, importXlsx } from '@core/io/xlsx'
 import { pictureOf } from '@core/model/types'
 import { Workbook } from '@core/model/workbook'
+import { localAddress } from '@core/online/pictures'
 import { covered, webSource } from '../../../shared/dataSources'
 
 /** The main process, as far as this window can tell. */
@@ -30,7 +31,10 @@ import { run } from '../commands/registry'
 import { registerActions } from '../commands/actions'
 import { beginEdit, commitEdit } from '../editing/session'
 import { hostFor } from '../host/current'
-import { cmd as uiCmd } from '../host/cmd'
+import { cmd as uiCmd, objectsCmd } from '../host/cmd'
+import { cellMenu } from '../menus/menus'
+import { registerObjectActions } from '../objects/objectActions'
+import { useObjects } from '../objects/state'
 import { useDoc } from '../state/doc'
 import { cellPicture, onMissingPictures, pictureBox } from '../grid/cellPictures'
 import { pagesInRange, renderPage } from '../print/printRender'
@@ -71,7 +75,7 @@ const RATE = 'https://api.example.com/rate', LOGO = 'https://img.example.org/log
 let off: (() => void)[] = []
 beforeAll(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { api: { data: api } }))
-  registerActions()
+  registerActions(); registerObjectActions()
   off = [installLinks(), installOnline()]
 })
 afterAll(() => { for (const f of off) f(); vi.unstubAllGlobals() })
@@ -203,6 +207,28 @@ describe('pictures in cells', () => {
     const job = currentJob({ what: 'active' } as never), page = pagesInRange(job)[0]
     const html = renderPage(page, { ...renderContext(job.total), ...(await objectsOf(page)) } as never)
     expect(html).toMatch(/<img src="data:image\/png;base64,[^"]+" alt="Our logo"/)
+  })
+
+  it('Place in Cell and Place over Cells, on a picture that is there', async () => {
+    const wb = new Workbook(), src = `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`, address = localAddress(src)
+    createEngine(wb)
+    await show(wb, null)
+    const s = () => book().sheets[0], id = s().id
+    objectsCmd.addImage(book(), id, { id: 'p1', src, alt: 'Dot', anchor: { from: { row: 2, col: 0, dx: 4, dy: 4 }, to: { row: 5, col: 1 } } })
+    await settle()
+    useObjects.getState().select({ sheetId: id, id: 'p1', kind: 'image' })
+    await run('picture.placeInCell')
+    await settle()
+    expect([value(2), s().props.images.length, book().online.pictures.get(address)]).toEqual([address, 0, src])
+    useDoc.getState().setSelection({ active: { row: 2, col: 0 }, ranges: [{ start: { row: 0, col: 0 }, end: { row: 4, col: 1 } }] })
+    expect(cellMenu().some((i) => i.command === 'picture.placeOverCells')).toBe(true)
+    await run('picture.placeOverCells')
+    await settle()
+    expect([value(2), s().props.images.map((i) => [i.src, i.alt, i.anchor.from.row])]).toEqual([null, [[src, 'Dot', 2]]])
+    expect(cellMenu().some((i) => i.command === 'picture.placeOverCells')).toBe(false)
+    await run('edit.undo')
+    await settle()
+    expect([value(2), s().props.images.length]).toEqual([address, 0])
   })
 
   it('a picture nobody has is looked for once', async () => {

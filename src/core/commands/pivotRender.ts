@@ -7,7 +7,9 @@ import type { Sheet } from '../model/sheet'
 import { computePivot, isModern, PivotError, type PivotResult, type PivotSource } from '../pivot/compute'
 import { pivotFieldNames, sameName } from '../pivot/fields'
 import { pivotAreas } from '../pivot/getPivotData'
+import { labelMerges } from '../pivot/mergeLabels'
 import { readPivotSource, resolvePivotSource } from '../pivot/source'
+import { rememberItems } from '../slicers/deleted'
 import type { PivotDef } from '../pivot/types'
 
 /** The report would overwrite cells that hold data; retry with `force` after the user confirms. */
@@ -50,25 +52,27 @@ function bakedStyle(info: NonNullable<PivotResult['info'][number][number]>): Cel
   return s
 }
 
+const CENTERED = { horizontal: 'center', vertical: 'middle' } as const
 const BUTTON = 'pivotButton="1"'
 
 /** What the report itself puts on a cell; the PivotTable style is painted, not written. */
-function ownStyle(info: NonNullable<PivotResult['info'][number][number]>, compact: boolean): CellStyle {
+function ownStyle(info: NonNullable<PivotResult['info'][number][number]>, compact: boolean, centered: boolean): CellStyle {
   const s: CellStyle = {}
-  if (compact && info.indent !== undefined) s.alignment = info.indent ? { horizontal: 'left', indent: info.indent } : { horizontal: 'left' }
+  if (centered) s.alignment = { ...CENTERED }
+  else if (compact && info.indent !== undefined) s.alignment = info.indent ? { horizontal: 'left', indent: info.indent } : { horizontal: 'left' }
   if (info.numberFormat) s.numberFormat = info.numberFormat
   if (info.button) s.native = { xf: BUTTON }
   return s
 }
 
 /** Formatting the user (or the opened file) gave a report cell, without what the report put there. */
-function userStyle(style: CellStyle, numberFormat: string | undefined): CellStyle | null {
+function userStyle(style: CellStyle, numberFormat: string | undefined, centered: boolean): CellStyle | null {
   const { alignment, native, ...rest } = style
   const out: CellStyle = { ...rest }
   if (out.numberFormat === numberFormat || out.numberFormat === 'General') delete out.numberFormat
   if (alignment) {
-    const { horizontal, indent: _i, ...others } = alignment
-    const kept = { ...others, ...(horizontal && horizontal !== 'left' ? { horizontal } : {}) }
+    const { horizontal, vertical, indent: _i, ...others } = alignment, own = centered && horizontal === CENTERED.horizontal && vertical === CENTERED.vertical
+    const kept = own ? others : { ...others, ...(vertical ? { vertical } : {}), ...(horizontal && horizontal !== 'left' ? { horizontal } : {}) }
     if (Object.keys(kept).length) out.alignment = kept
   }
   if (native) {
@@ -128,7 +132,7 @@ function carryFormats(wb: Workbook, sheet: Sheet, def: PivotDef): Carried | null
       const format = v >= 0 ? def.values[v]?.numberFormat : undefined
       const key = `${id}|${format ?? ''}`
       let user = users.get(key)
-      if (user === undefined) users.set(key, (user = userStyle(wb.styles.get(id) as CellStyle, format ?? (v >= 0 && def.values[v]?.showAs ? '0.00%' : undefined))))
+      if (user === undefined) users.set(key, (user = userStyle(wb.styles.get(id) as CellStyle, format ?? (v >= 0 && def.values[v]?.showAs ? '0.00%' : undefined), !!def.options?.mergeLabels)))
       if (user) byName.set(name, user)
     }
   }
@@ -171,6 +175,13 @@ export function settlePivot(wb: Workbook, def: PivotDef, source: PivotSource): P
   return next
 }
 
+/** The merged labels of a report go with it. */
+export function dropLabelMerges(wb: Workbook, sheet: Sheet, def: PivotDef): void {
+  if (!def.options?.mergeLabels || !isModern(def)) return
+  const areas = pivotAreas(def), rest = sheet.props.merges.filter((m) => !areas.some((a) => rangeContains(a, m.start) && rangeContains(a, m.end)))
+  if (rest.length !== sheet.props.merges.length) wb.setSheetProp(sheet.id, 'merges', rest)
+}
+
 /** Areas a report would take at the place of `def`. */
 function newAreas(def: PivotDef, res: PivotResult): { areas: RangeAddress[]; output: RangeAddress } {
   const at = def.location
@@ -210,17 +221,20 @@ export function renderPivot(wb: Workbook, sheetId: string, def: PivotDef, force:
   const clash = conflictArea(sheet, def, res, oldSheet === sheet ? old : { ...old, output: undefined })
   if (clash.pivot) throw new PivotError('A PivotTable report cannot overlap another PivotTable report.')
   if (clash.data && !force) throw new PivotConflictError(def.name, output)
+  dropLabelMerges(wb, oldSheet, old)
   if (modern && areas.some((a) => sheet.props.merges.some((m) => rangesIntersect(m, a)))) throw new PivotError('The PivotTable report cannot cover merged cells.')
   const formats = modern && isModern(old) ? carryFormats(wb, oldSheet, old) : null
 
   for (const area of oldAreas(old)) for (const [addr] of [...oldSheet.cellsInRange(area)]) wb.setCell(oldSheet.id, addr.row, addr.col, undefined)
   for (const area of areas) for (const [addr] of [...sheet.cellsInRange(area)]) wb.setCell(sheetId, addr.row, addr.col, undefined)
-  const next: PivotDef = { ...def, output, cellIndex: res.index }
+  const next: PivotDef = { ...def, source: { ...def.source, fields: source.headers }, output, cellIndex: res.index }
   if (modern) next.report = res.report
+  const compact = (def.layout ?? 'compact') === 'compact' || def.rows.some((f) => f.layout === 'compact')
+  const centers = modern && !!def.options?.mergeLabels, body = res.bodyRow, centerRows = centers && !compact
+  if (centers) wb.setSheetProp(sheetId, 'merges', [...sheet.props.merges, ...labelMerges({ ...next, report: res.report })])
   const nameOf = formats ? cellNames(next) : null
   // Many cells share few styles.
   const styles = new Map<string, number>()
-  const compact = (def.layout ?? 'compact') === 'compact' || def.rows.some((f) => f.layout === 'compact')
   for (let r = 0; r < res.rows; r++) {
     for (let c = 0; c < res.cols; c++) {
       // A blank label is no cell (an empty-text cell would be data).
@@ -228,7 +242,7 @@ export function renderPivot(wb: Workbook, sheetId: string, def: PivotDef, force:
       const info = res.info[r][c]
       let styleId = 0
       if (info) {
-        const own = modern ? ownStyle(info, compact) : bakedStyle(info)
+        const own = modern ? ownStyle(info, compact, centers && r >= res.report.filterRows && (r < body || (centerRows && c < res.report.labelCols))) : bakedStyle(info)
         let user: CellStyle | undefined
         if (formats && nameOf) {
           const name = nameOf(r, c)
@@ -247,6 +261,7 @@ export function renderPivot(wb: Workbook, sheetId: string, def: PivotDef, force:
   }
   if (!modern || def.options?.autofit !== false) fitColumns(wb, sheet, def, res)
   if (def.native) next.native = { ...def.native, edited: true }
+  rememberItems(wb, def, source)
   return next
 }
 

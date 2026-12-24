@@ -10,7 +10,7 @@ vi.mock('electron', () => ({
   screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }) }
 }))
 import { arrange } from './arrange'
-import { closeInstead, documentChanged, documentWindow, finishAttached, isAttachedWindow, registerViewsIpc, trackWindow } from './views'
+import { closeInstead, documentChanged, documentWindow, finishAttached, frontWindow, isAttachedWindow, registerViewsIpc, showLate, trackWindow, unhide } from './views'
 
 let nextId = 1
 class Win extends EventEmitter {
@@ -26,7 +26,7 @@ class Win extends EventEmitter {
   say(c: string, ...a: any[]) { m.listeners.get(c)!(this.event(), ...a) }
   call(c: string, ...a: any[]) { return m.handlers.get(c)!(this.event(), ...a) }
   isDestroyed() { return this.destroyed } isVisible() { return this.visible } isMinimized() { return false } isMaximized() { return this.maximized } isFullScreen() { return false }
-  restore() {} show() { this.visible = true } focus() { this.emit('focus') } moveTop() {} setMinimumSize() {} setDocumentEdited() {} setRepresentedFilename() {}
+  restore() {} show() { this.visible = true; this.emit('show') } showInactive() { this.show() } hide() { this.visible = false } focus() { this.emit('focus') } moveTop() {} setMinimumSize() {} setDocumentEdited() {} setRepresentedFilename() {}
   maximize() { this.maximized = true } unmaximize() { this.maximized = false }
   setTitle(t: string) { this.title = t } getBounds() { return this.bounds } getNormalBounds() { return this.bounds } setBounds(b: any) { this.bounds = b }
   destroy() { if (this.destroyed) return; this.destroyed = true; m.all = m.all.filter((w) => w !== this); this.emit('closed') }
@@ -135,12 +135,104 @@ describe('windows on one workbook', () => {
   it('are listed, and gone through in turn', async () => {
     const a = book('Book.xlsx'), b = await more(a), other = book('Other.xlsx')
     expect(await b.call('views:list')).toEqual([
-      { id: a.id, title: 'Book.xlsx:1', current: false, sameWorkbook: true }, { id: b.id, title: 'Book.xlsx:2', current: true, sameWorkbook: true }, { id: other.id, title: 'Other.xlsx', current: false, sameWorkbook: false }
+      { id: a.id, title: 'Book.xlsx:1', current: false, sameWorkbook: true, hidden: false }, { id: b.id, title: 'Book.xlsx:2', current: true, sameWorkbook: true, hidden: false }, { id: other.id, title: 'Other.xlsx', current: false, sameWorkbook: false, hidden: false }
     ])
     const front: number[] = []
     for (const w of [a, b, other]) w.on('focus', () => front.push(w.id))
     b.say('views:next', false); b.say('views:next', true); other.say('views:next', false); a.say('views:activate', other.id); a.say('views:activate', 9999)
     expect(front).toEqual([other.id, a.id, a.id, other.id])
+  })
+})
+
+describe('hiding windows', () => {
+  const later = () => new Promise((r) => setImmediate(r))
+  it('takes a window away until it is shown again; one always stays', async () => {
+    const a = book('A.xlsx')
+    expect(await a.call('views:hide')).toBe(false)
+    expect(a.visible).toBe(true)
+    const a2 = await more(a), b = book('B.xlsx')
+    await a.call('views:compare', a2.id)
+    a2.focus()
+    expect(await a.call('views:hide')).toBe(true)
+    expect([a.visible, a2.info().hidden, b.info().hidden, a2.info().pair]).toEqual([false, 1, 1, null])
+    expect(frontWindow()).toBe(a2)
+    expect((await b.call('views:list')).map((w: any) => w.hidden)).toEqual([true, false, false])
+    // Going through the windows and arranging them leaves it out.
+    const front: number[] = []
+    for (const w of [a, a2, b]) w.on('focus', () => front.push(w.id))
+    a2.say('views:next', false); b.say('views:next', false)
+    expect(front).toEqual([b.id, a2.id])
+    const was = a.bounds
+    await b.call('views:arrange', 'tiled', false)
+    expect(a.bounds).toBe(was)
+    showLate(a as any)
+    expect(a.visible).toBe(false)
+    b.say('views:activate', a.id)
+    expect([a.visible, b.info().hidden]).toEqual([true, 0])
+    await a.call('views:hide')
+    unhide(b as any); unhide(a as any)
+    expect([a.visible, b.info().hidden]).toEqual([true, 0])
+  })
+
+  it('a hidden one comes back when nothing else can be seen, or nothing of its workbook', async () => {
+    const a = book('A.xlsx'), b = book('B.xlsx')
+    await a.call('views:hide')
+    b.destroy()
+    await later()
+    expect([a.visible, a.info().hidden]).toEqual([true, 0])
+    // The first window of a workbook is hidden, and its second one is closed.
+    const a2 = await more(a), c = book('C.xlsx')
+    await a.call('views:hide')
+    a2.destroy()
+    await later()
+    expect([a.visible, c.visible]).toEqual([true, true])
+    // Closing the first one closes one that can be seen instead, if there is one.
+    const seen = await more(a), away = await more(a)
+    await away.call('views:hide')
+    expect(await closeInstead(a as any)).toBe(true)
+    expect([seen.destroyed, away.destroyed]).toEqual([true, false])
+    expect(await closeInstead(a as any)).toBe(true)
+    expect([away.destroyed, a.visible]).toEqual([true, true])
+  })
+})
+
+describe('the windows of a file', () => {
+  it('open where they were, hidden ones hidden, without taking the keys', async () => {
+    const a = book('A.xlsx'), focused: number[] = []
+    a.on('focus', () => focused.push(a.id))
+    await a.call('views:restore', [{ bounds: { x: 100, y: 50, width: 800, height: 500 } }, { state: 'two', bounds: { x: 900, y: 60, width: 700, height: 600 } }, { state: 'three', hidden: true, bounds: { x: 9000, y: 60, width: 700, height: 600 } }, null])
+    const [, b, c, d] = m.all as Win[]
+    for (const w of [b, c, d]) { w.on('focus', () => focused.push(w.id)); w.say('views:ready'); w.say('views:shown') }
+    expect([a, b, c, d].map((w) => w.visible)).toEqual([true, true, false, true])
+    expect([a.bounds, b.bounds, c.bounds.x]).toEqual([{ x: 100, y: 50, width: 800, height: 500 }, { x: 900, y: 60, width: 700, height: 600 }, 10])
+    expect(b.ports).toEqual([['views:connect', 'two', ['two']]])
+    expect(focused).toEqual([])
+    expect(titles()).toEqual(['A.xlsx:1', 'A.xlsx:2', 'A.xlsx:3', 'A.xlsx:4'])
+    // An attached window opens none, and there is an end to it.
+    await b.call('views:restore', [{}, {}])
+    await a.call('views:restore', 'nonsense')
+    expect(m.all).toHaveLength(4)
+    await a.call('views:restore', Array.from({ length: 40 }, () => ({})))
+    expect(m.all).toHaveLength(16)
+  })
+
+  it('say how they are for the file: the one with the document first; one that says nothing is null', async () => {
+    const a = book('A.xlsx'), b = await more(a), c = await more(a), late = (await a.call('views:open', 'x'), m.all.at(-1) as Win)
+    for (const w of [a, b]) w.answers = (q) => ({ ok: true, state: `${q.what} ${w.id}` })
+    c.answers = () => ({ ok: false })
+    await c.call('views:hide')
+    expect(await a.call('views:states')).toEqual([[a, `place ${a.id}`, false], [b, `place ${b.id}`, false], [c, null, true], [late, null, false]].map(([w, state, hidden]: any) => ({ state, bounds: w.bounds, hidden })))
+    expect(late.asked()).toEqual([])
+    expect(await b.call('views:states')).toEqual([])
+  })
+
+  it('whose first one is hidden shows the others', async () => {
+    const a = book('A.xlsx')
+    await a.call('views:restore', [{ hidden: true }, { hidden: true }])
+    expect(a.visible).toBe(true)
+    m.all.at(-1).destroy()
+    await a.call('views:restore', [{ hidden: true }, {}])
+    expect(a.visible).toBe(false)
   })
 })
 
@@ -210,6 +302,25 @@ describe('placing windows', () => {
     expect(of(d, 'views:pointing').at(-1)).toEqual({ at: null })
     b.destroy()
     expect([of(a, 'views:pointing').at(-1), of(d, 'views:pointing').at(-1)]).toEqual([null, null])
+  })
+
+  it('hidden windows know of a formula that waits for cells, and stay hidden while others are pressed', async () => {
+    const a = book('A.xlsx'), b = await more(a), c = await more(a), of = (w: Win, ch: string) => w.sent.filter(([x]) => x === ch).map(([, v]) => v)
+    await c.call('views:hide')
+    a.say('views:pointing', { at: null })
+    b.say('views:point', { sheetId: 's', row: 2, col: 3, extend: false, done: false })
+    b.say('views:point', { sheetId: 's', row: 2, col: 3, extend: false, done: true })
+    expect([a.visible, b.visible, c.visible, c.info().hidden]).toEqual([true, true, false, 1])
+    // Shown again while the formula still waits, its cells can be taken at once.
+    a.say('views:activate', c.id)
+    expect([c.visible, of(c, 'views:pointing')]).toEqual([true, [{ at: null }]])
+    c.say('views:point', { sheetId: 's', row: 7, col: 0, extend: false, done: true })
+    expect(of(a, 'views:point').at(-1)).toMatchObject({ row: 7 })
+    // The window with the formula comes from behind, and one that is hidden after its edit no longer takes any.
+    a.say('views:pointing', null)
+    await a.call('views:hide')
+    c.say('views:point', { sheetId: 's', row: 8, col: 0, extend: false, done: true })
+    expect([a.visible, of(a, 'views:point').at(-1).row]).toEqual([false, 7])
   })
 
   it('arranges all windows or those of the workbook', async () => {

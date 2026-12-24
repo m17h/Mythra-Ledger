@@ -45,6 +45,7 @@ export function standIn(wb: Workbook, host: Set<string>): Workbook {
   s.folder = wb.folder
   s.online = wb.online
   s.preserved = wb.preserved // never edited
+  for (const [k, v] of wb.pivotData) s.pivotData.set(k, v)
   s.structuralLog = wb.structuralLog && [...wb.structuralLog]
   for (const sheet of wb.sheets) {
     const copy = new Sheet(sheet.id, sheet.name)
@@ -53,6 +54,7 @@ export function standIn(wb: Workbook, host: Set<string>): Workbook {
     for (const [k, v] of sheet.colWidths) copy.colWidths.set(k, v)
     for (const k of sheet.hiddenRows) copy.hiddenRows.add(k)
     for (const k of sheet.hiddenCols) copy.hiddenCols.add(k)
+    for (const k of sheet.bestFit) copy.bestFit.add(k)
     for (const [k, v] of sheet.rowStyles) copy.rowStyles.set(k, v)
     for (const [k, v] of sheet.colStyles) copy.colStyles.set(k, v)
     for (const [k, v] of sheet.comments) copy.comments.set(k, { ...v })

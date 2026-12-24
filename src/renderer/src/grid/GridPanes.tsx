@@ -1,6 +1,7 @@
 /** The grid of the window: one, or up to four when it is split, with the bars between them. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SplitPanes } from '@core/model/types'
+import { shownSplit } from '@core/commands/view'
 import { useDoc } from '../state/doc'
 import { Grid } from './Grid'
 import { moveSplit, paneIds, removeSplit, toggleSplit, type PanePlace } from './panes'
@@ -9,7 +10,7 @@ import { moveSplit, paneIds, removeSplit, toggleSplit, type PanePlace } from './
 const REST = 60
 
 export function GridPanes(): React.JSX.Element {
-  const split = useDoc((s) => (s.workbook.getSheet(s.activeSheetId) ?? s.workbook.sheets[0]).props.split)
+  const split = useDoc((s) => shownSplit((s.workbook.getSheet(s.activeSheetId) ?? s.workbook.sheets[0]).props))
   const chart = useDoc((s) => !!s.workbook.getSheet(s.activeSheetId)?.props.chartSheet)
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })

@@ -29,7 +29,7 @@ type AnyFn = (...args: unknown[]) => unknown
  * host; an error comes back through the batch's error reply.
  */
 export const RECORD_DIRECT: Record<string, ReadonlySet<string>> = {
-  cmd: new Set(['sortRange', 'sortList', 'fixErrors', 'advancedFilter', 'insertRows', 'deleteRows', 'insertCols', 'deleteCols', 'moveLines', 'moveRange', 'pasteRange', 'clearRange', 'formatRange', 'setBorders', 'mergeCells', 'unmergeCells', 'setRangeInputs', 'insertCheckboxes', 'toggleCheckboxes', 'deleteContents', 'insertSlicers', 'connectSlicer', 'connectPivot', 'pickSlicer', 'addCustomView', 'applyCustomView']),
+  cmd: new Set(['sortRange', 'sortList', 'fixErrors', 'advancedFilter', 'insertRows', 'deleteRows', 'insertCols', 'deleteCols', 'moveLines', 'moveRange', 'insertCells', 'deleteCells', 'placeOverCells', 'pasteRange', 'clearRange', 'formatRange', 'setBorders', 'mergeCells', 'unmergeCells', 'setRangeInputs', 'insertCheckboxes', 'toggleCheckboxes', 'deleteContents', 'insertSlicers', 'connectSlicer', 'connectPivot', 'pickSlicer', 'addCustomView', 'applyCustomView', 'setBookWindows']),
   fill: new Set(['autoFill', 'fillDown', 'fillRight'])
 }
 
@@ -74,6 +74,9 @@ Object.assign(cmd, { setSheetView: (wb: Parameters<typeof setSheetView>[0], shee
   wb.setOwnView(sheetId, commands.viewPatch(patch))
   done(true)
 } })
+const setBookWindows = cmd.setBookWindows
+/** No ChangeSet brings this back from the host (it is no change of the document): noted here as well. */
+Object.assign(cmd, { setBookWindows: (wb: Parameters<typeof setBookWindows>[0], windows: Parameters<typeof setBookWindows>[1]) => { if (wb instanceof ViewWorkbook) wb.setWindows(windows); setBookWindows(wb, windows) } })
 export const fillCmd = hostable('fill', fillModule)
 export const printCmd = hostable('print', printModule)
 export const findCmd = hostable('findReplace', findModule)

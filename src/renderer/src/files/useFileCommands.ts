@@ -19,6 +19,7 @@ import type { AppCommand } from '../../../shared/appCommands'
 import { hostFor, isStaleReplica } from '@renderer/host/current'
 import { openInHost } from '@renderer/host/session'
 import { documentOpened, placeWorkbook } from '../data/links'
+import { noteWindows, showAsSaved } from '../windows/fileWindows'
 import { isQuitPending, withQuitWork } from '../lifecycle/quitGate'
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
@@ -78,6 +79,8 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       saving = (async () => {
         performance.mark('cellar-save-start')
         if (await beforeAction.current?.() === false) return false
+        // Which sheet, cells and places the windows show goes into the file; a save never fails for it.
+        await noteWindows(useDoc.getState().workbook).catch((e) => console.warn('Could not note how the workbook is shown:', e))
         const state = useDoc.getState(), wb = state.workbook, version = state.version
         // A file of another format is not written over, even when it is called .xlsx.
         let path = isForeign(wb) ? undefined : workbookPath(state.filePath)
@@ -168,6 +171,7 @@ export function useFileCommands(options: { beforeFileAction?: () => void | boole
       if (lost) markForeign(wb)
       void noteOpened(wb, lost)
       documentOpened(wb, path)
+      showAsSaved(wb)
       // A template opens as a new workbook: there is no file to write to.
       if (!TEMPLATE.test(path)) void askReadOnly(wb, filename(path)).catch(report)
     }

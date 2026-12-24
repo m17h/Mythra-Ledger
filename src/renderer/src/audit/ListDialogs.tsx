@@ -7,6 +7,7 @@ import { CUSTOM_LISTS, type AdvancedFilterArg, type AdvancedFilterResult, type S
 import { isError, type CellValue, type SortKey } from '@core/model/types'
 import type { AdvancedSetup, ListSetup } from '../host/auditOps'
 import type { FilterChoices } from '@core/commands/filter'
+import { sameColor } from '@core/commands/filterCriteria'
 import { after, docOp, docQuery, isPromise } from '../host/route'
 import { useDocValue } from '../host/useDocValue'
 import { Field, Modal, closeDialog } from '../dialogs/Modal'
@@ -144,7 +145,7 @@ function Order({ k, region, header, leftToRight, onChange }: { k: SortKey; regio
   if (pending || !found) return <span role="status">Loading…</span>
   const by = k.by === 'cellColor' ? 'cell' : k.by === 'fontColor' ? 'font' : 'icon'
   const list = by === 'cell' ? found.fills : by === 'font' ? found.fonts : found.icons
-  const isChosen = (v: (typeof list)[number]) => (v === null ? (by === 'icon' ? !!k.icon && k.icon.id === undefined : k.color === undefined) : typeof v === 'string' ? v === k.color : v.set === k.icon?.set && v.id === k.icon?.id)
+  const isChosen = (v: (typeof list)[number]) => (v === null ? (by === 'icon' ? !!k.icon && k.icon.id === undefined : k.color === undefined) : typeof v === 'string' ? sameColor(v, useDoc.getState().workbook.color(k.color)) : v.set === k.icon?.set && v.id === k.icon?.id)
   const real = list.filter((v) => v !== null)
   if (!real.length) return <span className="muted">No {by === 'icon' ? 'icons' : 'colors'} in this {leftToRight ? 'row' : 'column'}</span>
   return (

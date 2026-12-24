@@ -1657,16 +1657,26 @@ export class LineMap<V> implements Map<number, V> {
 /** Set of LOGICAL line indexes, stored as line ids. */
 export class LineSet implements Set<number> {
   private readonly s = new Set<number>()
-  constructor(readonly order: Order) {}
+  /** `tail`: every line from this one on belongs to the set as well (`has`, `spans`); iterating leaves those out. */
+  constructor(readonly order: Order, private readonly tail: () => number | undefined = () => undefined) {}
 
   get size(): number {
     return this.s.size
+  }
+  /** Lines from..to in the set, as [first, last] runs in order. */
+  spans(from: number, to: number): [number, number][] {
+    const tail = this.tail() ?? Infinity, out: [number, number][] = [], end = Math.min(to, tail - 1)
+    const lines = end - from < this.s.size ? Array.from({ length: Math.max(0, end - from + 1) }, (_, i) => from + i).filter((i) => this.has(i)) : [...this].filter((i) => i >= from && i <= end).sort((a, b) => a - b)
+    const add = (a: number, b: number) => { const last = out[out.length - 1]; if (last && last[1] + 1 === a) last[1] = b; else out.push([a, b]) }
+    for (const i of lines) add(i, i)
+    if (tail <= to) add(Math.max(tail, from), to)
+    return out
   }
   get [Symbol.toStringTag](): string {
     return 'LineSet'
   }
   has(i: number): boolean {
-    return this.s.has(this.order.id(i))
+    return this.s.has(this.order.id(i)) || i >= (this.tail() ?? Infinity)
   }
   add(i: number): this {
     if (!(i >= 0 && i < this.order.length)) throw new RangeError(`Invalid line index ${i}`)
@@ -1802,6 +1812,7 @@ export interface LineData {
   sizes: [number, number][]
   styles: [number, number][]
   hidden: number[]
+  bestFit: number[]
 }
 
 // ---------------------------------------------------------------------------
@@ -1829,8 +1840,11 @@ export class Sheet {
   readonly cells = new CellMap(this.rows, this.cols)
   readonly rowHeights = new LineMap<number>(this.rows)
   readonly colWidths = new LineMap<number>(this.cols)
-  readonly hiddenRows = new LineSet(this.rows)
+  /** Rows hidden one by one, and with `has` those after `props.hiddenFrom` too. */
+  readonly hiddenRows = new LineSet(this.rows, () => this.props?.hiddenFrom)
   readonly hiddenCols = new LineSet(this.cols)
+  /** Columns whose width in `colWidths` was fitted to a number, not set by hand: they may grow again (`bestFit` in files). */
+  readonly bestFit = new LineSet(this.cols)
   /** Whole-row / whole-column default style ids. */
   readonly rowStyles = new LineMap<number>(this.rows)
   readonly colStyles = new LineMap<number>(this.cols)
@@ -1997,7 +2011,7 @@ export class Sheet {
     if (this.rows.isIdentity && this.cols.isIdentity) return false
     const cells = [...this.cells]
     const lines = [this.rowHeights, this.colWidths, this.rowStyles, this.colStyles].map((m) => [...m])
-    const sets = [this.hiddenRows, this.hiddenCols].map((x) => [...x])
+    const sets = [this.hiddenRows, this.hiddenCols, this.bestFit].map((x) => [...x])
     const comments = [...this.comments]
     const links = [...this.hyperlinks]
     this.rows.resetIdentity()
@@ -2006,13 +2020,14 @@ export class Sheet {
     for (const m of [this.rowHeights, this.colWidths, this.rowStyles, this.colStyles]) m.clear()
     this.hiddenRows.clear()
     this.hiddenCols.clear()
+    this.bestFit.clear()
     this.comments.clear()
     this.hyperlinks.clear()
     for (const [k, c] of cells) this.cells.set(k, c)
     ;[this.rowHeights, this.colWidths, this.rowStyles, this.colStyles].forEach((m, i) => {
       for (const [k, v] of lines[i]) m.set(k, v)
     })
-    ;[this.hiddenRows, this.hiddenCols].forEach((x, i) => {
+    ;[this.hiddenRows, this.hiddenCols, this.bestFit].forEach((x, i) => {
       for (const k of sets[i]) x.add(k)
     })
     for (const [k, v] of comments) this.comments.set(k, v)
@@ -2033,7 +2048,8 @@ export class Sheet {
       links: this.hyperlinks.takeLines(axis, ids),
       sizes: (rows ? this.rowHeights : this.colWidths).takeIds(ids),
       styles: (rows ? this.rowStyles : this.colStyles).takeIds(ids),
-      hidden: (rows ? this.hiddenRows : this.hiddenCols).takeIds(ids)
+      hidden: (rows ? this.hiddenRows : this.hiddenCols).takeIds(ids),
+      bestFit: rows ? [] : this.bestFit.takeIds(ids)
     }
   }
 
@@ -2045,6 +2061,7 @@ export class Sheet {
     ;(rows ? this.rowHeights : this.colWidths).restoreIds(d.sizes)
     ;(rows ? this.rowStyles : this.colStyles).restoreIds(d.styles)
     ;(rows ? this.hiddenRows : this.hiddenCols).restoreIds(d.hidden)
+    if (!rows) this.bestFit.restoreIds(d.bestFit)
   }
 
   /**

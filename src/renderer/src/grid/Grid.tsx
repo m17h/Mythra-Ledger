@@ -22,6 +22,8 @@ import { after, docOp, docQuery } from '../host/route'
 import { tileCfEvaluator } from '../host/tileCf'
 import { OutlineGutter } from './OutlineGutter'
 import { gridCtl, notifyViewport, paneCtls, sameViewport, type GridController } from './controller'
+import { linesOf } from './sheetLines'
+import { shownSplit } from '@core/commands/view'
 import { activatePane, activePane, forgetVisited, joinPanes, keepScroll, lowestScroll, nextPane, PANE_NAMES, PaneContext, sameShape, savedScroll, scrolled, type PanePlace } from './panes'
 import { SplitBox } from './GridPanes'
 import { pointElsewhere } from '../windows/pointing'
@@ -358,11 +360,11 @@ export function Grid({ place }: { place?: PanePlace } = {}): React.JSX.Element {
   // restore per-sheet scroll on sheet switch
   useEffect(() => {
     const of = placeRef.current, now = stateRef.current.sheet
-    scroll.current = savedScroll(now, of, buildAxes(now, now.props.zoom || 1, useDoc.getState().layoutVersion))
+    scroll.current = savedScroll(now, of, linesOf(now))
     setScrollState({ ...scroll.current })
     invalidate()
     // Leaving a split (or splitting) puts the positions itself; what was scrolled here must not come after.
-    return () => { if (sameShape(useDoc.getState().workbook.getSheet(sheetId)?.props.split, of?.split)) keepScroll(sheetId, of, scroll.current) }
+    return () => { const left = useDoc.getState().workbook.getSheet(sheetId); if (sameShape(left && shownSplit(left.props), of?.split)) keepScroll(sheetId, of, scroll.current) }
   }, [sheetId, invalidate])
   useEffect(() => place && joinPanes({
     place, y: () => scroll.current.y,

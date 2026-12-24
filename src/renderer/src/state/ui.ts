@@ -81,6 +81,7 @@ export type DialogState =
   | { type: 'arrangeWindows' }
   | { type: 'customViews' }
   | { type: 'compareWindows'; windows: WindowEntry[] }
+  | { type: 'unhideWindow'; windows: WindowEntry[] }
   | { type: 'encrypt'; encrypted: boolean; submit(password: string): Promise<void> }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }
   | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'data' }
@@ -189,8 +190,6 @@ export interface UiState {
   formulaBarExpanded: boolean
   showFormulas: boolean
   ribbonTab: 'home' | 'insert' | 'pageLayout' | 'formulas' | 'data' | 'review' | 'view' | 'automate' | 'chartDesign' | 'chartFormat' | 'pictureFormat' | 'shapeFormat' | 'sparkline' | 'slicer' | 'timeline' | 'pivotAnalyze' | 'pivotDesign' | 'tableDesign'
-  /** Outline symbols beside the headers are switched off (Ctrl+8; session only). */
-  hideOutline: boolean
   /** Thin page-break lines in Normal view, once a break was inserted there (session only, like Excel's option). */
   showPageBreaks: boolean
   ribbonCollapsed: boolean
@@ -198,6 +197,8 @@ export interface UiState {
   painter: { styles: number[][]; sticky: boolean } | null
   /** Per-sheet scroll offsets; x2, y2: of the right and lower panes of a split window. */
   scroll: Record<string, { x: number; y: number; x2?: number; y2?: number }>
+  /** First cells of the panes of sheets not shown yet, as the file has them; `scroll` goes before (windows/fileWindows.ts). */
+  places: Record<string, { top?: CellAddress; corner?: CellAddress }>
   /** The pane of a split sheet used last (grid/panes.ts). */
   panes: Record<string, 'tl' | 'tr' | 'bl' | 'br'>
   status: string | null
@@ -229,10 +230,10 @@ export const useUi = create<UiState>((set, get) => ({
   formulaBarExpanded: false,
   showFormulas: false,
   ribbonTab: 'home',
-  hideOutline: false,
   ribbonCollapsed: false,
   painter: null,
   scroll: {},
+  places: {},
   panes: {},
   status: null,
   notice: null,

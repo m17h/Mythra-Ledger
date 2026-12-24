@@ -13,7 +13,7 @@ import { escapeXml } from '../ooxml'
 import { encodeXString } from '../strings'
 import { REL } from '../preserve/claims'
 import { relativeTarget, type OutRel, type PartHandler } from '../preserve/parts'
-import type { Keeper } from '../preserve/save'
+import { SLICERS_GONE, type Keeper } from '../preserve/save'
 import { attr, elementsOf, isEl, kid, kidsNamed, local, parseEl, serialize, setAttr, walk, type El } from '../preserve/xml'
 import { cacheAttrs, HIDE_EXT, inExtOrder, LISTS, listKind, TABLE_EXT, viewAttrs, X14, X15, type Attrs, type ListKind } from './xml'
 
@@ -59,7 +59,7 @@ export class SlicerBook {
       this.names.set(`${sheet.id}|${s.id}`, name)
       this.open.set(sheet.id, [...(this.open.get(sheet.id) ?? []), s])
     }
-    for (const [name, n] of lost) k.lose('slicer', 'Slicers and timelines whose PivotTable or table is gone', name, n)
+    for (const [name, n] of lost) k.lose('slicer', SLICERS_GONE, name, n)
   }
 
   private writable(wb: Workbook, cache: SlicerCache): Written | null {

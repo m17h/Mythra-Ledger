@@ -2,6 +2,7 @@
 import type { ChartDef, ChartType } from '../model/types'
 import { categoryGroups, crossPx, dateMarks, dateSlots, drawAxis, drawGrid, layoutAxes, place, px, valueMarks, type Axis, type AxisPair, type DateSlots } from './axes'
 import { chartColor } from './colors'
+import { layered } from './gradient'
 import type { ChartData, SeriesData } from './data'
 import { autoBetween, autoGap, autoOverlap } from './defaults'
 import { barLabelAt, categoryName, pointFormats, pointLabelAt, SeriesLabels } from './labels'
@@ -70,7 +71,7 @@ type Pt = [number, number] | null
 const VERTICAL_NAMES: Partial<Record<AxisId, string>> = { cat: 'Vertical axis', val: 'Horizontal axis', cat2: 'Secondary vertical axis', val2: 'Secondary horizontal axis' }
 
 /** Points whose colour or outline differs from the rest of the series. */
-interface Look { fill?: Paint; fo?: number; stroke?: Paint; sw?: number; dash?: string; so?: number }
+type Look = ReturnType<Painter['fill']> & ReturnType<Painter['line']>
 
 /** What the special charts change about a column chart. */
 export interface Overrides {
@@ -304,7 +305,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
       if (!f && !vary && !invert) return base
       const auto = vary ? over.colors?.[i] ?? chartColor(autoColor(i, def.palette), p.theme) : s.color
       const neg = invert && (s.values[i] ?? 0) < 0 && !f?.fill
-      return { ...p.fill(neg ? { color: 'bg1' } : { ...d.fill, color: undefined, ...f?.fill }, auto), ...p.line(neg ? { color: s.color, ...d.line } : { ...d.line, ...f?.line }, undefined) }
+      return { ...p.fill(neg ? { color: 'bg1' } : layered(d.fill, f?.fill), auto), ...p.line(neg ? { color: s.color, ...d.line } : layered(d.line, f?.line), undefined) }
     }
     return { base, of, special: vary || invert || [...own.values()].some((f) => f.fill || f.line), format: (i) => own.get(i) }
   }
@@ -326,7 +327,8 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
     const m = marks(k), lab = new SeriesLabels(p, k)
     m.w = []; m.h = []
     let d = ''
-    const single = n > 600 || (w < 1.5 && n > 200)
+    // Bars drawn as one path would share one gradient.
+    const single = n > (look.base.grad ? 3000 : 600) || (w < 1.5 && n > 200 && !look.base.grad)
     const col = new Map<number, [number, number]>()
     const connect: number[][] = []
     p.as(id, () => {
@@ -419,7 +421,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
               const f = own.get(idx ? idx[j] : j)
               if (q && prev) {
                 const seg = `M${r1(prev[0])} ${r1(prev[1])}L${r1(q[0])} ${r1(q[1])}`
-                if (f?.line) { const o = p.line({ ...d.line, ...f.line }, s.color, 3); if (o.stroke) p.add({ t: 'path', d: seg, ...o }) } else rest += seg
+                if (f?.line) { const o = p.line(layered(d.line, f.line), s.color, 3); if (o.stroke) p.add({ t: 'path', d: seg, ...o }) } else rest += seg
               }
               prev = q
             })
@@ -456,7 +458,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
         if (bubble) {
           ;(m.r ??= []).push(r)
           const f = own.get(i)
-          p.add({ t: 'circle', cx: r1(q[0]), cy: r1(q[1]), r: r1(r), ...p.fill({ ...d.fill, color: undefined, ...f?.fill }, s.color), ...p.line({ ...d.line, ...f?.line }, 'bg') })
+          p.add({ t: 'circle', cx: r1(q[0]), cy: r1(q[1]), r: r1(r), ...p.fill(layered(d.fill, f?.fill), s.color), ...p.line(layered(d.line, f?.line), 'bg') })
         } else if (closeMark) ticks += `M${r1(q[0])} ${r1(q[1])}h${r1(Math.max(2, Math.min(7, slotPx * 0.3)))}`
         else {
           const f = own.get(i), sym = symbolOf(f)
@@ -464,7 +466,7 @@ export function drawAxesChart(p: Painter, box: Box, over: Overrides = {}): { plo
             if (many && !f) {
               const key = Math.round(q[0]) * 100_000 + Math.round(q[1])
               if (!seen.has(key)) { seen.add(key); dots += `M${r1(q[0]) - 1.5} ${r1(q[1])}h3` }
-            } else p.marker(q[0], q[1], { size: 5, ...d.marker, ...f?.marker, fill: { ...d.marker?.fill, ...f?.fill, ...f?.marker?.fill } }, sym, s.color)
+            } else p.marker(q[0], q[1], { size: 5, ...d.marker, ...f?.marker, fill: layered(layered(d.marker?.fill, f?.fill), f?.marker?.fill) }, sym, s.color)
           }
         }
         if (lab.any && count <= 2000) {

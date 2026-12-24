@@ -12,11 +12,23 @@ export type ChartColor = string
 
 export type DashStyle = 'solid' | 'sysDot' | 'sysDash' | 'dash' | 'dashDot' | 'lgDash' | 'lgDashDot' | 'lgDashDotDot'
 
+export interface GradientStop { at: number; color: ChartColor; transparency?: number }
+export interface Gradient {
+  stops: GradientStop[]
+  /** Degrees clockwise, 0 = left to right. */
+  angle?: number
+  path?: 'circle' | 'rect' | 'shape'
+  /** Centre of a path gradient, 0..1. */
+  center?: [number, number]
+}
+
 export interface FillFormat {
   none?: boolean
+  /** With a gradient: its first colour, for what can only have one. */
   color?: ChartColor
   /** 0 (solid) to 1 (invisible). */
   transparency?: number
+  gradient?: Gradient
 }
 
 export interface LineFormat {
@@ -26,6 +38,7 @@ export interface LineFormat {
   width?: number
   dash?: DashStyle
   transparency?: number
+  gradient?: Gradient
 }
 
 export interface ShapeFormat {

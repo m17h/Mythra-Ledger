@@ -64,12 +64,13 @@ src/renderer/src/    React UI
 - Table formulas are stored with the table name (`Orders[@Qty]`); the editor hides it inside that table
   (`tables/tableModel.ts shownText`). Renaming a column by editing its header is part of that edit's undo
   step. Growth and calculated-column fill (`cmd.autoExpandTables`) are a separate undo step after it.
-- `model/tableStyles.ts` holds the built-in table styles. A table's look lies under the cells' own
+- `model/tableStyles.ts` holds the built-in table styles; those of a file are in `props.tableStyles`
+  (`io/tableStylesXml.ts`). A table's look lies under the cells' own
   formatting, on the grid and in print.
 - Filters: `SheetProps.autoFilter` is the sheet's own, `TableDef.filter` one per table (columns relative to
   the table). `model/tables.ts sheetFilters` lists them all.
 - Outline groups are nested, one entry per run and level (`model/outline.ts`); `grid/outlineLayout.ts`
-  places the gutter symbols.
+  places the gutter symbols. `SheetProps.hiddenFrom` hides every row from there to the end (`zeroHeight` in files).
 
 ## Formatting
 - **Colours are strings**: `#RRGGBB`, or `theme:<slot>[:<tint>]` (`theme:accent1:0.4`; `themeRef` makes one).
@@ -88,6 +89,8 @@ src/renderer/src/    React UI
 - While a text is edited the runs live in `EditState.runs`; every change of the text goes through
   `patchEditing` -> `editing/editState.ts nextEdit`, which keeps them with their characters.
   `editing/RichInput.tsx` is the editor, `grid/richLayout.ts` the layout for canvas, AutoFit and hit tests.
+- **Normal**: style 0 is the workbook's Normal style, whatever it looks like (`StyleTable.setNormal`); never take "no style"
+  for "no fill". Columns that nobody sized grow for numbers typed into them (`commands/fitColumns.ts`; the grid measures).
 - **Cell styles**: `CellStyle.named` plus the formatting it stands for, copied into the cell. Changing a style
   rewrites the interned styles that carry its name, except for parts formatted by hand (`followStyle`).
   `model/cellStyles.ts` knows Excel's built-in ones; `props.cellStyles` only holds changed and own ones.
@@ -96,7 +99,8 @@ src/renderer/src/    React UI
 
 ## Auditing, selection, paste and names
 - Core, one file each in `core/commands`: `errorCheck.ts` (green triangles), `trace.ts`, `evaluateSteps.ts`,
-  `watches.ts`, `goToSpecial.ts`, `pasteSpecial.ts` (all pastes; `copyRanges` leaves out rows a filter hides),
+  `watches.ts`, `goToSpecial.ts`, `pasteSpecial.ts` (all pastes; `copyRanges` leaves out rows a filter hides; as in Excel,
+  drawing objects come along with an ordinary paste, but with no choice of Paste Special, not even All),
   `advancedFilter.ts`, `filterCriteria.ts` (colour, icon, date and dynamic criteria), `sort.ts`, `names.ts`.
 - The renderer asks for whole-sheet answers through `host/auditOps.ts` (AUDIT_OPS / AUDIT_QUERIES). Arrows,
   triangles and circular references live in `audit/state.ts`, are session only, and are drawn by `audit/draw.ts`.
@@ -132,6 +136,8 @@ src/renderer/src/    React UI
   `analysis/pivotCalls.ts`, which queues changes: with the DocumentHost each has to see the one before.
 - `native.edited` is unset for a PivotTable of a file nobody changed: a save then writes the file's own
   XML. `readOnly` holds the reason why one can only be looked at (Data Model, outside sources).
+- `pivot/kept.ts` remembers column names and data that are renamed or deleted under a PivotTable, for its cache in the file.
+  `slicers/deleted.ts` does so for items slicers go on listing.
 - In the model and in files `rowGrandTotals` is the total **row**; Excel's menus call it "for columns".
 - Check changes to the files with `scripts/excel/make-pivots.ps1` (makes varied ones in Excel) and
   `check-pivots.ps1` (opens, refreshes and compares).
@@ -150,7 +156,7 @@ src/renderer/src/    React UI
 
 ## Split panes and custom views
 - A split (`SheetProps.split`) and frozen panes exclude each other. `grid/panes.ts` shows up to four grids on one
-  sheet; neighbours share a scroll position. `io/viewXml.ts` reads and writes `<pane state="split">`.
+  sheet; neighbours share a scroll position.
 - Custom views (`commands/customViews.ts`, `customWorkbookViews` in files) are refused while the workbook has a
   table, as in Excel.
 
@@ -162,7 +168,10 @@ src/renderer/src/    React UI
 - Page Layout view is the same grid: `geom.pages` (`print/pageGrid.ts PageAxis`) places the lines on papers over the
   whole sheet, and each page on screen is a pane with a viewport of its own (`Pane.page`). Whatever draws per pane and
   uses `colX`, `rowY`, `paneRangeRect` or `paneShift` works there; never compute with `scrollX` and axis offsets.
-  `geom.zoom` includes the print scale, `geom.pages.zoom` is that of the paper. Nothing is frozen or split.
+  `geom.zoom` includes the print scale, `geom.pages.zoom` is that of the paper. Nothing is frozen or split: ask
+  `commands/view.ts shownSplit`, not `split`, which the sheet keeps for the other views.
+- Between px and cells (scroll positions kept, files, custom views) go through `grid/sheetLines.ts linesOf`: it knows
+  the papers. Sizes of rows and columns added up are wrong in Page Layout view.
 - Headers and footers are edited in `renderer/print/PageHeaders.tsx`; raw codes stay in the file's form.
 
 ## Several windows
@@ -179,6 +188,15 @@ src/renderer/src/    React UI
 - What keeps or replaces the whole document first finishes the typing in the other windows (`finishOthers`).
 - A covered or minimised window gets no animation frames. Drawing may wait for one; keeping the replica current
   may not (`frame` in `host/client.ts` has a timer for it).
+- View > Hide (`views:hide`): main knows which windows are hidden. One window can always be seen: a hidden one comes back
+  when the last one closes, when it was the last one of its workbook, and for a question about its document.
+- **Where a file was left**: `WorkbookProps.windows` has the sheet, selections, scroll positions (as cells) and place on
+  the screen of every window; the first one is the owner. It is read by `io/viewXml.ts`, shown by
+  `windows/fileWindows.ts` (`showAsSaved`), and taken down there before every save (`noteWindows`), with what the
+  other windows say about themselves. Each window has its own view and zoom per view for each sheet there (`viewList`,
+  `putViews`), those of the first window are in `SheetProps`. It is no change of the document: `wb.setWindows`, no undo step, no ChangeSet.
+  The grid is there before a file is read to its end: only a position other than the beginning counts as the
+  user's (`showAsSaved`). Restoring a version leaves the user where they are (`stayHere`).
 
 ## Regional formats
 - Everything stored is invariant: values, formulas, number formats, files, the protocol and Claude's tools. Only
@@ -235,6 +253,11 @@ src/renderer/src/    React UI
   waterfall, treemap, sunburst, funnel). A chart of an opened file keeps its part; an edit is merged into it
   (`chartMerge.ts`), so what the model does not know stays. 3-D charts are drawn flat (`from3d`) and stay 3-D
   in the file until their type changes.
+- Gradients are part of fills and lines (`FillFormat.gradient`, also of shapes); `charts/gradient.ts` writes them as SVG.
+  `color` is then the first stop, for what can have only one colour. Lay the format of a point over that of its
+  series with `layered`, not with a spread: a colour of its own ends the gradient below it.
+- Map charts (`type: 'map'`) come only from files. There are no outlines of countries here and none are asked for, so
+  `charts/mapData.ts` draws the title and the data as a table; the part keeps projection and cached outlines.
 - Check changes to the files with `scripts/excel/make-charts.ps1` (makes varied ones in Excel) and
   `check-charts.ps1` (reads back types, series, trendlines and axes; `-Png` saves Excel's own pictures).
 
@@ -247,6 +270,9 @@ src/renderer/src/    React UI
 - The anchor says how an object follows cells: corners only = moves and sizes, with `ext` = moves, with `at` = stays.
 - Every change goes through `commands/objects.ts`; `planChanges` is also what a drag previews, so both agree.
   Connectors glued to a shape (`ends`) are laid anew there (`shapes/connect.ts`, Excel's way around shapes).
+- Objects go with the cells under them when those are cut, copied, filled, sorted, inserted or deleted
+  (`commands/cellObjects.ts`): a new command that moves cells calls it. `commands/cellPictures.ts` moves a picture into a cell and out; one in
+  a cell is a value, no object: nothing lines up with it or is glued to it.
 - Geometry: `shapes/geometry.ts` evaluates the DrawingML preset formulas in `presets.data.ts`; freeforms are the same
   language as text (`geom.path`). `shapes/render.ts` makes the HTML/SVG for the window, print and PDF. With
   `onSheet` dark ink without a fill behind it follows the dark sheet; print leaves that out.
@@ -294,7 +320,7 @@ of creation) in `trusted-documents.json`. There is no Claude tool or IPC route f
 **Links.** `Workbook.links` has one entry per workbook, formulas refer to it by number (`[1]Sheet1!A1`, as in files);
 `links/text.ts` turns that into the path people see and type. The engine reads the values kept in the link; the
 functions that need references (SUMIF, INDEX, OFFSET) work on them as well. `commands/links.ts` updates, changes and breaks links;
-`renderer/data/links.ts` decides when files are read. Files: `io/linksXml.ts`.
+`renderer/data/links.ts` decides when files are read. Files: `io/linksXml.ts`, for .xls and .xlsb `io/foreign/bookLinks.ts`.
 
 **Queries.** `WorkbookProps.queries` holds the definitions (`query/types.ts`): a source and steps. `QueryRunner` runs
 them with a reader for bytes; in the window this is a worker (`queryRun.ts`, `queryWorker.ts`). `commands/queries.ts
@@ -345,6 +371,8 @@ step in words, `fill.ts` puts inputs in (escaped in formulas), `refs.ts` moves r
   and columns came or went, from the contents alone, and only uses that when it leaves fewer differences than comparing by
   address; formulas of the older state are then read as Excel would have moved them (`adjustFormulaLines`). `settings.ts`
   lists what else is different. A new property is compared without being named there; ids and the like go into `SILENT`.
+  Windows, scroll positions and zooms are no difference. What only has a number in its file (pictures in cells, stocks
+  and places) is compared by its contents, and `restore.ts valueHere` finds or makes it in the document.
 - With several windows only the first one shows the history: it acts on the document they share. Restoring the whole
   workbook closes the others. A version opened from the list is a document of its own, read-only and without a file.
 
@@ -375,13 +403,16 @@ in the window (`windowSchemas.ts`, `renderer/claude/windowTools.ts`): they can o
 4. Indices are 0-based internally; A1 notation only at boundaries (UI text, formulas, Claude tools).
 5. Formulas are stored WITHOUT the leading `=`, as Excel shows them and as dynamic arrays: `@` is written out. In files an
    ordinary formula means something else (implicit intersection); only `io/fileFormulas.ts` and `engine/intersect.ts` translate.
-   Never pass the text of a file's formula to the model, or the other way round, without them.
+   Never pass the text of a file's formula to the model, or the other way round, without them. "Strict Open XML" files are
+   turned into the usual form before anything reads them (`io/strict.ts`).
 6. Dates are Excel serial numbers (1900 system, with the 1900-02-29 bug) — see `model/dates.ts`.
 7. Sizes are CSS px at zoom 1: default col width 64px, default row height 20px. Whether a row's height is automatic is
    part of the number (`model/rowHeight.ts`): read heights with `sheet.rowHeight()`, write a height someone chose as it is
    and any other with `autoHeight()`. `commands/autoHeight.ts` lets automatic rows follow their contents at the end of each
-   step, and changed results of formulas right after it (`settledHooks`, `transactInto`). A larger font of whole columns raises
-   `defaultRowHeight`, as in Excel. Texts are drawn with the line height the rows allow for (`textLine`, `lineAt`).
+   step (after columns that grew for a typed number, `commands/fitColumns.ts`), and changed results of formulas right after it
+   (`settledHooks`, `transactInto`). When the Normal style or the theme's font changes, `refitSheets` (`commands/cellStyles.ts`)
+   fits all of them in that step. A larger font of whole columns raises `defaultRowHeight`, as in Excel. Texts are drawn with the
+   line height the rows allow for (`textLine`, `lineAt`).
    A grid keeps its first row and column in place when sizes before them change (`grid/layout.ts keepFirst`).
 
 ## Functions

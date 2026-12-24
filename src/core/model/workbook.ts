@@ -7,7 +7,9 @@ import { styleForValue } from './richText'
 import { checkMutation, hasPassword, MARKED_FINAL, NEEDS_PASSWORD, type Mutation } from './protection'
 import { DEFAULT_THEME, resolveColor, resolveStyle, type WorkbookTheme } from './theme'
 import type { StructuralLogEntry } from './structuralLog'
+import type { KeptPivotData } from '../pivot/kept'
 import type { PreservedPackage } from '../io/preserve/types'
+import type { BookWindow } from './types'
 import { linkBytes, type WorkbookLink } from '../links/model'
 import { Online } from '../online'
 import type {
@@ -200,13 +202,20 @@ export class Workbook {
   folder?: string
   /** What the web answered to WEBSERVICE and IMAGE, and the pictures in cells. */
   online = new Online()
-  props: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11, scheme: 'minor' } }
+  private ownProps: WorkbookProps = { calcMode: 'automatic', defaultFont: { name: 'Calibri', size: 11, scheme: 'minor' } }
+  get props(): WorkbookProps { return this.ownProps }
+  set props(p: WorkbookProps) {
+    this.ownProps = p
+    this.styles.setNormal(p.cellStyles?.find((s) => s.builtinId === 0)?.style)
+  }
   engine: WorkbookEngine | null = null
   /**
    * Content of the opened file that the model does not represent (io/preserve). Set by the importer,
    * never edited; undefined when the file had none, and then nothing below costs anything.
    */
   preserved?: PreservedPackage
+  /** Source data deleted under PivotTables that use it, by PivotTable id (see pivot/kept.ts). */
+  readonly pivotData = new Map<string, KeptPivotData>()
   /** Row, column and sheet edits since import; only kept while `preserved` is set. */
   structuralLog: StructuralLogEntry[] | null = null
 
@@ -1071,8 +1080,10 @@ export class Workbook {
     this.setMapEntry(sheetId, (s) => s.rowHeights, row, height, 'layout', (sheet) => ({ kind: 'rowSize', sheet }))
   }
 
-  setColWidth(sheetId: string, col: number, width: number | undefined): void {
+  /** `fitted`: made wide enough for a number, not a width of the user's (see Sheet.bestFit). */
+  setColWidth(sheetId: string, col: number, width: number | undefined, fitted = false): void {
     checkLine('col', col)
+    this.setSetEntry(sheetId, (s) => s.bestFit, col, fitted && width !== undefined, 'colSize')
     this.setMapEntry(sheetId, (s) => s.colWidths, col, width, 'layout', (sheet) => ({ kind: 'colSize', sheet }))
   }
 
@@ -1088,7 +1099,27 @@ export class Workbook {
 
   setRowHidden(sheetId: string, row: number, hidden: boolean): void {
     checkLine('row', row)
+    const sheet = this.cellSheet(sheetId), tail = sheet.props.hiddenFrom
+    if (!hidden && tail !== undefined && row >= tail) return this.setRowsHidden(sheetId, row, row, false)
     this.setSetEntry(sheetId, (s) => s.hiddenRows, row, hidden, 'rowSize')
+  }
+
+  /** Hide or show many rows; "all the rest" of a sheet is one setting, as in files. */
+  setRowsHidden(sheetId: string, from: number, to: number, hidden: boolean): void {
+    checkLine('row', from)
+    checkLine('row', to)
+    const sheet = this.cellSheet(sheetId), last = MAX_ROWS - 1, tail = sheet.props.hiddenFrom, set = (r: number, on: boolean) => this.setSetEntry(sheetId, (s) => s.hiddenRows, r, on, 'rowSize')
+    if (hidden) {
+      if (to === last) return this.setSheetProp(sheetId, 'hiddenFrom', Math.min(from, tail ?? last))
+      for (let r = from; r <= Math.min(to, (tail ?? MAX_ROWS) - 1); r++) set(r, true)
+      return
+    }
+    if (tail !== undefined && to >= tail) {
+      this.setSheetProp(sheetId, 'hiddenFrom', to === last ? undefined : to + 1)
+      for (let r = tail; r < from; r++) set(r, true)
+    }
+    if (to - from < sheet.hiddenRows.size) for (let r = from; r <= to; r++) set(r, false)
+    else for (const r of [...sheet.hiddenRows]) if (r >= from && r <= to) set(r, false)
   }
 
   setColHidden(sheetId: string, col: number, hidden: boolean): void {
@@ -1254,6 +1285,16 @@ export class Workbook {
       if (hasPassword(before.protection) && JSON.stringify(before.protection) !== JSON.stringify(props.protection)) throw new Error(NEEDS_PASSWORD)
     }
     this.record({ redo: () => (this.props = props), undo: () => (this.props = before), mark: (cs) => (cs.names = true), bytes: () => OP_BYTES + approxBytes(before) + approxBytes(props) })
+  }
+
+  /**
+   * How the windows show the workbook, taken down when it is saved. Not a change of the document: no
+   * undo step, nothing to calculate, allowed in a workbook marked as final.
+   */
+  setWindows(windows: BookWindow[] | undefined): void {
+    const { windows: _, ...rest } = this.props
+    // Not through the setter: styles have nothing to do with it (and may not be read to their end yet).
+    this.ownProps = windows ? { ...rest, windows } : rest
   }
 
   // ----- structural primitives ---------------------------------------------

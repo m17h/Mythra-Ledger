@@ -3,7 +3,7 @@ import { Workbook, newId } from '../model/workbook'
 import { carveValidations } from '../commands/rangeRules'
 import { formatAddress, formatRange, iterateRange, lettersToCol, MAX_COLS, MAX_ROWS, parseAddress, parseSheetRange, rangeSize, rangesIntersect, type CellAddress, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import { pictureText, type CellStyle, type CellValue, type SheetProps } from '../model/types'
+import { shownError, type CellStyle, type CellValue, type SheetProps } from '../model/types'
 import { formatCellValue } from '../format'
 import { inInvariant, userRegion } from '../locale/region'
 import { isToolName, toolRegistry, type ToolName } from './schemas'
@@ -81,7 +81,7 @@ function listSource(f: string): string {
 function valueText(v: CellValue): string | null {
   if (v === null) return null
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
-  if (typeof v === 'object') return v.picture ? pictureText(v.picture) : v.code
+  if (typeof v === 'object') return shownError(v)
   return String(v)
 }
 function selection(ctx: ToolContext): ToolResult {
@@ -207,7 +207,7 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
       }
       const ds = rangeSize(r), ss = rangeSize(src.r)
       if (ds.rows % ss.rows || ds.cols % ss.cols) throw new Error('Destination dimensions must be multiples of source dimensions.')
-      const clip = cmd.snapshotRange(wb, src.s.id, src.r)
+      const copied = cmd.snapshotRange(wb, src.s.id, src.r), clip = src.s === s && rangesIntersect(src.r, r) ? copied : cmd.withObjects(wb, copied)
       if (!wb.engine && clip.cells.some(row => row.some(c => c?.formula))) throw new Error('Formula engine is not ready.')
       cmd.pasteRange(wb, s.id, r, clip, 'all', false, opts); return { message: `Filled ${s.name}!${formatRange(r)}`, sheet: s.name, range: formatRange(r) }
     }
@@ -215,7 +215,10 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
     case 'format_range': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); if (!(r.start.row === 0 && r.end.row === MAX_ROWS - 1) && !(r.start.col === 0 && r.end.col === MAX_COLS - 1)) bounded(ctx, r); cmd.formatRange(wb, s.id, r, stylePatch(a.style, a.clear), opts); return { message: 'Formatted range', sheet: s.name, range: formatRange(r) } }
     case 'set_borders': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(ctx, r); cmd.setBorders(wb, s.id, r, a.preset, a.edge, opts); return { message: 'Applied borders', sheet: s.name, range: formatRange(r) } }
     case 'merge_cells': { const a = toolRegistry[name].schema.parse(raw); const { s, r } = target(ctx, a.range, a.sheet); bounded(ctx, r); if (a.mode === 'unmerge') cmd.unmergeCells(wb, s.id, r, opts); else cmd.mergeCells(wb, s.id, r, a.mode, opts); return { message: a.mode, sheet: s.name, range: formatRange(r) } }
-    case 'insert_delete': { const a = toolRegistry[name].schema.parse(raw); const s = sheetFor(ctx, a.sheet); const at = index(a.at, a.axis); if (at + a.count > (a.axis === 'row' ? MAX_ROWS : MAX_COLS)) throw new Error('Band exceeds bounds.'); const fn = a.axis === 'row' ? a.action === 'insert' ? cmd.insertRows : cmd.deleteRows : a.action === 'insert' ? cmd.insertCols : cmd.deleteCols; fn(wb, s.id, at, a.count, opts); return { message: `${a.action} ${a.count} ${a.axis}s`, sheet: s.name } }
+    case 'insert_delete': { const a = toolRegistry[name].schema.parse(raw); const col = a.axis === 'col'
+      if ((a.at === undefined) === (a.range === undefined)) throw new Error('Give at (rows or columns) or range (cells).')
+      if (a.range !== undefined) { const { s, r } = target(ctx, a.range, a.sheet); if (a.action === 'insert') cmd.insertCells(wb, s.id, r, col ? 'right' : 'down', opts); else cmd.deleteCells(wb, s.id, r, col ? 'left' : 'up', opts); return { message: `${a.action} cells`, sheet: s.name, range: formatRange(r) } }
+      const s = sheetFor(ctx, a.sheet); const at = index(a.at!, a.axis); if (at + a.count > (a.axis === 'row' ? MAX_ROWS : MAX_COLS)) throw new Error('Band exceeds bounds.'); const fn = a.axis === 'row' ? a.action === 'insert' ? cmd.insertRows : cmd.deleteRows : a.action === 'insert' ? cmd.insertCols : cmd.deleteCols; fn(wb, s.id, at, a.count, opts); return { message: `${a.action} ${a.count} ${a.axis}s`, sheet: s.name } }
     case 'resize': case 'hide': {
       const a = name === 'resize' ? toolRegistry.resize.schema.parse(raw) : toolRegistry.hide.schema.parse(raw); const s = sheetFor(ctx, a.sheet)
       const from = index(a.from, a.axis), to = index(a.to ?? a.from, a.axis)
@@ -253,10 +256,11 @@ function dispatch(ctx: ToolContext, name: ToolName, raw: unknown): ToolResult {
         case 'hide': if (wb.sheets.filter(s => !s.props.hidden).length < 2 && !s.props.hidden) throw new Error('Keep at least one visible sheet.'); wb.setSheetProp(s.id, 'hidden', true); if (ctx.activeSheetId === s.id) ctx.setActiveSheet(wb.sheets.find(sh => !sh.props.hidden)!.id); break
         case 'show': wb.setSheetProp(s.id, 'hidden', false); break
         case 'view':
-          if (a.gridlines === undefined && a.headings === undefined && a.zoom === undefined && a.layout === undefined) throw new Error('view needs gridlines, headings, zoom or layout.')
+          if ([a.gridlines, a.headings, a.outlineSymbols, a.zoom, a.layout].every(v => v === undefined)) throw new Error('view needs gridlines, headings, outlineSymbols, zoom or layout.')
           if (a.layout !== undefined) { if (s.props.chartSheet) throw new Error('A chart sheet has no other views.'); for (const [k, v] of Object.entries(cmd.viewModePatch(s.props, a.layout === 'normal' ? undefined : a.layout))) wb.setSheetProp(s.id, k as keyof SheetProps, v as never) }
           if (a.gridlines !== undefined) wb.setSheetProp(s.id, 'showGridlines', a.gridlines)
           if (a.headings !== undefined) wb.setSheetProp(s.id, 'showHeaders', a.headings)
+          if (a.outlineSymbols !== undefined) wb.setSheetProp(s.id, 'hideOutline', a.outlineSymbols ? undefined : true)
           if (a.zoom !== undefined) wb.setSheetProp(s.id, 'zoom', a.zoom / 100)
           break
       }

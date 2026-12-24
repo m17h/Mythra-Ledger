@@ -16,7 +16,8 @@ import { newId } from '@core/model/workbook'
 import { after, docQuery, type Maybe } from '../host/route'
 import { hostFor } from '../host/current'
 import type * as objectTypes from '@core/commands/objects'
-import { sparklinesCmd } from '../host/cmd'
+import { cmd, sparklinesCmd } from '../host/cmd'
+import { cellPictureOf, ownPicture } from '@core/commands'
 const { clearSparklines, groupsInRanges, updateSparklineGroups } = sparklinesCmd
 import { imageSize, imageSizeProblem, targetImageSize } from '@core/io/imageInfo'
 import { getCommand, register, type CommandDef } from '../commands/registry'
@@ -192,8 +193,8 @@ export async function preparePicture(mime: string, data: Uint8Array): Promise<{ 
   return { src, width: target.width, height: target.height }
 }
 
-/** Insert › Pictures › This Device. */
-export async function insertPicture(): Promise<void> {
+/** Insert › Pictures: above the cells, or as what the active cell holds. */
+export async function insertPicture(inCell = false): Promise<void> {
   const pick = window.api?.files?.pickImage
   if (!pick) return msg('Inserting pictures is not available here.')
   // Main-process refusals arrive as "Error invoking remote method 'files:pick-image': Error: …".
@@ -208,6 +209,11 @@ export async function insertPicture(): Promise<void> {
     return msg(clean(e))
   }
   const { src, width, height } = prepared
+  if (inCell) {
+    const { wb, sheetId, sel } = doc()
+    attempt(() => { known(wb, src); cmd.placeInCell(wb, sheetId, sel.active, { src }) })
+    return
+  }
   let w = width
   let h = height
   // Fit inside ~60% of the visible grid, never upscale.
@@ -219,6 +225,43 @@ export async function insertPicture(): Promise<void> {
   w = Math.round(w * k)
   h = Math.round(h * k)
   addPicture({ src, name: file.name }, w, h)
+}
+/** The window has the bytes already: nobody needs to be asked for them. */
+const known = (wb: Workbook, src: string): void => { const p = cellPictureOf(src); wb.online.pictures.set(p.src, p.data) }
+
+/** What shows of a cropped picture. */
+async function croppedPicture(p: ImageDef): Promise<string> {
+  const img = await loadImage(p.src), [l, t, r, b] = p.crop!, canvas = document.createElement('canvas')
+  const w = Math.max(1, Math.round(img.naturalWidth * (1 - l - r))), h = Math.max(1, Math.round(img.naturalHeight * (1 - t - b)))
+  canvas.width = w
+  canvas.height = h
+  canvas.getContext('2d')!.drawImage(img, -img.naturalWidth * l, -img.naturalHeight * t)
+  return canvas.toDataURL('image/png')
+}
+const selectedPictures = (): { sheetId: string; images: ImageDef[] } | null => {
+  const s = selectedObjects(), images = s?.refs.flatMap((r) => (r.kind === 'image' && !r.obj.source ? [r.obj] : [])) ?? []
+  return s && images.length && images.length === s.refs.length ? { sheetId: s.sheetId, images } : null
+}
+/** The selected pictures go into the cells they lie on. */
+export async function placeSelectedInCells(): Promise<void> {
+  const s = selectedPictures(), { wb } = doc()
+  if (!s) return
+  try {
+    const cut: Record<string, string> = {}
+    for (const p of s.images) if (p.crop?.some((x) => x)) cut[p.id] = await croppedPicture(p)
+    for (const p of s.images) known(wb, cut[p.id] ?? p.src)
+    attempt(() => {
+      cmd.placeObjectsInCells(wb, s.sheetId, s.images.map((p) => p.id), cut)
+      useObjects.getState().select(null)
+      focusGrid()
+    })
+  } catch (e) { msg(e instanceof Error ? e.message : String(e)) }
+}
+/** The active cell holds a picture of its own. */
+export const onCellPicture = (): boolean => { const { wb, sheetId, sel } = doc(); return ownPicture(wb, sheetId, sel.active.row, sel.active.col) }
+export function placeCellsOver(): void {
+  const { wb, sheetId, sel } = doc()
+  attempt(() => void cmd.placeOverCells(wb, sheetId, sel.ranges))
 }
 /** A picture on the system clipboard, put on the sheet. */
 export async function pastePictureFile(file: Blob): Promise<void> {
@@ -316,7 +359,8 @@ export const CHART_TYPE_LABELS: Record<ChartType, string> = {
   waterfall: 'Waterfall',
   treemap: 'Treemap',
   sunburst: 'Sunburst',
-  funnel: 'Funnel'
+  funnel: 'Funnel',
+  map: 'Map'
 }
 
 /** Every subtype by group, as menu items. */
@@ -418,6 +462,9 @@ export function registerObjectActions(): void {
     },
     { id: 'insert.recommendedChart', label: 'Recommended Charts', run: () => void insertChart({}), shortcut: 'Alt+F1' },
     { id: 'insert.picture', label: 'Pictures', run: () => insertPicture() },
+    { id: 'insert.pictureInCell', label: 'Place Picture in Cell', run: () => insertPicture(true) },
+    { id: 'picture.placeInCell', label: 'Place in Cell', enabled: () => !!selectedPictures(), run: placeSelectedInCells },
+    { id: 'picture.placeOverCells', label: 'Place over Cells', enabled: onCellPicture, run: placeCellsOver },
     { id: 'edit.pastePicture', label: 'Paste Picture', run: () => pasteCellsPicture(false), enabled: canPastePicture },
     { id: 'edit.pasteLinkedPicture', label: 'Paste Linked Picture', run: () => pasteCellsPicture(true), enabled: canPastePicture },
     { id: 'insert.sparkline', label: 'Sparklines', run: (arg) => useUi.getState().openDialog({ type: 'sparklines', sparkType: (arg as SparklineType) ?? 'line' } as never) },

@@ -12,7 +12,7 @@
  * Format codes are invariant; the separators, the built-in short date and the names of months and days come from the
  * region the texts are shown in (`locale/region.ts`), names also from a language in the code ([$-407]).
  */
-import { pictureText, type CellValue } from '../model/types'
+import { shownError, type CellValue } from '../model/types'
 import { serialToParts } from '../model/dates'
 import { namesOfCode, region, US, type DateNames, type Region } from '../locale/region'
 
@@ -1061,7 +1061,7 @@ export function isTimeFormat(fmt: string | undefined): boolean {
 export function formatValue(value: CellValue, fmt: string, r: Region = region()): string {
   if (value === null) value = 0
   if (typeof value === 'boolean') return formatText(value ? 'TRUE' : 'FALSE', fmt).text
-  if (typeof value === 'object') return value.picture ? pictureText(value.picture) : value.code
+  if (typeof value === 'object') return shownError(value)
   if (typeof value === 'string') return formatText(value, fmt).text
   if (!fmt || /^general$/i.test(fmt)) return formatGeneral(value, r)
   return formatNumber(value, fmt, r).text
@@ -1071,7 +1071,7 @@ export function formatValue(value: CellValue, fmt: string, r: Region = region())
 export function formatCellValue(value: CellValue, numberFormat?: string, region_: Region = region()): FormattedValue {
   if (value === null) return { text: '', align: 'left' }
   if (typeof value === 'boolean') return { text: value ? 'TRUE' : 'FALSE', align: 'center' }
-  if (typeof value === 'object') return { text: value.picture ? pictureText(value.picture) : value.code, align: 'center' }
+  if (typeof value === 'object') return { text: shownError(value), align: value.data ? 'left' : 'center' }
   const fmt = numberFormat && numberFormat !== 'General' ? numberFormat : ''
   if (typeof value === 'string') {
     if (!fmt) return { text: value, align: 'left' }

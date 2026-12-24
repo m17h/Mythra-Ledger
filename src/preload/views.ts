@@ -1,5 +1,5 @@
 import { ipcRenderer } from 'electron'
-import type { Arrangement, PassedCommand, PointedCell, Pointing, WindowAnswer, WindowEntry, WindowQuestion, WindowsInfo } from '../shared/views'
+import type { Arrangement, OpenWindow, PassedCommand, PointedCell, Pointing, SavedWindow, WindowAnswer, WindowEntry, WindowQuestion, WindowsInfo } from '../shared/views'
 
 const listen = <T>(channel: string, cb: (value: T) => void): (() => void) => {
   const handler = (_event: Electron.IpcRendererEvent, value: T) => cb(value)
@@ -15,6 +15,12 @@ ipcRenderer.on('views:connect', (event, state: unknown) => page.postMessage({ ce
 export const viewsApi = {
   /** View > New Window: another window on this workbook, which starts as `state` says. */
   open: (state: unknown): Promise<void> => ipcRenderer.invoke('views:open', state),
+  /** The windows a file was saved with, the first one being this. */
+  restore: (windows: SavedWindow[]): Promise<void> => ipcRenderer.invoke('views:restore', windows),
+  /** The windows on this workbook as they are now, for the file. */
+  states: (): Promise<OpenWindow[]> => ipcRenderer.invoke('views:states'),
+  /** View > Hide; false: no other window can be seen. */
+  hide: (): Promise<boolean> => ipcRenderer.invoke('views:hide'),
   /** An attached window listens for its document. */
   ready: (): void => ipcRenderer.send('views:ready'),
   /** ... and has it: it can be shown. */

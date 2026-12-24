@@ -436,7 +436,7 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
 
   const window: RangeAddress = { start: { row: r0, col: c0 }, end: { row: r1, col: c1 } }
   const useCf = !cf.empty && cf.relevant(window)
-  const look = tableLook(sheet, window, g.rows, wb.theme.colors)
+  const look = tableLook(sheet, window, g.rows, wb.theme.colors, wb.props.tableStyles)
   const cfAt = (r: number, c: number) => (useCf ? cf.evaluate(r, c) : null)
 
   // merges in view
@@ -581,13 +581,14 @@ function drawPane(ctx: CanvasRenderingContext2D, p: RenderParams, pane: Pane): v
       if (b.right) strokeEdge(ctx, b.right, x + w - 1, y - 1, x + w - 1, y + h, zoom)
     }
   }
+  const normalBorder = wb.styles.get(0).border
   for (const r of bRows) {
     const h = g.rows.size(r)
     if (h <= 0) continue
     const y = rowY(vp, r)
     for (const c of bCols) {
       const sid = sheet.styleIdAt(r, c)
-      if (!sid) continue
+      if (!sid && !normalBorder) continue
       const b = wb.shownStyle(sid).border
       if (!b) continue
       const w = g.cols.size(c)

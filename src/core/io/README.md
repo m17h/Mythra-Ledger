@@ -75,9 +75,11 @@ is never written: Save asks for a new .xlsx or .xlsm.
 
 - `xlsRecords.ts`, `xls.ts`, `xlsStyles.ts`: BIFF records out of the compound file (`../cfb.ts`). `xlsb.ts`: the binary parts
   of an .xlsb. `ptg.ts` turns the formula tokens of both into text.
-- `ods.ts`, `odsStyles.ts`, `odsFilter.ts`: OpenDocument; `openFormula.ts` translates formulas both ways. References to
-  other workbooks become links, with the values the file has of them (tables named `'file:///C:/x.ods'#Sheet1`); without
-  such a copy the formula becomes its value. `.xls` and `.xlsb` always keep only the value.
+- `ods.ts`, `odsStyles.ts`, `odsFilter.ts`: OpenDocument; `openFormula.ts` translates formulas both ways.
+- References to other workbooks become links (`Workbook.links`) with the values the file has of them. `.xls` and `.xlsb`
+  have them in records (`bookLinks.ts`; Excel 5 names a sheet per record), an .ods as tables named
+  `'file:///C:/x.ods'#Sheet1`; an .ods formula without such a table becomes its value. An .ods we write has these tables
+  too (Excel reads them); names of the other workbook are written as the range they stand for, `'` in a path as `%27`.
 - Ordinary formulas of these files use implicit intersection too, in LibreOffice as in Excel. In an .ods, a dynamic formula is
   a matrix formula (also for one cell), `@` is `COM.MICROSOFT.SINGLE`; an .xls has only CSE arrays.
 - These files are untrusted. Reads are bounds-checked (`bytes.ts`), and unpacked size, cells, repeats, nesting and

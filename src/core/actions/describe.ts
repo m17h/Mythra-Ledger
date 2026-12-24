@@ -45,7 +45,7 @@ const ACTIONS_OF_SHEET: Record<string, (a: Args) => string> = {
   duplicate: (a) => `Copy the sheet ${a.sheet ?? '(the active one)'}`, move: (a) => `Move the sheet ${a.sheet ?? ''} to position ${a.index}`, tab_color: (a) => `${a.color ? `Color the tab ${a.color}` : 'Remove the tab color'}${inSheet(a)}`,
   activate: (a) => `Go to the sheet ${a.sheet ?? ''}`, hide: (a) => `Hide the sheet ${a.sheet ?? ''}`, show: (a) => `Show the sheet ${a.sheet ?? ''}`,
   save_view: (a) => `Keep how the workbook is shown as the view ${quote(a.name)}`, show_view: (a) => `Show the view ${quote(a.name)}`, delete_view: (a) => `Delete the view ${quote(a.name)}`,
-  view: (a) => [a.gridlines === undefined ? '' : `${a.gridlines ? 'Show' : 'Hide'} gridlines`, a.headings === undefined ? '' : `${a.headings ? 'Show' : 'Hide'} headings`, a.zoom === undefined ? '' : `Zoom to ${a.zoom}%`].filter(Boolean).join(', ') + inSheet(a)
+  view: (a) => [a.gridlines === undefined ? '' : `${a.gridlines ? 'Show' : 'Hide'} gridlines`, a.headings === undefined ? '' : `${a.headings ? 'Show' : 'Hide'} headings`, a.outlineSymbols === undefined ? '' : `${a.outlineSymbols ? 'Show' : 'Hide'} outline symbols`, a.layout === undefined ? '' : `Show as ${{ normal: 'Normal view', pageLayout: 'Page Layout', pageBreakPreview: 'Page Break Preview' }[String(a.layout)] ?? a.layout}`, a.zoom === undefined ? '' : `Zoom to ${a.zoom}%`].filter(Boolean).join(', ') + inSheet(a)
 }
 const table = (a: Args) => a.table ?? a.id ?? 'the table'
 
@@ -61,7 +61,7 @@ export const DESCRIBE: Record<string, (a: Args) => string> = {
   format_range: (a) => `Format ${at(a.range)}: ${style(a)}`,
   set_borders: (a) => `${a.preset === 'none' ? 'Remove the borders' : `Borders (${words(a.preset)})`} ${a.preset === 'none' ? 'of' : 'on'} ${at(a.range)}`,
   merge_cells: (a) => (a.mode === 'unmerge' ? `Unmerge ${at(a.range)}` : `Merge ${at(a.range)}${a.mode === 'center' ? ' and center' : a.mode === 'across' ? ', each row by itself' : ''}`),
-  insert_delete: (a) => { const many = Number(a.count ?? 1); return `${a.action === 'delete' ? 'Delete' : 'Insert'} ${n(many, a.axis === 'col' ? 'column' : 'row')} ${a.action === 'delete' ? 'from' : 'before'} ${a.at}` },
+  insert_delete: (a) => { if (a.range !== undefined) return a.action === 'delete' ? `Delete the cells ${a.range} and move the others ${a.axis === 'col' ? 'left' : 'up'}` : `Insert cells at ${a.range} and move the others ${a.axis === 'col' ? 'right' : 'down'}`; const many = Number(a.count ?? 1); return `${a.action === 'delete' ? 'Delete' : 'Insert'} ${n(many, a.axis === 'col' ? 'column' : 'row')} ${a.action === 'delete' ? 'from' : 'before'} ${a.at}` },
   resize: (a) => `${a.autofit ? 'Fit' : a.size === undefined ? 'Reset the size of' : 'Set the size of'} ${band(a)}${a.size !== undefined && !a.autofit ? ` to ${Math.round(Number(a.size))} pixels` : ''}`,
   hide: (a) => `${a.hidden ? 'Hide' : 'Show'} ${band(a)}`,
   sheet_operation: (a) => (ACTIONS_OF_SHEET[String(a.action)] ?? (() => 'Change a sheet'))(a),

@@ -37,7 +37,8 @@ function namedSlicers(wb: Workbook, p: Json): Json {
 export function workbookSnapshot(wb: Workbook): Json {
   const style = (id: number | undefined) => JSON.stringify(wb.styles.get(id ?? 0))
   return {
-    props: { ...wb.props, ...(wb.props.slicers ? { slicers: wb.props.slicers.map(c => slicer(wb, c)) } : {}), ...(wb.props.customViews ? { customViews: wb.props.customViews.map(v => ({ ...v, sheetId: wb.getSheet(v.sheetId ?? '')?.name, sheets: Object.fromEntries(Object.entries(v.sheets).map(([id, s]) => [wb.getSheet(id)?.name, s])) })) } : {}) },
+    props: { ...wb.props, ...(wb.props.slicers ? { slicers: wb.props.slicers.map(c => slicer(wb, c)) } : {}), ...(wb.props.customViews ? { customViews: wb.props.customViews.map(v => ({ ...v, sheetId: wb.getSheet(v.sheetId ?? '')?.name, sheets: Object.fromEntries(Object.entries(v.sheets).map(([id, s]) => [wb.getSheet(id)?.name, s])) })) } : {}),
+      ...(wb.props.windows ? { windows: wb.props.windows.map(w => ({ ...w, sheet: wb.getSheet(w.sheet ?? '')?.name, sheets: Object.fromEntries(Object.entries(w.sheets).map(([id, s]) => [wb.getSheet(id)?.name, s])) })) } : {}) },
     names: wb.names.map(n => ({ ...n, scopeSheetId: n.scopeSheetId ? wb.getSheet(n.scopeSheetId)?.name : undefined })),
     sheets: wb.sheets.map(s => ({
       name: s.name,
@@ -47,7 +48,7 @@ export function workbookSnapshot(wb: Workbook): Json {
         return [`${a.row},${a.col}`, { value: c.value, formula: c.formula, arrayRange: c.arrayRange, spillParent: c.spillParent, style: style(c.styleId) }]
       })),
       rowHeights: [...s.rowHeights].sort((a, b) => a[0] - b[0]), colWidths: [...s.colWidths].sort((a, b) => a[0] - b[0]),
-      hiddenRows: [...s.hiddenRows].sort((a, b) => a - b), hiddenCols: [...s.hiddenCols].sort((a, b) => a - b),
+      hiddenRows: [...s.hiddenRows].sort((a, b) => a - b), hiddenCols: [...s.hiddenCols].sort((a, b) => a - b), bestFit: [...s.bestFit].sort((a, b) => a - b),
       rowStyles: [...s.rowStyles].map(([i, id]) => [i, style(id)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
       colStyles: [...s.colStyles].map(([i, id]) => [i, style(id)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
       comments: [...s.comments].sort((a, b) => a[0] - b[0]).map(([k, c]) => [k, c]),

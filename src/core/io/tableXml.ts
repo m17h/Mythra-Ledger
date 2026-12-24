@@ -3,11 +3,11 @@
  * import paths and both export paths.
  */
 import type JSZip from 'jszip'
-import { formatAddress, formatRange, parseAddress, parseRange, type CellAddress, type RangeAddress } from '../model/address'
+import { MAX_ROWS, formatAddress, formatRange, parseAddress, parseRange, type CellAddress, type RangeAddress } from '../model/address'
 import { groupsFromFile, groupsToFile, outlineLevels } from '../model/outline'
 import { isAutoHeight } from '../model/rowHeight'
 import { lastDataRow } from '../model/tables'
-import { newId } from '../model/workbook'
+import { newId, type Workbook } from '../model/workbook'
 import { isError, type AutoFilter, type ColumnFilter, type DateGroup, type ErrorCheck, type IconRef, type SheetProps, type SortKey, type SortState, type TableDef } from '../model/types'
 import type { Sheet } from '../model/sheet'
 import { fromFileFormula, toFileFormula } from '../engine/fileformat'
@@ -186,8 +186,10 @@ function sortXml(sort: SortKey[] | undefined, range: RangeAddress, dxf: AddDxf, 
       tail = ` ${iconAttrs(s.icon ?? { set: '3Arrows' })}`
     } else if (s.customList) tail = ` customList="${escapeXml(s.customList)}"`
     const icon2010 = s.by === 'icon' && X14_ICONS.has(s.icon?.set ?? '')
-    // The base schema has no 2010 icon sets: sort by the value there, which icons follow.
-    return icon2010 ? `<sortCondition${s.descending ? '' : ' descending="1"'} ref="${formatRange(ref)}"/>` : `<sortCondition${a} ref="${formatRange(ref)}"${tail}/>`
+    // The base schema has no 2010 icon sets: older programs sort by the value, which icons follow.
+    return icon2010
+      ? `<mc:AlternateContent xmlns:mc="${MC}"><mc:Choice xmlns:x14="${X14}" Requires="x14"><x14:sortCondition${a} ref="${formatRange(ref)}"${tail}/></mc:Choice><mc:Fallback><sortCondition${s.descending ? '' : ' descending="1"'} ref="${formatRange(ref)}"/></mc:Fallback></mc:AlternateContent>`
+      : `<sortCondition${a} ref="${formatRange(ref)}"${tail}/>`
   })
   return `<sortState${o.byRow ? ' columnSort="1"' : ''}${o.caseSensitive ? ' caseSensitive="1"' : ''} ref="${formatRange(range)}">${conditions.join('')}</sortState>`
 }
@@ -197,7 +199,7 @@ function sortFrom(xml: string, dxfs: DxfColors): SortState | undefined {
   const range = el && parseRange(el.attrs.ref ?? '')
   if (!range) return undefined
   const leftToRight = on(el.attrs.columnSort)
-  const keys = elements(el.body, 'sortCondition').flatMap((s): SortKey[] => {
+  const keys = elements(el.body.replace(/<((?:[\w.-]+:)?Fallback)\b[^>]*>[\s\S]*?<\/\1>/g, ''), 'sortCondition').flatMap((s): SortKey[] => {
     const r = parseRange(s.attrs.ref ?? '')
     if (!r) return []
     const key: SortKey = { col: leftToRight ? r.start.row : r.start.col, descending: on(s.attrs.descending) }
@@ -308,10 +310,11 @@ export function tableXml(t: TableDef, id: number, dxf: AddDxf, write: (formula: 
   if (header && t.filterButton !== false) {
     const criteria = filterColumnsXml(t.filter?.columns ?? {}, 0, dxf)
     filter = criteria ? `<autoFilter ref="${formatRange(filterRange)}">${criteria}</autoFilter>` : `<autoFilter ref="${formatRange(filterRange)}"/>`
-    // Table sort conditions cover the data rows only and stand beside the filter.
-    if (t.filter?.sort?.length && filterRange.end.row > filterRange.start.row)
-      filter += sortXml(t.filter.sort.map((s) => ({ ...s, col: s.col + c0 })), { start: { row: filterRange.start.row + 1, col: c0 }, end: filterRange.end }, dxf, { caseSensitive: t.filter.sortCaseSensitive })
   }
+  // Table sort conditions cover the data rows only and stand beside the filter.
+  const first = filterRange.start.row + (header ? 1 : 0)
+  if (t.filter?.sort?.length && filterRange.end.row >= first)
+    filter += sortXml(t.filter.sort.map((s) => ({ ...s, col: s.col + c0 })), { start: { row: first, col: c0 }, end: filterRange.end }, dxf, { caseSensitive: t.filter.sortCaseSensitive })
   return `${HEAD}<table xmlns="${MAIN}" id="${id}" name="${escapeXml(t.name)}" displayName="${escapeXml(t.name)}" ref="${formatRange(t.range)}" headerRowCount="${header ? 1 : 0}"${t.totalsRow ? ' totalsRowCount="1"' : ' totalsRowShown="0"'}>${filter}<tableColumns count="${t.columns.length}">${cols}</tableColumns>${style}</table>`
 }
 
@@ -351,9 +354,9 @@ export function tableFrom(xml: string, dxfs: DxfColors, plain: ReadFormula = fro
   }
   const af = elements(el.body, 'autoFilter')[0]
   if (t.headerRow && !af) t.filterButton = false
-  if (af) {
-    const columns = filterColumnsFrom(af.body, 0, dxfs)
-    const state = sortFrom(el.body, dxfs)
+  const state = sortFrom(el.body, dxfs)
+  if (af || state) {
+    const columns = af ? filterColumnsFrom(af.body, 0, dxfs) : {}
     if (Object.keys(columns).length || state) t.filter = { columns, ...filterSort(state && { ...state, keys: state.keys.map((s) => ({ ...s, col: s.col - c0 })) }) }
   }
   return t
@@ -372,6 +375,13 @@ export const outlinePrXml = (p: Pick<SheetProps, 'summaryAbove' | 'summaryLeft'>
   p.summaryAbove || p.summaryLeft ? `<outlinePr${p.summaryAbove ? ' summaryBelow="0"' : ''}${p.summaryLeft ? ' summaryRight="0"' : ''}/>` : ''
 
 /** Set the summary sides and turn the flat level runs an importer collected into groups with their collapsed state. */
+/** Sheets whose rows are hidden unless the file lists them: `visible` = the rows it lists (0-based). */
+export function hideOtherRows(wb: Workbook, sheet: Sheet, visible: number[]): void {
+  const shown = new Set(visible), last = visible.reduce((a, b) => Math.max(a, b), -1)
+  if (last < MAX_ROWS - 1) wb.setRowsHidden(sheet.id, last + 1, MAX_ROWS - 1, true)
+  for (let r = 0; r < last; r++) if (!shown.has(r)) wb.setRowHidden(sheet.id, r, true)
+}
+
 export function readOutline(sheet: Sheet, sheetXml: string, markedRows?: ReadonlySet<number>): void {
   const p = sheet.props
   const pr = attributes(/<(?:[\w.-]+:)?outlinePr\b([^>]*)>/.exec(sheetXml.slice(0, sheetXml.indexOf('<sheetData') + 1 || undefined))?.[1] ?? '')

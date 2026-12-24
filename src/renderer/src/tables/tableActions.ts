@@ -160,7 +160,7 @@ export function registerTableActions(): void {
     D('data.showDetail', 'Show Detail', () => attempt(() => cmd.setDetail(ctx().wb, ctx().sheetId, detailRange(), true)), undefined, () => notEditing() && hasGroups() && cmd.hasDetail(ctx().sheet, detailRange(), true)),
     D('data.hideDetail', 'Hide Detail', () => attempt(() => cmd.setDetail(ctx().wb, ctx().sheetId, detailRange(), false)), undefined, () => notEditing() && hasGroups() && cmd.hasDetail(ctx().sheet, detailRange(), false)),
     D('data.outlineSettings', 'Outline Settings…', () => dialog({ type: 'outlineSettings' }), undefined, notEditing),
-    D('data.outlineSymbols', 'Outline Symbols', () => useUi.getState().set({ hideOutline: !useUi.getState().hideOutline }), 'Mod+8', () => notEditing() && hasGroups()),
+    D('data.outlineSymbols', 'Outline Symbols', () => { const { wb, sheetId, sheet } = ctx(); cmd.setSheetView(wb, sheetId, { hideOutline: !sheet.props.hideOutline }) }, 'Mod+8', () => notEditing() && hasGroups()),
     D('data.subtotal', 'Subtotal…', () => dialog({ type: 'subtotal' }), undefined, () => {
       // Excel turns Subtotal off inside tables.
       const { sheet, sel } = ctx()

@@ -2,12 +2,14 @@
  * Excel's built-in PivotTable styles (PivotStyleLight1-28, Medium1-28, Dark1-28) as data, and what a
  * style gives one cell of a report. Painted under the cell's own formatting, like table styles.
  */
-import type { TableCellStyle, TableElement } from '../model/tableStyles'
+import { bandOf, customElements, layElement, type CustomTableStyles, type TableCellStyle, type TableElement } from '../model/tableStyles'
 import { OFFICE_THEME, themeColor, type ThemeColors, type ThemeSlot } from '../model/theme'
-import type { BorderEdge, BorderStyle } from '../model/types'
+import type { BorderEdge, BorderStyle, WorkbookProps } from '../model/types'
 import type { PivotDef } from './types'
 
 export const DEFAULT_PIVOT_STYLE = 'PivotStyleLight16'
+/** The style new PivotTables of a workbook get. */
+export const newPivotStyle = (wb: { props: WorkbookProps }): string => wb.props.defaultStyles?.pivot ?? DEFAULT_PIVOT_STYLE
 
 /**
  * Per block of seven styles: the neutral one, and the one for the accents 1-6 (A = the accent).
@@ -85,12 +87,14 @@ export function pivotStyleLabel(name: string | undefined): string {
 }
 
 /** `bare`: takes the lines of the elements under it away. */
-type Elements = ((TableElement & { bare?: boolean }) | undefined)[]
+type Elements = ((TableElement & { bare?: boolean; size?: number }) | undefined)[]
 const caches = new WeakMap<ThemeColors, Map<string, Elements | null>>()
 
-/** Elements of a built-in style; undefined for "None" and for custom styles we do not know. */
-export function pivotStyle(name: string | undefined, theme: ThemeColors = OFFICE_THEME): Elements | undefined {
+/** Elements of a built-in style or of one of `custom`; undefined for "None" and for names nobody knows. */
+export function pivotStyle(name: string | undefined, theme: ThemeColors = OFFICE_THEME, custom?: CustomTableStyles): Elements | undefined {
   if (!name) return undefined
+  const own = customElements(name, theme, custom)
+  if (own) return own
   let cache = caches.get(theme)
   if (!cache) caches.set(theme, (cache = new Map()))
   let def = cache.get(name)
@@ -150,9 +154,7 @@ export function pivotCellStyle(els: Elements, def: Styled, row: number, col: num
   const out: TableCellStyle = {}
   const apply = (e: Elements[number], r1: number, r2: number, c1: number, c2: number) => {
     if (!e || r < r1 || r > r2 || c < c1 || c > c2) return
-    if (e.fill) out.fill = e.fill
-    if (e.color) out.color = e.color
-    if (e.bold) out.bold = true
+    layElement(out, e)
     if (e.bare) for (const side of ['top', 'bottom', 'left', 'right'] as const) delete out[side]
     const top = r === r1 ? e.top : e.horizontal
     const bottom = r === r2 ? e.bottom : e.horizontal
@@ -190,8 +192,9 @@ export function pivotCellStyle(els: Elements, def: Styled, row: number, col: num
   let dataEnd = lines
   while (dataEnd > 0 && map.rows[(dataEnd - 1) * 3] === 't' && lines > 1) dataEnd--
   apply(els[WHOLE], top, end, 0, last)
-  if (o.colStripes && c >= L && r >= body) apply(els[COL_STRIPE + ((c - L) % 2)], body, end, c, c)
-  if (o.rowStripes && r >= body) apply(els[ROW_STRIPE + ((r - body) % 2)], r, r, 0, last)
+  const bands = (first: number): [number, number] => [els[first]?.size ?? 1, els[first + 1]?.size ?? 1]
+  if (o.colStripes && c >= L && r >= body) { const b = bandOf(c - L, bands(COL_STRIPE)); apply(els[COL_STRIPE + b.even], body, end, L + b.from, Math.min(last, L + b.to)) }
+  if (o.rowStripes && r >= body) { const b = bandOf(r - body, bands(ROW_STRIPE)); apply(els[ROW_STRIPE + b.even], body + b.from, Math.min(end, body + b.to), 0, last) }
   if (rowHeaders && c < L) apply(els[FIRST_COLUMN], top, end, 0, L - 1)
   if (colHeaders && r < body) {
     apply(els[HEADER], top, body - 1, 0, last)

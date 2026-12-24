@@ -4,6 +4,7 @@
  * turning the box is up to the caller, mirroring happens here (text is never mirrored).
  */
 import { chartColor } from '../charts/colors'
+import { gradientSvg, stopsSvg } from '../charts/gradient'
 import { dashArray } from '../charts/shapes'
 import type { SlicerStyle } from '../slicers/types'
 import type { ThemeColors } from '../model/theme'
@@ -54,18 +55,8 @@ export function paintOf(f: ShapeFill | undefined, w: number, h: number, theme: T
   if (!f || f.none) return none
   const g = f.gradient, opacity = f.transparency ? 1 - f.transparency : undefined
   if (g?.stops.length) {
-    const stops = [...g.stops].sort((a, b) => a.at - b.at).map((s) => `<stop offset="${r2(s.at * 100)}%" stop-color="${chartColor(s.color, theme)}"${s.transparency ? ` stop-opacity="${r2(1 - s.transparency)}"` : ''}/>`).join('')
-    let shape: string
-    if (g.path) {
-      const [x, y] = g.center ?? [0.5, 0.5], cx = x * w, cy = y * h, r = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy))
-      // Rectangular gradients are drawn as ellipses.
-      shape = g.path === 'circle' ? `cx="${r2(cx)}" cy="${r2(cy)}" r="${r2(r)}"` : `r="1" cx="0" cy="0" gradientTransform="translate(${r2(cx)} ${r2(cy)}) scale(${r2(Math.max(cx, w - cx) * 1.1)} ${r2(Math.max(cy, h - cy) * 1.1)})"`
-    } else {
-      const a = ((g.angle ?? 0) * Math.PI) / 180, l = (Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a))) / 2, dx = Math.cos(a) * l, dy = Math.sin(a) * l
-      shape = `x1="${r2(w / 2 - dx)}" y1="${r2(h / 2 - dy)}" x2="${r2(w / 2 + dx)}" y2="${r2(h / 2 + dy)}"`
-    }
-    const tag = g.path ? 'radialGradient' : 'linearGradient', id = `sg-${hash(shape + stops)}`
-    return { paint: `url(#${id})`, opacity, def: `<${tag} id="${id}" gradientUnits="userSpaceOnUse" ${shape}>${stops}</${tag}>` }
+    const stops = stopsSvg(g, theme), box = { x: 0, y: 0, w, h }, id = `sg-${hash(gradientSvg(g, stops, '', box))}`
+    return { paint: `url(#${id})`, opacity, def: gradientSvg(g, stops, id, box) }
   }
   if (f.pattern) {
     const front = chartColor(f.color ?? '#000000', theme), back = chartColor(f.pattern.back, theme), id = `sp-${hash(f.pattern.name + front + back)}`

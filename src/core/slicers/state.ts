@@ -13,6 +13,7 @@ import type { Workbook } from '../model/workbook'
 import { itemText } from '../pivot/fields'
 import { readPivotSource, resolvePivotSource } from '../pivot/source'
 import type { PivotDef, PivotLabelFilter } from '../pivot/types'
+import { deletedItems } from './deleted'
 import type { SlicerCache } from './types'
 
 export interface SlicerItem {
@@ -147,8 +148,9 @@ function pivotData(wb: Workbook, c: SlicerCache, sources: Sources): SlicerData {
     return { title, items: [], filtered: !!filter.label || !!filter.hidden, line: range ? { ...line, from: range.from ?? line.min, to: range.to ?? line.max } : line, ...((filter.label && !range) || filter.hidden ? { other: true as const } : {}) }
   }
   const hidden = new Set((filter.hidden ?? []).map((x) => x.toLowerCase()))
-  const items = orderedItems(data, { sort: c.descending ? 'desc' : 'asc' }, c.customLists !== false).filter((i) => data.items[i].calc === undefined)
-    .map((i): SlicerItem => { const x = data.items[i], low = x.label.toLowerCase(), text = itemText(x, data.format); return { label: x.label, text, on: !hidden.has(low) && !hidden.has(text.toLowerCase()), data: !known || withData.has(low) } })
+  const old = c.showDeleted === false ? [] : deletedItems(c, def, data.items, data.format), all = old.length ? { ...data, items: [...data.items, ...old] } : data, live = data.items.length
+  const items = orderedItems(all, { sort: c.descending ? 'desc' : 'asc' }, c.customLists !== false).filter((i) => all.items[i].calc === undefined)
+    .map((i): SlicerItem => { const x = all.items[i], low = x.label.toLowerCase(), text = itemText(x, data.format); return { label: x.label, text, on: i < live ? !hidden.has(low) && !hidden.has(text.toLowerCase()) : !filter.hidden, data: i < live && (!known || withData.has(low)) } })
   return { title, filtered: !!filter.hidden || !!filter.label, items: arrange(items, c), ...(filter.label ? { other: true as const } : {}) }
 }
 

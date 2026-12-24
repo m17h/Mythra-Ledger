@@ -6,6 +6,7 @@ import type { WorkbookTheme } from './theme'
 import type { ChartOptions, SeriesOptions } from '../charts/types'
 import type { ObjectAnchor, ObjectProps, ShapeDef, ShapeEffects, ShapeGeom, ShapeLine, Turned } from '../shapes/types'
 import type { SlicerCache, SlicerStyle } from '../slicers/types'
+import type { CustomTableStyle } from './tableStyles'
 
 // ---------------------------------------------------------------------------
 // Values
@@ -37,7 +38,15 @@ export interface ErrorValue {
    * what knows about pictures (`pictureOf`).
    */
   picture?: CellPicture
+  /**
+   * The cell holds a value of a linked data type (a stock, a place) or another rich value of the
+   * opened file this app only shows. Like a picture it is this error only for calculations.
+   */
+  data?: RichData
 }
+
+/** A rich value of the opened file, by its number there (`Workbook.preserved.rich`), and what its cell shows. */
+export interface RichData { vm: number; text: string }
 
 /** How IMAGE fits a picture into its cell: 0 whole picture, 1 fill the cell, 2 its own size, 3 the given size. */
 export interface CellPicture {
@@ -64,16 +73,20 @@ export const pictureOf = (v: unknown): CellPicture | undefined => (isError(v) ? 
 
 export const pictureValue = (picture: CellPicture): ErrorValue => ({ type: 'error', code: '#VALUE!', picture })
 
-/** What stands for a picture where only text can: its alternative text, as in Excel's CSV files. */
-export const pictureText = (p: CellPicture): string => p.alt || 'Picture'
+export const dataValue = (data: RichData): ErrorValue => ({ type: 'error', code: '#VALUE!', data })
 
-/** An error or picture as one string (tiles, blocks of a save), and back. */
-export const errorText = (v: ErrorValue): string => (v.picture ? `${v.code}\u0001${JSON.stringify(v.picture)}` : v.code)
+/** Text of an error; of a picture its alternative text (as in Excel's CSV files), of a data type its name. */
+export const shownError = (v: ErrorValue): string => (v.picture ? v.picture.alt || 'Picture' : v.data ? v.data.text : v.code)
+
+/** An error, picture or data type as one string (tiles, blocks of a save), and back. */
+export const errorText = (v: ErrorValue): string => (v.picture || v.data ? `${v.code}\u0001${JSON.stringify(v.picture ?? v.data)}` : v.code)
 export function errorFromText(text: string): ErrorValue {
   const at = text.indexOf('\u0001')
-  return at < 0 ? { type: 'error', code: text as ErrorCode } : { type: 'error', code: text.slice(0, at) as ErrorCode, picture: JSON.parse(text.slice(at + 1)) as CellPicture }
+  if (at < 0) return { type: 'error', code: text as ErrorCode }
+  const code = text.slice(0, at) as ErrorCode, rich = JSON.parse(text.slice(at + 1)) as CellPicture | RichData
+  return 'vm' in rich ? { type: 'error', code, data: rich } : { type: 'error', code, picture: rich }
 }
-export const sameError = (a: ErrorValue, b: ErrorValue): boolean => a.code === b.code && (a.picture === b.picture || (!!a.picture && !!b.picture && errorText(a) === errorText(b)))
+export const sameError = (a: ErrorValue, b: ErrorValue): boolean => a.code === b.code && ((a.picture === b.picture && a.data === b.data) || errorText(a) === errorText(b))
 
 export function makeError(code: ErrorCode, message?: string): ErrorValue {
   return message ? { type: 'error', code, message } : { type: 'error', code }
@@ -459,6 +472,8 @@ export type ChartType =
   | 'treemap'
   | 'sunburst'
   | 'funnel'
+  /** Only from files: shown as its title and data. */
+  | 'map'
 
 export interface ChartSeries extends SeriesOptions {
   name?: string
@@ -667,6 +682,10 @@ export interface SheetProps {
   split?: SplitPanes
   defaultRowHeight: number
   defaultColWidth: number
+  /** Every row from this one to the end of the sheet is hidden (files: zeroHeight). */
+  hiddenFrom?: number
+  /** The outline symbols beside the headers are switched off (Ctrl+8). */
+  hideOutline?: boolean
   merges: RangeAddress[]
   conditionalFormats: ConditionalFormat[]
   dataValidations: DataValidation[]
@@ -755,8 +774,39 @@ export interface WorkbookProps {
   slicers?: SlicerCache[]
   /** Custom slicer and timeline styles of the opened file. */
   slicerStyles?: SlicerStyle[]
+  /** Custom table and PivotTable styles of the opened file. */
+  tableStyles?: CustomTableStyle[]
+  /** Styles of the file for new tables and PivotTables, where they are not Excel's own defaults. */
+  defaultStyles?: { table?: string; pivot?: string }
   /** View > Custom Views (commands/customViews.ts), in the order they were made. */
   customViews?: CustomView[]
+  /** The windows the file was saved with, the first one first (io/viewXml.ts). Absent: one, at the top of the first sheet. */
+  windows?: BookWindow[]
+}
+
+/** How the workbook is open in one window. */
+export interface BookWindow {
+  /** The sheet it shows. */
+  sheet?: string
+  /** Place on the screen (px); known when there are several. */
+  bounds?: { x: number; y: number; width: number; height: number }
+  hidden?: boolean
+  /** By sheet id; sheets that are shown from their beginning, with A1 selected, are not listed for the first window. */
+  sheets: Record<string, SheetPlace>
+}
+/** Where a sheet stands in one window. Absent parts: the beginning. */
+export interface SheetPlace {
+  /** View, zooms, gridlines, headings, panes. The first window has none: its settings are those of the sheet. */
+  view?: Partial<Pick<SheetProps, 'view' | 'zoom' | 'viewZooms' | 'showGridlines' | 'showHeaders' | 'hideOutline' | 'freeze' | 'split'>>
+  /** First cell of the upper left pane, or of the unsplit sheet. Not with frozen panes. */
+  top?: CellAddress
+  /** First cell of the lower right pane, or of what scrolls beside frozen panes. */
+  corner?: CellAddress
+  /** The pane of a split that has the keys. Absent: the lower right one. */
+  pane?: 'tl' | 'tr' | 'bl' | 'br'
+  active?: CellAddress
+  /** Absent: the active cell alone. */
+  ranges?: RangeAddress[]
 }
 
 /** How a custom view shows one sheet. Absent parts are as on a new sheet. */

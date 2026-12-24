@@ -27,8 +27,8 @@ export function resolvePivotSource(wb: Workbook, src: Source): Source {
   return src
 }
 
-/** Read a pivot source range: first row = field names (unique, non-blank), trailing blank rows dropped. */
-export function readPivotSource(wb: Workbook, source: Source, only?: 'headers'): PivotSource {
+/** Read a pivot source range: first row = field names (unique, non-blank), trailing blank rows dropped. `known`: names for blank ones. */
+export function readPivotSource(wb: Workbook, source: Source, only?: 'headers', known?: string[]): PivotSource {
   const src = resolvePivotSource(wb, source)
   if (src.broken) {
     if (src.name !== undefined) throw new PivotError(`Reference isn’t valid: the name “${src.name}” does not stand for a range of cells. Use Change Data Source.`)
@@ -42,14 +42,16 @@ export function readPivotSource(wb: Workbook, source: Source, only?: 'headers'):
   const c2 = Math.min(src.range.end.col, used ? used.end.col : c1)
   let r2 = Math.min(src.range.end.row, used ? used.end.row : r1)
   if (c2 < c1) throw new PivotError('Reference isn’t valid.')
-  const value = (r: number, c: number): CellValue => sheet.getValue(r, c)
+  // A stock or place is an item by its name.
+  const value = (r: number, c: number): CellValue => { const v = sheet.getValue(r, c); return v !== null && typeof v === 'object' && v.data ? v.data.text : v }
   // Whole-column sources stop at the last non-empty row.
   if (only) r2 = r1
   while (r2 > r1 && [...Array(c2 - c1 + 1).keys()].every((i) => { const v = value(r2, c1 + i); return v === null || v === '' })) r2--
   const headers: string[] = []
   const seen = new Map<string, number>()
   for (let c = c1; c <= c2; c++) {
-    const h = value(r1, c)
+    let h = value(r1, c)
+    if (h === null || h === '') h = known?.[c - c1] || null
     if (h === null || h === '') throw new PivotError('The PivotTable field name is not valid. To create a PivotTable report, you must use data that is organized as a list with labeled columns.')
     let name = typeof h === 'object' ? h.code : String(h)
     const k = name.toLowerCase()

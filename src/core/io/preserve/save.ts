@@ -29,7 +29,8 @@ import { escapeXml, unescapeXml, unprefixMain } from '../ooxml'
 import { themeToXml } from '../themeXml'
 import { ruleFormulaToFile } from '../xlsx'
 import { formatCellValue } from '../../format'
-import { resolvePivotSource } from '../../pivot/source'
+import { readCache } from '../pivot/cache'
+import { sourceOf } from '../pivot/save'
 import { Adjuster, History } from './changes'
 import { chartKey, idAttr } from './capture'
 import { MERGED_SHEET_ELEMENTS, REL, relKind, SHEET_ORDER, WORKBOOK_ORDER } from './claims'
@@ -37,6 +38,7 @@ import { PartWriter, type OutRel, type PartContext, type PartHandler } from './p
 import { encodeXString } from '../strings'
 import type { SlicerBook } from '../slicers/save'
 import { extUri, inExtOrder } from '../slicers/xml'
+import { putBookViews, putViews, shownSheet } from '../viewXml'
 import { customSheetViewXml, customViewKey, customWorkbookViewXml } from '../customViewsXml'
 import { emptyPackage, type PreservedFrame, type PreservedLoss, type PreservedNote, type PreservedObject, type PreservedPackage, type PreservedRel, type PreservedSheet } from './types'
 import { attr, clone, elementsOf, isEl, kid, kidsNamed, local, merge3, parseEl, prefixesOf, serialize, setAttr, setText, sliceKids, textOf, walk, type El } from './xml'
@@ -57,6 +59,9 @@ export interface KeeperOptions {
   /** Only `losses` is wanted: leave the bytes of parts written as they are out. */
   check?: boolean
 }
+
+/** Slicers that filter nothing: Excel files cannot hold them without their PivotTable or table. */
+export const SLICERS_GONE = 'Slicers and timelines that are not connected to a PivotTable or table (connect them with Slicer > Report Connections)'
 
 export class Keeper {
   readonly kept: PreservedPackage
@@ -109,7 +114,9 @@ export class Keeper {
         if (live) {
           // The model has this one: io/pivot/save.ts writes it, if it is still there.
           for (const s of this.wb.sheets) for (const p of s.props.pivots ?? []) {
-            if (p.native?.part !== rel.part || p.native.copy || !p.output || (p.native.edited && resolvePivotSource(this.wb, p.source).broken)) continue
+            if (p.native?.part !== rel.part || p.native.copy || !p.output) continue
+            // One of the few that become values.
+            if (p.native.edited && !(await sourceOf(this.wb, this.out, [p], cache, readCache(await this.out.text(cache)), 'headers'))) continue
             const key = `${Number(this.kept.book.sheetIds[originId])}|${attr(root.open, 'name') ?? ''}`
             alive.add(key)
             this.livePivots.set(key, { tabId: this.sheetId(s.id), name: p.name, cache })
@@ -121,7 +128,7 @@ export class Keeper {
           const state = ref ? s.adj.block(ref) : 'gone'
           if (state === 'gone' || state === 'broken') {
             this.deadParts.add(`${rel.part}@${s.sheet.id}`)
-            if (state === 'broken') this.lose('pivot', 'PivotTables whose report area was cut by inserted, deleted or moved cells (their values stay)', s.sheet.name)
+            if (state === 'broken') this.lose('pivot', 'PivotTables Mythra Ledger cannot read whose cells you inserted, deleted or moved in part (their values stay; undo that to keep them)', s.sheet.name)
           } else { c.kept = true; if (!s.origin.copy) alive.add(`${this.sheetId(s.sheet.id)}|${attr(root.open, 'name') ?? ''}`) }
         }
       }
@@ -153,7 +160,7 @@ export class Keeper {
         : pivots.length > 0 && !pivots.some((p) => alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`))
       if (dead) this.deadParts.add(rel.part)
       // What became of those in the model, the model says.
-      if (dead && !(table === undefined && this.kept.slicers?.caches.has(rel.part))) deadNames.add(attr(root, 'name') ?? '')
+      if (dead && !this.kept.slicers?.caches.has(rel.part)) deadNames.add(attr(root, 'name') ?? '')
       for (const p of pivots) { const now = this.livePivots.get(`${attr(p, 'tabId')}|${attr(p, 'name')}`); if (now) this.slicerSources.push({ cache: now.cache, field: attr(root, 'sourceName') ?? '' }) }
       if (!dead) for (const p of pivots) if (!alive.has(`${attr(p, 'tabId')}|${attr(p, 'name')}`)) this.deadParts.add(`${rel.part}#${attr(p, 'tabId')}|${attr(p, 'name')}`)
     }
@@ -165,7 +172,7 @@ export class Keeper {
       if ((kind !== 'slicer' && kind !== 'timeline') || !rel.part) continue
       for (const e of elementsOf(parseEl(await this.out.text(rel.part)))) if (deadNames.has(attr(e, 'cache') ?? '')) { this.deadSlicers.add(attr(e, 'name') ?? ''); count++; sheets.add(s.sheet.name) }
     }
-    for (const name of sheets) this.lose('slicer', 'Slicers and timelines whose PivotTable or table is gone', name, sheets.size === 1 ? count : 1)
+    for (const name of sheets) this.lose('slicer', 'Slicers and timelines whose PivotTable was deleted (they filter nothing any more)', name, sheets.size === 1 ? count : 1)
   }
 
   /** Adjuster for references of the whole workbook. */
@@ -272,7 +279,7 @@ export class Keeper {
       return changed ? prolog(root) : xml
     }
     const chart: PartHandler = (xml, p, ctx) => this.charts.get(`${p.name}@${ctx.sheetId}`) ?? refs(xml, p, ctx)
-    const chartsheet: PartHandler = (xml, p, ctx) => tab(this.tabs.get(ctx.sheetId) ?? xml, p, ctx)
+    const chartsheet: PartHandler = (xml, p, ctx) => this.tabs.get(ctx.sheetId) ?? tab(xml, p, ctx)
     const slicers: PartHandler = (xml, p, ctx) => {
       if (ctx.copy) return undefined
       if (this.slicers) return this.slicers.list(xml, p, ctx)
@@ -396,7 +403,7 @@ export class Keeper {
       if (lost.length) this.lose('chart', `Details of charts you changed to another type here: ${lost.join(', ')}`, where)
       return undefined
     }
-    if (lost.includes('3-D view') && !chartDetails(xml).includes('3-D view')) this.lose('chart', 'The 3-D view of charts you changed to another type here', where)
+    if (lost.includes('3-D view') && !chartDetails(xml).includes('3-D view')) this.lose('chart', 'The 3-D view of charts you changed to another type here (undo that to keep it)', where)
     const buttons = def.pivot && (def.pivot.buttons !== false) !== (was.pivot?.buttons !== false) ? def.pivot.buttons !== false : undefined
     xml = relinkPivot(xml, home ? { name: pivotSourceName(home.sheet.name, home.pivot.name), buttons } : def.pivot ? undefined : null)
     this.charts.set(`${part}@${ctx.sheetId}`, xml)
@@ -408,7 +415,7 @@ export class Keeper {
    * with the chart as it is now.
    */
   async chartSheet(sheet: Sheet, target: string, chartNumber: () => number, drawing: () => string): Promise<string> {
-    const def = sheet.props.charts[0], origin = this.history.origin(sheet.id)
+    const def = sheet.props.charts[0], origin = this.history.origin(sheet.id), selected = Array.from({ length: this.windows + 1 }, (_, i) => this.activeSheet(i) === sheet.id)
     const f = this.kept.book.foreign.find((x) => x.model?.id === origin.id), ctx: PartContext = { sheetId: sheet.id, adj: this.history.adjuster(sheet.id), copy: origin.copy }
     if (f?.model && (await this.chart(f.model.part, ctx, f.model.was, def, sheet.name)) !== undefined) {
       const was = JSON.parse(f.model.props) as ChartSheetProps, now: ChartSheetProps = { tabColor: sheet.props.tabColor, print: sheet.props.print }
@@ -417,10 +424,20 @@ export class Keeper {
         const own = (p: ChartSheetProps) => { const el = parseEl(chartSheetXml(p, 'x')); el.kids = elementsOf(el).filter((k) => !['sheetViews', 'drawing'].includes(local(k.name))); return el }
         this.tabs.set(sheet.id, prolog(merge3(raw, own(was), own(now), { order: { chartsheet: CHARTSHEET_ORDER } })))
       }
+      const text = this.tabs.get(sheet.id) ?? unprefixMain(await this.out.text(f.rel.part!))
+      this.tabs.set(sheet.id, text.replace(/<sheetViews>.*?<\/sheetViews>/s, (xml) => {
+        const el = parseEl(xml), had = elementsOf(el)
+        el.kids = selected.map((on, i) => {
+          const v = had.find((x) => Number(attr(x, 'workbookViewId') ?? 0) === i) ?? { name: 'sheetView', attrs: { workbookViewId: String(i), zoomToFit: '1' }, kids: [] }
+          setAttr(v, 'tabSelected', on ? 1 : undefined)
+          return v
+        })
+        return serialize(el)
+      }))
       const name = await this.out.part(f.rel, ctx)
       if (name) return name
     }
-    for (const c of newChartSheet(this.wb, sheet, target, chartNumber(), drawing())) this.out.add(c.name, c.data, c.type)
+    for (const c of newChartSheet(this.wb, sheet, target, chartNumber(), drawing(), selected)) this.out.add(c.name, c.data, c.type)
     return target
   }
 
@@ -507,7 +524,7 @@ export class Keeper {
       const el = parseEl(e.xml)
       if (e.tag === 'calcPr') { parts.find((p) => p.tag === 'calcPr')!.xml = w.calc.replace('/>', `${attrText(el.attrs)}/>`); continue }
       if (e.tag === 'workbookPr') setAttr(el, 'updateLinks', this.wb.props.updateLinks)
-      if (e.tag === 'bookViews') elementsOf(el).forEach((v, i) => { setAttr(v, 'activeTab', Math.max(0, position(this.activeSheet(i))) || undefined); delete v.attrs.firstSheet })
+      if (e.tag === 'bookViews') this.putBookViews(el, position)
       if (e.tag === 'customWorkbookViews') el.kids = elementsOf(el).filter((v) => !this.staleView(v, undefined))
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
       if (!this.linkIds(el, ids, relPrefix) || (e.tag === 'customWorkbookViews' && !elementsOf(el).length)) continue
@@ -537,7 +554,7 @@ export class Keeper {
       if (had) had.xml = had.xml.replace(/<\/[^>]*>$/, (end) => w.pivotCaches + end)
       else parts.push({ tag: 'pivotCaches', xml: `<pivotCaches>${w.pivotCaches}</pivotCaches>` })
     }
-    if (!parts.some((p) => p.tag === 'bookViews')) parts.push({ tag: 'bookViews', xml: `<bookViews><workbookView${position(this.activeSheet()) > 0 ? ` activeTab="${position(this.activeSheet())}"` : ''}/></bookViews>` })
+    if (!parts.some((p) => p.tag === 'bookViews')) { const el = parseEl('<bookViews><workbookView/></bookViews>'); this.putBookViews(el, position); parts.push({ tag: 'bookViews', xml: serialize(el) }) }
     parts.sort((a, b) => WORKBOOK_ORDER.indexOf(a.tag) - WORKBOOK_ORDER.indexOf(b.tag))
     const root: OutRel[] = []
     for (const r of this.kept.rootRels) { const o = await this.out.relate(r, `rIdKept${++n}`, 'x', ctx); if (o) root.push(o) }
@@ -562,13 +579,17 @@ export class Keeper {
   }
 
   /** Windows the file has besides the first. */
-  get windows(): number { return this.kept.book.windowSheets?.length ?? 0 }
+  get windows(): number { return this.wb.props.windows ? this.wb.props.windows.length - 1 : this.kept.book.windowSheets?.length ?? 0 }
+  private putBookViews(el: El, position: (id: string) => number): void {
+    const tab = (i: number) => Math.max(0, position(this.activeSheet(i)))
+    if (this.wb.props.windows) putBookViews(el, this.wb.props.windows, tab)
+    else elementsOf(el).forEach((v, i) => { setAttr(v, 'activeTab', tab(i) || undefined); delete v.attrs.firstSheet })
+  }
 
-  /** The sheet shown when the file opens (in its nth window): as in the file, while it is there and visible. */
+  /** The sheet shown when the file opens (in its nth window). */
   activeSheet(window = 0): string {
-    const { activeSheet, windowSheets } = this.kept.book, id = window ? windowSheets?.[window - 1] : activeSheet
-    const s = id === undefined ? undefined : this.wb.getSheet(id)
-    return s && !s.props.hidden ? s.id : (this.wb.sheets.find((x) => !x.props.hidden) ?? this.wb.sheets[0]).id
+    const { activeSheet, windowSheets } = this.kept.book
+    return shownSheet(this.wb, window, window ? windowSheets?.[window - 1] : activeSheet)
   }
 
   /**
@@ -862,6 +883,7 @@ export class SheetKeeper {
     const raw = this.raw
     const selected = (x: string) => {
       const el = parseEl(x)
+      if (this.k.wb.props.windows) putViews(el, this.sheet, this.k.wb.props.windows)
       for (const v of elementsOf(el)) setAttr(v, 'tabSelected', this.k.activeSheet(Number(attr(v, 'workbookViewId') ?? 0)) === this.sheet.id ? 1 : undefined)
       return serialize(el)
     }
@@ -1103,7 +1125,7 @@ export class SheetKeeper {
       }
       if (kind !== 'chart' && had && !(await linkAll(el))) {
         if (kind === 'shape' && (obj.kind === 'other' || obj.kind === 'group')) {
-          this.k.lose('object', `Drawing objects whose content is missing in the file (${obj.kind === 'other' ? obj.other!.what : 'group'})`, this.sheet.name)
+          this.k.lose('object', `Drawing objects that are damaged in the file: their content is missing there (${obj.kind === 'other' ? obj.other!.what : 'group'})`, this.sheet.name)
           return undefined
         }
         // Something it refers to is missing in the file: as the model has it.

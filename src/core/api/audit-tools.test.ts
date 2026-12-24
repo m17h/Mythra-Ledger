@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Workbook } from '../model/workbook'
 import { setRangeInputs } from '../commands'
+import { addShape } from '../commands/objects'
 import { DYNAMIC_TYPES } from '../commands/filterCriteria'
 import { createEngine } from '../engine'
 import { parseRange } from '../model/address'
@@ -85,6 +86,21 @@ describe('paste_special', () => {
     expect([s.getValue(0, 4), s.getValue(1, 3), s.getValue(1, 4)]).toEqual([10, 2, 6])
     expect(call('paste_special', { source: 'A1:B1', range: 'D5', link: true })).toMatchObject({ range: 'D5:E5' })
     expect(s.getCell(4, 4)?.formula).toBe('B1')
+  })
+  it('without a choice copies the drawing objects on the cells too, as Paste does; no choice of Paste Special does, nor a fill over the source', () => {
+    const { wb, s, call } = setup([[1], [2]]), rows = () => (s.props.shapes ?? []).map((x) => x.anchor.from.row).sort((a, b) => a - b)
+    addShape(wb, s.id, { kind: 'shape', name: 'mark', geom: { preset: 'rect' } }, { x: 3, y: 2, w: 20, h: 8 })
+    expect(rows()).toEqual([0])
+    call('paste_special', { source: 'A1:A2', range: 'A5' })
+    expect([rows(), s.getValue(5, 0)]).toEqual([[0, 4], 2])
+    wb.undo()
+    expect([rows(), s.getValue(5, 0)]).toEqual([[0], null])
+    for (const what of ['all', 'values', 'formats', 'noBorders']) call('paste_special', { source: 'A1:A2', range: 'A5', what })
+    call('paste_special', { source: 'A1:A2', range: 'A5', transpose: true })
+    call('fill', { source: 'A1', range: 'A1:A3' })
+    expect(rows()).toEqual([0])
+    call('fill', { source: 'A1', range: 'A2:A4' })
+    expect(rows()).toEqual([0, 1, 2, 3])
   })
 })
 

@@ -8,7 +8,7 @@ import type { AutoFilter, CellStyle, TableDef } from '@core/model/types'
 import { hasCriterion } from '@core/commands/filterCriteria'
 import { mergeStyle } from '@core/model/styles'
 import { firstDataRow, lastDataRow, showsFilterButtons, tableAt } from '@core/model/tables'
-import { tableCellStyle, tableStyle, type TableCellStyle, type TableStyleDef } from '@core/model/tableStyles'
+import { tableCellStyle, tableStyle, type CustomTableStyles, type TableCellStyle, type TableStyleDef } from '@core/model/tableStyles'
 import { isModern } from '@core/pivot/getPivotData'
 import { pivotCellStyle, pivotStyle } from '@core/pivot/styles'
 import type { ThemeColors } from '@core/model/theme'
@@ -25,7 +25,7 @@ function toCellStyle(s: TableCellStyle): CellStyle {
   const out: CellStyle = {}
   if (s.fill) out.fill = { color: s.fill }
   const color = auto(s.color)
-  if (color || s.bold) out.font = { ...(color ? { color } : {}), ...(s.bold ? { bold: true } : {}) }
+  if (color || s.bold || s.italic || s.underline || s.strike) out.font = { ...(color ? { color } : {}), ...(s.bold ? { bold: true } : {}), ...(s.italic ? { italic: true } : {}), ...(s.underline ? { underline: s.underline } : {}), ...(s.strike ? { strike: true } : {}) }
   for (const side of ['top', 'right', 'bottom', 'left'] as const) {
     const e = s[side]
     if (!e) continue
@@ -45,8 +45,7 @@ function hiddenIn(sheet: Sheet, t: TableDef, owner: object): number[] {
   let list = m.get(key)
   if (!list) {
     list = []
-    for (const r of sheet.hiddenRows) if (r >= a && r <= b) list.push(r)
-    list.sort((x, y) => x - y)
+    for (const [from, to] of sheet.hiddenRows.spans(a, b)) for (let r = from; r <= to; r++) list.push(r)
     m.set(key, list)
   }
   return list
@@ -62,16 +61,16 @@ function countBelow(sorted: number[], row: number): number {
 }
 
 /** Null when no styled table or PivotTable touches `window` (the usual case: nothing to pay). */
-export function tableLook(sheet: Sheet, window: RangeAddress, owner: object, colors?: ThemeColors): TableLook | null {
+export function tableLook(sheet: Sheet, window: RangeAddress, owner: object, colors?: ThemeColors, custom?: CustomTableStyles): TableLook | null {
   const near = { start: { row: window.start.row - 1, col: window.start.col - 1 }, end: { row: window.end.row + 1, col: window.end.col + 1 } }
   const list: { t: TableDef; def: TableStyleDef; hidden: number[]; first: number }[] = []
   for (const t of sheet.props.tables) {
     if (!t.styleName || !rangesIntersect(t.range, near)) continue
-    const def = tableStyle(t.styleName, colors)
+    const def = tableStyle(t.styleName, colors, custom)
     if (def) list.push({ t, def, hidden: t.showBandedRows ? hiddenIn(sheet, t, owner) : [], first: firstDataRow(t) })
   }
   const pivots = (sheet.props.pivots ?? []).flatMap((p) => {
-    const els = p.output && p.report && isModern(p) && rangesIntersect(p.output, near) ? pivotStyle(p.style, colors) : undefined
+    const els = p.output && p.report && isModern(p) && rangesIntersect(p.output, near) ? pivotStyle(p.style, colors, custom) : undefined
     return els ? [{ p, els }] : []
   })
   if (!list.length && !pivots.length) return null

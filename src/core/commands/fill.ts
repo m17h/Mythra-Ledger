@@ -19,6 +19,7 @@ import type { Runs } from '../model/richText'
 import { typedStyle } from './richText'
 import { tableBox } from '../model/dataTable'
 import { assertCellEditable, assertWholeArrays, assertWholeArraysWhere } from './arrays'
+import { fillCellObjects } from './cellObjects'
 import { assertPivotsWhole } from './pivotGuard'
 import { subtractRange } from './rangeRules'
 
@@ -323,6 +324,7 @@ export function autoFill(wb: Workbook, sheetId: string, source: RangeAddress, ta
           wb.setCell(sheetId, dest.row, dest.col, data)
         })
       }
+      fillCellObjects(wb, sheetId, source, target)
     },
     opts.origin ?? 'user'
   )

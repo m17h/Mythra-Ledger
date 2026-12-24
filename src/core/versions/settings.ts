@@ -3,16 +3,18 @@
  * tables, rules, page setup. Things are found again by their name, else by their place among their
  * kind; ids and what only says how a file wrote something do not count.
  */
-import { colToLetters, formatRange, keyToAddress, type CellAddress, type RangeAddress } from '../model/address'
+import { colToLetters, formatRange, keyToAddress, MAX_ROWS, type CellAddress, type RangeAddress } from '../model/address'
 import type { Axis, Moves } from './lines'
 import type { Sheet } from '../model/sheet'
 import type { SheetProps } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { DEFAULT_MARGINS } from '../print/paper'
 import { mapSheetRefs } from '../shapes/refs'
+import { TEXT_SIZE } from '../shapes/render'
+import type { ObjectAnchor, ShapeText, TextLook } from '../shapes/types'
 
 /** Not something the user sees or set. */
-const SILENT = new Set(['id', 'ids', 'native', 'copyOf', 'extra', 'person', 'cache', 'cellIndex', 'report', 'output', 'last', 'group', 'z', 'pivots', 'table', 'column', 'sheetId', 'query', 'priority', 'raw', 'broken', 'hash', 'salt', 'spin', 'from3d'])
+const SILENT = new Set(['id', 'ids', 'native', 'copyOf', 'extra', 'person', 'cache', 'cellIndex', 'report', 'output', 'last', 'group', 'z', 'pivots', 'table', 'column', 'sheetId', 'query', 'priority', 'raw', 'broken', 'hash', 'salt', 'spin', 'from3d', 'seen'])
 /** Px, which a file rounds. */
 const PLACE = new Set(['dx', 'dy', 'x', 'y', 'w', 'h'])
 const empty = (v: unknown): boolean => v === undefined || v === null || v === false || v === '' || (typeof v === 'object' && Object.entries(v as object).every(([k, x]) => SILENT.has(k) || empty(x)))
@@ -59,10 +61,13 @@ function lineNames(lines: number[], axis: Axis): string {
 interface Thing { key?: string; label: string; v: unknown }
 /** Which of them are new, gone or different. */
 function things(what: string, was: Thing[], now: Thing[]): string[] {
-  const out: string[] = [], left = [...now], rest: Thing[] = []
+  const out: string[] = [], left = [...now]
+  let rest: Thing[] = []
   const take = (find: (t: Thing) => boolean): Thing | undefined => { const i = left.findIndex(find); return i < 0 ? undefined : left.splice(i, 1)[0] }
   for (const t of was) if (!take((x) => x.key === t.key && alike(t.v, x.v))) rest.push(t)
   const still: Thing[] = []
+  // A file names what has no name ("Chart 1").
+  rest = rest.filter((t) => !take((x) => !x.key !== !t.key && alike({ ...t.v as object, name: undefined }, { ...x.v as object, name: undefined })))
   for (const t of rest) { const x = t.key ? take((y) => y.key === t.key) : undefined; if (x) out.push(`${what} ${x.label} changed`); else still.push(t) }
   // Without a name in common: a thing of another name, or without one, in the same place among its kind.
   for (const t of still) {
@@ -71,11 +76,19 @@ function things(what: string, was: Thing[], now: Thing[]): string[] {
   }
   return [...out, ...left.map((t) => `${what} ${t.label} added`)].map((s) => s.replace(/ {2,}/g, ' '))
 }
+/** An object as it looks, however it is written down: where its size is its own, the cells at its other end do not count, and text says all of its look. */
+function drawn<T extends { anchor: ObjectAnchor }>(o: T): T {
+  const { from, to, ext, at } = o.anchor, text = (o as { text?: ShapeText }).text, full = (l: TextLook | undefined): TextLook => ({ size: TEXT_SIZE, color: 'tx1', ...text?.look, ...l })
+  return {
+    ...o, anchor: at ? { at, ext } : ext ? { from, ext } : { from, to },
+    ...(text ? { text: { ...text, look: undefined, paras: text.paras.map((p) => ({ ...p, ...(p.runs.length ? { runs: p.runs.map(full), end: undefined } : { end: full(p.end) }) })) } } : {})
+  }
+}
 const strip = (v: unknown): unknown => (v && typeof v === 'object' ? { ...v, name: undefined, title: undefined } : v)
 const MOST = 30
 const short = (list: string[]): string[] => (list.length > MOST ? [...list.slice(0, MOST), `and ${list.length - MOST} more`] : list)
 const quote = (s: string | undefined): string => (s ? `“${s.slice(0, 60)}”` : '')
-const numbered = <T,>(list: readonly T[] | undefined, of: (v: T, i: number) => { name?: string; key?: string }): Thing[] => (list ?? []).map((v, i) => { const { name, key } = of(v, i); return { key: key ?? name?.toLowerCase(), label: quote(name), v } })
+const numbered = <T,>(list: readonly T[] | undefined, of: (v: T, i: number) => { name?: string; key?: string }): Thing[] => (list ?? []).map((v, i) => { const made = of(v, i), { name } = made; return { key: 'key' in made ? made.key : name?.toLowerCase(), label: quote(name), v } })
 
 /** What a file writes out although nobody set it. */
 const PLAIN: NonNullable<SheetProps['print']> = { orientation: 'portrait', scale: 100, margins: DEFAULT_MARGINS, pageOrder: 'downThenOver' }
@@ -107,14 +120,17 @@ export function sheetSettings(o: Sheet, n: Sheet, m: Moves, follow: (f: string) 
     if (hid.length) out.push(`${word} hidden: ${lineNames(hid, axis)}`)
     if (shown.length) out.push(`${word} shown again: ${lineNames(shown, axis)}`)
   }
+  // Rows hidden to the end of the sheet are kept as the first of them.
+  const tail = a.hiddenFrom === undefined ? undefined : m.rows?.span(a.hiddenFrom, MAX_ROWS - 1)?.[0] ?? a.hiddenFrom
+  if (tail !== b.hiddenFrom) out.push(b.hiddenFrom === undefined ? `Rows shown again: from ${tail! + 1} on` : `Rows hidden: from ${b.hiddenFrom + 1} on`)
   // ----- things on the sheet -----
   const objects = { ...at({ charts: a.charts, images: a.images, shapes: a.shapes }) }, refs = mapSheetRefs(a, follow)
-  const place = (list: readonly { anchor: unknown }[] | undefined, mapped: readonly { anchor: unknown }[] | undefined): never[] => (list ?? []).map((x, i) => ({ ...x, ...(mapped ? { ...mapped[i], anchor: x.anchor } : {}) })) as never[]
-  const title = (c: { name?: string; title?: string }) => ({ name: c.title || c.name, key: (c.name || c.title)?.toLowerCase() })
+  const place = <T extends { anchor: ObjectAnchor }>(list: readonly T[] | undefined, mapped?: readonly { anchor: unknown }[]): T[] => (list ?? []).map((x, i) => drawn({ ...x, ...(mapped ? { ...mapped[i], anchor: x.anchor } : {}) }))
+  const title = (c: { name?: string; title?: string }) => ({ name: c.title || c.name, key: c.name?.toLowerCase() })
   out.push(
-    ...things('Chart', numbered(place(objects.charts, refs.charts) as typeof a.charts, title), numbered(b.charts, title)),
-    ...things('Picture', numbered(place(objects.images, refs.images) as typeof a.images, (i) => ({ name: i.name })), numbered(b.images, (i) => ({ name: i.name }))),
-    ...things('Shape', numbered(place(objects.shapes, refs.shapes) as NonNullable<typeof a.shapes>, (s) => ({ name: s.name })), numbered(b.shapes, (s) => ({ name: s.name }))),
+    ...things('Chart', numbered(place(objects.charts, refs.charts), title), numbered(place(b.charts), title)),
+    ...things('Picture', numbered(place(objects.images, refs.images), (i) => ({ name: i.name })), numbered(place(b.images), (i) => ({ name: i.name }))),
+    ...things('Shape', numbered(place(objects.shapes, refs.shapes), (s) => ({ name: s.name })), numbered(place(b.shapes), (s) => ({ name: s.name }))),
     ...things('Table', numbered(followed(at(a.tables), follow), (t) => ({ name: t.name })), numbered(b.tables, (t) => ({ name: t.name }))),
     ...things('PivotTable', numbered(at(a.pivots), (p) => ({ name: p.name })), numbered(b.pivots, (p) => ({ name: p.name }))),
     ...things('Scenario', numbered(at(a.scenarios), (s) => ({ name: s.name })), numbered(b.scenarios, (s) => ({ name: s.name })))
@@ -136,7 +152,7 @@ export function sheetSettings(o: Sheet, n: Sheet, m: Moves, follow: (f: string) 
     const parts = [[other, 'changed'], [added, 'added'], [gone, 'removed']].filter(([k]) => k as number > 0)
     if (parts.length) out.push(`${what}: ${parts.map(([k, w]) => `${k} ${w}`).join(', ')}`)
   }
-  cells('Comments and notes', o.comments, n.comments, keyToAddress, (c) => ({ text: c.text, done: c.done, replies: c.replies?.map((r) => r.text), visible: c.visible, fill: c.fill }))
+  cells('Comments and notes', o.comments, n.comments, keyToAddress, (c) => ({ text: c.text, done: c.done, replies: c.replies?.map((r) => r.text), visible: c.visible, fill: c.fill, rich: c.rich }))
   cells('Links', o.hyperlinks, n.hyperlinks, keyToAddress, (h) => ({ target: h.target, tooltip: h.tooltip }))
   // ----- settings of the sheet -----
   say(alike(filterOf(at(a.autoFilter), m), filterOf(b.autoFilter)) && alike(at(a.advancedFilter), b.advancedFilter), 'Filter changed')
@@ -145,7 +161,7 @@ export function sheetSettings(o: Sheet, n: Sheet, m: Moves, follow: (f: string) 
   if (page.length) out.push(`Page setup changed: ${page.join(', ')}`)
   const frozen = (n: number | undefined, move?: Moves['rows']) => (n && move ? (move.span(0, n - 1)?.[1] ?? -1) + 1 : n)
   say((alike(a.freeze, b.freeze) || alike({ rows: frozen(a.freeze?.rows, m.rows), cols: frozen(a.freeze?.cols, m.cols) }, b.freeze)) && alike(a.split && { ...a.split, to: undefined }, b.split && { ...b.split, to: undefined }), 'Frozen or split panes changed')
-  say(!!a.showGridlines === !!b.showGridlines && !!a.showHeaders === !!b.showHeaders && !!a.rightToLeft === !!b.rightToLeft, 'View settings changed')
+  say(!!a.showGridlines === !!b.showGridlines && !!a.showHeaders === !!b.showHeaders && !!a.rightToLeft === !!b.rightToLeft && !!a.hideOutline === !!b.hideOutline, 'View settings changed')
   say(alike(a.tabColor, b.tabColor), 'Tab color changed')
   if (!!a.hidden !== !!b.hidden) out.push(b.hidden ? 'Sheet hidden' : 'Sheet shown again')
   say(!!a.protection?.enabled === !!b.protection?.enabled && (!a.protection?.enabled || alike({ ...a.protection, password: !!a.protection.password }, { ...b.protection, password: !!b.protection?.password })) && alike(at(a.protectedRanges)?.map(({ name, ranges }) => ({ name, ranges })), b.protectedRanges?.map(({ name, ranges }) => ({ name, ranges }))), 'Protection changed')
@@ -167,6 +183,9 @@ export function bookSettings(old: Workbook, now: Workbook, paired: [Sheet | unde
   const both = new Map(paired.flatMap(([o, n]) => (o && n ? [[o, n] as const] : []))), then = old.sheets.filter((s) => both.has(s)).map((s) => both.get(s)!), is = now.sheets.filter((s) => then.includes(s))
   say(then.every((s, i) => s === is[i]), 'Order of the sheets changed')
   say(alike(a.theme, b.theme) && alike(a.defaultFont, b.defaultFont), 'Theme or default font changed')
+  const normal = (p: typeof a) => p.cellStyles?.find((s) => s.builtinId === 0)?.style
+  say(alike(normal(a), normal(b)), 'Normal style changed')
+  say(a.defaultStyles?.table === b.defaultStyles?.table && a.defaultStyles?.pivot === b.defaultStyles?.pivot, 'Default table style changed')
   say(alike({ m: a.calcMode, i: a.iterativeCalc?.enabled }, { m: b.calcMode, i: b.iterativeCalc?.enabled }), 'Calculation options changed')
   say(!!a.protection?.structure === !!b.protection?.structure, 'Protection of the workbook changed')
   // The app names itself where a file needs an author.
@@ -174,6 +193,6 @@ export function bookSettings(old: Workbook, now: Workbook, paired: [Sheet | unde
   say(alike(who(a), who(b)), 'Title or author changed')
   say(!!a.final === !!b.final, 'Marked as final')
   const named = (list: readonly { name: string }[] | undefined): Thing[] => numbered(list, (x) => ({ name: x.name }))
-  out.push(...things('Query', named(a.queries), named(b.queries)), ...things('Saved action', named(a.actions), named(b.actions)), ...things('Slicer', named(a.slicers), named(b.slicers)), ...things('Custom view', named(a.customViews?.map(({ name }) => ({ name }))), named(b.customViews?.map(({ name }) => ({ name })))))
+  out.push(...things('Query', named(a.queries), named(b.queries)), ...things('Saved action', named(a.actions), named(b.actions)), ...things('Table style', named(a.tableStyles), named(b.tableStyles)), ...things('Slicer', named(a.slicers), named(b.slicers)), ...things('Custom view', named(a.customViews?.map(({ name }) => ({ name }))), named(b.customViews?.map(({ name }) => ({ name })))))
   return short(out)
 }

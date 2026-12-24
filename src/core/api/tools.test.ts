@@ -64,6 +64,18 @@ describe('Cellar tools: behaviour', () => {
     call('insert_delete', { axis: 'row', action: 'insert', at: 1, count: 2 })
     expect(s.getCell(2, 3)?.formula).toBe('A3+C3')
   })
+  it('insert_delete moves only the cells behind a range', () => {
+    const { call, s, wb } = setup(), row = (r: number) => [0, 1, 2, 3].map((c) => s.getValue(r, c))
+    call('write_range', { range: 'A1:C3', values: [[1, 2, 3], [4, 5, 6], [7, 8, 9]] })
+    call('insert_delete', { axis: 'col', action: 'insert', range: 'B1:B2' })
+    expect([row(0), row(1), row(2)]).toEqual([[1, null, 2, 3], [4, null, 5, 6], [7, 8, 9, null]])
+    call('insert_delete', { axis: 'row', action: 'delete', range: 'A1' })
+    expect([0, 1, 2].map((r) => s.getValue(r, 0))).toEqual([4, 7, null])
+    call('undo'); call('undo')
+    expect([row(0), wb.canUndo]).toEqual([[1, 2, 3, null], true])
+    expect(() => call('insert_delete', { axis: 'row', action: 'insert' })).toThrow('Give at')
+    expect(() => call('insert_delete', { axis: 'row', action: 'insert', at: 1, range: 'A1' })).toThrow('Give at')
+  })
   it('sort_range header default', () => {
     const { call, s } = setup()
     call('write_range', { range: 'A1', values: [['h'], [3], [1], [2]] })

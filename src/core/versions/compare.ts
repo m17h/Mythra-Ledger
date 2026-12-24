@@ -11,7 +11,7 @@ import { showLinks } from '../links/text'
 import { cellKey, keyToAddress, quoteSheetName } from '../model/address'
 import { tableBox } from '../model/dataTable'
 import type { Sheet } from '../model/sheet'
-import type { Cell } from '../model/types'
+import type { Cell, ErrorValue } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { findMoves, hashText, type LineChange, type Mark, type Moves } from './lines'
 import { bookSettings, sheetSettings } from './settings'
@@ -64,10 +64,12 @@ function looks(wb: Workbook): (id: number | undefined) => string {
     return t
   }
 }
+/** An error, a picture, or a stock or place, which has another number in every file. */
+const rich = (v: ErrorValue): string => canonical(v.data ? { ...v, data: v.data.text } : v)
 /** Something the user entered, not what an array or a data table shows there. */
 const entered = (c: Cell | undefined): Cell | undefined => (!c || (c.formula === undefined && (c.value === null || c.spillParent)) || (tableBox(c) && c.formula === undefined) ? undefined : c)
 type Follow = (formula: string) => string
-const input = (wb: Workbook, c: Cell, follow?: Follow): unknown => (c.formula !== undefined ? `=${showLinks(wb.links, follow ? follow(c.formula) : c.formula)}${c.arrayRange ? '{}' : ''}` : c.value !== null && typeof c.value === 'object' ? canonical(c.value) : c.value)
+const input = (wb: Workbook, c: Cell, follow?: Follow): unknown => (c.formula !== undefined ? `=${showLinks(wb.links, follow ? follow(c.formula) : c.formula)}${c.arrayRange ? '{}' : ''}` : c.value !== null && typeof c.value === 'object' ? rich(c.value) : c.value)
 const same = (a: Workbook, x: Cell, b: Workbook, y: Cell, follow?: Follow): boolean => {
   if (x.formula === undefined && y.formula === undefined && typeof x.value !== 'object' && typeof y.value !== 'object') return x.value === y.value
   // A text that looks like the formula is not the formula.
@@ -109,7 +111,7 @@ function marks(s: Sheet, memo: Map<string, number>): Mark[] {
   const out: Mark[] = []
   for (const [key, raw] of s.cells) {
     const c = entered(raw)
-    if (c) out.push({ ...keyToAddress(key), hash: c.formula !== undefined ? outline(c.formula, memo) ^ 1 : hashText(typeof c.value === 'object' ? canonical(c.value) : `${typeof c.value}${c.value}`) })
+    if (c) out.push({ ...keyToAddress(key), hash: c.formula !== undefined ? outline(c.formula, memo) ^ 1 : hashText(c.value !== null && typeof c.value === 'object' ? rich(c.value) : `${typeof c.value}${c.value}`) })
   }
   return out
 }

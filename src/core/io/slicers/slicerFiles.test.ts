@@ -131,7 +131,7 @@ describe('changes to them', { timeout: 60_000 }, () => {
   it('goes with its table and its PivotTable', async () => {
     const wb = await open(), page = wb.getSheetByName('Page')!
     cmd.deletePivot(wb, page.id, page.props.pivots![0].id)
-    expect((await saveLosses(wb)).map((l) => l.kind)).toEqual(['slicer'])
+    expect(await saveLosses(wb)).toEqual([])
     const p = await saved(wb)
     expect(p.sheet('Page')).not.toContain('slicerList')
     expect(part(p, /drawings\/drawing/, 'name="Box"')).not.toContain('sle:slicer')
@@ -219,9 +219,49 @@ describe('new ones', { timeout: 60_000 }, () => {
     expect(items(next, 'Rep')).toBe('-Ann +Bob -Cid -Dee +Eve')
     expect(part(await saved(wb), /slicerCaches/, 'sourceName="Rep"')).not.toContain('nd=')
     cmd.deleteCols(wb, data.id, 1, 1)
-    const lost = await saveLosses(wb)
-    expect(lost.map((l) => l.message)).toEqual(expect.arrayContaining(['PivotTables that use columns their source data no longer has: Excel gets their values only', 'Slicers and timelines whose PivotTable or table is gone']))
-    await saved(wb)
+    expect(await saveLosses(wb)).toEqual([])
+    const last = await open(await foreign(await exportXlsx(wb)))
+    expect(last.getSheetByName('Pivots')!.props.pivots!.map((p) => p.name).sort()).toEqual(['PT1', 'PT2'])
+  })
+
+  it('go on listing items deleted from the source data, unless they are not wanted', async () => {
+    let wb = await open()
+    const data = wb.getSheetByName('Data')!, pivots = wb.getSheetByName('Pivots')!, table = data.props.tables[0], col = table.columns.findIndex((c) => c.name === 'Rep') + table.range.start.col
+    const [own] = cmd.insertSlicers(wb, pivots.id, { target: { pivot: pivots.props.pivots![0].id }, fields: ['Product'] })
+    pick(wb, 'Rep', 'clear')
+    expect(items(wb, 'Rep')).toBe('+Ann +Bob +Cid +Dee +Eve')
+    const change = (from: string, to: string, c = col) => { for (let r = 1; r <= table.range.end.row; r++) if (data.getValue(r, c) === from) cmd.setCellInput(wb, data.id, r, c, to) }
+    change('Bob', 'Dee')
+    cmd.refreshAllPivots(wb)
+    expect(items(wb, 'Rep')).toBe('+Ann +Cid +Dee +Eve +Bob?')
+    // Only a refresh takes notice of what is new; from then on it is remembered too.
+    change('Eve', 'Zed')
+    cmd.refreshAllPivots(wb)
+    change('Zed', 'Ann')
+    cmd.refreshAllPivots(wb)
+    expect(items(wb, 'Rep')).toBe('+Ann +Cid +Dee +Bob? +Eve? +Zed?')
+    pick(wb, 'Rep', { items: ['Ann'] })
+    expect(items(wb, 'Rep')).toBe('+Ann -Cid -Dee -Bob? -Eve? -Zed?')
+    const product = table.columns.findIndex((c) => c.name === 'Product') + table.range.start.col, gone = String(data.getValue(1, product))
+    change(gone, 'New product', product)
+    cmd.refreshAllPivots(wb)
+    const mine = (w: Workbook) => { const c = w.getSheetByName('Pivots')!.props.shapes!.filter((s) => s.slicer).map((s) => cmd.slicerData(w, [s.slicer!.cache])[s.slicer!.cache]).find((d) => d.title === 'Product')!; return c.items.filter((x) => x.label === gone).map((x) => x.data) }
+    expect(mine(wb)).toEqual([false])
+    const p = await saved(wb)
+    expect(part(p, /pivotCacheDefinition/, '<s v="Zed"/>')).toContain('<s v="Bob"/>')
+    expect(part(p, /slicerCaches/, 'sourceName="Rep"').match(/nd="1"/g)).toHaveLength(3)
+    wb = await open(await foreign(await exportXlsx(wb)))
+    expect(items(wb, 'Rep')).toBe('+Ann -Cid -Dee -Bob? -Eve? -Zed?')
+    expect(mine(wb)).toEqual([false])
+    void own
+    const { sheet, s } = slicerOf(wb, 'Rep')
+    cmd.setSlicerSettings(wb, sheet.id, s.id, { showDeleted: false })
+    expect(items(wb, 'Rep')).toBe('+Ann -Cid -Dee')
+    expect(part(await saved(wb), /slicerCaches/, 'sourceName="Rep"')).toContain('showMissing="0"')
+    wb = await again(wb)
+    expect(items(wb, 'Rep')).toBe('+Ann -Cid -Dee')
+    cmd.setSlicerSettings(wb, slicerOf(wb, 'Rep').sheet.id, slicerOf(wb, 'Rep').s.id, { showDeleted: undefined })
+    expect(items(wb, 'Rep')).toBe('+Ann -Cid -Dee -Bob? -Eve? -Zed?')
   })
 
   it('beside those of a file, on its PivotTables', async () => {

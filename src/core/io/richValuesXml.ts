@@ -2,16 +2,23 @@
  * Pictures in cells in Excel files. Such a cell is the error #VALUE! with a number (`vm`) that leads
  * through xl/metadata.xml to a rich value in xl/richData: `_webimage` for a result of IMAGE (its
  * address and the picture it had) and `_localImage` for a picture placed in the cell.
+ *
+ * Every other kind (stocks, places and what else comes from a service) is kept: its cell shows its
+ * name and knows its number (`RichData`), and the parts of the file go back as they were, with what
+ * is new behind it (`mergeRich`).
  */
 import type JSZip from 'jszip'
-import { errorFromText, isError, pictureValue, type CellPicture, type ErrorCode, type ErrorValue } from '../model/types'
+import { dataValue, errorFromText, errorText, isError, pictureValue, type CellPicture, type CellValue, type ErrorCode, type ErrorValue } from '../model/types'
 import { cellKey, parseAddress } from '../model/address'
 import type { Workbook } from '../model/workbook'
 import { onlineKey, webAddress } from '../online'
 import { isLocal, localAddress, pictureBytes, pictureUrl } from '../online/pictures'
 import { resolvePart } from './chartsXml'
 import { attributes, elements, escapeXml } from './ooxml'
-import { attr, elementsOf, kid, kidsNamed, local, parseEl, textOf, walk, type El } from './preserve/xml'
+import type { Keeper } from './preserve/save'
+import type { OutRel } from './preserve/parts'
+import { relKind } from './preserve/claims'
+import { attr, elementsOf, kid, kidsNamed, local, parseEl, serialize, setAttr, textOf, walk, type El } from './preserve/xml'
 import { decodeXString, encodeXString } from './strings'
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -21,7 +28,7 @@ const RICH_REL = 'http://schemas.microsoft.com/office/2017/06/relationships'
 const WEB_REL = 'http://schemas.microsoft.com/office/2020/07/relationships/rdRichValueWebImage'
 const LOCAL_REL = 'http://schemas.microsoft.com/office/2022/10/relationships/richValueRel'
 
-/** Kinds of rich values this app reads. A file with others (stocks, places) keeps only their text. */
+/** Kinds of rich values this app reads. A file with others (stocks, places) keeps all its parts (`Workbook.preserved.rich`). */
 export const READ_VALUES = new Set(['_webimage', '_localImage', '_error'])
 
 /** Cells with a `vm` attribute. */
@@ -60,13 +67,38 @@ export async function importRichValues(wb: Workbook, zip: JSZip, cells: { sheetI
   const localPart = part('richValueRel'), localRels = localPart ? await relsOf(zip, localPart) : [], own: (string | null)[] = []
   for (const r of kidsNamed(await read(localPart), 'rel')) own.push(await picture(localRels.find((x) => x.id === relId(r))?.target))
 
-  const keys = kidsNamed(shapes, 's').map((s) => ({ type: attr(s, 't') ?? '', keys: kidsNamed(s, 'k').map((k) => attr(k, 'n') ?? '') }))
+  const keys = kidsNamed(shapes, 's').map((s) => ({ type: attr(s, 't') ?? '', keys: kidsNamed(s, 'k').map((k) => attr(k, 'n') ?? ''), types: kidsNamed(s, 'k').map((k) => attr(k, 't') ?? 'd') }))
   const rows = kidsNamed(values, 'rv')
-  const valueAt = (i: number): ErrorValue | undefined => {
+  const kept = wb.preserved?.rich
+  const raw = (i: number) => {
     const rv = rows[i], shape = keys[Number(attr(rv, 's'))]
     if (!rv || !shape) return undefined
-    const v = kidsNamed(rv, 'v').map((x) => decodeXString(textOf(x)))
-    const get = (name: string): string | undefined => { const k = shape.keys.indexOf(name); return k < 0 ? undefined : v[k] }
+    const v = kidsNamed(rv, 'v').map((x) => decodeXString(textOf(x))), fb = kid(rv, 'fb')
+    return { shape, v, fallback: fb && scalar(attr(fb, 't') ?? 'n', decodeXString(textOf(fb))), get: (name: string): string | undefined => { const k = shape.keys.indexOf(name); return k < 0 ? undefined : v[k] } }
+  }
+  /** What the cell of a value of another kind shows, and its fields (`A1.Price`). */
+  const shown = (i: number, depth = 0): string | undefined => {
+    const r = raw(i)
+    if (!r) return undefined
+    const core = r.get('%cvi')
+    return r.get('_DisplayString') ?? (core !== undefined && depth < 5 ? shown(Number(core), depth + 1) : undefined) ?? (r.fallback === undefined || r.fallback === null || typeof r.fallback === 'object' ? undefined : String(r.fallback)) ?? r.get('Text')
+  }
+  const fieldsOf = (i: number, out: Map<string, CellValue>, depth = 0): Map<string, CellValue> => {
+    const r = raw(i)
+    r?.shape.keys.forEach((name, k) => {
+      const type = r.shape.types[k], v = r.v[k]
+      if (v === undefined) return
+      if (name === '%cvi' && depth < 5) fieldsOf(Number(v), out, depth + 1)
+      if (/^[_%]/.test(name)) return
+      const value = type === 'r' ? raw(Number(v))?.fallback : ['d', 'i', 'b', 's', 'e'].includes(type) ? scalar(type, v) : undefined
+      if (value !== undefined) out.set(name.toLowerCase(), value)
+    })
+    return out
+  }
+  const valueAt = (i: number, vm: number): ErrorValue | undefined => {
+    const r = raw(i)
+    if (!r) return undefined
+    const { shape, get } = r
     const alt = get('Text')
     if (shape.type === '_webimage') {
       const w = web[Number(get('WebImageIdentifier'))], sizing = Number(get('ImageSizing') ?? 0), side = (n: string) => { const x = Number(get(n)); return x > 0 ? x : undefined }
@@ -83,8 +115,10 @@ export async function importRichValues(wb: Workbook, zip: JSZip, cells: { sheetI
       wb.online.pictures.set(src, image)
       return pictureValue({ src, ...(alt ? { alt } : {}), sizing: 0 })
     }
-    const code = shape.type === '_error' ? CODES[get('errorType') ?? ''] : undefined
-    return code && { type: 'error', code }
+    if (shape.type === '_error') { const code = CODES[get('errorType') ?? '']; return code && { type: 'error', code } }
+    if (!kept) return undefined
+    kept.fields.set(vm, fieldsOf(i, new Map()))
+    return dataValue({ vm, text: shown(i) || 'Data type' })
   }
 
   // vm -> <valueMetadata><bk><rc t v> -> <futureMetadata name="XLRICHVALUE"><bk> … <rvb i>
@@ -95,16 +129,36 @@ export async function importRichValues(wb: Workbook, zip: JSZip, cells: { sheetI
     walk(bk, (el) => { if (local(el.name) === 'rvb') at = Number(attr(el, 'i')) })
     return at
   })
-  const byVm = kidsNamed(kid(meta, 'valueMetadata'), 'bk').map((bk) => { const rc = kidsNamed(bk, 'rc').find((r) => Number(attr(r, 't')) === rich); return rc ? valueAt(future[Number(attr(rc, 'v'))] ?? -1) : undefined })
+  const byVm = kidsNamed(kid(meta, 'valueMetadata'), 'bk').map((bk) => { const rc = kidsNamed(bk, 'rc').find((r) => Number(attr(r, 't')) === rich); return rc ? future[Number(attr(rc, 'v'))] ?? -1 : -1 })
+  const seen = new Map<number, ErrorValue | undefined>()
+  const byNumber = (vm: number) => { if (!seen.has(vm)) seen.set(vm, valueAt(byVm[vm - 1] ?? -1, vm)); return seen.get(vm) }
 
+  const formats = new Map<string, number>()
   for (const { sheetId, list } of cells) {
     const sheet = wb.getSheet(sheetId)
     for (const c of list) {
-      const at = parseAddress(c.address), value = byVm[c.vm - 1], cell = at && sheet?.getCell(at.row, at.col)
-      if (!at || !value || !cell || !isError(cell.value) || cell.value.code !== '#VALUE!') continue
+      const at = parseAddress(c.address), cell = at && sheet?.getCell(at.row, at.col)
+      if (!at || !cell) continue
+      if (!isError(cell.value) || cell.value.code !== '#VALUE!') {
+        // A number with a format of its own. That of a formula comes back when it is calculated.
+        if (kept && cell.formula === undefined && cell.value !== null) formats.set(sheet!.name, (formats.get(sheet!.name) ?? 0) + 1)
+        continue
+      }
+      const value = byNumber(c.vm)
+      if (!value) continue
+      if (kept && value.picture) kept.known.set(errorText(value), { vm: c.vm, image: wb.online.pictures.get(value.picture.src) })
       sheet!.cells.set(cellKey(at.row, at.col), { ...cell, value })
     }
   }
+  if (formats.size) wb.preserved!.lost.push({ kind: 'data-types', message: 'Number formats that values copied from a stock or place brought along (the values stay; give the cells a number format)', count: [...formats.values()].reduce((a, b) => a + b), sheets: [...formats.keys()] })
+}
+
+/** A value of a rich value as the model has it. */
+function scalar(type: string, v: string): CellValue | undefined {
+  if (type === 'b') return v === '1' || v === 'true'
+  if (type === 's') return v
+  if (type === 'e') return { type: 'error', code: v as ErrorCode }
+  return v !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined
 }
 
 /** Cells with a `vm` in the XML of a sheet. */
@@ -121,6 +175,105 @@ export interface RichPackage {
   /** Extensions of the pictures. */
   extensions: string[]
 }
+
+const FUTURE = (i: number) => `<bk><extLst><ext uri="{3e2802c4-a4d2-4d8b-9148-e3be6c30e623}"><xlrd:rvb xmlns:xlrd="${RD}" i="${i}"/></ext></extLst></bk>`
+const ARRAYS = '<bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray" fDynamic="1" fCollapsed="0"/></ext></extLst></bk>'
+const ARRAY_TYPE = '<metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/>'
+
+/**
+ * The rich values of the opened file as they were, with the pictures that came since behind them.
+ * Their numbers stay, so every cell that still has one leads to its own value.
+ */
+export async function mergeRich(keep: Keeper, texts: string[], pictures: ReadonlyMap<string, string>, dynamic: boolean): Promise<{ vm: [string, number][]; metadata: string; rels: OutRel[] }> {
+  const { rich } = keep.kept, vm = new Map<string, number>(), ctx = { sheetId: '', adj: keep.bookAdjuster(), copy: false }
+  const fresh: string[] = []
+  for (const text of [...new Set(texts)].sort()) {
+    const v = errorFromText(text), known = rich!.known.get(text)
+    if (v.data) vm.set(text, v.data.vm)
+    else if (known && known.image === pictures.get(v.picture?.src ?? '')) vm.set(text, known.vm)
+    else fresh.push(text)
+  }
+  const added = richPackage(fresh, pictures), rels: OutRel[] = []
+  const media = (added?.parts ?? []).filter((p) => p.name.startsWith('xl/media/'))
+  // Names of the pictures: those of the file may be the same.
+  const names = new Map(media.map((p) => [p.name.slice(9), keep.out.free(p.name)]))
+  for (const p of media) keep.out.add(names.get(p.name.slice(9))!, p.data as Uint8Array, `image/${p.name.slice(p.name.lastIndexOf('.') + 1)}`)
+  const mine = (name: string): El | undefined => { const p = added?.parts.find((x) => x.name === `xl/richData/${name}`); return p && parseEl(p.data as string) }
+  const count = { shapes: 0, web: 0, own: 0, rows: 0 }
+  const left = new Set(['rdRichValue', 'rdRichValueStructure', 'rdRichValueWebImage', 'richValueRel'])
+  const own: Record<string, [file: string, item: string, at: keyof typeof count]> = {
+    rdRichValueStructure: ['rdrichvaluestructure.xml', 's', 'shapes'], rdRichValueWebImage: ['rdRichValueWebImage.xml', 'webImageSrd', 'web'], richValueRel: ['richValueRel.xml', 'rel', 'own'], rdRichValue: ['rdrichvalue.xml', 'rv', 'rows']
+  }
+  const sorted = [...rich!.rels].sort((a, b) => Object.keys(own).indexOf(relKind(a.type)) - Object.keys(own).indexOf(relKind(b.type)))
+  let metadata: El | undefined
+  const append = (root: El, items: El[]) => { const p = root.name.includes(':') ? root.name.slice(0, root.name.indexOf(':') + 1) : ''; root.kids.push(...items.map((k) => (p ? prefixed(k, p) : k))); if (root.attrs.count !== undefined) setAttr(root, 'count', elementsOf(root).length) }
+  const put = async (kind: string, name: string, type: string, root: El, relType: string, partRels: OutRel[]) => {
+    const target = keep.out.free(name)
+    keep.out.add(target, HEAD + serialize(root), type)
+    keep.out.addRels(target, partRels)
+    rels.push({ id: `rIdCellarRich${rels.length + 1}`, type: relType, target: target.slice(3) })
+    left.delete(kind)
+  }
+  /** Relationships of a new part of ours, under names the file's own cannot have. */
+  const relsOfMine = (name: string): OutRel[] => {
+    const xml = added?.parts.find((x) => x.name === `xl/richData/_rels/${name}.rels`)?.data as string | undefined
+    return xml ? elements(xml, 'Relationship').map(({ attrs: a }) => ({ id: `rIdCellar${a.Id}`, type: a.Type, target: a.TargetMode ? a.Target : `../media/${names.get(a.Target.slice(9))!.slice(9)}`, ...(a.TargetMode ? { external: true } : {}) })) : []
+  }
+  const items = (kind: string): El[] => {
+    const root = mine(own[kind][0])
+    if (!root) return []
+    const list = kidsNamed(root, own[kind][1])
+    if (kind === 'rdRichValue') {
+      const shapes = kidsNamed(mine('rdrichvaluestructure.xml'), 's')
+      for (const rv of list) {
+        const s = Number(rv.attrs.s), at = kidsNamed(shapes[s], 'k').findIndex((k) => /^(WebImageIdentifier|_rvRel:LocalImageIdentifier)$/.test(k.attrs.n)), id = kidsNamed(rv, 'v')[at]
+        id.kids = [String(Number(textOf(id)) + (shapes[s].attrs.t === '_webimage' ? count.web : count.own))]
+        rv.attrs.s = String(s + count.shapes)
+      }
+    } else walk(root, (e) => { for (const k of Object.keys(e.attrs)) if (k === 'r:id') e.attrs[k] = `rIdCellar${e.attrs[k]}` })
+    if (kind !== 'rdRichValue' && kind !== 'rdRichValueStructure') for (const e of list) for (const x of [e, ...elementsOf(e)]) if (x.attrs['r:id']) x.attrs['xmlns:r'] = REL
+    return list
+  }
+  for (const r of sorted) {
+    const kind = relKind(r.type)
+    if (kind === 'sheetMetadata') { metadata = parseEl(await keep.out.text(r.part!)); continue }
+    if (!own[kind]) { const o = await keep.out.relate(r, `rIdCellarRich${rels.length + 1}`, 'xl/workbook.xml', ctx); if (o) rels.push(o); continue }
+    const root = parseEl(await keep.out.text(r.part!)), p = keep.kept.parts.get(r.part!)!, partRels: OutRel[] = []
+    count[own[kind][2]] = kidsNamed(root, own[kind][1]).length
+    if (added) append(root, items(kind))
+    for (const x of p.rels) { const o = await keep.out.relate(x, x.id, p.name, ctx); if (o) partRels.push(o) }
+    await put(kind, p.name, p.contentType, root, r.type, [...partRels, ...(kind === 'rdRichValue' || kind === 'rdRichValueStructure' ? [] : relsOfMine(own[kind][0]))])
+  }
+  for (const kind of [...left]) {
+    const rel = added?.rels.find((x) => x.target === `richData/${own[kind][0]}`), type = added?.types.find((t) => t.name === `xl/richData/${own[kind][0]}`)
+    if (!rel || !type) continue
+    const root = mine(own[kind][0])!
+    root.kids = items(kind)
+    await put(kind, type.name, type.type, root, rel.type, relsOfMine(own[kind][0]))
+  }
+
+  // Metadata: the file's list, then ours. Of the kinds of `cm` only dynamic arrays are written, always as number 1.
+  const root = metadata!, p = root.name.includes(':') ? root.name.slice(0, root.name.indexOf(':') + 1) : ''
+  const el = (xml: string) => (p ? prefixed(parseEl(xml), p) : parseEl(xml))
+  const types = kid(root, 'metadataTypes')!, typeNo = (name: string) => elementsOf(types).findIndex((t) => attr(t, 'name') === name) + 1
+  const place = (e: El) => { const order = ['metadataTypes', 'metadataStrings', 'mdxMetadata', 'futureMetadata', 'cellMetadata', 'valueMetadata', 'extLst'], at = root.kids.findIndex((k) => typeof k === 'object' && order.indexOf(local(k.name)) > order.indexOf(local(e.name))); root.kids.splice(at < 0 ? root.kids.length : at, 0, e) }
+  const future = (name: string) => { let f = kidsNamed(root, 'futureMetadata').find((x) => attr(x, 'name') === name); if (!f) place((f = el(`<futureMetadata name="${name}" count="0"/>`))); return f }
+  const addTo = (list: El, xml: string): number => { list.kids.push(el(xml)); setAttr(list, 'count', elementsOf(list).length); return elementsOf(list).length }
+  root.kids = root.kids.filter((k) => typeof k !== 'object' || local(k.name) !== 'cellMetadata')
+  if (dynamic) {
+    if (!typeNo('XLDAPR')) addTo(types, ARRAY_TYPE)
+    const f = future('XLDAPR')
+    let at = elementsOf(f).findIndex((bk) => { let hit = false; walk(bk, (e) => { if (local(e.name) === 'dynamicArrayProperties' && attr(e, 'fDynamic') === '1' && attr(e, 'fCollapsed') !== '1') hit = true }); return hit })
+    if (at < 0) at = addTo(f, ARRAYS) - 1
+    place(el(`<cellMetadata count="1"><bk><rc t="${typeNo('XLDAPR')}" v="${at}"/></bk></cellMetadata>`))
+  }
+  if (added) {
+    const f = future('XLRICHVALUE'), v = kid(root, 'valueMetadata')!, t = typeNo('XLRICHVALUE')
+    for (const [text, n] of added.vm) vm.set(text, addTo(v, `<bk><rc t="${t}" v="${addTo(f, FUTURE(count.rows + n - 1)) - 1}"/></bk>`))
+  }
+  return { vm: [...vm], metadata: HEAD + serialize(root), rels }
+}
+function prefixed(e: El, p: string): El { return { name: e.name.includes(':') ? e.name : p + e.name, attrs: e.attrs, kids: e.kids.map((k) => (typeof k === 'object' ? prefixed(k, p) : k)) } }
 
 /** The parts for these picture values, or null when there is nothing to write. */
 export function richPackage(texts: string[], pictures: ReadonlyMap<string, string>): RichPackage | null {
@@ -174,7 +327,7 @@ export function richPackage(texts: string[], pictures: ReadonlyMap<string, strin
     vm, parts, rels, types, extensions: [...extensions],
     metadata: {
       type: '<metadataType name="XLRICHVALUE" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1"/>',
-      future: `<futureMetadata name="XLRICHVALUE" count="${rows.length}">${rows.map((_, i) => `<bk><extLst><ext uri="{3e2802c4-a4d2-4d8b-9148-e3be6c30e623}"><xlrd:rvb i="${i}"/></ext></extLst></bk>`).join('')}</futureMetadata>`,
+      future: `<futureMetadata name="XLRICHVALUE" count="${rows.length}">${rows.map((_, i) => FUTURE(i).replace(` xmlns:xlrd="${RD}"`, '')).join('')}</futureMetadata>`,
       values: (t) => `<valueMetadata count="${rows.length}">${rows.map((_, i) => `<bk><rc t="${t}" v="${i}"/></bk>`).join('')}</valueMetadata>`
     }
   }

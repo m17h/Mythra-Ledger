@@ -125,7 +125,7 @@ export class ErrorChecker {
     const f = cell.formula
     switch (check) {
       // A formula that asks for #N/A with NA() means it.
-      case 'evalError': return f !== undefined && isError(v) && !v.picture && !(v.code === '#N/A' && /\bNA\s*\(/i.test(f))
+      case 'evalError': return f !== undefined && isError(v) && !v.picture && !v.data && !(v.code === '#N/A' && /\bNA\s*\(/i.test(f))
       case 'numberStoredAsText': return f === undefined && typeof v === 'string' && textAsNumber(v) !== null
       case 'twoDigitTextYear': return f === undefined && typeof v === 'string' && v.length < 30 && TWO_DIGIT.test(v) && typeof parseInput(v.trim(), undefined, userRegion()).value === 'number'
       case 'formula': {

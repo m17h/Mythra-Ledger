@@ -19,7 +19,7 @@ export const TOOL_REFS: Record<string, Record<string, RefKind>> = {
   set_formulas: { range: 'ref', 'formulas[][]': 'formula' },
   fill: { source: 'ref', range: 'ref' },
   clear_range: ONE, format_range: ONE, set_borders: ONE, merge_cells: ONE, select_range: ONE,
-  insert_delete: { at: 'line' }, resize: { from: 'line', to: 'line' }, hide: { from: 'line', to: 'line' },
+  insert_delete: { at: 'line', range: 'ref' }, resize: { from: 'line', to: 'line' }, hide: { from: 'line', to: 'line' },
   sheet_operation: {},
   sort_range: { range: 'ref', 'keys[].column': 'col', 'keys[].row': 'row' },
   set_autofilter: { range: 'ref', 'columns{}': 'col' },

@@ -7,7 +7,7 @@ import { registerQuitHandler } from './quit'
 import { registerUpdateIpc, startUpdateChecks } from './updater'
 import { isQuitPending } from './quitState'
 import { beside, initialBounds, rememberBounds } from './windows/bounds'
-import { registerViewsIpc, trackWindow } from './windows/views'
+import { frontWindow, registerViewsIpc, showLate, trackWindow } from './windows/views'
 import { loadTheme, registerThemeIpc, windowBackground } from './theme'
 import { registerRecoveryIpc, trackRecoveryWindow } from './recovery'
 import { registerPrintIpc } from './print'
@@ -43,7 +43,7 @@ function createWindow(of?: { from: BrowserWindow; state: unknown }): BrowserWind
   })
   attachSession(win); trackWindow(win, of && { group: of.from, state: of.state }); attachSpellMenu(win)
   // An attached window has nothing to recover, and is shown when it has its document (or cannot get it).
-  if (of) setTimeout(() => { if (!win.isDestroyed() && !win.isVisible()) win.show() }, 5000)
+  if (of) setTimeout(() => showLate(win), 5000)
   else { rememberBounds(win); trackRecoveryWindow(win); win.on('ready-to-show', () => win.show()) }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => { if (url !== win.webContents.getURL()) event.preventDefault() })
@@ -70,7 +70,7 @@ else {
   app.on('second-instance', (_event, argv, cwd) => {
     const paths = argvFiles(argv, cwd)
     if (paths.length) openFiles(paths)
-    else { const win = BrowserWindow.getAllWindows()[0]; if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() } }
+    else { const win = frontWindow() ?? BrowserWindow.getAllWindows()[0]; if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() } }
   })
   app.on('open-file', (event, path) => { event.preventDefault(); if (supportedFile(path)) openFiles([path]) })
   registerQuitHandler()

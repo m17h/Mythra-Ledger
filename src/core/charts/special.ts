@@ -5,6 +5,7 @@
  */
 import type { ChartDef } from '../model/types'
 import { chartColor } from './colors'
+import { layered } from './gradient'
 import { drawAxesChart, type Overrides } from './cartesian'
 import type { ChartData, SeriesData } from './data'
 import { autoGap } from './defaults'
@@ -125,9 +126,9 @@ export function drawFunnel(p: Painter, box: Box): Drawn {
   p.marks.push(m)
   s.values.forEach((v, i) => {
     const y = plot.y + i * slot + (slot - h) / 2, w = most ? (Math.abs(v ?? 0) / most) * plot.w : 0, x = plot.x + (plot.w - w) / 2, pt = own.get(i)
-    const fill = p.fill({ ...d?.fill, ...pt?.fill }, s.color)
+    const fill = p.fill(layered(d?.fill, pt?.fill), s.color)
     if (v !== null) {
-      p.as('series:0', () => p.add({ t: 'rect', x: r1(x), y: r1(y), w: r1(Math.max(1, w)), h: r1(h), ...fill, ...p.line({ ...d?.line, ...pt?.line }, undefined) }))
+      p.as('series:0', () => p.add({ t: 'rect', x: r1(x), y: r1(y), w: r1(Math.max(1, w)), h: r1(h), ...fill, ...p.line(layered(d?.line, pt?.line), undefined) }))
       m.index.push(i); m.x.push(x); m.y.push(y); m.w!.push(w); m.h!.push(h)
       const lb = lab.of(i)
       if (lb) { const t = lab.text(lb, i, { value: v }), out = textWidth(t, LABEL_SIZE) > w - 6; lab.draw(lb, i, t, out ? x + w + 5 : x + w / 2, y + h / 2, out ? 'start' : 'middle', 'middle', out ? undefined : fill.fill) }
@@ -213,8 +214,8 @@ export function drawTreemap(p: Painter, box: Box): Drawn {
   const walk = (node: TreeNode, b: Box, depth: number, path: string) => {
     if (b.w < 0.5 || b.h < 0.5) return
     if (!node.children.length) {
-      const pt = own.get(node.index), fill = p.fill({ ...def.series[0]?.fill, ...pt?.fill }, single ? data.series[0].color : auto(p, node.top))
-      p.add({ t: 'rect', x: r1(b.x), y: r1(b.y), w: r1(b.w), h: r1(b.h), ...fill, ...p.line({ ...def.series[0]?.line, ...pt?.line }, 'bg', 1.5) })
+      const pt = own.get(node.index), fill = p.fill(layered(def.series[0]?.fill, pt?.fill), single ? data.series[0].color : auto(p, node.top))
+      p.add({ t: 'rect', x: r1(b.x), y: r1(b.y), w: r1(b.w), h: r1(b.h), ...fill, ...p.line(layered(def.series[0]?.line, pt?.line), 'bg', 1.5) })
       m.index.push(node.index); m.x.push(b.x); m.y.push(b.y); m.w!.push(b.w); m.h!.push(b.h)
       tips.push(hierarchyTip(p, node, root, path))
       const lb = lab.any ? lab.of(node.index) : undefined
@@ -251,8 +252,8 @@ export function drawSunburst(p: Painter, box: Box): Drawn {
   const walk = (node: TreeNode, a0: number, a1: number, d: number, path: string) => {
     if (d) {
       const r0 = hole + (d - 1) * ring, rr = r0 + ring, pt = node.index >= 0 ? own.get(node.index) : undefined
-      const fill = p.fill({ ...def.series[0]?.fill, ...pt?.fill }, oneColor(def) ? data.series[0].color : auto(p, node.top))
-      p.add({ t: 'path', d: arcPath(cx, cy, rr, r0, a0, a1), ...fill, ...p.line({ ...def.series[0]?.line, ...pt?.line }, (a1 - a0) * rr < 2 ? undefined : 'bg', 1.5) })
+      const fill = p.fill(layered(def.series[0]?.fill, pt?.fill), oneColor(def) ? data.series[0].color : auto(p, node.top))
+      p.add({ t: 'path', d: arcPath(cx, cy, rr, r0, a0, a1), ...fill, ...p.line(layered(def.series[0]?.line, pt?.line), (a1 - a0) * rr < 2 ? undefined : 'bg', 1.5) })
       m.index.push(node.index); m.x.push(cx + ((r0 + rr) / 2) * Math.cos((a0 + a1) / 2)); m.y.push(cy + ((r0 + rr) / 2) * Math.sin((a0 + a1) / 2)); m.arcs!.push({ cx, cy, r0, r1: rr, a0, a1 })
       tips.push(hierarchyTip(p, node, root, path))
       const lb = lab.any ? (node.index >= 0 ? lab.of(node.index) : def.dataLabels || def.series[0]?.labels ? {} : undefined) : undefined

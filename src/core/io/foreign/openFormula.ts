@@ -3,6 +3,7 @@ import { MAX_COLS, MAX_ROWS, colToLetters } from '../../model/address'
 import { getFunction } from '../../engine/functions/registry'
 import { operatorsToFile, toFileFormula } from '../../engine/fileformat'
 import { tokenize, type RefInfo } from '../../engine/tokenizer'
+import { isAbsolutePath, sameName, targetsFromPath, type WorkbookLink } from '../../links/model'
 import { FUNCTIONS } from './functions'
 import { rectText, type Rect } from './package'
 import { NoFormula, quoteSheet } from './ptg'
@@ -74,8 +75,7 @@ export function rangesOf(list: string): { sheet?: string; rect: Rect }[] {
 const wrap = (n: number, by: number, size: number): number => (((n + by) % size) + size) % size
 export function addressText(a: Address, shift?: Shift, sheet: (name: string) => string = (s) => s): string {
   const { from, to } = a
-  if (a.book !== undefined && a.lastSheet !== undefined) throw new NoFormula('link')
-  const names = a.sheet === undefined ? '' : a.book !== undefined ? `'[${a.book}]${a.sheet.replace(/'/g, "''")}'!` : a.lastSheet === undefined ? quoteSheet(sheet(a.sheet)) + '!' : (() => { const x = sheet(a.sheet), y = sheet(a.lastSheet); return (quoteSheet(x) === x && quoteSheet(y) === y ? `${x}:${y}` : `'${`${x}:${y}`.replace(/'/g, "''")}'`) + '!' })()
+  const names = a.sheet === undefined ? '' : a.book !== undefined ? `'[${a.book}]${(a.lastSheet === undefined ? a.sheet : `${a.sheet}:${a.lastSheet}`).replace(/'/g, "''")}'!` : a.lastSheet === undefined ? quoteSheet(sheet(a.sheet)) + '!' : (() => { const x = sheet(a.sheet), y = sheet(a.lastSheet); return (quoteSheet(x) === x && quoteSheet(y) === y ? `${x}:${y}` : `'${`${x}:${y}`.replace(/'/g, "''")}'`) + '!' })()
   if (from.broken || to?.broken) return names + '#REF!'
   const col = (c: Corner) => (c.absCol ? '$' : '') + colToLetters(c.absCol || !shift ? c.col! : wrap(c.col!, shift.col, MAX_COLS))
   const row = (c: Corner) => (c.absRow ? '$' : '') + ((c.absRow || !shift ? c.row! : wrap(c.row!, shift.row, MAX_ROWS)) + 1)
@@ -187,8 +187,17 @@ function balanced(s: string): boolean {
 }
 
 const quoteOpen = (name: string): string => (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) ? name : `'${name.replace(/'/g, "''")}'`)
-/** `Sheet1.$A$1:.B2`, without the brackets formulas want around it. */
-export function refToOpen(r: RefInfo): string {
+/** The address of a linked workbook as OpenDocument files have it: `file:///C:/x%20y.ods`. */
+export function linkIri(link: WorkbookLink): string {
+  // (Excel does not take '' for one quote here)
+  const iri = targetsFromPath(link.path).target.replace(/\\/g, '/').replace(/'/g, '%27')
+  return isAbsolutePath(link.path) ? iri.replace(/^file:\/{5}/, 'file://') : iri
+}
+const LINKED = /^\[(\d+)\](.*)$/s
+/** `Sheet1.$A$1:.B2`, without the brackets formulas want around it; undefined for data of other programs. */
+export function refToOpen(r: RefInfo, links?: readonly WorkbookLink[]): string | undefined {
+  const other = LINKED.exec(r.sheet ?? ''), link = other ? links?.[Number(other[1]) - 1] : undefined
+  if (other) return link && !link.other && other[2] ? `'${linkIri(link)}'#${refToOpen({ ...r, sheet: other[2] })}` : undefined
   const from = r.sheet === undefined ? '' : `$${quoteOpen(r.sheet)}`, to = r.sheet2 === undefined ? '' : `$${quoteOpen(r.sheet2)}`
   if (r.kind === 'error') return `${from}.#REF!`
   const whole = r.kind === 'cols' ? { ar1: true, ar2: true } : r.kind === 'rows' ? { ac1: true, ac2: true } : {}, x = { ...r, ...whole }
@@ -199,8 +208,19 @@ export function rangeToOpen(sheet: string, r: Rect, fixed = false): string {
   const at = (row: number, col: number) => `${fixed ? '$' : ''}${quoteOpen(sheet)}.${fixed ? '$' : ''}${colToLetters(col)}${fixed ? '$' : ''}${row + 1}`
   return `${at(r.r1, r.c1)}:${at(r.r2, r.c2)}`
 }
-/** A formula of the model as OpenFormula, with table references already turned into ranges; undefined when that has no words for it. */
-export function toOpen(formula: string): string | undefined {
+/** What a name of another workbook stands for there. The format has no names of others, so formulas get the range itself. */
+function linkedName(text: string, prefix: string, links?: readonly WorkbookLink[]): string | undefined {
+  const m = LINKED.exec(prefix), link = m && links?.[Number(m[1]) - 1], name = text.slice(text.lastIndexOf('!') + 1)
+  if (!link || link.other) return undefined
+  const mine = link.names.filter((n) => sameName(n.name, name)), hit = mine.find((n) => (m[2] ? n.sheet !== undefined && sameName(n.sheet, m[2]) : n.sheet === undefined)) ?? mine.find((n) => n.sheet === undefined)
+  const toks = tokenize(hit?.refersTo ?? '').filter((t) => t.type !== 'whitespace'), ref = toks[0]?.ref
+  return toks.length === 1 && ref?.sheet !== undefined && ref.kind !== 'error' ? refToOpen({ ...ref, sheet: `[${m[1]}]${ref.sheet}` }, links) : undefined
+}
+/**
+ * A formula of the model as OpenFormula, with table references already turned into ranges; undefined when that has no
+ * words for it. `links`: the workbooks that references to others mean.
+ */
+export function toOpen(formula: string, links?: readonly WorkbookLink[]): string | undefined {
   const out: string[] = [], stack: boolean[] = []
   let array = 0
   // ("@" as Excel writes it here; "#" has no words)
@@ -208,7 +228,7 @@ export function toOpen(formula: string): string | undefined {
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i]
     switch (t.type) {
-      case 'ref': if (!t.ref || t.ref.trim || t.ref.sheet?.startsWith('[')) return undefined; out.push(`[${refToOpen(t.ref)}]`); break
+      case 'ref': { const ref = t.ref && !t.ref.trim ? refToOpen(t.ref, links) : undefined; if (ref === undefined) return undefined; out.push(`[${ref}]`); break }
       case 'function': { const name = t.text.toUpperCase().replace(/^_XLFN\.(_XLWS\.)?/, ''); if (name === 'BETA.DIST' || name === 'ANCHORARRAY') return undefined; out.push(SAME.has(name) ? name : TO_OPEN[name] ?? `COM.MICROSOFT.${name}`); break }
       case 'open': stack.push(toks[i - 1]?.type === 'function'); out.push('('); break
       case 'close': stack.pop(); out.push(')'); break
@@ -217,7 +237,13 @@ export function toOpen(formula: string): string | undefined {
       case 'arrayOpen': array++; out.push('{'); break
       case 'arrayClose': array--; out.push('}'); break
       case 'structured': case 'unknown': return undefined
-      case 'name': if (t.sheet) return undefined; out.push(`$$${t.text}`); break
+      case 'name': {
+        if (!t.sheet) { out.push(`$$${t.text}`); break }
+        const ref = linkedName(t.text, t.sheet, links)
+        if (ref === undefined) return undefined
+        out.push(`[${ref}]`)
+        break
+      }
       case 'operator': if (t.text === '@' || t.text === '#' || t.text === ':') return undefined; out.push(t.text); break
       case 'whitespace': {
         // Between two ranges a space is an operator.

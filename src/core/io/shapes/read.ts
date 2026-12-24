@@ -13,7 +13,7 @@ import { placeAll, sheetAxes, withPlacement, type Axes } from '../../shapes/plac
 import { anchorRect, rectToAnchor } from '../../charts/anchor'
 import type { ArrowHead, ArrowSize, ArrowType, Box, ObjectAnchor, ObjectProps, ShapeDef, ShapeEffects, ShapeFill, ShapeLine, ShapeShadow, ShapeText, TextLook, TextPara, TextRun, TextWarp, Turned } from '../../shapes/types'
 import type { DashStyle } from '../../charts/types'
-import { colorOf, DASHES, EMU_PT } from '../drawingml'
+import { colorOf, DASHES, EMU_PT, readGradient } from '../drawingml'
 import { elements, unescapeXml } from '../ooxml'
 import { child, children, findAll, local, parseXml, type XNode } from '../xmlTree'
 import { elementsOf, isEl, parseEl, serialize, sliceKids, walk, type El } from '../preserve/xml'
@@ -333,13 +333,7 @@ export function readFill(holder: XNode | undefined, ctx: ReadContext, ph?: strin
     if (name === 'noFill') return { none: true }
     if (name === 'grpFill') return group ?? { none: true }
     if (name === 'solidFill') return paint(k, ph) ?? { none: true }
-    if (name === 'gradFill') {
-      const stops = children(child(k, 'gsLst'), 'gs').flatMap((g) => { const c = paint(g, ph); return c ? [{ at: share(g.attrs.pos), ...c }] : [] })
-      const lin = child(k, 'lin'), path = child(k, 'path')
-      if (!stops.length) return undefined
-      if (path) { const r = child(path, 'fillToRect')?.attrs ?? {}, l = share(r.l), t = share(r.t); return { color: stops[0].color, gradient: { stops, path: (['circle', 'rect', 'shape'] as const).find((p) => p === path.attrs.path) ?? 'circle', center: [(l + 1 - share(r.r)) / 2, (t + 1 - share(r.b)) / 2] } } }
-      return { color: stops[0].color, gradient: { stops, ...(lin ? { angle: (Number(lin.attrs.ang) || 0) / DEG } : {}) } }
-    }
+    if (name === 'gradFill') return readGradient(k, (g) => paint(g, ph))
     if (name === 'pattFill') return { color: paint(child(k, 'fgClr'), ph)?.color ?? '#000000', pattern: { name: k.attrs.prst ?? 'ltUpDiag', back: paint(child(k, 'bgClr'), ph)?.color ?? '#FFFFFF' } }
     if (name === 'blipFill') {
       const blip = child(k, 'blip'), src = ctx.source.pictures.get(relId(blip, 'embed') ?? ''), alpha = child(blip, 'alphaModFix')?.attrs.amt

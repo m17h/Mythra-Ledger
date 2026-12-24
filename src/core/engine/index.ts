@@ -59,7 +59,7 @@ let fnCache: FunctionInfo[] | null = null
 export function listFunctions(): FunctionInfo[] {
   if (!fnCache) {
     fnCache = allFunctions()
-      .filter((d) => d.name !== 'TABLE') // nobody types it: What-If Analysis > Data Table makes it
+      .filter((d) => d.name !== 'TABLE' && d.name !== '_FV') // nobody types them: What-If Analysis > Data Table and =A1.Field make them
       .map((d) => ({
         name: d.name,
         signature: d.signature,

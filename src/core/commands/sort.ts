@@ -1,13 +1,14 @@
 /** Sorting rows or columns by values, displayed colours, icons and custom lists. */
 import { cellKey, MAX_ROWS, rangesIntersect, rangeSize, type RangeAddress } from '../model/address'
 import type { Sheet } from '../model/sheet'
-import type { CellData, CellValue, SortKey } from '../model/types'
+import { isError, type CellData, type CellValue, type SortKey } from '../model/types'
 import { toCellData, type Workbook } from '../model/workbook'
-import { findTable, tableAutoFilter } from '../model/tables'
+import { findTable, tableAutoFilter, toTableFilter } from '../model/tables'
 import { partOfArrayAt, rangeInside } from './arrays'
 import { assertNoPivots } from './pivotGuard'
 import { applyAutoFilter } from './filter'
-import { iconMatches, LookReader, sameColor } from './filterCriteria'
+import { sortCellObjects } from './cellObjects'
+import { iconMatches, LookReader, sameColor, themedKeys } from './filterCriteria'
 import { clearRange, collectKeyed, type CmdOpts } from './index'
 import { assertPermitted, assertUnlocked } from '../model/protection'
 
@@ -80,6 +81,7 @@ function keyColumn(wb: Workbook, sheet: Sheet, body: RangeAddress, axis: 'row' |
     if (isBlank(v)) rank[i] = 4
     else if (typeof v === 'number') num[i] = v
     else if (typeof v === 'string') (rank[i] = 1), (str[i] = v)
+    else if (isError(v) && v.data) (rank[i] = 1), (str[i] = v.data.text)
     else if (typeof v === 'boolean') (rank[i] = 2), (num[i] = Number(v))
     else rank[i] = 3
   }
@@ -162,7 +164,7 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
   const perm = sortOrder(wb, sheet, body, keys, opts)
   assertSortKeepsArrays(sheet, body, perm, axis)
   const engine = wb.engine
-  const notes = collectKeyed(sheet, body)
+  const notes = collectKeyed(sheet, body), guarded = wb.guards
   const destOf = new Map<number, number>()
   for (let i = 0; i < n; i++) destOf.set(top + perm[i], top + i)
   wb.transact(opts?.label ?? 'Sort', () => wb.unguarded(() => {
@@ -177,6 +179,7 @@ export function sortRange(wb: Workbook, sheetId: string, range: RangeAddress, ke
         if (nt.link) wb.setHyperlink(sheetId, row, col, nt.link)
       }
     }
+    sortCellObjects(wb, sheetId, body, axis, destOf, guarded)
     if (axis === 'col') return permuteCols(wb, sheet, body, perm)
     // the engine may render moved formula-group members from their template (no re-tokenizing)
     const own = engine?.sortTranslator?.(sheetId, top, body.start.col, body.end.col, perm)
@@ -221,6 +224,7 @@ export function sortList(wb: Workbook, sheetId: string, a: SortListArg, opts?: C
   const label = opts?.label ?? 'Sort'
   if (!a.keys.length) throw new Error('Choose at least one column to sort by.')
   if (rangeSize(a.range).rows < 1) return
+  a = { ...a, keys: themedKeys(wb, sheet, a.range, a.keys, a.leftToRight) }
   wb.transact(label, () => {
     sortRange(wb, sheetId, a.range, a.keys, a.header, { ...opts, label, caseSensitive: a.caseSensitive, leftToRight: a.leftToRight, keepHidden: true })
     const table = a.tableId === undefined ? undefined : findTable(wb, a.tableId)?.table
@@ -228,7 +232,10 @@ export function sortList(wb: Workbook, sheetId: string, a: SortListArg, opts?: C
     // Remembering the sort is part of it.
     wb.unguarded(() => {
     if (table) {
-      if (table.headerRow) {
+      if (!table.headerRow) {
+        const filter = toTableFilter(table, { columns: {}, sort: a.keys, ...cs })
+        wb.setSheetProp(sheetId, 'tables', wb.getSheet(sheetId)!.props.tables.map((t) => (t.id === table.id ? { ...t, filter } : t)))
+      } else {
         const { sortCaseSensitive: _cs, ...af } = tableAutoFilter(table)
         applyAutoFilter(wb, sheetId, { ...af, sort: a.keys, ...cs }, label, table.id, opts?.origin)
       }

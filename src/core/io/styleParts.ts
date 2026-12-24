@@ -139,10 +139,13 @@ export function richStyleId(wb: Workbook, styleId: number, text: string, xml: st
   return r ? wb.styles.intern(withRuns(wb.styles.get(styleId), text, r.runs, r.phonetic)) : styleId
 }
 
-/** The font of unformatted cells: entry 0 of the font list. */
+/** The font of unformatted cells: that of entry 0 of the cell formats. */
 export function defaultFontFrom(stylesXml: string, theme: WorkbookTheme): WorkbookProps['defaultFont'] {
-  const src = elements(elements(stylesXml, 'fonts')[0]?.body ?? '', 'font')[0]?.source
+  const at = Number(elements(elements(stylesXml, 'cellXfs')[0]?.body ?? '', 'xf')[0]?.attrs.fontId ?? 0), fonts = elements(elements(stylesXml, 'fonts')[0]?.body ?? '', 'font')
+  const src = (fonts[at] ?? fonts[0])?.source
   if (!src) return { name: 'Calibri', size: 11 }
   const f = readFont(parseEl(src), { theme, font: { name: '', size: 0 } })
-  return { name: f.name ?? (f.scheme ? theme[f.scheme] : 'Calibri'), size: f.size ?? 11, ...(f.scheme ? { scheme: f.scheme } : {}), ...(f.color ? { color: f.color } : {}) }
+  return { name: f.name ?? (f.scheme ? theme[f.scheme] : 'Calibri'), size: f.size ?? 11, ...(f.scheme ? { scheme: f.scheme } : {}), ...(isAutoInk(f.color) ? { color: f.color } : {}) }
 }
+/** The usual dark text colour; another one is formatting of the Normal style (preserve/styles.ts cellStyles). */
+const isAutoInk = (c: string | undefined): boolean => c === 'theme:dk1' || c?.toUpperCase() === '#000000'

@@ -14,7 +14,7 @@ import { after, docCall, docQuery, type Maybe } from '../host/route'
 import type * as cmdTypes from '@core/commands'
 import { AGG_LABELS, valueFieldName } from '@core/pivot/compute'
 import type { PivotFieldInfo } from '@core/commands'
-import { DEFAULT_PIVOT_STYLE } from '@core/pivot/styles'
+import { newPivotStyle } from '@core/pivot/styles'
 import type { PivotAggregation, PivotDef, PivotShowAs, PivotValueField } from '@core/pivot/types'
 import { findTable } from '@core/model/tables'
 import { useDoc } from '../state/doc'
@@ -95,7 +95,7 @@ export function PivotCreateDialog({ pivotId, chart }: { pivotId?: string; chart?
       if (!d) return setError('Destination reference is not valid.')
       dest = { sheetId: d.sheetId, location: d.range.start }
     }
-    const input: cmdTypes.CreatePivotInput = { source: src, style: DEFAULT_PIVOT_STYLE, newSheet: !dest, sheetId: dest?.sheetId, location: dest?.location }
+    const input: cmdTypes.CreatePivotInput = { source: src, style: newPivotStyle(wb), newSheet: !dest, sheetId: dest?.sheetId, location: dest?.location }
     try {
       await docCall(wb, 'cmd', 'readPivotSource', cmd.readPivotSource, [src], true)
     } catch (e) {
@@ -103,7 +103,7 @@ export function PivotCreateDialog({ pivotId, chart }: { pivotId?: string; chart?
     }
     closeDialog()
     if (dest) {
-      const probe = { id: '', name: '', source: src, style: DEFAULT_PIVOT_STYLE, location: dest.location, rows: [], cols: [], values: [], filters: [] }
+      const probe = { id: '', name: '', source: src, style: newPivotStyle(wb), location: dest.location, rows: [], cols: [], values: [], filters: [] }
       if (await docCall(wb, 'cmd', 'pivotConflicts', cmd.pivotConflicts, [dest.sheetId, probe], true)) {
         const b = await ui.showMessage('Mythra Ledger', 'There’s already data in the destination. Do you want to replace it?', ['OK', 'Cancel'])
         if (b !== 'OK') return

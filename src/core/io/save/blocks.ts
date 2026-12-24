@@ -10,7 +10,7 @@
  */
 import { MAX_COLS, colToLetters, formatRange } from '../../model/address'
 import type { Cell } from '../../model/types'
-import { errorFromText, errorText, isError } from '../../model/types'
+import { errorFromText, errorText, isError, shownError } from '../../model/types'
 import { escapeXml } from '../ooxml'
 import { fileError } from '../fileErrors'
 import { encodeXString } from '../strings'
@@ -225,10 +225,13 @@ export function blockXml(b: EncodedBlock, strings: string[], nativeRowList: numb
       const sid = b.style[j]
       const xf = sid ? ctx.xf(sid) : 0
       const s = xf ? ` s="${xf}"` : ''
-      const vk = b.vkind[j]
-      const isStr = vk === V_STR
+      let vk = b.vkind[j]
       const err = vk === V_ERR ? strings[b.str[j]] : '', pic = ctx.pictures?.get(err), vm = pic === undefined ? '' : ` vm="${pic}"`
-      const vText = vk === V_NUM ? String(b.num[j]) : vk === V_BOOL ? (b.num[j] ? '1' : '0') : vk === V_ERR ? fileError(errorFromText(err).code, (b.flags[j] & B_FORMULA) !== 0) : vk === V_NONFINITE ? '#NUM!' : isStr ? strings[b.str[j]] : null
+      // A data type of another file is only its text here.
+      const lost = vk === V_ERR && pic === undefined && err.includes('\u0001') ? errorFromText(err) : undefined
+      if (lost?.data) vk = V_STR
+      const isStr = vk === V_STR
+      const vText = vk === V_NUM ? String(b.num[j]) : vk === V_BOOL ? (b.num[j] ? '1' : '0') : vk === V_ERR ? fileError(errorFromText(err).code, (b.flags[j] & B_FORMULA) !== 0) : vk === V_NONFINITE ? '#NUM!' : isStr ? (lost ? shownError(lost) : strings[b.str[j]]) : null
       if (isStr && vText!.length > 32767) { longStringCount++; if (longStrings.length < 20) longStrings.push({ address: ref, length: vText!.length }) }
       if (b.flags[j] & B_FORMULA) {
         const t = vText === null ? '' : isStr ? 'str' : vk === V_BOOL ? 'b' : vk === V_ERR || vk === V_NONFINITE ? 'e' : ''

@@ -7,14 +7,14 @@
  * (state.ts reads it, commands/slicers.ts changes it), so a slicer, the filter menus, undo and
  * refresh can never disagree.
  */
-import type { FontStyle } from '../model/types'
+import type { CellValue, FontStyle } from '../model/types'
 
 export interface SlicerCache {
   id: string
   /** Name for formulas, unique in the workbook, e.g. "Slicer_Region". */
   name: string
   kind: 'slicer' | 'timeline'
-  /** PivotTables (ids) it filters, and the field. Ids of PivotTables that are gone may stay: undo brings them back. */
+  /** PivotTables (ids) it filters, and the field. Ids of PivotTables that are gone may stay; with the last one the slicer goes. */
   pivots?: string[]
   field?: string
   /** The table (id) it filters, and the id of the column (TableDef.columns[].id). */
@@ -26,6 +26,10 @@ export interface SlicerCache {
   customLists?: false
   /** Items no row is left for: hidden, or shown like the others, or marked but left in their place. Default: marked, at the end. */
   noData?: 'hide' | 'plain' | 'inPlace'
+  /** false: items deleted from the source data are left out. */
+  showDeleted?: false
+  /** Values the field has or had (slicers/deleted.ts). */
+  seen?: CellValue[]
   /** The part of the opened file it comes from. */
   native?: { part: string }
 }

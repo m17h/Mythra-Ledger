@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { Workbook } from '@core/model/workbook'
-import { addShape } from '@core/commands/objects'
-import { placeAll, sheetAxes } from '@core/shapes/place'
+import * as cmd from '@core/commands'
+import { addImage, addShape } from '@core/commands/objects'
+import { boundsOf, placeAll, sheetAxes } from '@core/shapes/place'
 import { dragged, type Grip } from './drag'
 import { guidesAt, snapTo } from './guides'
 
+/** 4 × 2 pixels. */
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEUlEQVR42mNk+M9QzwAEYAIAFgcCAfUIcQwAAAAASUVORK5CYII='
 const box = (x: number, y: number, w = 50, h = 20) => ({ x, y, w, h }), all = { x: 'all', y: 'all' } as const
 
 describe('smart guides', () => {
@@ -35,7 +38,7 @@ describe('dragging with guides', () => {
       const axes = sheetAxes(s), items = new Map(placeAll(s.props, axes).map((p) => [p.ref.obj.id, p]))
       return dragged({ grip, lead: id, ids: [id], from: { x: 0, y: 0 }, items }, { x: dx, y: dy }, { shift: false, alt: false, mod: false, ...keys }, axes, zoom)
     }
-    return { add, drag }
+    return { add, drag, wb, id: s.id }
   }
   it('moves to a line, not with Alt, and sooner lets go when zoomed in', () => {
     const { add, drag } = setup()
@@ -47,6 +50,18 @@ describe('dragging with guides', () => {
     expect(drag('move', 'b', -197, 0, { alt: true }).guides).toBeUndefined()
     // Held to one direction, the other one stays.
     expect(drag('move', 'b', 0, -178, { shift: true }).changes[0].place).toMatchObject({ x: 300, y: 20 })
+  })
+  it('does not line up with a picture that was placed in a cell, but again when it is above the cells', () => {
+    const { add, drag, wb, id } = setup()
+    const image = addImage(wb, id, { src: PNG, anchor: { from: { row: 1, col: 1 }, to: { row: 3, col: 2 } } }), edge = sheetAxes(wb.sheets[0]).cols.offset(1)
+    add('b', edge + 3, 200)
+    const left = () => drag('move', 'b', 0, 0).changes[0].place!.x
+    expect(left()).toBe(edge)
+    cmd.placeObjectsInCells(wb, id, [image])
+    expect([left(), drag('move', 'b', 0, 0).guides]).toEqual([edge + 3, undefined])
+    const [above] = cmd.placeOverCells(wb, id, [{ start: { row: 1, col: 1 }, end: { row: 1, col: 1 } }])
+    const x = boundsOf(placeAll(wb.sheets[0].props, sheetAxes(wb.sheets[0])).find((p) => p.ref.obj.id === above)!.place).x
+    expect(drag('move', 'b', x - edge, 0).changes[0].place!.x).toBeCloseTo(x)
   })
   it('sizes to a line with the pulled side only, keeping proportions when asked to', () => {
     const { add, drag } = setup()

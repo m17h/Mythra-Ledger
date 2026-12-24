@@ -9,6 +9,7 @@ import {
   RefreshCw, Rows3, Settings2, Sigma, SquareFunction, SquarePen, SquarePlus, Table2, TableProperties, Target, Ungroup, Zap
 } from 'lucide-react'
 import { PIVOT_STYLE_GROUPS, pivotCellStyle, pivotStyle, pivotStyleLabel } from '@core/pivot/styles'
+import { customStyleGroup } from '@core/model/tableStyles'
 import type { PivotDef, PivotStyleOptions } from '@core/pivot/types'
 import { useActivePivot } from './pivotCalls'
 import { useDoc } from '../state/doc'
@@ -192,21 +193,23 @@ const sample = (o: StyleLook): Parameters<typeof pivotCellStyle>[1] => ({
 })
 
 export function PivotStyleThumb({ name, look }: { name: string; look: StyleLook }): React.JSX.Element {
-  const colors = useDoc((s) => s.workbook.theme.colors)
+  const colors = useDoc((s) => s.workbook.theme.colors), custom = useDoc((s) => s.workbook.props.tableStyles)
   const cells = useMemo(() => {
-    const els = pivotStyle(name, colors)
+    const els = pivotStyle(name, colors, custom)
     const def = sample(look)
     return Array.from({ length: 40 }, (_, i) => (els ? pivotCellStyle(els, def, Math.floor(i / 5), i % 5) : null))
-  }, [name, look.styleOptions, colors])
+  }, [name, look.styleOptions, colors, custom])
   return <StylePicture cells={cells} />
 }
 
 function PivotStyleGallery({ pivot }: { pivot: PivotDef }): React.JSX.Element {
+  const custom = useDoc((s) => s.workbook.props.tableStyles)
+  const groups = useMemo(() => [...customStyleGroup(custom, 'pivot'), ...PIVOT_STYLE_GROUPS], [custom])
   const names = useMemo(() => {
-    const g = PIVOT_STYLE_GROUPS.find((x) => x.names.includes(pivot.style ?? '')) ?? PIVOT_STYLE_GROUPS[0]
+    const g = groups.find((x) => x.names.includes(pivot.style ?? '')) ?? PIVOT_STYLE_GROUPS[0]
     const from = Math.floor(Math.max(0, g.names.indexOf(pivot.style ?? '')) / 7) * 7
     return g.names.slice(from, from + 7)
-  }, [pivot.style])
+  }, [pivot.style, groups])
   const pick = (n: string | null) => { run('pivot.style', n ?? ''); focusGrid() }
   const thumb = (n: string) => <PivotStyleThumb name={n} look={pivot} />
   return (
@@ -216,7 +219,7 @@ function PivotStyleGallery({ pivot }: { pivot: PivotDef }): React.JSX.Element {
           <button key={n} disabled={!!pivot.readOnly} className={`ts-item ${n === pivot.style ? 'active' : ''}`} title={pivotStyleLabel(n)} aria-label={pivotStyleLabel(n)} aria-pressed={n === pivot.style} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(n)}>{thumb(n)}</button>
         ))}
       </div>
-      <GalleryButton label="More Styles" title="PivotTable styles" large disabled={!!pivot.readOnly} groups={PIVOT_STYLE_GROUPS} current={pivot.style ?? ''} nameOf={pivotStyleLabel} thumb={thumb} clear="Clear (no PivotTable style)" onPick={pick} />
+      <GalleryButton label="More Styles" title="PivotTable styles" large disabled={!!pivot.readOnly} groups={groups} current={pivot.style ?? ''} nameOf={pivotStyleLabel} thumb={thumb} clear="Clear (no PivotTable style)" onPick={pick} />
     </>
   )
 }

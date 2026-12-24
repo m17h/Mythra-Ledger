@@ -276,3 +276,34 @@ describe('restoring from a version', () => {
     expect(compareBooks(old, wb).cells).toBe(0)
   })
 })
+
+describe('how a workbook is shown and what sizes follow', () => {
+  it('is no difference between versions, and stays when a sheet is taken back', async () => {
+    const wb = await importXlsx(file), id = wb.sheets[0].id
+    cmd.setBookWindows(wb, [{ sheet: wb.sheets[1].id, sheets: { [id]: { top: at(20, 3), active: at(21, 4) } } }, { sheet: id, sheets: {}, hidden: true }])
+    const saved = await reopen(wb), was = saved.props.windows
+    expect(was).toHaveLength(2)
+    expect(compareBooks(await importXlsx(file), saved)).toEqual({ cells: 0, formats: 0, sheets: [], names: [], more: 0, other: [] })
+    restoreSheet(saved, await importXlsx(file), 'Sheet1')
+    expect(saved.props.windows).toEqual(was)
+    saved.undo()
+    expect(saved.props.windows).toEqual(was)
+  })
+  it('a sheet taken back has its hidden rest and the widths that may grow again', () => {
+    const then = book(), now = book(), a = then.sheets[0].id, b = now.sheets[0].id
+    type(then, 'Sheet1', { A1: 'x' }); type(now, 'Sheet1', { A1: 'y' })
+    then.setColWidth(a, 0, 90, true); then.setColWidth(a, 1, 90)
+    now.setColWidth(b, 0, 90); now.setColWidth(b, 1, 90, true)
+    cmd.setHidden(then, a, 'row', 5, 5, true); cmd.setHidden(then, a, 'row', 40, 1048575, true)
+    cmd.setHidden(now, b, 'row', 3, 1048575, true)
+    const s = now.sheets[0], look = () => [s.props.hiddenFrom, [...s.hiddenRows], [0, 1].map((c) => s.bestFit.has(c))]
+    restoreSheet(now, then, 'Sheet1')
+    expect(look()).toEqual([40, [5], [true, false]])
+    now.undo()
+    expect(look()).toEqual([3, [], [false, true]])
+    // The other way round.
+    restoreSheet(then, now, 'Sheet1')
+    const t = then.sheets[0]
+    expect([t.props.hiddenFrom, [...t.hiddenRows]]).toEqual([3, []])
+  })
+})

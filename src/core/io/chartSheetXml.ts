@@ -26,10 +26,10 @@ export function readChartSheet(xml: string): ChartSheetProps {
   return out
 }
 
-/** The part of a chart sheet; `drawing` is the relationship of its drawing. */
-export function chartSheetXml(p: ChartSheetProps, drawing: string, selected = false): string {
+/** The part of a chart sheet; `drawing` is the relationship of its drawing, `selected`: in each window. */
+export function chartSheetXml(p: ChartSheetProps, drawing: string, selected: readonly boolean[] = [false]): string {
   const q = p.print ?? {}, m = q.margins ?? { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 }
   const page = excelPageSetup(q, {}) as { paperSize?: number }
   const hf = ([['oddHeader', q.header], ['oddFooter', q.footer], ['evenHeader', q.evenHeader], ['evenFooter', q.evenFooter], ['firstHeader', q.firstHeader], ['firstFooter', q.firstFooter]] as const).filter(([, v]) => v).map(([t, v]) => `<${t}>${escapeXml(v!)}</${t}>`).join('')
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<chartsheet xmlns="${MAIN}" xmlns:r="${REL}">${p.tabColor ? `<sheetPr><tabColor ${colorAttrs(p.tabColor)}/></sheetPr>` : ''}<sheetViews><sheetView${selected ? ' tabSelected="1"' : ''} zoomScale="100" workbookViewId="0" zoomToFit="1"/></sheetViews><pageMargins left="${m.left}" right="${m.right}" top="${m.top}" bottom="${m.bottom}" header="${m.header}" footer="${m.footer}"/><pageSetup${page.paperSize !== undefined ? ` paperSize="${page.paperSize}"` : ''} orientation="${q.orientation ?? 'landscape'}"/>${hf ? `<headerFooter${q.differentOddEven ? ' differentOddEven="1"' : ''}${q.differentFirst ? ' differentFirst="1"' : ''}>${hf}</headerFooter>` : ''}<drawing r:id="${drawing}"/></chartsheet>`
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<chartsheet xmlns="${MAIN}" xmlns:r="${REL}">${p.tabColor ? `<sheetPr><tabColor ${colorAttrs(p.tabColor)}/></sheetPr>` : ''}<sheetViews>${selected.map((on, i) => `<sheetView${on ? ' tabSelected="1"' : ''} zoomScale="100" workbookViewId="${i}" zoomToFit="1"/>`).join('')}</sheetViews><pageMargins left="${m.left}" right="${m.right}" top="${m.top}" bottom="${m.bottom}" header="${m.header}" footer="${m.footer}"/><pageSetup${page.paperSize !== undefined ? ` paperSize="${page.paperSize}"` : ''} orientation="${q.orientation ?? 'landscape'}"/>${hf ? `<headerFooter${q.differentOddEven ? ' differentOddEven="1"' : ''}${q.differentFirst ? ' differentFirst="1"' : ''}>${hf}</headerFooter>` : ''}<drawing r:id="${drawing}"/></chartsheet>`
 }

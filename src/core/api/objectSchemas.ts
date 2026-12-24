@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { SHAPE_GALLERY, WORDART } from '../shapes/make'
 import { isPreset } from '../shapes/geometry'
 import { WARPS } from '../shapes/warp'
-import { chartColor as color, chartFill, chartLine } from './chartSchemas'
+import { chartColor as color, chartFill, chartLine, gradient } from './chartSchemas'
 import { SLICER_HELP, slicerPatch } from './slicerSchemas'
 
 const text = z.string().max(32767)
@@ -11,10 +11,10 @@ const share = z.number().min(0).max(1)
 const cellRef = z.string().min(1).max(300)
 const arrow = z.strictObject({ type: z.enum(['triangle', 'stealth', 'diamond', 'oval', 'arrow']), width: z.enum(['sm', 'med', 'lg']).optional(), length: z.enum(['sm', 'med', 'lg']).optional() })
 const fill = chartFill.extend({
-  gradient: z.strictObject({ stops: z.array(z.strictObject({ at: share, color, transparency: share.optional() })).min(2).max(10), angle: z.number().min(0).max(360).optional(), path: z.enum(['circle', 'rect', 'shape']).optional() }).optional(),
+  gradient: gradient.optional(),
   pattern: z.strictObject({ name: z.string().max(30), back: color }).optional()
 })
-const line = z.strictObject({ ...chartLine.shape, start: arrow.nullable().optional(), end: arrow.nullable().optional() })
+const line = z.strictObject({ ...chartLine.omit({ gradient: true }).shape, start: arrow.nullable().optional(), end: arrow.nullable().optional() })
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i)
 const shadow = z.strictObject({ color, transparency: share.optional(), blur: z.number().min(0).max(100).optional(), distance: z.number().min(0).max(200).optional(), angle: z.number().min(0).max(360).optional(), inner: z.boolean().optional() })
 const glow = z.strictObject({ color, transparency: share.optional(), size: z.number().min(0.5).max(150) })

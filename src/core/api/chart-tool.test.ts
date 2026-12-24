@@ -68,7 +68,12 @@ describe('Claude chart tool', () => {
   it('changes the subtype, the data, the place and the size', () => {
     const { chart, only } = setup()
     const { id } = chart({ action: 'add', dataRange: 'A1:D5', data: { title: 'T' } })
+    const gradient = { stops: [{ at: 0, color: 'accent1' }, { at: 1, color: '#FFFFFF' }], angle: 90 }
+    chart({ action: 'update', id, data: { series: [{ index: 0, fill: { gradient } }] } })
+    expect(only().series[0].fill).toEqual({ gradient })
     chart({ action: 'update', id, data: { series: [{ index: 0, color: '#FF0000' }] } })
+    expect(only().series[0].fill?.gradient).toBeUndefined()
+    expect(() => chart({ action: 'update', id, data: { type: 'map' } })).toThrow('only come from files')
     chart({ action: 'update', id, variant: 'lineStacked', dataRange: 'A1:B5', at: 'H20', width: 640, height: 200 })
     expect(only()).toMatchObject({ type: 'line', stacked: 'stacked', title: 'T', series: [{ values: 'Sheet1!$B$2:$B$5', color: '#FF0000' }], anchor: { from: { row: 19, col: 7 }, to: { row: 29 } } })
     const from = only().anchor.from

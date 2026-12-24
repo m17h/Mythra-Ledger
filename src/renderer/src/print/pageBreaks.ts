@@ -32,8 +32,8 @@ const laid = new WeakMap<Sheet, { key: string; value: PageGeometry }>()
 const GAP = 16
 
 /** Page Layout view: the sheet on pages at the zoom of the view. Kept until sizes or the page setup change. */
-export function pageGeometry(sheet: Sheet, version: number, layoutVersion: number): PageGeometry {
-  const { layout } = pagePreviewOf(sheet, version), print = sheet.props.print, zoom = sheet.props.zoom || 1
+export function pageGeometry(sheet: Sheet, version: number, layoutVersion: number, zoom = sheet.props.zoom || 1): PageGeometry {
+  const { layout } = pagePreviewOf(sheet, version), print = sheet.props.print
   const p = sheet.props, manual = !isFitToPage(print)
   const key = JSON.stringify([layoutVersion, p.defaultRowHeight, p.defaultColWidth, zoom, layout.scale, layout.paper, layout.margins, print?.headings, print?.printArea ? layout.areas : 0, layout.titleRows, layout.titleCols, manual && [print?.rowBreaks, print?.colBreaks]])
   const had = laid.get(sheet)

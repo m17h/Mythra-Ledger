@@ -11,6 +11,14 @@ import { createEngine } from '@core/engine'
 import { formatAddress, parseRange } from '@core/model/address'
 import { Axis } from '@core/model/axis'
 import { Workbook } from '@core/model/workbook'
+import type { BookWindow } from '@core/model/types'
+import { importXlsxFast } from '@core/io/fastImport'
+import { exportXlsx } from '@core/io/xlsx'
+import type { OpenWindow, SavedWindow } from '../../../shared/views'
+import { buildAxes, scrolledPx } from '../grid/layout'
+import { linesOf } from '../grid/sheetLines'
+import { paneCtls, type GridController } from '../grid/controller'
+import { keepScroll, savedScroll } from '../grid/panes'
 import { registerActions } from '../commands/actions'
 import { isEnabled, run, setPassing } from '../commands/registry'
 import { cmd } from '../host/cmd'
@@ -24,9 +32,12 @@ import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { keepView, registerCustomViews, removeView, showView } from './customViews'
 import { toLines, toPx } from '../grid/layout'
+import { noteWindows, showAsSaved, windowNow } from './fileWindows'
 import { installPointing } from './pointing'
 import { useViews } from './state'
 import { beginEdit, cancelEdit, commitEdit } from '../editing/session'
+import { viewFromFile } from './fileView'
+import * as commands from '@core/commands'
 import { applyView, captureView, isWindowView } from './viewState'
 import { endViews, serve } from './windows'
 
@@ -269,6 +280,168 @@ describe('how a window shows the workbook', () => {
   })
 })
 
+describe('where a file was left', () => {
+  const file = (): [BookWindow[], string[]] => {
+    const wb = owner()
+    cmd.addSheet(wb, 'Two'); cmd.addSheet(wb, 'Three')
+    const [one, two, three] = owner().sheets.map((s) => s.id)
+    cmd.setSheetView(owner(), one, { zoom: 1 })
+    cmd.setSheetView(owner(), two, { freeze: { rows: 2, cols: 1 } })
+    cmd.setSheetView(owner(), three, { split: { x: 200, y: 100, to: at('C5') } })
+    return [[{ sheet: two, sheets: { [one]: { top: at('D40'), active: at('E42'), ranges: [parseRange('E42:F50')!] }, [two]: { corner: at('H90'), active: at('H91') }, [three]: { top: at('B2'), corner: at('F30'), pane: 'tr' } } }], [one, two, three]]
+  }
+  /** What a save writes: with the flag on, from the document in the host. */
+  const bytesNow = async () => { const host = hostFor(owner()); await host?.barrier(); return host ? host.query<Uint8Array>('exportXlsx') : exportXlsx(owner()) }
+  const reopen = async () => {
+    const wb = new Workbook({ empty: true })
+    await fillWorkbook(await bytesNow(), wb)
+    createEngine(wb)
+    useDoc.getState().setWorkbook(wb, 'C:/x/Again.xlsx')
+    return owner().sheets.map((s) => s.id)
+  }
+  const fillWorkbook = async (bytes: Uint8Array, wb: Workbook) => { const from = await importXlsxFast(bytes); for (const s of from.sheets) wb.insertSheet(s); wb.setWorkbookProps(from.props) }
+
+  it('is where it opens: sheet, selections, and the places of the panes also of sheets not shown yet', async () => {
+    const [windows] = file(), before = useDoc.getState().dirty
+    cmd.setBookWindows(owner(), windows)
+    await hostClient()?.barrier()
+    expect(useDoc.getState().dirty).toBe(before)
+    const [one, two, three] = await reopen(), doc = useDoc.getState(), sheet = (id: string) => owner().getSheet(id)!
+    expect([doc.activeSheetId, doc.selection.active, doc.sheetSelections[one]]).toEqual([two, at('H91'), { active: at('E42'), ranges: [parseRange('E42:F50')!] }])
+    const axes = (id: string) => buildAxes(sheet(id), sheet(id).props.zoom, 0), px = (id: string, cell: string) => ({ x: axes(id).cols.offset(at(cell).col), y: axes(id).rows.offset(at(cell).row) })
+    expect(savedScroll(sheet(one), undefined, linesOf(sheet(one)))).toEqual(px(one, 'D40'))
+    // Beside frozen panes, from the first cell that scrolls.
+    const start = px(two, 'B3'), first = px(two, 'H90')
+    expect(savedScroll(sheet(two), undefined, linesOf(sheet(two)))).toEqual({ x: first.x - start.x, y: first.y - start.y })
+    const split = sheet(three).props.split!, pane = (id: 'tl' | 'tr' | 'bl' | 'br') => savedScroll(sheet(three), { id, right: id[1] === 'r', bottom: id[0] === 'b', split }, linesOf(sheet(three)))
+    expect([pane('tl'), pane('br'), pane('tr')]).toEqual([px(three, 'B2'), px(three, 'F30'), { x: px(three, 'F30').x, y: px(three, 'B2').y }])
+    expect(useUi.getState().panes[three]).toBe('tr')
+    // Nothing was touched: the file gets the same again.
+    await noteWindows(owner())
+    const again = await importXlsxFast(await bytesNow()), names = (wb: Workbook) => wb.props.windows!.map((w) => [wb.getSheet(w.sheet!)?.name, Object.entries(w.sheets).map(([id, p]) => [wb.getSheet(id)?.name, p])])
+    const want = structuredClone(windows[0].sheets)
+    expect(names(again)).toEqual([['Two', [['Sheet1', want[Object.keys(want)[0]]], ['Two', want[Object.keys(want)[1]]], ['Three', { top: at('B2'), pane: 'tr' }]]]])
+    expect(again.sheets[2].props.split!.to).toEqual(at('F30'))
+  })
+
+  it('is taken down with every save: what is scrolled to and selected now', async () => {
+    const [, [one, two, three]] = file(), wb = owner(), px = (id: string, cell: string) => { const s = wb.getSheet(id)!, a = buildAxes(s, s.props.zoom, 0); return { x: a.cols.offset(at(cell).col), y: a.rows.offset(at(cell).row) } }
+    const beside = px(two, 'B3'), to = px(two, 'E20'), right = px(three, 'J60')
+    useUi.getState().set({ scroll: { [one]: px(one, 'C10'), [two]: { x: to.x - beside.x, y: to.y - beside.y }, [three]: { x: 0, y: 5, x2: right.x, y2: right.y + 3 } }, panes: { [three]: 'bl' }, places: {} })
+    useDoc.setState({ activeSheetId: three, selection: { active: at('B3'), ranges: [parseRange('A1')!, parseRange('B3:C4')!] }, sheetSelections: {} })
+    expect(windowNow()).toEqual({ sheet: three, sheets: {
+      [one]: { top: at('C10') }, [two]: { corner: at('E20') },
+      [three]: { top: at('A1'), corner: at('J60'), pane: 'bl', active: at('B3'), ranges: [parseRange('A1')!, parseRange('B3:C4')!] }
+    } })
+  })
+
+  it('in Page Layout view, where scroll positions count in pages, stands at the same cells again', async () => {
+    const [, [one, two]] = file(), wb = owner(), of = (id: string) => owner().getSheet(id)!, px = (id: string, cell: string) => { const g = linesOf(of(id)); return { x: scrolledPx(g, 'cols', at(cell).col), y: scrolledPx(g, 'rows', at(cell).row) } }
+    for (const id of [one, two]) cmd.setSheetView(wb, id, commands.viewModePatch(of(id).props, 'pageLayout'))
+    expect(linesOf(of(one)).pages).toBeTruthy()
+    const to = px(one, 'C200')
+    // Far from where the cell is without pages.
+    expect(to.y).toBeGreaterThan(buildAxes(of(one), of(one).props.zoom, 0).rows.offset(199) + 500)
+    useUi.getState().set({ scroll: { [one]: to, [two]: { x: 0, y: px(two, 'A90').y } }, panes: {}, places: {} })
+    useDoc.setState({ activeSheetId: one, selection: { active: at('C201'), ranges: [parseRange('C201')!] }, sheetSelections: {} })
+    const now = windowNow()
+    expect([now.sheets[one].top, now.sheets[two].top]).toEqual([at('C200'), at('A90')])
+    cmd.setBookWindows(owner(), [now])
+    const [a, b] = await reopen()
+    expect([of(a).props.view, of(b).props.freeze]).toEqual(['pageLayout', undefined])
+    expect([savedScroll(of(a), undefined, linesOf(of(a))), savedScroll(of(b), undefined, linesOf(of(b)))]).toEqual([px(a, 'C200'), px(b, 'A90')])
+  })
+
+  it('a second window keeps its own view and zooms, also through a save', async () => {
+    const [windows, [one]] = file()
+    cmd.setBookWindows(owner(), windows)
+    const w = await second(), id = w.wb.sheets[0].id
+    cmd.setSheetView(w.wb, id, commands.viewModePatch(w.wb.getSheet(id)!.props, 'pageBreakPreview'))
+    cmd.setSheetView(w.wb, id, { zoom: 0.75 })
+    expect([owner().getSheet(one)!.props.view, w.wb.getSheet(id)!.props.view]).toEqual([undefined, 'pageBreakPreview'])
+    const own = commands.sheetView(w.wb.getSheet(id)!.props)
+    cmd.setBookWindows(owner(), [windows[0], { sheet: one, sheets: { [one]: { view: own } } }])
+    const p = await importXlsxFast(await bytesNow()), s = p.sheets[0]
+    expect(s.props.view).toBeUndefined()
+    const state = viewFromFile(p, p.props.windows![1])
+    expect(state.sheets[s.id]).toMatchObject({ view: 'pageBreakPreview', zoom: 0.75, viewZooms: { normal: 1 } })
+    // The window that is opened for it takes it over.
+    const next = await second()
+    next.wb.setOwnView(next.wb.sheets[0].id, state.sheets[s.id])
+    expect(next.wb.sheets[0].props).toMatchObject({ view: 'pageBreakPreview', zoom: 0.75, viewZooms: { normal: 1 } })
+    expect(owner().getSheet(one)!.props.view).toBeUndefined()
+  })
+
+  it('has its other windows opened and taken down through main; those that do not answer stay as they were', async () => {
+    const [[first], [one, two]] = file(), second: BookWindow = { sheet: one, bounds: { x: 1, y: 2, width: 900, height: 600 }, hidden: true, sheets: { [one]: { view: { zoom: 0.5, showGridlines: false }, top: at('A9'), active: at('B9') } } }
+    cmd.setBookWindows(owner(), [first, second, { sheet: two, sheets: {} }])
+    const [a, b] = await reopen(), restored: unknown[][] = [], states: OpenWindow[] = [{ state: 'own', bounds: { x: 0, y: 0, width: 1000, height: 700 }, hidden: false }, { state: null, bounds: { x: 5, y: 6, width: 700, height: 500 }, hidden: true }, { state: { sheet: b, sheets: {} }, bounds: { x: 9, y: 9, width: 800, height: 500 }, hidden: false }]
+    vi.stubGlobal('window', { api: { views: { restore: async (w: unknown[]) => { restored.push(w) }, states: async () => states, closeOthers() {}, clip() {} } } })
+    try {
+      showAsSaved(owner())
+      expect(restored).toHaveLength(1)
+      const [own, next, third] = restored[0] as SavedWindow[]
+      expect(own.state).toBeUndefined()
+      expect(next).toMatchObject({ hidden: true, bounds: second.bounds, state: { sheetId: a, selections: { [a]: { active: at('B9') } }, places: { [a]: { top: at('A9') } }, sheets: { [a]: { zoom: 0.5, showGridlines: false } } } })
+      expect([isWindowView(next.state), isWindowView(third.state)]).toEqual([true, true])
+      useViews.setState({ count: 3 })
+      await noteWindows(owner())
+      const p = await importXlsxFast(await bytesNow()), w = p.props.windows!
+      expect(w.map((x) => [p.getSheet(x.sheet!)?.name, x.bounds!.x, !!x.hidden])).toEqual([['Two', 0, false], ['Sheet1', 5, true], ['Two', 9, false]])
+      expect(w[1].sheets[p.sheets[0].id]).toMatchObject({ view: { zoom: 0.5, showGridlines: false }, top: at('A9'), active: at('B9') })
+      // Closed meanwhile.
+      useViews.setState({ count: 1 })
+      await noteWindows(owner())
+      expect((await importXlsxFast(await bytesNow())).props.windows).toHaveLength(1)
+    } finally { vi.unstubAllGlobals(); useViews.setState({ count: 1 }) }
+  })
+
+  it('puts a grid that was there before the file was read to its end where the file says, and leaves one that was scrolled', async () => {
+    const [windows] = file()
+    cmd.setBookWindows(owner(), windows)
+    const [, two] = await reopen(), wb = owner(), a = buildAxes(wb.getSheet(two)!, 1, 0), frames: (() => void)[] = [], next = () => { for (const f of frames.splice(0)) f() }
+    vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => frames.push(f))
+    const at0 = { x: 0, y: 0 }, stands = { ...at0 }, went: { x: number; y: number }[] = []
+    paneCtls.set('tl', { viewport: () => ({ scrollX: stands.x, scrollY: stands.y }), scrollTo: (x: number, y: number) => { went.push({ x, y }) } } as unknown as GridController)
+    try {
+      const want = { x: a.cols.offset(at('H90').col) - a.cols.offset(1), y: a.rows.offset(at('H90').row) - a.rows.offset(2) }
+      // Drawn while the rows were still being read, it wrote down the beginning, and does so again before it is placed.
+      keepScroll(two, undefined, at0)
+      showAsSaved(wb)
+      expect(useUi.getState().scroll[two]).toBeUndefined()
+      keepScroll(two, undefined, at0)
+      next(); next(); vi.runAllTimers()
+      expect(went.splice(0)).toEqual([want])
+      // A window that is hidden gets no frames.
+      showAsSaved(wb)
+      vi.runAllTimers()
+      expect(went.splice(0)).toEqual([want])
+      Object.assign(stands, { x: 64, y: 300 })
+      showAsSaved(wb)
+      vi.runAllTimers()
+      expect(went).toEqual([{ x: 64, y: 300 }])
+    } finally { paneCtls.delete('tl'); vi.unstubAllGlobals(); vi.useRealTimers() }
+  })
+
+  it('does not take a user who has gone on meanwhile back', async () => {
+    const [windows] = file()
+    cmd.setBookWindows(owner(), windows)
+    const [one, , three] = await reopen()
+    useDoc.getState().setActiveSheet(one)
+    useDoc.getState().setSelection({ active: at('B2'), ranges: [parseRange('B2')!] })
+    showAsSaved(owner())
+    expect([useDoc.getState().activeSheetId, useDoc.getState().selection.active]).toEqual([one, at('B2')])
+    expect(useUi.getState().places[three]).toEqual({ top: at('B2') })
+    // A workbook that says nothing opens at the top of its first sheet.
+    const wb = new Workbook()
+    createEngine(wb)
+    useDoc.getState().setWorkbook(wb, null)
+    showAsSaved(owner())
+    expect(useDoc.getState().selection.active).toEqual(at('A1'))
+  })
+})
+
 describe('custom views', () => {
   it('keeps and shows how the window shows the workbook, in this window and in another', async () => {
     const wb = owner(), [one] = wb.sheets.map((s) => s.id), props = () => owner().getSheet(one)!.props
@@ -294,6 +467,21 @@ describe('custom views', () => {
     expect(isEnabled('view.customViews')).toBe(true)
     cmd.createTable(owner(), one, parseRange('A1:B2')!)
     expect(isEnabled('view.customViews')).toBe(false)
+  })
+})
+
+describe('custom views in Page Layout view', () => {
+  it('keep the first cell, not the place on the pages', async () => {
+    const wb = owner(), [one] = wb.sheets.map((s) => s.id), sheet = () => owner().getSheet(one)!, down = (row: number) => scrolledPx(linesOf(sheet()), 'rows', row)
+    cmd.setSheetView(wb, one, commands.viewModePatch(sheet().props, 'pageLayout'))
+    useUi.getState().set({ scroll: { [one]: { x: 0, y: down(150) } } })
+    await keepView('Pages', true, true)
+    expect(owner().props.customViews![0].sheets[one]).toMatchObject({ view: 'pageLayout', topLeft: { row: 150, col: 0 } })
+    cmd.setSheetView(owner(), one, { ...commands.viewModePatch(sheet().props, undefined), freeze: { rows: 2, cols: 0 } })
+    useUi.getState().set({ scroll: { [one]: { x: 0, y: 0 } } })
+    await showView(owner().props.customViews![0].id)
+    expect(sheet().props).toMatchObject({ view: 'pageLayout' })
+    expect(useUi.getState().scroll[one].y).toBe(down(150))
   })
 })
 

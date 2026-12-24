@@ -9,8 +9,8 @@ import { Fragment, lazy, Suspense } from 'react'
 import { useUi, type DialogState } from '../state/ui'
 import { MOTION, usePresentValue } from '../motion/presence'
 import { DialogClosingContext, Modal } from './Modal'
+import { ArrangeWindowsDialog, CompareWindowsDialog, CustomViewsDialog, UnhideWindowDialog } from '../windows/WindowDialogs'
 const VersionNameDialog = lazy(() => import('../versions/VersionOptions').then(m => ({ default: m.VersionNameDialog })))
-import { ArrangeWindowsDialog, CompareWindowsDialog, CustomViewsDialog } from '../windows/WindowDialogs'
 const FormatCellsDialog = lazy(() => import('./FormatCellsDialog').then(m => ({ default: m.FormatCellsDialog })))
 const FindDialog = lazy(() => import('./FindDialog').then(m => ({ default: m.FindDialog })))
 const ConditionalDialog = lazy(() => import('./ConditionalDialog').then(m => ({ default: m.ConditionalDialog })))
@@ -152,6 +152,7 @@ function DialogBody({ d }: { d: DialogState }): React.JSX.Element | null {
     case 'customViews': return <CustomViewsDialog />
     case 'arrangeWindows': return <ArrangeWindowsDialog />
     case 'compareWindows': return <CompareWindowsDialog windows={d.windows} />
+    case 'unhideWindow': return <UnhideWindowDialog windows={d.windows} />
     case 'removeDuplicates': return <RemoveDuplicatesDialog />
     case 'group': return <GroupDialog ungroup={d.ungroup} />
     case 'outlineSettings': return <OutlineSettingsDialog />

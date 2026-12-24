@@ -8,6 +8,7 @@ import { activeSheet, useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { gridCtl, paneCtls, type GridController } from './controller'
 import { buildAxes, keepFirst, type Viewport } from './layout'
+import { linesOf } from './sheetLines'
 import { activePane, activatePane, forgetVisited, frozenFromSplit, joinPanes, lowestScroll, moveSplit, nextPane, paneIds, removeSplit, savedScroll, scrolled, toggleSplit, type PaneId, type PanePlace } from './panes'
 
 /** Columns are 64 px and rows 20 px, headings 36 by 20. */
@@ -103,15 +104,15 @@ describe('split panes', () => {
   })
 
   it('panes beside each other scroll together, and start where the file says', () => {
-    const s: SplitPanes = { x: 228, y: 180, to: { row: 39, col: 8 } }, axes = buildAxes(activeSheet(), 1, 1), moved: string[] = []
+    const s: SplitPanes = { x: 228, y: 180, to: { row: 39, col: 8 } }, lines = linesOf(activeSheet()), moved: string[] = []
     const off = paneIds(s).map((id) => joinPanes({ place: place(id, s), follow: (x, y) => { if (x !== undefined || y !== undefined) moved.push(`${id}:${x ?? '-'},${y ?? '-'}`) }, y: () => (id[0] === 'b' ? 800 : 0) }))
     scrolled(place('br', s), 10, 20)
     expect(moved.sort()).toEqual(['bl:-,20', 'tr:10,-'])
     expect(lowestScroll(0)).toBe(800)
     off.forEach((f) => f())
     expect(lowestScroll(0)).toBe(0)
-    expect(savedScroll(activeSheet(), place('br', s), axes)).toEqual({ x: 512, y: 780 })
-    expect(savedScroll(activeSheet(), place('tl', s), axes)).toEqual({ x: 0, y: 0 })
+    expect(savedScroll(activeSheet(), place('br', s), lines)).toEqual({ x: 512, y: 780 })
+    expect(savedScroll(activeSheet(), place('tl', s), lines)).toEqual({ x: 0, y: 0 })
   })
 
   it('a row that grows above what a pane shows does not push it away', () => {

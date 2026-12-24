@@ -26,6 +26,7 @@ import type { PickedCells } from '../host/versionOps'
 import { needsFreshCopy } from '../recovery/autorecover'
 import { useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
+import { stayHere } from '../windows/fileWindows'
 import { useViews } from '../windows/state'
 import { createWorker } from '../workers/isolation'
 import type { DiffReply, DiffRequest } from './diffWorker'
@@ -217,8 +218,10 @@ export async function restoreVersion(v: VersionInfo): Promise<boolean> {
   const current = lockArg(before)[0], lock = current ?? file.lock, readOnly = isReadOnly(before)
   if (current && file.lock) window.api.security.release(file.lock)
   closeBeside()
+  const stay = stayHere()
   const wb = await show(file.bytes, path.split(/[\\/]/).at(-1)!, path, lock)
   if (!wb) return false
+  stay(wb)
   if (readOnly) openReadOnly(wb)
   documentOpened(wb, path)
   useUi.getState().set({ status: `Restored the version of ${when(v.savedAt)}. Save to keep it.` })

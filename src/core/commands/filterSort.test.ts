@@ -5,6 +5,7 @@ import { createEngine } from '../engine'
 import { parseRange } from '../model/address'
 import { dateToSerial, nowSerial, serialToParts } from '../model/dates'
 import type { ColumnFilter, SortKey } from '../model/types'
+import { BUILTIN_THEMES } from '../model/themes'
 import { Workbook } from '../model/workbook'
 
 const R = (a: string) => parseRange(a)!
@@ -135,5 +136,36 @@ describe('sorting', () => {
     expect(b.s.props.sortState).toMatchObject({ range: R('A3:C5'), keys: [{ col: 2 }] })
     b.wb.undo(); b.wb.undo()
     expect([b.s.getCell(2, 0)?.formula, b.s.comments.has(0), b.s.props.sortState]).toEqual(['A2*10', true, undefined])
+  })
+})
+
+describe('colours of the theme in filters and sorts', () => {
+  it('a picked colour follows a change of theme, in filters and in sorts of a table', () => {
+    const b = book([['n'], [1], [2], [3]])
+    cmd.formatRange(b.wb, b.s.id, R('A3'), { fill: { color: 'theme:accent1' } })
+    const shown = b.wb.color('theme:accent1')!
+    applyAutoFilter(b.wb, b.s.id, { range: R('A1:A4'), columns: { 0: { color: { by: 'cell', color: shown } } } })
+    expect(b.s.props.autoFilter!.columns[0]!.color!.color).toBe('theme:accent1')
+    cmd.setTheme(b.wb, BUILTIN_THEMES.find((t) => t.colors.accent1 !== b.wb.theme.colors.accent1)!)
+    expect(b.wb.color('theme:accent1')).not.toBe(shown)
+    applyAutoFilter(b.wb, b.s.id, { ...b.s.props.autoFilter! })
+    expect([1, 2, 3].filter((r) => !b.s.hiddenRows.has(r))).toEqual([2])
+
+    const t = book([['n'], [1], [2], [3]])
+    const id = cmd.createTable(t.wb, t.s.id, R('A1:A4'))
+    cmd.formatRange(t.wb, t.s.id, R('A4'), { font: { color: 'theme:accent2' } })
+    cmd.sortList(t.wb, t.s.id, { range: R('A2:A4'), header: false, tableId: id, keys: [{ col: 0, descending: false, by: 'fontColor', color: t.wb.color('theme:accent2') }] })
+    expect(t.col()).toEqual([3, 1, 2])
+    expect(t.s.props.tables[0].filter!.sort).toEqual([{ col: 0, descending: false, by: 'fontColor', color: 'theme:accent2' }])
+    t.wb.undo()
+    expect([t.col(), t.s.props.tables[0].filter]).toEqual([[1, 2, 3], undefined])
+  })
+  it('a table without a header row remembers its sort too', () => {
+    const t = book([['n', 'm'], [2, 5], [1, 6]])
+    const id = cmd.createTable(t.wb, t.s.id, R('A1:B3'))
+    cmd.setTableOptions(t.wb, id, { headerRow: false })
+    cmd.sortList(t.wb, t.s.id, { range: t.s.props.tables[0].range, header: false, tableId: id, keys: [{ col: 0, descending: false }] })
+    expect(t.s.props.tables[0].filter).toEqual({ columns: {}, sort: [{ col: 0, descending: false }] })
+    expect(t.col()).toEqual([1, 2])
   })
 })

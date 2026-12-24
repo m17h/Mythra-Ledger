@@ -1,12 +1,14 @@
 import JSZip from 'jszip'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as cmd from '../../commands'
+import { shiftCells } from '../../commands/shiftCells'
 import { book } from '../../engine/testutil'
 import { createEngine } from '../../engine'
 import { parseRange } from '../../model/address'
 import type { Workbook } from '../../model/workbook'
 import type { PivotDef } from '../../pivot/types'
 import { importXlsxFast } from '../fastImport'
+import { saveLosses } from '../preserve'
 import { exportXlsx, importXlsx } from '../xlsx'
 
 const day = (y: number, m: number, d: number) => Math.round(Date.UTC(y, m - 1, d) / 86400000) + 25569
@@ -201,5 +203,62 @@ describe('PivotTables and changes of the sheets around them', () => {
     const back = await importXlsxFast(await foreign(await exportXlsx(wb)))
     expect(pivots(back)).toHaveLength(2)
     expect(new Set(pivots(back).map((p) => p.pivot.name)).size).toBe(2)
+  })
+})
+
+describe('a PivotTable whose source changed since its last refresh', () => {
+  const definition = (p: Record<string, string>) => p[Object.keys(p).find((n) => /CacheDefinition/.test(n))!]
+  const records = (p: Record<string, string>) => p[Object.keys(p).find((n) => /CacheRecords/.test(n))!]
+  /** Saved without a warning, and what a program that knows only the file reads. */
+  const saved = async (w = wb) => {
+    expect(await saveLosses(w)).toEqual([])
+    const bytes = await exportXlsx(w)
+    return { parts: await parts(bytes, PIVOT_PARTS), next: await importXlsxFast(await foreign(bytes)), bytes }
+  }
+  const cases: [string, (p: PivotDef) => void, (def: string) => void][] = [
+    ['a renamed column and inserted ones', () => { cmd.setCellInput(wb, sid, 0, 4, 'Revenue'); cmd.insertCols(wb, sid, 1, 2); cmd.setCellInput(wb, sid, 0, 1, 'New 1'); cmd.setCellInput(wb, sid, 0, 2, 'New 2'); cmd.insertCols(wb, sid, 6, 1); cmd.setCellInput(wb, sid, 0, 6, 'More') },
+      (d) => { expect(d).toContain('ref="A1:H9"'); expect([...d.matchAll(/<cacheField name="([^"]*)"/g)].map((m) => m[1])).toEqual(['Region', 'New 1', 'New 2', 'Product', 'Date', 'Qty', 'More', 'Sales']) }],
+    ['a header that is empty now', () => cmd.setCellInput(wb, sid, 0, 4, ''), (d) => expect(d).toContain('name="Sales"')],
+    ['a deleted column', () => cmd.deleteCols(wb, sid, 4, 1), (d) => expect(d).toContain('ref="A1:D9"')],
+    ['deleted cells of a column', () => shiftCells(wb, sid, { axis: 'col', at: 4, count: 1, from: 0, to: 8, insert: false }), (d) => expect(d).toContain('name="Sales"')],
+    ['a deleted header row', () => cmd.deleteRows(wb, sid, 0, 1), (d) => expect(d).toContain('name="Sales"')],
+    ['all of it deleted', () => cmd.deleteCols(wb, sid, 0, 5), (d) => expect(d).toContain('ref="A1:E9" sheet="Sheet1"')],
+    ['a deleted sheet', () => cmd.deleteSheet(wb, sid), (d) => expect(d).toContain('ref="A1:E9" sheet="Sheet1"')]
+  ]
+  for (const [name, change, check] of cases) it(`stays one: ${name}`, async () => {
+    const p = make({ cols: [{ field: 'Product' }] }), place = pivots(wb)[0]
+    change(p)
+    const { parts: files, next, bytes } = await saved()
+    check(definition(files))
+    expect(definition(files)).not.toContain('refreshOnLoad')
+    expect(records(files).match(/<r>/g)).toHaveLength(8)
+    expect(shape(pivots(next)[0])).toEqual(shape({ pivot: pivots(wb)[0].pivot }))
+    expect(report(next, pivots(next)[0])).toEqual(report(wb, place))
+    // Opened again and changed there: the copy of the data in the file is as good.
+    const again = await importXlsx(bytes), q = pivots(again)[0]
+    again.transact('Mark as changed', () => again.setSheetProp(q.sheetId, 'pivots', [{ ...q.pivot, name: 'Other', native: { ...q.pivot.native!, edited: true } }]))
+    const third = await saved(again)
+    expect(records(third.parts).match(/<r>/g)).toHaveLength(8)
+    expect(report(third.next, pivots(third.next)[0])).toEqual(report(wb, place))
+    for (let i = 0; i < 8 && wb.canUndo; i++) wb.undo()
+  })
+
+  it('stays one when its table became a range or its name was deleted', async () => {
+    const id = cmd.createTable(wb, sid, parseRange('A1:E9')!, { name: 'Data1' })
+    wb.transact('n', () => wb.setNames([...wb.names, { name: 'Zone', formula: '=Sheet1!$A$1:$E$9' }]))
+    make({ source: { sheetId: sid, range: parseRange('A1:E9')!, table: id } })
+    make({ source: { sheetId: sid, range: parseRange('A1:E9')!, name: 'Zone' } })
+    cmd.convertTableToRange(wb, id)
+    wb.transact('n', () => wb.setNames([]))
+    const { parts: files } = await saved()
+    expect(Object.values(files).join()).toContain('<worksheetSource name="Data1"/>')
+    expect(Object.values(files).join()).toContain('<worksheetSource name="Zone"/>')
+  })
+
+  it('warns when nothing knows its data any more', async () => {
+    make()
+    cmd.deleteCols(wb, sid, 4, 1)
+    wb.pivotData.clear()
+    expect((await saveLosses(wb)).map((l) => l.message)).toEqual([expect.stringContaining('PivotTables whose source data is gone')])
   })
 })

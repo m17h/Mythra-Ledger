@@ -60,7 +60,7 @@ export async function copySelection(cut: boolean, event?: ClipboardEvent): Promi
       data = r.ref
     } else {
       // A filter's hidden rows are not copied; a cut moves every cell.
-      data = cut ? cmd.snapshotRange(doc.workbook, doc.activeSheetId, ranges[0]) : cmd.copyRanges(doc.workbook, doc.activeSheetId, ranges)
+      data = cut ? cmd.snapshotRange(doc.workbook, doc.activeSheetId, ranges[0]) : cmd.withObjects(doc.workbook, cmd.copyRanges(doc.workbook, doc.activeSheetId, ranges))
       ;({ text, html } = copyPayload(doc.workbook, activeSheet(), data.source, data))
     }
   } catch (e) {

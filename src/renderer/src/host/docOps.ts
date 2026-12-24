@@ -28,7 +28,9 @@ import { runsOf } from '@core/model/richText'
 import { resolveChartData } from '@core/charts/data'
 import { liveData } from '@core/shapes/live'
 import { chartFromRange, recommendType, type SeriesLayout } from '@core/charts/fromRange'
-import { measureColumnWidthsWith, offscreenMeasure } from '../grid/measure'
+import { measureColumnWidthsWith, offscreenMeasure, textWidth } from '../grid/measure'
+import { fitNumberColumns } from '@core/commands/fitColumns'
+import { digitPixels } from '@core/io/colWidths'
 import type { ChartDef, ChartType } from '@core/model/types'
 import { tableAt, tableAutoFilter } from '@core/model/tables'
 import { advancedAgain, AUDIT_OPS, AUDIT_QUERIES } from './auditOps'
@@ -211,7 +213,9 @@ export function pasteClipOp({ wb, sheetId }: Pick<OpContext, 'wb' | 'sheetId'>, 
   const what = a.what ?? a.mode ?? 'all'
   const special = what !== 'all' || a.skipBlanks || (a.operation && a.operation !== 'none')
   const label = a.link ? 'Paste Link' : special ? 'Paste Special' : 'Paste'
-  return { value: cmd.pasteSpecial(wb, sheetId, a.dest, a.data, { what, operation: a.operation, skipBlanks: a.skipBlanks, transpose: a.transpose, link: a.link }, { label }) }
+  // Paste Special > All leaves drawing objects behind, Paste does not (measured in Excel).
+  const data = a.what === undefined ? a.data : { ...a.data, objects: undefined }
+  return { value: cmd.pasteSpecial(wb, sheetId, a.dest, data, { what, operation: a.operation, skipBlanks: a.skipBlanks, transpose: a.transpose, link: a.link }, { label }) }
 }
 
 /**
@@ -350,10 +354,15 @@ export const DOC_OPS: Record<string, DocOp> = {
       else fillRightImpl(wb, sheetId, range)
     }))
   } },
+  fitNumbers: { run: ({ wb }, arg) => {
+    const a = arg as { sheetId: string; ranges: RangeAddress[] }, ctx = offscreenMeasure()
+    // Without a canvas (tests): every character as wide as a digit of the font.
+    fitNumberColumns(wb, a.sheetId, a.ranges, (text, st) => (ctx ? textWidth(ctx, wb, st, text) : text.length * digitPixels({ name: st.font?.name ?? wb.props.defaultFont.name, size: st.font?.size ?? wb.props.defaultFont.size }) + 5))
+  } },
   pasteClip: { run: (c, arg) => pasteClipOp(c, arg as PasteClipArg) },
   copyRange: { run: ({ wb, sheetId }, arg) => {
     const a = arg as { source: RangeAddress; target: RangeAddress }
-    cmd.pasteSpecial(wb, sheetId, a.target, cmd.snapshotRange(wb, sheetId, a.source), {}, { label: 'Copy cells' })
+    cmd.pasteSpecial(wb, sheetId, a.target, cmd.withObjects(wb, cmd.snapshotRange(wb, sheetId, a.source)), {}, { label: 'Copy cells' })
   } },
   applyPainter: { run: ({ wb, sheet, sheetId, selection }, arg) => {
     const styles = arg as number[][]

@@ -27,6 +27,8 @@ export interface SheetGeometry {
   /** Page Layout view: the lines stand on pages (nothing is frozen then); `zoom` includes the print scale. */
   pages?: SheetPages
 }
+/** The part of it scroll positions count in. */
+export type SheetLines = Pick<SheetGeometry, 'rows' | 'cols' | 'frozenRows' | 'frozenCols' | 'pages'>
 export interface SheetPages {
   rows: PageAxis
   cols: PageAxis
@@ -40,7 +42,7 @@ const cache = new WeakMap<Sheet, { key: string; geom: { rows: Axis; cols: Axis }
 
 /** Build (cached) axes for a sheet at a zoom level. `layoutVersion` must change when sizes/hidden change. */
 export function buildAxes(sheet: Sheet, zoom: number, layoutVersion: number): { rows: Axis; cols: Axis } {
-  const key = `${zoom}|${layoutVersion}|${sheet.props.defaultRowHeight}|${sheet.props.defaultColWidth}`
+  const key = `${zoom}|${layoutVersion}|${sheet.props.defaultRowHeight}|${sheet.props.defaultColWidth}|${sheet.props.hiddenFrom ?? ''}`
   const hit = cache.get(sheet)
   if (hit && hit.key === key) return hit.geom
   const geom = viewAxes(sheet, zoom)
@@ -378,7 +380,7 @@ export function scrolledLines(g: SheetGeometry, along: 'rows' | 'cols', px: numb
   const i = pages.lineAt(px), size = g[along].size(i)
   return i + (size > 0 ? Math.max(0, Math.min(1, (px - pages.at(i)) / size)) : 0)
 }
-export function scrolledPx(g: SheetGeometry, along: 'rows' | 'cols', lines: number): number {
+export function scrolledPx(g: SheetLines, along: 'rows' | 'cols', lines: number): number {
   const pages = g.pages?.[along]
   if (!pages) return toPx(g[along], along === 'rows' ? g.frozenRows : g.frozenCols, lines)
   const at = Math.max(0, lines), i = Math.floor(at), k = pages.pageOf(i)

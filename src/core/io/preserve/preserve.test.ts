@@ -5,7 +5,8 @@ import { exportLeanPackage } from '../save/prepare'
 import { THEME1_XML } from '../save/theme1'
 import { createEngine } from '../../engine'
 import type { Workbook } from '../../model/workbook'
-import { everythingFile, Package, PRINTER_BYTES, VBA_BYTES, zipFiles, type FixtureOptions } from './fixture'
+import { everythingFile, Package, PRINTER_BYTES, toStrict, VBA_BYTES, zipFiles, type FixtureOptions } from './fixture'
+import { saveLosses } from './index'
 
 const concat = (d: Uint8Array | Uint8Array[]) => { const l = Array.isArray(d) ? d : [d]; const out = new Uint8Array(l.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of l) { out.set(x, at); at += x.length } return out }
 export const lean = async (wb: Workbook): Promise<Uint8Array> => zipFiles(Object.fromEntries((await exportLeanPackage(wb)).map((p) => [p.name, concat(p.data)])))
@@ -62,6 +63,18 @@ describe('content the model does not hold', { timeout: 60_000 }, () => {
       expect(p.text.get('xl/styles.xml')).toBe((await Package.open(saved)).text.get('xl/styles.xml'))
     })
   }
+
+  for (const [i, read] of Object.entries(importers)) it(`survives in a file in the strict format as well (${i} import)`, async () => {
+    const wb = await read(await toStrict(await everythingFile(THEME1_XML))), usual = await read(await everythingFile(THEME1_XML))
+    expect(await saveLosses(wb)).toEqual([])
+    const p = await Package.open(await lean(wb))
+    expectEverything(p)
+    expect([...p.text.values()].join().includes('purl.oclc.org')).toBe(false)
+    // The very file the usual form of it gives.
+    const other = await Package.open(await lean(usual))
+    const plain = (x = '') => x.replace(/(chart|dv|table|cf)_\w{10}/g, '$1') // ids made on opening
+    for (const [n, x] of p.text) if (!/^docProps/.test(n)) expect(plain(x), n).toBe(plain(other.text.get(n)))
+  })
 
   it('keeps the VBA project byte for byte', async () => {
     const p = await Package.open(await lean(await open({ macros: true })))

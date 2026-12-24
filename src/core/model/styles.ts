@@ -32,6 +32,32 @@ export class StyleTable {
     return (id !== undefined && this.styles[id]) || this.styles[0]
   }
 
+  private blankId = -1
+  /** What the look of Normal took the place of in `index`. */
+  private hidden: [string, number | undefined] | null = null
+
+  /**
+   * The look of the Normal style (Workbook keeps it in step with `props.cellStyles`): what cells
+   * without a style of their own show. Formatting without any property then is something else than
+   * style 0, and gets an id like every other.
+   */
+  setNormal(style: DeepReadonly<CellStyle> | undefined): void {
+    const clean = pruneStyle((style ?? {}) as CellStyle), key = stableStringify(clean)
+    if (key === stableStringify(this.styles[0])) return
+    if (this.hidden) {
+      if (this.hidden[1] === undefined) this.index.delete(this.hidden[0])
+      else this.index.set(...(this.hidden as [string, number]))
+      this.hidden = null
+    }
+    this.styles[0] = deepFreeze(clean)
+    if (this.explicitId >= 0) this.styles[this.explicitId] = this.styles[0]
+    if (key === '{}') { this.index.set('{}', 0); return }
+    if (this.blankId >= 0) this.index.set('{}', this.blankId)
+    else this.index.delete('{}')
+    this.hidden = [key, this.index.get(key)]
+    this.index.set(key, 0)
+  }
+
   intern(style: CellStyle): number {
     const clean = pruneStyle(style)
     const key = stableStringify(clean)
@@ -40,6 +66,7 @@ export class StyleTable {
     const id = this.styles.length
     this.styles.push(deepFreeze(clean))
     if (clean.rich) this.hasRich = true
+    if (key === '{}') this.blankId = id
     this.index.set(key, id)
     return id
   }

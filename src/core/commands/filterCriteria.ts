@@ -47,6 +47,31 @@ export class LookReader {
   }
 }
 
+/**
+ * The colour of the theme behind a colour picked from the cells of `range`, so that filters and sorts
+ * go on finding those cells after the theme changed (Excel stores them this way too).
+ */
+export function themedColor(wb: Workbook, sheet: Sheet, range: RangeAddress, what: 'cell' | 'font', color: string | undefined): string | undefined {
+  if (!color?.startsWith('#')) return color
+  const seen = new Set<number>()
+  for (const [a, c] of sheet.cellsInRange(range)) {
+    const id = c.styleId || sheet.styleIdAt(a.row, a.col)
+    if (seen.has(id)) continue
+    seen.add(id)
+    const s = wb.styles.get(id), raw = what === 'cell' ? s.fill?.color : s.font?.color
+    if (raw && !raw.startsWith('#') && sameColor(wb.color(raw), color)) return raw
+  }
+  return color
+}
+/** The same for the keys of a sort. */
+export const themedKeys = (wb: Workbook, sheet: Sheet, range: RangeAddress, keys: SortKey[], leftToRight = false): SortKey[] =>
+  keys.map((k) => {
+    if (k.by !== 'cellColor' && k.by !== 'fontColor') return k
+    const line = leftToRight ? { start: { ...range.start, row: k.col }, end: { ...range.end, row: k.col } } : { start: { ...range.start, col: k.col }, end: { ...range.end, col: k.col } }
+    const color = themedColor(wb, sheet, line, k.by === 'cellColor' ? 'cell' : 'font', k.color)
+    return color === k.color ? k : { ...k, color }
+  })
+
 export const sameColor = (a: string | undefined, b: string | undefined) => hex(a) === hex(b)
 /** Does the icon shown (none = undefined) match the wanted one? */
 export const iconMatches = (shown: { set: string; id: number } | undefined, want: IconRef) =>

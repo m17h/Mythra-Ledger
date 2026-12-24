@@ -4,7 +4,7 @@
  * are written by chartexXml.ts.
  */
 import { parseSheetRange, quoteSheetName } from '../model/address'
-import type { ChartDef, ChartSeries, ChartType } from '../model/types'
+import { shownError, type ChartDef, type ChartSeries, type ChartType } from '../model/types'
 import type { Workbook } from '../model/workbook'
 import { effectiveType, readRef, resolveChartData, seriesName, type ChartData } from '../charts/data'
 import { AUTO, autoBetween, autoGap, AUTO_HOLE, autoOverlap, AXIS_TITLE_PT, isXY, PIE_TYPES, TEXT_PT, TITLE_PT } from '../charts/defaults'
@@ -13,6 +13,7 @@ import { autoColor } from '../charts/palette'
 import { splitPoints } from '../charts/pie'
 import { followPivot, pivotOfChart } from '../charts/pivotChart'
 import type { AxisFormat, AxisId, ChartColor, DataLabels, ErrorBars, LabelPosition, LayoutRect, LineFormat, MarkerFormat, PointFormat, PointLabel, TextFormat, Trendline } from '../charts/types'
+import { layered } from '../charts/gradient'
 import { fillXml, lnXml, richXml, solidXml, spPrXml, txPrXml } from './drawingml'
 import { escapeXml } from './ooxml'
 
@@ -47,7 +48,7 @@ function numRef(ctx: Ctx, f: string): string {
 }
 function catRef(ctx: Ctx, f: string, series: number): string {
   const cells = read(ctx, f), vals = cells?.values ?? []
-  const text = (v: (typeof vals)[number]) => (v === null ? '' : typeof v === 'object' ? v.code : String(v))
+  const text = (v: (typeof vals)[number]) => (v === null ? '' : typeof v === 'object' ? shownError(v) : String(v))
   if (/^=?\s*\{/.test(f)) return vals.every((v) => typeof v === 'number') ? numCache(vals as number[], 'General', 'c:numLit') : `<c:strLit><c:ptCount val="${vals.length}"/>${points(vals.map(text))}</c:strLit>`
   const [rows, cols] = cells?.shape ?? [1, 1], n = ctx.data.series[series]?.values.length ?? 0
   if (rows > 1 && cols > 1) {
@@ -148,8 +149,8 @@ function pointXml(ctx: Ctx, p: PointFormat, group: Group, s: ChartSeries, color:
   if (group === 'line' || group === 'scatter' || group === 'radar') x += p.marker || p.fill ? markerXml({ ...s.marker, ...p.marker, fill: p.marker?.fill ?? p.fill ?? s.marker?.fill, line: p.marker?.line ?? s.marker?.line }, 'circle', color) : ''
   if (group !== 'area' && group !== 'surface') x += flag('bubble3D', 0)
   if (pie && p.explosion !== undefined) x += `<c:explosion val="${Math.round(p.explosion)}"/>`
-  if (group === 'line' || group === 'scatter' || group === 'radar') x += p.line ? `<c:spPr>${lnXml({ ...s.line, ...p.line }, color, 2.25, true)}</c:spPr>` : ''
-  else x += spPrXml({ fill: { ...s.fill, ...p.fill }, line: p.line ?? s.line }, color, pie ? 'bg1' : undefined, pie ? 1.5 : 0.75)
+  if (group === 'line' || group === 'scatter' || group === 'radar') x += p.line ? `<c:spPr>${lnXml(layered(s.line, p.line), color, 2.25, true)}</c:spPr>` : ''
+  else x += spPrXml({ fill: layered(s.fill, p.fill), line: p.line ?? s.line }, color, pie ? 'bg1' : undefined, pie ? 1.5 : 0.75)
   void ctx
   return x + '</c:dPt>'
 }

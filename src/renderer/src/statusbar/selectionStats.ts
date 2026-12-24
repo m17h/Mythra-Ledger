@@ -64,7 +64,7 @@ export function statsJob(sheet: Sheet, ranges: RangeAddress[]): Job {
       if (seen.has(key)) return
       seen.add(key)
     }
-    if ((hiddenR.size && hiddenR.has(row)) || (hiddenC.size && hiddenC.has(col))) return
+    if (((hiddenR.size || sheet.props.hiddenFrom !== undefined) && hiddenR.has(row)) || (hiddenC.size && hiddenC.has(col))) return
     if (v === null || v === '' || v === undefined) return
     stats.count++
     if (typeof v === 'number') {
