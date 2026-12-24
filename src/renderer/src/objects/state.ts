@@ -101,6 +101,7 @@ export function selectMade(sheetId: string, ids: readonly string[], kind: Object
 }
 /** Objects a command on the DocumentHost is making: they are not gone, only not there yet. */
 let made: { ids: Set<string>; until: number } | null = null
+export const isComing = (id: string | undefined): boolean => !!id && !!made?.ids.has(id) && Date.now() <= made.until
 
 const TABS = new Set(['chartDesign', 'chartFormat', 'pictureFormat', 'shapeFormat'])
 let installed = false

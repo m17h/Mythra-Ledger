@@ -6,7 +6,7 @@ import type { Sheet } from '@core/model/sheet'
 import type { Workbook } from '@core/model/workbook'
 import { hostFor } from '../host/current'
 import { docQuery, isPromise, type Maybe } from '../host/route'
-import { useDocValue } from '../host/useDocValue'
+import { hydrationKey, useDocValue } from '../host/useDocValue'
 import { cellsPicture } from '../print/cellsPicture'
 
 const parsed = <T,>(v: T, kept: React.MutableRefObject<{ text: string; v: T } | null>): T => {
@@ -16,7 +16,7 @@ const parsed = <T,>(v: T, kept: React.MutableRefObject<{ text: string; v: T } | 
 }
 export function useLive(wb: Workbook, sheet: Sheet | undefined, version: number): LiveData {
   const on = !!sheet && hasLive(sheet), kept = useRef<{ text: string; v: LiveData } | null>(null)
-  const { value } = useDocValue<LiveData>(() => (!on ? NO_LIVE : hostFor(wb) ? docQuery<LiveData>('objectData', { sheetId: sheet.id }) : liveData(wb, sheet)), [wb, sheet, on, on ? version : 0, on ? sheet.props.shapes : null], NO_LIVE)
+  const { value } = useDocValue<LiveData>(() => (!on ? NO_LIVE : hostFor(wb) ? docQuery<LiveData>('objectData', { sheetId: sheet.id }) : liveData(wb, sheet)), [wb, sheet, on, on ? hydrationKey(wb, sheet.id, [], version) : 0, on ? sheet.props.shapes : null], NO_LIVE)
   return on ? parsed(value, kept) : NO_LIVE
 }
 
@@ -29,7 +29,7 @@ export function usePictures(wb: Workbook, sheet: Sheet | undefined, version: num
     if (!sheet || !refs.length) return NONE
     const all = refs.map((r) => cellsPicture(wb, sheet, r, version)), make = (list: (CellsPicture | null)[]) => Object.fromEntries(refs.flatMap((r, i) => (list[i] ? [[r, list[i]!]] : [])))
     return all.some(isPromise) ? Promise.all(all).then(make) : make(all as (CellsPicture | null)[])
-  }, [wb, sheet, key, key ? version : 0], NONE)
+  }, [wb, sheet, key, key ? hydrationKey(wb, sheet!.id, [], version) : 0], NONE)
   // The same picture stays the same object.
   for (const [r, c] of Object.entries(value)) { const was = kept.current.get(r); if (!was || was.html !== c.html || was.w !== c.w || was.h !== c.h) kept.current.set(r, c) }
   return useMemo(() => (value === NONE ? NONE : Object.fromEntries(Object.keys(value).map((r) => [r, kept.current.get(r)!]))), [value])

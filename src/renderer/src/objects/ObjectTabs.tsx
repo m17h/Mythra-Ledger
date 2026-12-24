@@ -18,7 +18,7 @@ import { focusGrid } from '../grid/controller'
 import { ShapesButton, WordArtButton } from './ShapeGallery'
 import { ArrangeGroup, PictureFormatTab, ShapeFormatTab } from './ShapeTabs'
 import { selectedParts } from './objectEdit'
-import { useObjects, selectedObjects } from './state'
+import { isComing, useObjects, selectedObjects } from './state'
 import { selectedSparklineGroups } from './objectActions'
 
 const ins = (id: string): MenuItem => ({ label: variantById(id)!.label, command: 'insert.chartType', arg: { variant: id } })
@@ -156,8 +156,8 @@ export function ContextualTabs({ tab, collapsed }: { tab: RibbonTabId; collapsed
   const contextual = tab === 'chartDesign' || tab === 'chartFormat' || tab === 'pictureFormat' || tab === 'shapeFormat' || tab === 'sparkline'
   const available = tabs.some(([id]) => id === tab)
   useEffect(() => {
-    if (contextual && !available) useUi.getState().set({ ribbonTab: tab === 'sparkline' ? 'home' : 'insert' })
-  }, [contextual, available, tab])
+    if (contextual && !available && !isComing(selected?.id)) useUi.getState().set({ ribbonTab: tab === 'sparkline' ? 'home' : 'insert' })
+  }, [contextual, available, tab, selected])
   if (!tabs.length) return null
   return (
     <>
