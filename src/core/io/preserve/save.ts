@@ -38,6 +38,7 @@ import { PartWriter, type OutRel, type PartContext, type PartHandler } from './p
 import { encodeXString } from '../strings'
 import type { SlicerBook } from '../slicers/save'
 import { extUri, inExtOrder } from '../slicers/xml'
+import { putBookViews, putViews, shownSheet } from '../viewXml'
 import { customSheetViewXml, customViewKey, customWorkbookViewXml } from '../customViewsXml'
 import { emptyPackage, type PreservedFrame, type PreservedLoss, type PreservedNote, type PreservedObject, type PreservedPackage, type PreservedRel, type PreservedSheet } from './types'
 import { attr, clone, elementsOf, isEl, kid, kidsNamed, local, merge3, parseEl, prefixesOf, serialize, setAttr, setText, sliceKids, textOf, walk, type El } from './xml'
@@ -278,7 +279,7 @@ export class Keeper {
       return changed ? prolog(root) : xml
     }
     const chart: PartHandler = (xml, p, ctx) => this.charts.get(`${p.name}@${ctx.sheetId}`) ?? refs(xml, p, ctx)
-    const chartsheet: PartHandler = (xml, p, ctx) => tab(this.tabs.get(ctx.sheetId) ?? xml, p, ctx)
+    const chartsheet: PartHandler = (xml, p, ctx) => this.tabs.get(ctx.sheetId) ?? tab(xml, p, ctx)
     const slicers: PartHandler = (xml, p, ctx) => {
       if (ctx.copy) return undefined
       if (this.slicers) return this.slicers.list(xml, p, ctx)
@@ -414,7 +415,7 @@ export class Keeper {
    * with the chart as it is now.
    */
   async chartSheet(sheet: Sheet, target: string, chartNumber: () => number, drawing: () => string): Promise<string> {
-    const def = sheet.props.charts[0], origin = this.history.origin(sheet.id)
+    const def = sheet.props.charts[0], origin = this.history.origin(sheet.id), selected = Array.from({ length: this.windows + 1 }, (_, i) => this.activeSheet(i) === sheet.id)
     const f = this.kept.book.foreign.find((x) => x.model?.id === origin.id), ctx: PartContext = { sheetId: sheet.id, adj: this.history.adjuster(sheet.id), copy: origin.copy }
     if (f?.model && (await this.chart(f.model.part, ctx, f.model.was, def, sheet.name)) !== undefined) {
       const was = JSON.parse(f.model.props) as ChartSheetProps, now: ChartSheetProps = { tabColor: sheet.props.tabColor, print: sheet.props.print }
@@ -423,10 +424,20 @@ export class Keeper {
         const own = (p: ChartSheetProps) => { const el = parseEl(chartSheetXml(p, 'x')); el.kids = elementsOf(el).filter((k) => !['sheetViews', 'drawing'].includes(local(k.name))); return el }
         this.tabs.set(sheet.id, prolog(merge3(raw, own(was), own(now), { order: { chartsheet: CHARTSHEET_ORDER } })))
       }
+      const text = this.tabs.get(sheet.id) ?? unprefixMain(await this.out.text(f.rel.part!))
+      this.tabs.set(sheet.id, text.replace(/<sheetViews>.*?<\/sheetViews>/s, (xml) => {
+        const el = parseEl(xml), had = elementsOf(el)
+        el.kids = selected.map((on, i) => {
+          const v = had.find((x) => Number(attr(x, 'workbookViewId') ?? 0) === i) ?? { name: 'sheetView', attrs: { workbookViewId: String(i), zoomToFit: '1' }, kids: [] }
+          setAttr(v, 'tabSelected', on ? 1 : undefined)
+          return v
+        })
+        return serialize(el)
+      }))
       const name = await this.out.part(f.rel, ctx)
       if (name) return name
     }
-    for (const c of newChartSheet(this.wb, sheet, target, chartNumber(), drawing())) this.out.add(c.name, c.data, c.type)
+    for (const c of newChartSheet(this.wb, sheet, target, chartNumber(), drawing(), selected)) this.out.add(c.name, c.data, c.type)
     return target
   }
 
@@ -513,7 +524,7 @@ export class Keeper {
       const el = parseEl(e.xml)
       if (e.tag === 'calcPr') { parts.find((p) => p.tag === 'calcPr')!.xml = w.calc.replace('/>', `${attrText(el.attrs)}/>`); continue }
       if (e.tag === 'workbookPr') setAttr(el, 'updateLinks', this.wb.props.updateLinks)
-      if (e.tag === 'bookViews') elementsOf(el).forEach((v, i) => { setAttr(v, 'activeTab', Math.max(0, position(this.activeSheet(i))) || undefined); delete v.attrs.firstSheet })
+      if (e.tag === 'bookViews') this.putBookViews(el, position)
       if (e.tag === 'customWorkbookViews') el.kids = elementsOf(el).filter((v) => !this.staleView(v, undefined))
       if (e.tag === 'customWorkbookViews') for (const v of elementsOf(el)) if (![...this.ids().values()].includes(Number(v.attrs.activeSheetId))) setAttr(v, 'activeSheetId', this.sheetId(this.activeSheet()))
       if (!this.linkIds(el, ids, relPrefix) || (e.tag === 'customWorkbookViews' && !elementsOf(el).length)) continue
@@ -543,7 +554,7 @@ export class Keeper {
       if (had) had.xml = had.xml.replace(/<\/[^>]*>$/, (end) => w.pivotCaches + end)
       else parts.push({ tag: 'pivotCaches', xml: `<pivotCaches>${w.pivotCaches}</pivotCaches>` })
     }
-    if (!parts.some((p) => p.tag === 'bookViews')) parts.push({ tag: 'bookViews', xml: `<bookViews><workbookView${position(this.activeSheet()) > 0 ? ` activeTab="${position(this.activeSheet())}"` : ''}/></bookViews>` })
+    if (!parts.some((p) => p.tag === 'bookViews')) { const el = parseEl('<bookViews><workbookView/></bookViews>'); this.putBookViews(el, position); parts.push({ tag: 'bookViews', xml: serialize(el) }) }
     parts.sort((a, b) => WORKBOOK_ORDER.indexOf(a.tag) - WORKBOOK_ORDER.indexOf(b.tag))
     const root: OutRel[] = []
     for (const r of this.kept.rootRels) { const o = await this.out.relate(r, `rIdKept${++n}`, 'x', ctx); if (o) root.push(o) }
@@ -568,13 +579,17 @@ export class Keeper {
   }
 
   /** Windows the file has besides the first. */
-  get windows(): number { return this.kept.book.windowSheets?.length ?? 0 }
+  get windows(): number { return this.wb.props.windows ? this.wb.props.windows.length - 1 : this.kept.book.windowSheets?.length ?? 0 }
+  private putBookViews(el: El, position: (id: string) => number): void {
+    const tab = (i: number) => Math.max(0, position(this.activeSheet(i)))
+    if (this.wb.props.windows) putBookViews(el, this.wb.props.windows, tab)
+    else elementsOf(el).forEach((v, i) => { setAttr(v, 'activeTab', tab(i) || undefined); delete v.attrs.firstSheet })
+  }
 
-  /** The sheet shown when the file opens (in its nth window): as in the file, while it is there and visible. */
+  /** The sheet shown when the file opens (in its nth window). */
   activeSheet(window = 0): string {
-    const { activeSheet, windowSheets } = this.kept.book, id = window ? windowSheets?.[window - 1] : activeSheet
-    const s = id === undefined ? undefined : this.wb.getSheet(id)
-    return s && !s.props.hidden ? s.id : (this.wb.sheets.find((x) => !x.props.hidden) ?? this.wb.sheets[0]).id
+    const { activeSheet, windowSheets } = this.kept.book
+    return shownSheet(this.wb, window, window ? windowSheets?.[window - 1] : activeSheet)
   }
 
   /**
@@ -868,6 +883,7 @@ export class SheetKeeper {
     const raw = this.raw
     const selected = (x: string) => {
       const el = parseEl(x)
+      if (this.k.wb.props.windows) putViews(el, this.sheet, this.k.wb.props.windows)
       for (const v of elementsOf(el)) setAttr(v, 'tabSelected', this.k.activeSheet(Number(attr(v, 'workbookViewId') ?? 0)) === this.sheet.id ? 1 : undefined)
       return serialize(el)
     }

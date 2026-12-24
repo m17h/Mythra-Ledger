@@ -14,6 +14,8 @@ import { hostClient } from '../host/current'
 import { isDocumentLoading } from '../files/loadingState'
 import { onRegionChange, userRegion } from '@core/locale/region'
 import { connect, isAttached } from '../windows/attached'
+import { viewFromFile } from '../windows/fileView'
+import { useUi } from './ui'
 
 export interface Selection {
   /** The active cell (where typing goes). */
@@ -132,7 +134,10 @@ export const useDoc = create<DocState>((set, get) => {
       savedToken = w.historyToken
       unsavedBaseline = !!opts?.unsaved
       listen(w)
-      const first = w.sheets.find((s) => !s.props.hidden) ?? w.sheets[0]
+      // As the file was left; what is not read yet follows (windows/fileWindows.ts).
+      const saved = w.props.windows?.[0], view = saved && viewFromFile(w, saved)
+      const first = view ? w.getSheet(view.sheetId)! : w.sheets.find((s) => !s.props.hidden) ?? w.sheets[0]
+      if (view) { const ui = useUi.getState(); ui.set({ places: view.places ?? {}, panes: view.panes, scroll: {} }) }
       set({
         workbook: w,
         activeSheetId: first.id,
@@ -141,8 +146,8 @@ export const useDoc = create<DocState>((set, get) => {
         version: get().version + 1,
         layoutVersion: get().layoutVersion + 1,
         lastChange: null,
-        sheetSelections: {},
-        selection: defaultSel()
+        sheetSelections: view?.selections ?? {},
+        selection: view?.selections[first.id] ?? defaultSel()
       })
     },
     setActiveSheet: (id) => {

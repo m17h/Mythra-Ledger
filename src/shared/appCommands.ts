@@ -25,7 +25,7 @@ export const APP_COMMANDS = [
   'formulas.removeArrows', 'formulas.errorChecking', 'formulas.evaluate', 'formulas.watchWindow',
   'file.encrypt', 'file.exportOds', 'review.protectWorkbook', 'review.editRanges', 'review.newNote',
   'data.scenarios', 'data.goalSeek', 'data.dataTable', 'data.forecastSheet', 'data.consolidate', 'data.analysis', 'data.solver', 'data.quickAnalysis',
-  'view.split', 'view.newWindow', 'view.arrangeAll', 'view.sideBySide', 'view.customViews'
+  'view.split', 'view.newWindow', 'view.arrangeAll', 'view.sideBySide', 'view.hideWindow', 'view.unhideWindow', 'view.customViews'
 ] as const
 
 export type AppCommand = (typeof APP_COMMANDS)[number]

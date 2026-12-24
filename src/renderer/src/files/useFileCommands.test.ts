@@ -13,6 +13,7 @@ const mock = vi.hoisted(() => ({
 vi.mock('react', () => ({ useRef: (value: unknown) => ({ current: value }), useEffect: (effect: () => (() => void) | void) => { mock.cleanup = effect() || undefined } }))
 vi.mock('@renderer/state/doc', () => ({ useDoc: { getState: () => mock.state, setState: (v: any) => Object.assign(mock.state, v), subscribe: () => () => {} } }))
 vi.mock('@core/io/xlsx', () => ({ exportXlsx: mock.exportXlsx, importXlsx: mock.importXlsx }))
+vi.mock('@renderer/windows/fileWindows', () => ({ noteWindows: async () => {}, showAsSaved: () => {} }))
 vi.mock('@core/io/csv', () => ({ exportCsv: mock.exportCsv, importCsv: vi.fn() }))
 // A progressive open that stays loading until it is cancelled.
 vi.mock('./openWorkbook', () => ({

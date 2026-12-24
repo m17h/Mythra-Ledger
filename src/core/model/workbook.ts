@@ -9,6 +9,7 @@ import { DEFAULT_THEME, resolveColor, resolveStyle, type WorkbookTheme } from '.
 import type { StructuralLogEntry } from './structuralLog'
 import type { KeptPivotData } from '../pivot/kept'
 import type { PreservedPackage } from '../io/preserve/types'
+import type { BookWindow } from './types'
 import { linkBytes, type WorkbookLink } from '../links/model'
 import { Online } from '../online'
 import type {
@@ -1178,6 +1179,15 @@ export class Workbook {
       if (hasPassword(before.protection) && JSON.stringify(before.protection) !== JSON.stringify(props.protection)) throw new Error(NEEDS_PASSWORD)
     }
     this.record({ redo: () => (this.props = props), undo: () => (this.props = before), mark: (cs) => (cs.names = true), bytes: () => OP_BYTES + approxBytes(before) + approxBytes(props) })
+  }
+
+  /**
+   * How the windows show the workbook, taken down when it is saved. Not a change of the document: no
+   * undo step, nothing to calculate, allowed in a workbook marked as final.
+   */
+  setWindows(windows: BookWindow[] | undefined): void {
+    const { windows: _, ...rest } = this.props
+    this.props = windows ? { ...rest, windows } : rest
   }
 
   // ----- structural primitives ---------------------------------------------

@@ -3,7 +3,7 @@
  * undo steps. Everything that changes them goes through setSheetView, so that a second window on the
  * workbook can keep its own (host/cmd.ts, ViewWorkbook.ownViews).
  */
-import type { SheetProps } from '../model/types'
+import type { BookWindow, SheetProps } from '../model/types'
 import type { Workbook } from '../model/workbook'
 
 export const VIEW_KEYS = ['zoom', 'showGridlines', 'showHeaders', 'hideOutline', 'freeze', 'split'] as const
@@ -25,7 +25,13 @@ export const sheetView = (p: Partial<SheetProps>): SheetViewProps => Object.from
 export function setSheetView(wb: Workbook, sheetId: string, patch: Partial<SheetViewProps>): void {
   const props = wb.getSheet(sheetId)?.props
   if (!props) return
+  // New panes: where the ones of the file were scrolled to says nothing about them.
+  const [first, ...others] = wb.props.windows ?? [], place = first?.sheets[sheetId]
+  if (place && ('freeze' in patch || 'split' in patch)) wb.setWindows([{ ...first, sheets: { ...first.sheets, [sheetId]: { ...place, corner: undefined, pane: undefined } } }, ...others])
   wb.withoutHistory(() => {
     for (const [k, v] of Object.entries(viewPatch(patch))) if (props[k as keyof SheetViewProps] !== v) wb.setSheetProp(sheetId, k as keyof SheetProps, v as never)
   }, 'system')
 }
+
+/** The windows as they are now, for the file (io/viewXml.ts). */
+export function setBookWindows(wb: Workbook, windows: BookWindow[]): void { wb.setWindows(windows) }

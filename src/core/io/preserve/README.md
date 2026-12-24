@@ -82,6 +82,7 @@ What later work replaces:
 | SmartArt, ink, OLE objects, ActiveX controls | a shape of kind `other` with their XML and parts; shown from the fallback drawing or as a frame | nothing planned |
 | Effects, 3-D, text warps and extensions of shapes | the XML of the object, see above | extend `ShapeDef`, `../shapes/read.ts` and `write.ts` |
 | Charts: what `ChartDef` does not say (effects, gradients, 3-D rotation, shapes inside) | the chart part; an edited chart is merged into it (`../chartMerge.ts`) | extend `ChartDef`, `chartRead.ts` and `chartWrite.ts`; shorten `chartDetails` |
+| What `<sheetView>` and `<workbookView>` say besides `WorkbookProps.windows` (page layout, tab bar) | their attributes; `putViews` / `putBookViews` in `../viewXml.ts` change only what moved | extend `BookWindow` |
 | Map charts | the `chartex` part with projection, region and cached outlines; shown as title and data | nothing planned |
 | Notes: what `Comment` does not say (font tables, shape style) | `PreservedNote`: the XML of the note and of its box | nothing planned |
 | Links to programs (DDE, OLE) | `externalLink` parts; links to workbooks are in the model (`../linksXml.ts`) | nothing planned |

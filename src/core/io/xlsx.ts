@@ -38,7 +38,7 @@ import { argb } from './colorXml'
 import { charsToPixels, digitPixels, oldCharsToPixels, pixelsToChars, standardPixels } from './colWidths'
 import { defaultFontXml, fullFont, type FontBase } from './save/styleXml'
 import { isOldDefault, sameTheme, themeFromXml, themeToXml } from './themeXml'
-import { splitForFile, splitFromFile } from './viewXml'
+import { splitForFile, splitFromFile, windowsFromFile } from './viewXml'
 import { customSheetViewsFrom, customViewNames, customViewsFrom } from './customViewsXml'
 import { DEFAULT_THEME, THEME_SLOTS, parseThemeRef } from '../model/theme'
 import { richInline, richSharedStrings } from './preserve/richSst'
@@ -614,6 +614,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
   const pivotCharts = new Map<string, { sheet: string; name: string }>()
   const richLists: { sheetId: string; list: RichCell[] }[] = []
   const customViews = customViewsFrom(source.workbook)
+  /** <sheetViews> by sheet. */
+  const sheetViews = new Map<string, string>()
   const final = readFinal(await source.zip.file('docProps/custom.xml')?.async('string'))
   // Fresh workbook: bounded rollback (a failed import throws PartialLoadError and is discarded).
   wb.loadWithoutRollback(() => {
@@ -629,7 +631,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       nativeExtras.set(sheet, { state: ws.state, dynamic: dynamicCells.map(c => c.address), dynamicRanges: Object.fromEntries(dynamicCells.map(c => [c.address, c.ref])), ...(extra?.native ?? {}), protection: undefined, protectionAttributes: undefined })
       if (!cells.sheet) wb.insertSheet(sheet)
       if (customViews) customSheetViewsFrom(customViews, sheet.id, cells.rawXml, dxfs)
-      const view = ws.views?.[0] ?? {}, p = sheet.props
+      const view = ws.views?.[0] ?? {}, p = sheet.props, viewsXml = elements(rawXml, 'sheetViews')[0]?.source
+      if (viewsXml) sheetViews.set(sheet.id, viewsXml)
       p.hidden = ws.state !== 'visible'; p.tabColor = modelColor(ws.properties.tabColor)
       p.defaultColWidth = ws.properties.defaultColWidth ? toPixels(ws.properties.defaultColWidth) : meta ? 64 : standardPixels(digit)
       p.defaultRowHeight = (ws.properties.defaultRowHeight ?? 15) * 4 / 3
@@ -789,6 +792,8 @@ export async function buildImportedWorkbook(ctx: ImportContext, cellsFor: (ws: X
       if (list.length) wb.setSheetProp(sheet.id, 'pivots', list)
     }
     if (!wb.sheets.length) wb.insertSheet(new Sheet(newId('sheet'), 'Sheet1'))
+    const windows = windowsFromFile(elements(source.workbook, 'bookViews')[0]?.source, elements(source.workbook, 'sheet').map(s => wb.getSheetByName(unescapeXml(s.attrs.name ?? ''))?.id), sheetViews, wb.sheets.find(s => !s.props.hidden)?.id)
+    wb.setWindows(windows)
     const nativeNames = elements(source.workbook, 'definedName').filter(n => !/^_xl(nm|chart)\./i.test(n.attrs.name)).map(n => ({ name: n.attrs.name, formula: modelFormula(unescapeXml(n.body).replace(/^=/, '')), scopeSheetId: n.attrs.localSheetId === undefined ? undefined : wb.getSheetByName(source.sheets[Number(n.attrs.localSheetId)]?.name)?.id, comment: n.attrs.comment, ...(n.attrs.hidden === '1' || n.attrs.hidden === 'true' ? { hidden: true } : {}) }))
     wb.setNames(customViews ? customViewNames(customViews, nativeNames) : nativeNames)
     if (customViews) {
@@ -852,11 +857,11 @@ export async function exportXlsx(wb: Workbook, opts: { format?: 'xlsx' | 'xlsm' 
 }
 
 /** Formatting the library cannot write. */
-const needsLean = (wb: Workbook): boolean => wb.sheets.some(s => s.props.hiddenFrom !== undefined || s.props.hideOutline) || wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || !!wb.props.customViews?.length || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
+const needsLean = (wb: Workbook): boolean => wb.sheets.some(s => s.props.hiddenFrom !== undefined || s.props.hideOutline) || wb.online.pictures.size > 0 || !!wb.links.length || !!wb.props.updateLinks || !!wb.props.queries?.length || !!wb.props.cellStyles?.length || !!wb.props.customViews?.length || !!wb.props.windows || wb.styles.all().some(s => s.rich || s.checkbox || s.named !== undefined || s.native || s.fill?.gradient?.type === 'path')
 
 /** Workbook settings for the sidecar: what the file holds natively stays out of it. */
 export function sidecarProps(wb: Workbook): Workbook['props'] {
-  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, tableStyles: _b, defaultStyles: _d, customViews: _v, ...rest } = wb.props
+  const { queries, theme: _t, cellStyles: _c, protection: _p, fileSharing: _s, final: _f, updateLinks: _u, slicers: _l, slicerStyles: _y, tableStyles: _b, defaultStyles: _d, customViews: _v, windows: _w, ...rest } = wb.props
   return clone(queries ? { ...rest, queries: savedQueries(wb) as typeof queries } : rest)
 }
 

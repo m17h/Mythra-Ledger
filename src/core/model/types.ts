@@ -768,6 +768,33 @@ export interface WorkbookProps {
   defaultStyles?: { table?: string; pivot?: string }
   /** View > Custom Views (commands/customViews.ts), in the order they were made. */
   customViews?: CustomView[]
+  /** The windows the file was saved with, the first one first (io/viewXml.ts). Absent: one, at the top of the first sheet. */
+  windows?: BookWindow[]
+}
+
+/** How the workbook is open in one window. */
+export interface BookWindow {
+  /** The sheet it shows. */
+  sheet?: string
+  /** Place on the screen (px); known when there are several. */
+  bounds?: { x: number; y: number; width: number; height: number }
+  hidden?: boolean
+  /** By sheet id; sheets that are shown from their beginning, with A1 selected, are not listed for the first window. */
+  sheets: Record<string, SheetPlace>
+}
+/** Where a sheet stands in one window. Absent parts: the beginning. */
+export interface SheetPlace {
+  /** Zoom, gridlines, headings, panes. The first window has none: its settings are those of the sheet. */
+  view?: Partial<Pick<SheetProps, 'zoom' | 'showGridlines' | 'showHeaders' | 'hideOutline' | 'freeze' | 'split'>>
+  /** First cell of the upper left pane, or of the unsplit sheet. Not with frozen panes. */
+  top?: CellAddress
+  /** First cell of the lower right pane, or of what scrolls beside frozen panes. */
+  corner?: CellAddress
+  /** The pane of a split that has the keys. Absent: the lower right one. */
+  pane?: 'tl' | 'tr' | 'bl' | 'br'
+  active?: CellAddress
+  /** Absent: the active cell alone. */
+  ranges?: RangeAddress[]
 }
 
 /** How a custom view shows one sheet. Absent parts are as on a new sheet. */

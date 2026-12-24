@@ -11,9 +11,9 @@ import { activeSheet, useDoc } from '../state/doc'
 import { useUi } from '../state/ui'
 import { focusGrid, gridCtl, paneCtls, type GridController } from './controller'
 import { colX, rowY, visibleSpan, type Viewport } from './layout'
+import { savedScroll, type PaneId, type PanePlace } from './savedScroll'
 
-export type PaneId = 'tl' | 'tr' | 'bl' | 'br'
-export interface PanePlace { id: PaneId; right: boolean; bottom: boolean; split: SplitPanes }
+export { savedScroll, type PaneId, type PanePlace }
 export const PANE_NAMES: Record<PaneId, string> = { tl: 'upper left', tr: 'upper right', bl: 'lower left', br: 'lower right' }
 
 /** Clockwise, the order of F6. */
@@ -30,14 +30,6 @@ export function activePane(sheet: Pick<Sheet, 'id' | 'props'>, chosen = useUi.ge
 export const PaneContext = createContext<{ ctl: { current: GridController | null }; active: boolean }>({ ctl: gridCtl, active: true })
 export const usePane = () => useContext(PaneContext)
 
-/** Scroll position of a pane (px); of a split read from a file, what the file says. */
-export function savedScroll(sheet: Sheet, place: PanePlace | undefined, axes: Pick<Viewport['geom'], 'rows' | 'cols'>): { x: number; y: number } {
-  const s = useUi.getState().scroll[sheet.id], to = place?.split.to
-  return {
-    x: place?.right ? s?.x2 ?? (to ? axes.cols.offset(to.col) : 0) : s?.x ?? 0,
-    y: place?.bottom ? s?.y2 ?? (to ? axes.rows.offset(to.row) : 0) : s?.y ?? 0
-  }
-}
 /** Split the same way (or both not at all)? Then their panes stand where they were. */
 export const sameShape = (a: SplitPanes | undefined, b: SplitPanes | undefined): boolean => !!a?.x === !!b?.x && !!a?.y === !!b?.y
 export function keepScroll(sheetId: string, place: PanePlace | undefined, at: { x: number; y: number }): void {

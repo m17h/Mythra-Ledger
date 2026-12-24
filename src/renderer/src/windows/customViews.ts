@@ -65,7 +65,7 @@ export async function showView(id: string): Promise<void> {
     if (v.active) selections[s.id] = { active: v.active, ranges: [{ start: v.active, end: v.active }] }
   }
   const active = view.sheetId && wb.getSheet(view.sheetId) ? view.sheetId : now.sheetId
-  applyView({ sheetId: active, selections, scroll, panes: {}, sheets, ui: { showFormulas: !!view.sheets[active]?.showFormulas } })
+  applyView({ sheetId: active, selections, scroll, places: now.places, panes: {}, sheets, ui: { showFormulas: !!view.sheets[active]?.showFormulas } })
   if (!all) useUi.getState().showMessage('Custom Views', 'Some view settings could not be applied, because a sheet or the workbook is protected.')
 }
 

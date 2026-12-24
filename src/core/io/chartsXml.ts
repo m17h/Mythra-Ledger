@@ -185,13 +185,13 @@ async function addContentType(zip: JSZip, partName: string, type: string): Promi
 }
 
 /** The parts of a chart sheet made here, relationships included. */
-export function newChartSheet(wb: Workbook, sheet: Sheet, target: string, n: number, drawing: string): NewPart[] {
+export function newChartSheet(wb: Workbook, sheet: Sheet, target: string, n: number, drawing: string, selected: readonly boolean[]): NewPart[] {
   const def = sheet.props.charts[0], made = chartParts(wb, sheet.id, def, n)
   return [
     ...made.parts,
     { name: drawing, data: chartSheetDrawing(def, 'Chart 1', 'rId1'), type: CT_DRAWING },
     { name: relsPathOf(drawing), data: relsAdd(undefined, [{ id: 'rId1', type: made.rel, target: made.target }]), type: '' },
-    { name: target, data: chartSheetXml(sheet.props, 'rId1'), type: CT_CHARTSHEET },
+    { name: target, data: chartSheetXml(sheet.props, 'rId1', selected), type: CT_CHARTSHEET },
     { name: relsPathOf(target), data: relsAdd(undefined, [{ id: 'rId1', type: REL_DRAWING, target: `../drawings/${drawing.split('/').pop()}` }]), type: '' }
   ]
 }

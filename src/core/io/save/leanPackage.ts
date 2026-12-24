@@ -39,7 +39,7 @@ import { REL_CHARTSHEET } from '../chartSheetXml'
 import { writeSparklinesXml } from '../sparklinesXml'
 import { DEFAULT_PAGE, pageXml, printAreaNames, spliceBreaks, spliceHeaderFooterFlags } from '../printXml'
 import { themeToXml } from '../themeXml'
-import { splitForFile } from '../viewXml'
+import { bookViewsXml, shownIn, shownSheet, splitForFile, windowViews } from '../viewXml'
 import { customViewNamesXml } from '../customViewsXml'
 import { colorAttrs } from '../colorXml'
 import { HEAD, MAIN, richTexts, runsXml, StyleSheetWriter } from './styleXml'
@@ -98,9 +98,9 @@ function nativeRows(sheet: Sheet, p: Sheet['props'], xf: (id: number) => number)
   return rows
 }
 
-function sheetHead(sheet: Sheet, index: number, digit: number, xf: (id: number) => number = (id) => id): string {
+function sheetHead(sheet: Sheet, selected: boolean, digit: number, xf: (id: number) => number = (id) => id): string {
   const p = sheet.props
-  let views = `<sheetView workbookViewId="0"${index === 0 ? ' tabSelected="1"' : ''} zoomScale="${Math.round(p.zoom * 100)}"${p.showGridlines === false ? ' showGridLines="0"' : ''}${p.showHeaders === false ? ' showRowColHeaders="0"' : ''}${p.hideOutline ? ' showOutlineSymbols="0"' : ''}${p.rightToLeft ? ' rightToLeft="1"' : ''}`
+  let views = `<sheetView workbookViewId="0"${selected ? ' tabSelected="1"' : ''} zoomScale="${Math.round(p.zoom * 100)}"${p.showGridlines === false ? ' showGridLines="0"' : ''}${p.showHeaders === false ? ' showRowColHeaders="0"' : ''}${p.hideOutline ? ' showOutlineSymbols="0"' : ''}${p.rightToLeft ? ' rightToLeft="1"' : ''}`
   if (p.freeze && (p.freeze.rows || p.freeze.cols)) {
     const { rows, cols } = p.freeze
     const pane = rows && cols ? 'bottomRight' : rows ? 'bottomLeft' : 'topRight'
@@ -153,7 +153,7 @@ export function cfBlockXml(cf: ConditionalFormat, dxf: (s: CellStyle) => number)
 /** The elements the model holds only in part (see preserve/claims.ts), as this writer makes them. */
 export function mergedElements(sheet: Sheet, defaultFont: Workbook['props']['defaultFont']): Record<string, string> {
   const p = sheet.props
-  const xml = spliceHeaderFooterFlags(sheetHead(sheet, 1, digitPixels(defaultFont)) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + pageXml(sheet.props.print) + '</worksheet>', p.print)
+  const xml = spliceHeaderFooterFlags(sheetHead(sheet, false, digitPixels(defaultFont)) + (p.autoFilter ? autoFilterXml(p.autoFilter, () => 0) : '') + pageXml(sheet.props.print) + '</worksheet>', p.print)
   return Object.fromEntries(sliceKids(xml).kids.filter((k) => MERGED_SHEET_ELEMENTS.has(k.tag)).map((k) => [k.tag, k.xml]))
 }
 
@@ -313,7 +313,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
     if (p.chartSheet && p.charts.length) {
       const target = `xl/chartsheets/sheet${chartSheets.size + 1}.xml`, own = () => ++chartCounter.chart, drawing = () => `xl/drawings/drawing${++chartCounter.drawing}.xml`
       chartSheets.set(sheet.id, keep ? await keep.chartSheet(sheet, target, own, drawing) : target)
-      if (!keep) for (const c of newChartSheet(wb, sheet, target, own(), drawing())) {
+      if (!keep) for (const c of newChartSheet(wb, sheet, target, own(), drawing(), shownIn(wb, sheet.id))) {
         zip.file(c.name, c.data)
         if (c.type) types.push(`<Override PartName="/${c.name}" ContentType="${c.type}"/>`)
       }
@@ -418,7 +418,8 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
     }
     rels.push(...(pivots?.sheetRels(sheet.id) ?? []))
     tail += '</worksheet>'
-    const head = sheetHead(sheet, i, digitPixels(wb.props.defaultFont), xfOf)
+    let head = sheetHead(sheet, shownSheet(wb, 0) === sheet.id, digitPixels(wb.props.defaultFont), xfOf)
+    if (!keep && wb.props.windows) head = head.replace(/<sheetViews>.*<\/sheetViews>/s, (xml) => windowViews(xml, wb, sheet))
     const relsPath = `xl/worksheets/_rels/sheet${i + 1}.xml.rels`
     if (rels.length && !kept) zip.file(relsPath, relsXml(rels))
     // Shared builders on the whole sheet (cell data stands in as <sheetData/>).
@@ -487,7 +488,7 @@ export async function exportLeanParts(wb: Workbook, dynamicFor: HostModeOptions[
     wbRels.push({ id: `rIdCellarLink${i + 1}`, type: LINK_REL, target: name.slice(3) })
     return { rid: `rIdCellarLink${i + 1}` }
   })
-  let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr${wb.props.updateLinks ? ` updateLinks="${wb.props.updateLinks}"` : ''} defaultThemeVersion="164011"/><bookViews><workbookView/></bookViews><sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${externals.length ? `<externalReferences>${externals.map(e => `<externalReference r:id="${e.rid}"/>`).join('')}</externalReferences>` : ''}${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
+  let workbook = `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${REL}"><workbookPr${wb.props.updateLinks ? ` updateLinks="${wb.props.updateLinks}"` : ''} defaultThemeVersion="164011"/>${bookViewsXml(wb)}<sheets>${tabs.map((t, i) => `<sheet sheetId="${i + 1}" name="${escapeXml(t.name)}" state="${t.state}" r:id="${t.rid}"/>`).join('')}</sheets>${externals.length ? `<externalReferences>${externals.map(e => `<externalReference r:id="${e.rid}"/>`).join('')}</externalReferences>` : ''}${allNames ? `<definedNames>${allNames}</definedNames>` : ''}${calc}${pivots?.bookEntries() ? `<pivotCaches>${pivots.bookEntries()}</pivotCaches>` : ''}</workbook>`
   let theme: { xml: string | Uint8Array; rels: typeof wbRels } = { xml: themeToXml(wb.theme), rels: [] }
   if (keep) {
     const book = await keep.workbook({ sheets: tabs, names: allNames, calc, rels: wbRels, pivotCaches: pivots?.bookEntries(), externals })

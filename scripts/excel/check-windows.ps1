@@ -1,6 +1,6 @@
 # Opens workbooks in the installed Microsoft Excel (hidden, own instance, macros disabled, read-only)
-# and says what it reads of their windows: split and frozen panes, zoom, gridlines of every sheet in
-# every window, and the custom views (which are also shown once, to see that Excel can apply them).
+# and says what it reads of their windows: which sheet, where on the screen, hidden; of every sheet in
+# every window split and frozen panes, zoom, gridlines, the cell selected and where each pane is scrolled; and the custom views (which are also shown once, to see that Excel can apply them).
 #   powershell -NoProfile -File scripts/excel/check-windows.ps1 file1.xlsx [file2.xlsx ...]
 # One JSON line per file. Exit code 1 on any problem.
 param([Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][string[]]$Files)
@@ -19,13 +19,15 @@ try {
       $wb = $xl.Workbooks.Open($path, 0, $true)
       if ($wb.Name -match '\[Repaired\]' -or $xl.Caption -match 'Repaired') { throw 'repaired' }
       $r.windows = @(foreach ($w in $wb.Windows) {
+        $visible = [int]$w.Visible; if (-not $visible) { $w.Visible = $true }
         [void]$w.Activate(); $first = $w.ActiveSheet.Name
+        $place = if ($w.WindowState -eq -4143) { "$($w.Left),$($w.Top) $($w.Width)x$($w.Height) pt" } else { "state $($w.WindowState)" }
         $views = foreach ($v in $w.SheetViews) {
           if ($null -eq $v.Sheet) { continue }
           $v.Sheet.Activate(); $a = $xl.ActiveWindow
-          "$($v.Sheet.Name): $(if ($a.FreezePanes) { 'frozen' } elseif ($a.Split) { 'split' } else { 'plain' }) $($a.SplitColumn)x$($a.SplitRow) zoom $($a.Zoom) grid $([int]$a.DisplayGridlines) heads $([int]$a.DisplayHeadings)"
+          "$($v.Sheet.Name): $(if ($a.FreezePanes) { 'frozen' } elseif ($a.Split) { 'split' } else { 'plain' }) $($a.SplitColumn)x$($a.SplitRow) zoom $($a.Zoom) grid $([int]$a.DisplayGridlines) heads $([int]$a.DisplayHeadings) cell $($a.ActiveCell.Address($false, $false)) of $($a.RangeSelection.Address($false, $false)) pane $($a.ActivePane.Index) from $(@(foreach ($n in 1..$a.Panes.Count) { $p = $a.Panes.Item($n); "$($p.ScrollRow)/$($p.ScrollColumn)" }) -join ' ')"
         }
-        [ordered]@{ caption = $w.Caption; active = $first; sheets = @($views) }
+        [ordered]@{ caption = $w.Caption; active = $first; visible = $visible; place = $place; sheets = @($views) }
       })
       $r.views = @(foreach ($v in $wb.CustomViews) {
         $v.Show(); $s = $wb.ActiveSheet; $hidden = 0

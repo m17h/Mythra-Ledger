@@ -10,7 +10,7 @@ const labels: Partial<Record<AppCommand, string>> = {
   'view.toggleClaude': 'Claude Panel', 'app.settings': 'Settings…', 'format.cells': 'Format Cells…', 'formulas.names': 'Name Manager…',
   'file.exportPdf': 'Export to PDF…', 'file.exportOds': 'Export OpenDocument…', 'layout.pageSetup': 'Page Setup…', 'layout.setPrintArea': 'Set Print Area', 'layout.clearPrintArea': 'Clear Print Area',
   'layout.insertPageBreak': 'Insert Page Break', 'layout.removePageBreak': 'Remove Page Break', 'layout.resetPageBreaks': 'Reset All Page Breaks', 'layout.printTitles': 'Print Titles…',
-  'view.newWindow': 'New Window', 'view.arrangeAll': 'Arrange All…', 'view.sideBySide': 'View Side by Side', 'view.split': 'Split', 'view.customViews': 'Custom Views…',
+  'view.newWindow': 'New Window', 'view.hideWindow': 'Hide', 'view.unhideWindow': 'Unhide…', 'view.arrangeAll': 'Arrange All…', 'view.sideBySide': 'View Side by Side', 'view.split': 'Split', 'view.customViews': 'Custom Views…',
   'view.pageBreaks': 'Page Break Preview', 'review.spelling': 'Spelling…', 'review.newComment': 'New Comment', 'review.newNote': 'New Note', 'review.deleteComment': 'Delete Comment or Note', 'review.protectSheet': 'Protect Sheet…', 'review.protectWorkbook': 'Protect Workbook…', 'review.editRanges': 'Allow Edit Ranges…', 'file.encrypt': 'Encrypt with Password…',
   'insert.table': 'Table…', 'data.reapplyFilter': 'Reapply Filter', 'data.group': 'Group…', 'data.ungroup': 'Ungroup…', 'data.subtotal': 'Subtotal…',
   'edit.goToSpecial': 'Go To Special…', 'data.advancedFilter': 'Advanced Filter…', 'formulas.defineName': 'Define Name…', 'formulas.createNames': 'Create Names from Selection…',
@@ -42,7 +42,7 @@ function item(command: AppCommand, createWindow?: () => BrowserWindow): MenuItem
     if (win) commandInWindow(win, command)
   } }
 }
-const IN_WINDOW_MENU = new Set<AppCommand>(['view.newWindow', 'view.arrangeAll', 'view.sideBySide'])
+const IN_WINDOW_MENU = new Set<AppCommand>(['view.newWindow', 'view.arrangeAll', 'view.sideBySide', 'view.hideWindow', 'view.unhideWindow'])
 let watchingWindows = false
 function updateEnabled(): void {
   const menu = Menu.getApplicationMenu(), focused = Boolean(BrowserWindow.getFocusedWindow())
@@ -66,7 +66,7 @@ export function installMenu(createWindow: () => BrowserWindow): void {
   template.push({ label: 'File', submenu: file }, { label: 'Edit', submenu: [...group('edit'), ...(process.platform !== 'darwin' ? [{ type: 'separator' as const }, item('app.settings')] : [])] },
     { label: 'View', submenu: [...group('view'), { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])] },
     { label: 'Insert', submenu: group('insert') }, { label: 'Format', submenu: group('format') }, { label: 'Page Layout', submenu: group('layout') }, { label: 'Formulas', submenu: group('formulas') }, { label: 'Data', submenu: group('data') }, { label: 'Review', submenu: group('review') },
-    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(process.platform === 'darwin' ? [{ type: 'separator' as const }, { role: 'front' as const }] : []), { type: 'separator' as const }, item('view.newWindow'), item('view.arrangeAll'), item('view.sideBySide')] },
+    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(process.platform === 'darwin' ? [{ type: 'separator' as const }, { role: 'front' as const }] : []), { type: 'separator' as const }, item('view.newWindow'), item('view.arrangeAll'), item('view.sideBySide'), item('view.hideWindow'), item('view.unhideWindow')] },
     { label: 'Help', submenu: [{ label: 'Spreadsheet File Format Help', click: () => { void shell.openExternal('https://support.microsoft.com/excel') } }, ...(process.platform === 'darwin' ? [] : [{ type: 'separator' as const }, { label: 'Check for Updates…', click: () => { void checkForUpdatesInteractive() } }]), { label: 'About Mythra Ledger', click: () => app.showAboutPanel() }] })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
   updateEnabled()

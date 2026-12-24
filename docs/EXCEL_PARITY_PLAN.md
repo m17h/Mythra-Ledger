@@ -68,9 +68,7 @@ Reported by the agents of finished waves. Whoever closes one removes the line.
 - Slicers cannot be rotated. Without
   a PivotTable they are placeholders. They go when their PivotTable is deleted (Excel leaves them standing, with nothing to
   filter), and one the user connects to nothing is not saved (with a warning).
-- Split panes: the file gets the first cell of the lower right pane, not where each pane is scrolled to.
-- Several windows: only the first window's view is saved, and a file with several opens one (the others are kept);
-  no Hide/Unhide; no pointing at cells in another window while writing a formula. Commands for files, data and Claude
+- Several windows: no pointing at cells in another window while writing a formula. Commands for files, data and Claude
   act in the first window; opening another file there closes its other windows.
 - Page Break Preview only draws the breaks (they cannot be dragged); there is no Page Layout view.
 - Custom views: chart sheets have no part in views made here; protected sheets skip print settings and hidden rows.

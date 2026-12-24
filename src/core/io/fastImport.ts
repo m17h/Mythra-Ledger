@@ -183,6 +183,13 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     wake = () => { clearTimeout(timer); wake = null; resolve() }
   })
 
+  const showFirst = (): void => {
+    firstShown = true
+    // The sheet the file was left on; everything else about its windows comes with the rest (xlsx.ts).
+    const sheet = sheets.get(firstSheet)?.id
+    if (sheet) wb.setWindows([{ sheet, sheets: {} }])
+    opts.onFirstScreen?.(wb)
+  }
   const sheetFor = (index: number): Sheet => {
     let s = sheets.get(index)
     if (s) return s
@@ -256,8 +263,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
     loaded += slab.n
     opts.onProgress?.(loaded, Math.max(estimate, loaded))
     if (!firstShown && slab.sheet === firstSheet) {
-      firstShown = true
-      opts.onFirstScreen?.(wb)
+      showFirst()
     }
   }
 
@@ -286,8 +292,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
           ends.set(m.sheet, m)
           if (!firstShown && m.sheet === firstSheet) {
             sheetFor(firstSheet)
-            firstShown = true
-            opts.onFirstScreen?.(wb)
+            showFirst()
           }
         }
       }
@@ -295,7 +300,7 @@ export async function importXlsxFast(data: ArrayBuffer | Uint8Array, opts: FastI
       await new Promise<void>(r => setTimeout(r, 0))
     }
     if (!pkg) throw new Error('Scan produced no package')
-    if (!firstShown) { firstShown = true; opts.onFirstScreen?.(wb) }
+    if (!firstShown) showFirst()
 
     // ---- Non-cell parts: ExcelJS over a skeleton package (no cell data) ----
     const source = await openXml(bytes)

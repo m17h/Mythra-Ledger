@@ -78,6 +78,7 @@ export type DialogState =
   | { type: 'arrangeWindows' }
   | { type: 'customViews' }
   | { type: 'compareWindows'; windows: WindowEntry[] }
+  | { type: 'unhideWindow'; windows: WindowEntry[] }
   | { type: 'encrypt'; encrypted: boolean; submit(password: string): Promise<void> }
   | { type: 'insertCells'; mode: 'insert' | 'delete' }
   | { type: 'chart'; sheetId: string; chartId?: string; page?: 'type' | 'data' }
@@ -187,6 +188,8 @@ export interface UiState {
   painter: { styles: number[][]; sticky: boolean } | null
   /** Per-sheet scroll offsets; x2, y2: of the right and lower panes of a split window. */
   scroll: Record<string, { x: number; y: number; x2?: number; y2?: number }>
+  /** First cells of the panes of sheets not shown yet, as the file has them; `scroll` goes before (windows/fileWindows.ts). */
+  places: Record<string, { top?: CellAddress; corner?: CellAddress }>
   /** The pane of a split sheet used last (grid/panes.ts). */
   panes: Record<string, 'tl' | 'tr' | 'bl' | 'br'>
   status: string | null
@@ -221,6 +224,7 @@ export const useUi = create<UiState>((set, get) => ({
   ribbonCollapsed: false,
   painter: null,
   scroll: {},
+  places: {},
   panes: {},
   status: null,
   notice: null,

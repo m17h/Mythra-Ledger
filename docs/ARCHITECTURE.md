@@ -59,12 +59,13 @@ src/renderer/src/    React UI
 - Table formulas are stored with the table name (`Orders[@Qty]`); the editor hides it inside that table
   (`tables/tableModel.ts shownText`). Renaming a column by editing its header is part of that edit's undo
   step. Growth and calculated-column fill (`cmd.autoExpandTables`) are a separate undo step after it.
-- `model/tableStyles.ts` holds the built-in table styles. A table's look lies under the cells' own
+- `model/tableStyles.ts` holds the built-in table styles; those of a file are in `props.tableStyles`
+  (`io/tableStylesXml.ts`). A table's look lies under the cells' own
   formatting, on the grid and in print.
 - Filters: `SheetProps.autoFilter` is the sheet's own, `TableDef.filter` one per table (columns relative to
   the table). `model/tables.ts sheetFilters` lists them all.
 - Outline groups are nested, one entry per run and level (`model/outline.ts`); `grid/outlineLayout.ts`
-  places the gutter symbols.
+  places the gutter symbols. `SheetProps.hiddenFrom` hides every row from there to the end (`zeroHeight` in files).
 
 ## Formatting
 - **Colours are strings**: `#RRGGBB`, or `theme:<slot>[:<tint>]` (`theme:accent1:0.4`; `themeRef` makes one).
@@ -80,6 +81,8 @@ src/renderer/src/    React UI
 - While a text is edited the runs live in `EditState.runs`; every change of the text goes through
   `patchEditing` -> `editing/editState.ts nextEdit`, which keeps them with their characters.
   `editing/RichInput.tsx` is the editor, `grid/richLayout.ts` the layout for canvas, AutoFit and hit tests.
+- **Normal**: style 0 is the workbook's Normal style, whatever it looks like (`StyleTable.setNormal`); never take "no style"
+  for "no fill". Columns that nobody sized grow for numbers typed into them (`commands/fitColumns.ts`; the grid measures).
 - **Cell styles**: `CellStyle.named` plus the formatting it stands for, copied into the cell. Changing a style
   rewrites the interned styles that carry its name, except for parts formatted by hand (`followStyle`).
   `model/cellStyles.ts` knows Excel's built-in ones; `props.cellStyles` only holds changed and own ones.
@@ -124,6 +127,8 @@ src/renderer/src/    React UI
   `analysis/pivotCalls.ts`, which queues changes: with the DocumentHost each has to see the one before.
 - `native.edited` is unset for a PivotTable of a file nobody changed: a save then writes the file's own
   XML. `readOnly` holds the reason why one can only be looked at (Data Model, outside sources).
+- `pivot/kept.ts` remembers column names and data that are renamed or deleted under a PivotTable, for its cache in the file.
+  `slicers/deleted.ts` does so for items slicers go on listing.
 - In the model and in files `rowGrandTotals` is the total **row**; Excel's menus call it "for columns".
 - Check changes to the files with `scripts/excel/make-pivots.ps1` (makes varied ones in Excel) and
   `check-pivots.ps1` (opens, refreshes and compares).
@@ -142,7 +147,7 @@ src/renderer/src/    React UI
 
 ## Split panes and custom views
 - A split (`SheetProps.split`) and frozen panes exclude each other. `grid/panes.ts` shows up to four grids on one
-  sheet; neighbours share a scroll position. `io/viewXml.ts` reads and writes `<pane state="split">`.
+  sheet; neighbours share a scroll position.
 - Custom views (`commands/customViews.ts`, `customWorkbookViews` in files) are refused while the workbook has a
   table, as in Excel.
 
@@ -155,6 +160,12 @@ src/renderer/src/    React UI
   from outside are passed on to the owner (`windows/windows.ts`).
 - Closing the owner while others are open closes one of those instead, and the owner takes over its place and
   view. So the save prompt comes once, with the last window.
+- View > Hide (`views:hide`): main knows which windows are hidden. One window can always be seen: a hidden one comes back
+  when the last one closes, when it was the last one of its workbook, and for a question about its document.
+- **Where a file was left**: `WorkbookProps.windows` has the sheet, selections, scroll positions (as cells) and place on
+  the screen of every window; the first one is the owner. It is read by `io/viewXml.ts`, shown by
+  `windows/fileWindows.ts` (`showAsSaved`), and taken down there before every save (`noteWindows`), with what the
+  other windows say about themselves. It is no change of the document: `wb.setWindows`, no undo step, no ChangeSet.
 
 ## Regional formats
 - Everything stored is invariant: values, formulas, number formats, files, the protocol and Claude's tools. Only
@@ -226,6 +237,8 @@ src/renderer/src/    React UI
 - The anchor says how an object follows cells: corners only = moves and sizes, with `ext` = moves, with `at` = stays.
 - Every change goes through `commands/objects.ts`; `planChanges` is also what a drag previews, so both agree.
   Connectors glued to a shape (`ends`) are laid anew there (`shapes/connect.ts`, Excel's way around shapes).
+- Objects go with the cells under them when those are cut, copied, filled, sorted, inserted or deleted
+  (`commands/cellObjects.ts`): a new command that moves cells calls it. `commands/cellPictures.ts` moves a picture into a cell and out.
 - Geometry: `shapes/geometry.ts` evaluates the DrawingML preset formulas in `presets.data.ts`; freeforms are the same
   language as text (`geom.path`). `shapes/render.ts` makes the HTML/SVG for the window, print and PDF. With
   `onSheet` dark ink without a fill behind it follows the dark sheet; print leaves that out.
@@ -259,7 +272,7 @@ of creation) in `trusted-documents.json`. There is no Claude tool or IPC route f
 **Links.** `Workbook.links` has one entry per workbook, formulas refer to it by number (`[1]Sheet1!A1`, as in files);
 `links/text.ts` turns that into the path people see and type. The engine reads the values kept in the link; the
 functions that need references (SUMIF, INDEX, OFFSET) work on them as well. `commands/links.ts` updates, changes and breaks links;
-`renderer/data/links.ts` decides when files are read. Files: `io/linksXml.ts`.
+`renderer/data/links.ts` decides when files are read. Files: `io/linksXml.ts`, for .xls and .xlsb `io/foreign/bookLinks.ts`.
 
 **Queries.** `WorkbookProps.queries` holds the definitions (`query/types.ts`): a source and steps. `QueryRunner` runs
 them with a reader for bytes; in the window this is a worker (`queryRun.ts`, `queryWorker.ts`). `commands/queries.ts
@@ -296,7 +309,8 @@ Check with `scripts/excel/make-data.ps1`, `check-data.ps1`, `run-queries.ps1`; `
 4. Indices are 0-based internally; A1 notation only at boundaries (UI text, formulas, Claude tools).
 5. Formulas are stored WITHOUT the leading `=`, as Excel shows them and as dynamic arrays: `@` is written out. In files an
    ordinary formula means something else (implicit intersection); only `io/fileFormulas.ts` and `engine/intersect.ts` translate.
-   Never pass the text of a file's formula to the model, or the other way round, without them.
+   Never pass the text of a file's formula to the model, or the other way round, without them. "Strict Open XML" files are
+   turned into the usual form before anything reads them (`io/strict.ts`).
 6. Dates are Excel serial numbers (1900 system, with the 1900-02-29 bug) — see `model/dates.ts`.
 7. Sizes are CSS px at zoom 1: default col width 64px, default row height 20px.
 
