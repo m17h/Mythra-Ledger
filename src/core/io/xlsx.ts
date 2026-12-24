@@ -486,6 +486,11 @@ function exceljsCells(ws: Xml, ctx: ImportContext, styleIdFor: (style: Xml) => n
           // ExcelJS drops an empty string cache (<c t="str"><f>…</f><v></v></c>) of a formula
           // returning "", which would otherwise read back as blank/0.
           if (formula && value === null && raw?.attrs.t === 'str') value = ''
+          // (and the results 0 and FALSE)
+          if (formula && value === null && raw && (raw.attrs.t === undefined || raw.attrs.t === 'n' || raw.attrs.t === 'b')) {
+            const kept = elements(raw.body, 'v')[0]?.body.trim()
+            if (kept) value = raw.attrs.t === 'b' ? kept === '1' || kept === 'true' : Number.isFinite(Number(kept)) ? Number(kept) : null
+          }
           const read = v?.shareType === 'array' || dynamicAt.has(c.address) ? modelFormula : plain
           wb.setCell(sheet.id, n - 1, col - 1, { value, formula: formula ? read(formula) : undefined,
             arrayRange: v?.shareType === 'array' && v.ref && !raw?.attrs.cm ? parseRange(v.ref) ?? undefined : undefined,
