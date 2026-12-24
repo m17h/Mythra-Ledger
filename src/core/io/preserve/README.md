@@ -77,7 +77,7 @@ What later work replaces:
 
 | Feature | Preserved as | Replace |
 | --- | --- | --- |
-| Slicers, timelines | parts below sheets and the workbook, `extLst`; `syncSlicer` in `save.ts` keeps them connected to live PivotTables and their items up to date | claim the parts and let `../pivot/save.ts` ask the model instead of `slicerFields` / `slicerItems` |
+| Slicers of cubes, of read-only PivotTables or without a source | parts below sheets and the workbook, `extLst`, a shape of kind `other`; `syncSlicer` in `save.ts` keeps them connected to live PivotTables. All others are in the model (`../slicers/read.ts`, `save.ts`) | nothing planned |
 | PivotTables of an outside source or the Data Model | the raw parts; `SheetProps.pivots` has a `readOnly` definition with the reason | nothing planned |
 | SmartArt, ink, OLE objects, ActiveX controls | a shape of kind `other` with their XML and parts; shown from the fallback drawing or as a frame | nothing planned |
 | Effects, 3-D, text warps and extensions of shapes | the XML of the object, see above | extend `ShapeDef`, `../shapes/read.ts` and `write.ts` |
@@ -94,8 +94,7 @@ source, digital signatures, change history of legacy shared workbooks, linked da
 pictures no Excel file can hold, macros when saving as .xlsx, and everything in
 files in the Strict Open XML format or with damaged relationships.
 
-Known limits without a warning: a duplicated sheet has no copies of its slicers and timelines, and
-its tables have only what the model knows; what an opened file had already lost (its signature, say) is not
+Known limits without a warning: the tables of a duplicated sheet have only what the model knows; what an opened file had already lost (its signature, say) is not
 remembered in a document recovered by AutoRecover.
 
 ## Things Excel does not accept
