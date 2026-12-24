@@ -20,7 +20,7 @@ function Sign({ label, value, taken, auto, onCommit }: { label: string; value: s
   return (
     <label className="bs-option bs-option-row">
       <span><strong>{label}</strong>{bad && <small className="error-text" role="alert">{bad}</small>}</span>
-      <input type="text" className="bs-sign" aria-label={label} maxLength={1} value={text} aria-invalid={!!bad} onChange={(e) => { setText(e.target.value); setBad('') }} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit() }} />
+      <input type="text" className="bs-sign" spellCheck={false} aria-label={label} maxLength={1} value={text} aria-invalid={!!bad} onChange={(e) => { setText(e.target.value); setBad('') }} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit() }} />
     </label>
   )
 }

@@ -927,7 +927,7 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
     }
     for (const merge of p.merges) ws.mergeCells(formatRange(merge))
     for (const cf of p.conditionalFormats) ws.addConditionalFormatting({ ref: cf.ranges.map(formatRange).join(' '), rules: cf.rules.map((r, i) => ({ ...ruleToExcel(r, formatRange(cf.ranges[0])), priority: cf.priority + i, stopIfTrue: cf.stopIfTrue })) })
-    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : ruleFormulaToFile(f)), allowBlank: dv.allowBlank, showErrorMessage: dv.showErrorAlert !== false, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
+    for (const dv of p.dataValidations) for (const range of dv.ranges) ws.dataValidations.add(formatRange(range), { type: dv.type === 'any' ? 'none' : dv.type, operator: dv.operator, formulae: dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? Number(f) : ruleFormulaToFile(f).replace(/^=/, '')), allowBlank: dv.allowBlank, showErrorMessage: dv.showErrorAlert !== false, error: dv.errorMessage, errorTitle: dv.errorTitle, errorStyle: dv.errorStyle, showInputMessage: !!dv.prompt, promptTitle: dv.promptTitle, prompt: dv.prompt })
     if (p.autoFilter) ws.autoFilter = formatRange(p.autoFilter.range)
     for (const t of p.tables) {
       // The library only registers the part (with one data row, and without a total row, whose cells
@@ -1042,6 +1042,12 @@ export async function exportXlsxParts(wb: Workbook, opts: { host?: HostModeOptio
       const ref = /\bsqref="([^"]*)"/.exec(attrs)?.[1]
       const dv = sheet.props.dataValidations.find(d => d.ranges.some(r => formatRange(r) === ref))
       return dv?.showDropdown === undefined ? tag : `<dataValidation${attrs} showDropDown="${dv.showDropdown ? 0 : 1}"${close}`
+    })
+    // ExcelJS takes the limits of dates for JavaScript dates; they are numbers and formulas like any other.
+    xml = xml.replace(/(<dataValidation\b[^>]*\btype="date"[^>]*>)[\s\S]*?<\/dataValidation>/g, (whole, tag: string) => {
+      const ref = /\bsqref="([^"]*)"/.exec(tag)?.[1]
+      const dv = sheet.props.dataValidations.find(d => d.type === 'date' && d.ranges.some(r => formatRange(r) === ref))
+      return dv ? `${tag}${dv.formulas.map((f, i) => `<formula${i + 1}>${escapeXml(ruleFormulaToFile(f).replace(/^=/, ''))}</formula${i + 1}>`).join('')}</dataValidation>` : whole
     })
     const original = nativeExtras.get(sheet)
     if (sheet.props.hidden && original?.state === 'veryHidden') bookXml = bookXml.replace(new RegExp(`(<sheet\\b[^>]*name="${escapeXml(sheet.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*state=")hidden("[^>]*>)`), '$1veryHidden$2')

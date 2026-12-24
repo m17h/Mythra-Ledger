@@ -159,7 +159,7 @@ function dataValidationsXml(sheet: Sheet): string {
   // One element per rule; several ranges share it through a space-separated sqref.
   for (const dv of sheet.props.dataValidations) {
     if (!dv.ranges.length) continue
-    const formulas = dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : /^-?\d+(\.\d+)?$/.test(f) ? f : ruleFormulaToFile(f))
+    const formulas = dv.formulas.map(f => dv.type === 'list' ? listSourceToFile(f.trim().startsWith('=') ? ruleFormulaToFile(f.trim()) : f) : ruleFormulaToFile(f).replace(/^=/, ''))
     let a = dv.type === 'any' ? '' : ` type="${dv.type}"`
     if (dv.operator && dv.type !== 'list' && dv.type !== 'custom' && dv.type !== 'any') a += ` operator="${dv.operator}"`
     if (dv.allowBlank) a += ' allowBlank="1"'
