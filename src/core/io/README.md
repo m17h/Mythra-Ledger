@@ -11,8 +11,21 @@ No file API, Node Buffer, DOMParser, or Electron API is used by core IO.
 Imports use an empty Workbook, no-history mutations, clear history, and rebuild
 an attached engine. Dates normalize to the model's 1900 serials, including serial
 60 and 1904-system adjustment. Shared formulas become independent translated
-formulas. Legacy arrays use `arrayRange`; dynamic formulas retain native metadata
-and are left available for the engine to spill normally.
+formulas. Legacy arrays use `arrayRange`; dynamic formulas (`cm`) are read as they are and spill in the engine.
+
+## Ordinary and dynamic formulas (`fileFormulas.ts`)
+
+An ordinary `<f>` uses implicit intersection. Reading one puts the `@` in that Excel would show; writing takes it out
+again. A formula whose arrays matter (`=SUM(A1:A4*2)`) is written as a dynamic array (`cm="1"`, `t="array"`, `ref`,
+`xl/metadata.xml`), even if its result is one cell, because Excel would otherwise calculate something else. An `@` that
+ordinary formulas cannot express is `_xlfn.SINGLE`. The rules are in `engine/intersect.ts`. Both importers and both
+exporters use the same functions, once per shared formula or distinct shape. Conditional formats, validation, names and
+charts evaluate as arrays and need none of it; a calculated column of a table says it with `array="1"`.
+
+Files we wrote before we knew this hold dynamic formulas as ordinary ones. Opening them must not change the numbers, so
+these are read as dynamic. They are recognised by the hidden metadata sheet: ours has inline strings and, since then,
+`FORMULA_MARK` in B1. Without the mark it is an old file of ours. When Excel or LibreOffice has saved the file
+since, the strings are shared ones: then the numbers on screen were theirs, and their reading applies.
 
 ## Native XLSX mapping
 
@@ -62,7 +75,11 @@ is never written: Save asks for a new .xlsx or .xlsm.
 
 - `xlsRecords.ts`, `xls.ts`, `xlsStyles.ts`: BIFF records out of the compound file (`../cfb.ts`). `xlsb.ts`: the binary parts
   of an .xlsb. `ptg.ts` turns the formula tokens of both into text.
-- `ods.ts`, `odsStyles.ts`, `odsFilter.ts`: OpenDocument; `openFormula.ts` translates formulas both ways.
+- `ods.ts`, `odsStyles.ts`, `odsFilter.ts`: OpenDocument; `openFormula.ts` translates formulas both ways. References to
+  other workbooks become links, with the values the file has of them (tables named `'file:///C:/x.ods'#Sheet1`); without
+  such a copy the formula becomes its value. `.xls` and `.xlsb` always keep only the value.
+- Ordinary formulas of these files use implicit intersection too, in LibreOffice as in Excel. In an .ods, a dynamic formula is
+  a matrix formula (also for one cell), `@` is `COM.MICROSOFT.SINGLE`; an .xls has only CSE arrays.
 - These files are untrusted. Reads are bounds-checked (`bytes.ts`), and unpacked size, cells, repeats, nesting and
   time have limits. A damaged part costs that part and is mentioned; it does not stop the rest from opening.
 - Encrypted .xls files are decrypted in main (`main/crypto/xls.ts`: RC4 and RC4 CryptoAPI) before they get here. The XOR
