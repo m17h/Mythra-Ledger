@@ -124,7 +124,42 @@ try {
     $p.SetPasswordEncryptionOptions('Microsoft Enhanced Cryptographic Provider v1.0', 'RC4', 128, $true); Save $p 'rc4-capi.xls' 56 'test-pass'
     $p.Close($false)
   }
-  foreach ($f in 'book.xlsx', 'book.xlsb', 'book.xls', 'book.ods', 'mac.xls', 'mac.xlsb', 'mac.ods') { if (Test-Path (Join-Path $out $f)) { Step "read $f" { Dump $f } } }
+  Step 'functions, tables, rules, objects' {
+    $p = $xl.Workbooks.Add(); $p.RemovePersonalInformation = $true; $s = $p.Worksheets.Item(1); $s.Name = 'Functions'; $s.Range('A1').Value2 = 1; $xl.Calculation = -4135
+    # Every function the readers know by number, with as many arguments as it takes.
+    $list = [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../src/core/io/foreign/functions.ts')), 'LIST = `([^`]*)`').Groups[1].Value.Split('|')
+    $n = 0
+    foreach ($entry in $list) {
+      $x = $entry.Split(' '); $counts = $(if ($x.Length -gt 2) { @([int]$x[2]) } else { 1..8 })
+      foreach ($k in $counts) { try { $s.Cells.Item($n + 1, 3).Formula = '=' + $x[1] + '(' + ((@('$A$1') * $k) -join ',') + ')'; $n++; $s.Cells.Item($n, 2).Value2 = $x[1]; break } catch { } }
+    }
+    "     $n functions of $($list.Length)"
+    $s.Range('E1').Formula = '=INDEX({1,"two",TRUE;#N/A,-2.5,"a""b"},1,2)'
+    $t = $p.Worksheets.Add($none, $s); $t.Name = 'Table'
+    foreach ($c in @(@('A1','Name'), @('B1','Q''ty [x]'), @('C1','Sum'), @('A2','a'), @('B2',1), @('A3','b'), @('B3',2), @('A4','c'), @('B4',3))) { Put $t.Range($c[0]) $c[1] }
+    $o = $t.ListObjects.Add(1, $t.Range('A1:C4'), $none, 1); $o.Name = 'Sales'; $o.TableStyle = 'TableStyleMedium4'; $o.ShowTotals = $true
+    $o.ListColumns.Item(3).DataBodyRange.Formula = "=[@[Q''ty '[x']]]*2"; $o.ListColumns.Item(3).TotalsCalculation = 1
+    $n = 0
+    foreach ($f in '=SUM(Sales[Sum])', '=SUM(Sales[[#All],[Sum]])', '=Sales[[#Headers],[Sum]]', '=COUNTA(Sales[])', '=COUNTA(Sales[#All])', '=SUM(Sales[[#Data],[#Totals],[Sum]])', '=COUNTA(Sales[[Name]:[Sum]])') { $n++; $t.Cells.Item($n, 6).Formula = $f }
+    Step 'what-if table' { $t.Range('H1').Formula = '=I1*2+J1'; $t.Range('I1').Value2 = 5; $t.Range('H3').Formula = '=H1'; $t.Range('H4').Value2 = 1; $t.Range('H5').Value2 = 2; $t.Range('I3').Value2 = 10; $t.Range('J3').Value2 = 20; [void]$t.Range('H3:J5').Table($t.Range('J1'), $t.Range('I1')); $t.Range('L3').Formula = '=H1'; $t.Range('K4').Value2 = 1; $t.Range('K5').Value2 = 2; [void]$t.Range('K3:L5').Table($none, $t.Range('I1')) }
+    Step 'more rules' {
+      $r = $s.Range('G1:G9'); foreach ($i in 1..9) { Put $s.Cells.Item($i, 7) $i }
+      $c = $r.FormatConditions.AddIconSetCondition(); $c.IconSet = $p.IconSets.Item(4); $c.ReverseOrder = $true; $c.ShowIconOnly = $true
+      $c = $r.FormatConditions.AddTop10(); $c.Rank = 3; $c.TopBottom = 0; $c.Interior.Color = 255
+      $c = $r.FormatConditions.AddAboveAverage(); $c.AboveBelow = 1; $c.Font.Italic = $true
+      $c = $r.FormatConditions.AddUniqueValues(); $c.DupeUnique = 1; $c.Font.Color = 65280
+      $c = $r.FormatConditions.Add(9, $none, $none, $none, 'x"y', 2); $c.Font.Strikethrough = $true
+      $c = $r.FormatConditions.Add(10); $c.Interior.Color = 65535
+      $c = $r.FormatConditions.Add(1, 1, '=$A$1', '=G1+2'); $c.NumberFormat = '0.0'; $c.Borders.Item(4).LineStyle = 1
+    }
+    Step 'chart and shape' { $ch = $t.ChartObjects().Add(300, 100, 240, 160).Chart; $ch.ChartType = 51; $ch.SetSourceData($t.Range('A1:B4')); [void]$t.Shapes.AddShape(1, 20, 150, 60, 30) }
+    Step 'link to another file' { $s.Range('E3').Formula = "='$out\[plain-small.xlsx]Sheet1'!A1" }
+    Step 'gradient and outline' { $s.Range('I1').Interior.Pattern = 4000; $s.Range('I1').Interior.Gradient.Degree = 90; [void]$s.Rows.Item('3:5').Group(); [void]$s.Columns.Item('K:L').Group(); $s.Outline.SummaryRow = 0; $s.Range('I2').Borders.Item(5).LineStyle = 1; $s.Range('I3').Interior.ThemeColor = 5; $s.Range('I3').Interior.TintAndShade = 0.4 }
+    $xl.Calculation = -4105
+    Save $p 'more.xlsx' 51; Save $p 'more.xlsb' 50; Save $p 'more.ods' 60; Save $p 'more.xls' 56
+    $p.Close($false)
+  }
+  foreach ($f in 'more.xlsx', 'more.xls', 'more.xlsb', 'more.ods', 'book.xlsx', 'book.xlsb', 'book.xls', 'book.ods', 'mac.xls', 'mac.xlsb', 'mac.ods') { if (Test-Path (Join-Path $out $f)) { Step "read $f" { Dump $f } } }
 } finally {
   try { $xl.Quit() } catch {}
   [void][Runtime.InteropServices.Marshal]::ReleaseComObject($xl)

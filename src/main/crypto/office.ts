@@ -13,7 +13,7 @@ export class DecryptError extends Error {
   constructor(readonly reason: DecryptFailure, message: string) { super(message) }
 }
 export const WRONG = 'The password is not correct. Check that Caps Lock is off and that you use the right capital letters.'
-const damaged = () => new DecryptError('damaged', 'The file is damaged and cannot be opened.')
+export const damaged = () => new DecryptError('damaged', 'The file is damaged and cannot be opened.')
 const unsupported = () => new DecryptError('unsupported', 'This file is encrypted in a way Mythra Ledger cannot open. Save it in Excel with a password again to use the current encryption.')
 
 const SEGMENT = 4096
